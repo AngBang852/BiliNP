@@ -1,0 +1,540 @@
+package com.bilipnp.app.feature.roam
+
+import android.content.Context
+import android.content.Intent
+import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.util.Logger
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.ZipInputStream
+
+/**
+ * 主题实际应用（2026-11-08，按上游 `Themes.kt` 移植）。
+ *
+ * 只把皮肤 JSON 存进配置是**不会生效**的。上游 `applyCustomTheme` 的真实链路：
+ * ```
+ * user_equip.package_url → 下载皮肤包 zip → 解压到 files/garb/<mid>/<id>/<ver>
+ * → convertToGarb（资源路径换成本地 file://）→ 写 garb.conf → 发 garb.GARB_CHANGE 广播
+ * ```
+ * 本文件照这条做。
+ */
+internal object ThemeApplyFeature {
+
+    private const val TAG = "roam.theme_apply"
+    private const val TIMEOUT_MS = 20000
+
+    /** 我们自己那份 garb JSON（宿主会覆盖磁盘上的 garb.conf，所以必须另存一份）。 */
+    internal const val K_ROAM_THEME_GARB = "roam.theme_garb"
+
+    /**
+     * 当前生效主题名。
+     *
+     * ★ 2026-11-09：优先读 `roam.theme_garb`（我们自己那份），再退回 garb.conf。
+     *   原因：宿主会用自己的数据覆盖 garb.conf（实测出现 name 为空），
+     *   而真正喂给宿主的就是 theme_garb —— 它才是「当前生效」的准确来源。
+     */
+    fun currentName(ctx: Context): String {
+        val own = Prefs.string(K_ROAM_THEME_GARB)
+        if (own.isNotBlank()) {
+            val obj = runCatching { JSONObject(own) }.getOrNull()
+            val name = obj?.optString("name", "").orEmpty().trim()
+            if (name.isNotEmpty()) return name
+        }
+        val conf = garbConf(ctx)
+        if (!conf.isFile) return ""
+        val obj = runCatching { JSONObject(conf.readText()) }.getOrNull() ?: return ""
+        val name = obj.optString("name", "").trim()
+        return name.ifEmpty { obj.optString("colorName", "").trim() }
+    }
+
+    /** 应用一份已规范化的 `{"user_equip":{…}}` 主题。 */
+    fun apply(ctx: Context, normalizedJson: String, onDone: (String) -> Unit) {
+        val eq = runCatching {
+            val root = JSONObject(normalizedJson)
+            root.optJSONObject("user_equip") ?: root
+        }.getOrNull()
+        if (eq == null) {
+            onDone("主题 JSON 里没有 user_equip")
+            return
+        }
+        Thread({
+            val msg = runCatching { applyInner(ctx, eq) }
+                .getOrElse { "应用失败：" + it.javaClass.simpleName + " " + (it.message ?: "") }
+            onDone(msg)
+        }, "theme-apply").apply { isDaemon = true }.start()
+    }
+
+    private fun applyInner(ctx: Context, eq: JSONObject): String {
+        val skinId = eq.optLong("id", eq.optLong("item_id", -1L))
+        if (skinId <= 0L) return "皮肤 id 为空"
+        val props = eq.optJSONObject("properties") ?: eq.optJSONObject("data")
+        val ver = props?.optLong("ver", eq.optLong("ver", 0L)) ?: eq.optLong("ver", 0L)
+        val pkgUrl = props?.optString("package_url", "")?.trim()
+            ?: eq.optString("package_url", "").trim()
+
+        // ★ 2026-11-09：从「装扮库（离线）」入库的条目**没有 package_url**（skin.db 里就没有），
+        //   但它们带全套资源图 URL。之前这里直接报「没有 package_url，无法下载资源包」，
+        //   于是「我的主题」里点这一条会失败。现在退回按 properties 逐图下载的路径。
+        if (pkgUrl.isEmpty()) {
+            if (props == null) return "这份装扮既没有 package_url 也没有 properties"
+            val dir = File(File(ctx.filesDir, "garb/" + AccountsCompat.mid(ctx)), "$skinId")
+                .apply { mkdirs() }
+            val n = downloadProps(props, dir)
+            if (n <= 0) return "资源图一张都没下载成功，检查网络"
+            val name = eq.optString("name", "").ifEmpty { "未命名" }
+            val garb = buildGarbFromProps(skinId, name, props, dir)
+            garbConf(ctx).writeText(garb.toString())
+            Prefs.putLocal(K_ROAM_THEME_GARB, garb.toString())
+            setCurrentEquip(eq)
+            sendGarbBroadcast(ctx, garb.toString())
+            Logger.i(TAG, "applyInner(props): id=$skinId res=$n nameLen=" + name.length)
+            return "已应用「$name」，返回首页即可看到"
+        }
+
+        val mid = AccountsCompat.mid(ctx)
+        val garbDir = File(ctx.filesDir, "garb/$mid")
+        val assetsDir = File(garbDir, "$skinId/$ver").also { it.mkdirs() }
+        val pkgFile = File(garbDir, "$skinId.zip")
+        pkgFile.parentFile?.mkdirs()
+
+        download(pkgUrl, pkgFile)
+        unzip(pkgFile, assetsDir)
+        pkgFile.delete()
+
+        val garb = convertToGarb(eq, assetsDir, skinId, ver)
+        garbConf(ctx).writeText(garb.toString())
+        // ★ 2026-11-08：宿主会用自己的数据覆盖 garb.conf（真机日志里出现 nameLen=0 就是被覆盖后读到的）。
+        //   所以再存一份「我们自己的」到配置里，钩子优先读它，不再受磁盘文件影响。
+        Prefs.putLocal(K_ROAM_THEME_GARB, garb.toString())
+        // ★ 2026-11-10：「皮肤生效、部分部件回原版」的根因之一 —— 这条 zip 路径只写了
+        //   theme_garb（Garb 主结构），没写 theme_json（宿主分部件读的 user_equip）。
+        //   于是重启后宿主重拉 /x/resource/show/skin，用旧 user_equip 把部件换回去。
+        setCurrentEquip(eq)
+
+        val action = ctx.packageName + ".garb.GARB_CHANGE"
+        ctx.sendBroadcast(Intent(action).apply {
+            putExtra("key_broadcast_data_type", 1)
+            putExtra("key_garb_data", garb.toString())
+            putExtra("key_theme_change_sync_garb", false)
+            putExtra("key_theme_change_should_report", false)
+            putExtra("key_theme_change_sync_from_main_process", false)
+        })
+        val name = eq.optString("name", "").ifEmpty { "未命名" }
+        Logger.i(TAG, "applied id=$skinId mid=$mid nameLen=" + name.length)
+        return "已应用「$name」，返回首页即可看到"
+    }
+
+
+    /** 入库（user_equip 形态）+ 设为当前主题（三条应用路径共用）。 */
+    private fun saveToLibrary(itemId: Long, name: String, props: JSONObject) {
+        runCatching {
+            val eq = JSONObject()
+                .put("item_id", itemId)
+                .put("name", name)
+                .put("properties", props)
+            ThemeLibrary.save(JSONObject().put("user_equip", eq).toString(), name)
+            setCurrentEquip(eq)
+            Logger.i(TAG, "library saved nameLen=" + name.length)
+        }.onFailure { Logger.w(TAG, "library save failed " + it.javaClass.simpleName) }
+    }
+
+    /**
+     * **把「当前装扮」写进宿主分部件读的那份 theme_json**（2026-11-10 修「部件回原版」）。
+     *
+     * 宿主有两套数据源，缺一不可：
+     * ```
+     * 主题主结构（颜色/底栏/背景图） ← Garb 对象  ← 我们钩子喂 theme_garb
+     * 分部件（头像框/表情/空间背景/加载动画…） ← /x/resource/show/skin 的 data.user_equip
+     *                                            ← SkinJsonFeature 改写，读 theme_json
+     * ```
+     * 之前「我的主题」里切主题只写 theme_garb（zip 路径），theme_json 还停在上一次，
+     * 于是重启后宿主重拉 skin 接口：皮肤主体生效、分部件被旧 equip 换回原版。
+     *
+     * 这里统一写入；若新 equip 自己没带 suit_items，先把旧的（含 theme_garb 里手动应用的部件）
+     * 保留下来，避免「换主题顺手把已应用的部件清空」。
+     */
+    internal fun setCurrentEquip(eq: JSONObject) {
+        runCatching {
+            if (eq.optJSONObject("suit_items") == null) {
+                val old = runCatching {
+                    JSONObject(Prefs.string(Prefs.K_ROAM_THEME_JSON))
+                }.getOrNull()?.optJSONObject("user_equip")?.optJSONObject("suit_items")
+                if (old != null) eq.put("suit_items", JSONObject(old.toString()))
+            }
+            mergeSuitItemsFromGarb(eq)
+            Prefs.putLocal(Prefs.K_ROAM_THEME_JSON, JSONObject().put("user_equip", eq).toString())
+            Prefs.putLocal(Prefs.K_ROAM_SKIN, true)
+        }.onFailure { Logger.w(TAG, "setCurrentEquip failed " + it.javaClass.simpleName) }
+    }
+
+    /**
+     * 把 `theme_garb.suit_items` 里的部件合并进 [eq]（2026-11-10）。
+     *
+     * 「装扮详情」里逐个应用部件时只写 theme_garb；宿主读分部件读的是 user_equip.suit_items，
+     * 两边不同步 = 应用成功但重启后回原版。合并时以 theme_garb 的为准（那是用户最后应用的）。
+     */
+    internal fun mergeSuitItemsFromGarb(eq: JSONObject) {
+        val garb = runCatching {
+            JSONObject(Prefs.string(K_ROAM_THEME_GARB))
+        }.getOrNull()?.optJSONObject("suit_items") ?: return
+        val suit = eq.optJSONObject("suit_items")
+            ?: JSONObject().also { eq.put("suit_items", it) }
+        for (cat in garb.keys()) {
+            val v = garb.opt(cat) ?: continue
+            // 深拷贝：JSONObject/JSONArray 是引用类型，直接 put 会让两份配置互相牵动。
+            val copy = when (v) {
+                is JSONObject -> JSONObject(v.toString())
+                is JSONArray -> JSONArray(v.toString())
+                else -> v
+            }
+            suit.put(cat, copy)
+        }
+    }
+
+    /**
+     * 应用一个**分部件**（2026-11-10）：theme_garb 与 theme_json 同时写。
+     *
+     * 只写 theme_garb 的话，宿主的头像框/表情/空间背景仍读服务端 user_equip → 看着像「没生效」。
+     */
+    internal fun writeSuitItem(cat: String, item: JSONObject) {
+        runCatching {
+            val raw = Prefs.string(Prefs.K_ROAM_THEME_JSON)
+            val root = runCatching { JSONObject(raw.ifBlank { "{}" }) }
+                .getOrDefault(JSONObject())
+            val eq = root.optJSONObject("user_equip")
+                ?: JSONObject().also { root.put("user_equip", it) }
+            val suit = eq.optJSONObject("suit_items")
+                ?: JSONObject().also { eq.put("suit_items", it) }
+            suit.put(cat, JSONArray().put(JSONObject(item.toString())))
+            Prefs.putLocal(Prefs.K_ROAM_THEME_JSON, root.toString())
+            Prefs.putLocal(Prefs.K_ROAM_SKIN, true)
+            Logger.i(TAG, "suit item synced to theme_json cat=" + cat)
+        }.onFailure { Logger.w(TAG, "writeSuitItem failed " + it.javaClass.simpleName) }
+    }
+
+    /** 发换肤广播（三条路径共用）。 */
+    private fun sendGarbBroadcast(ctx: Context, garbJson: String) {
+        val action = ctx.packageName + ".garb.GARB_CHANGE"
+        ctx.sendBroadcast(Intent(action).apply {
+            putExtra("key_broadcast_data_type", 1)
+            putExtra("key_garb_data", garbJson)
+            putExtra("key_theme_change_sync_garb", false)
+            putExtra("key_theme_change_should_report", false)
+            putExtra("key_theme_change_sync_from_main_process", false)
+        })
+    }
+
+    private fun garbConf(ctx: Context): File =
+        File(File(ctx.filesDir, "garb/" + AccountsCompat.mid(ctx)), "garb.conf")
+
+    private fun download(url: String, out: File) {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = TIMEOUT_MS
+            readTimeout = TIMEOUT_MS
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) BiliApp/7040300")
+        }
+        if (c.responseCode !in 200..299) {
+            val code = c.responseCode
+            c.disconnect()
+            throw IllegalStateException("皮肤包下载失败 HTTP $code")
+        }
+        c.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+        c.disconnect()
+    }
+
+    private fun unzip(zip: File, dir: File) {
+        ZipInputStream(zip.inputStream()).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                val target = File(dir, e.name)
+                if (e.isDirectory) {
+                    target.mkdirs()
+                } else {
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use { zis.copyTo(it) }
+                }
+                e = zis.nextEntry
+            }
+        }
+    }
+
+    /**
+     * 从离线索引直接应用装扮（2026-11-08）。
+     *
+     * 与 [apply] 的区别：这里**不下载 zip**。索引里的 properties 已经把资源都给了
+     * 独立图片 URL（`i0.hdslb.com/bfs/garb/item/...`），宿主的图片加载器能直接吃
+     * http URL，所以把 URL 原样填进 Garb 的 `*Path` 字段即可。
+     *
+     * @return 给人看的结果文案
+     */
+    fun applyFromProps(
+        ctx: Context,
+        itemId: Long,
+        name: String,
+        props: JSONObject,
+        onResult: (String) -> Unit,
+    ): String {
+        return runCatching {
+            // ★ 2026-11-09 关键修正：skin.db 里 99.7% 的条目**带 package_url**（完整主题 zip），
+            //   第一版索引漏掉了它，才被迫逐张下图。现在优先走 zip：解压后拿到 MP4/SVGA/动态图
+            //   等全部资源，和官方主题包完全一致。
+            val pkgUrl = props.optString("package_url", "").trim()
+            if (pkgUrl.startsWith("http")) {
+                val mid = AccountsCompat.mid(ctx)
+                val garbDir = File(ctx.filesDir, "garb/$mid")
+                val ver = props.optLong("ver", 0L)
+                val assetsDir = File(garbDir, "$itemId/$ver").also { it.mkdirs() }
+                val pkgFile = File(garbDir, "$itemId.zip")
+                pkgFile.parentFile?.mkdirs()
+                download(pkgUrl, pkgFile)
+                unzip(pkgFile, assetsDir)
+                pkgFile.delete()
+                val garb = convertToGarb(
+                    JSONObject().put("name", name).put("properties", props),
+                    assetsDir, itemId, ver,
+                )
+                garbConf(ctx).writeText(garb.toString())
+                Prefs.putLocal(K_ROAM_THEME_GARB, garb.toString())
+                saveToLibrary(itemId, name, props)
+                sendGarbBroadcast(ctx, garb.toString())
+                Logger.i(TAG, "apply_from_props: zip ok id=$itemId nameLen=" + name.length)
+                val msg = "已应用「$name」，返回首页即可看到"
+                onResult(msg)
+                return@runCatching msg
+            }
+
+            // 兜底：没有 package_url 的老数据 → 逐图下载
+            val assetsDir = File(File(ctx.filesDir, "garb/" + AccountsCompat.mid(ctx)), itemId.toString())
+                .apply { mkdirs() }
+            val downloaded = downloadProps(props, assetsDir)
+            Logger.i(TAG, "apply_from_props: downloaded " + downloaded + " resources")
+            val garb = buildGarbFromProps(itemId, name, props, assetsDir)
+            garbConf(ctx).writeText(garb.toString())
+            // 与 apply() 同样的双份存储：宿主会覆盖磁盘 garb.conf，钩子读这份
+            Prefs.putLocal(K_ROAM_THEME_GARB, garb.toString())
+            // ★ 2026-11-09 用户：「我的主题里也没有显示下载的新的项目」——
+            //   applyFromProps 之前只写了 garb.conf，没进主题库，所以「我的主题」里看不到。
+            //   这里补一份 user_equip 形态的条目入库（与仓库/爬取路径同一种格式）。
+            saveToLibrary(itemId, name, props)
+            // 与 apply() 同一个广播（复用公共函数）
+            sendGarbBroadcast(ctx, garb.toString())
+            Logger.i(TAG, "apply_from_props: ok id=$itemId nameLen=" + name.length)
+            val msg = "已应用「$name」"
+            onResult(msg)
+            msg
+        }.getOrElse {
+            Logger.w(TAG, "apply_from_props failed " + it.javaClass.simpleName)
+            val msg = "应用失败：" + it.javaClass.simpleName
+            onResult(msg)
+            msg
+        }
+    }
+
+    /** 把这套装扮的资源图下载到本地（文件名 = 资源键），返回成功数量。 */
+    private fun downloadProps(props: JSONObject, dir: File): Int {
+        var ok = 0
+        for (key in SkinIndex.RES_KEYS) {
+            val url = props.optString(key)
+            if (!url.startsWith("http")) continue
+            // 扩展名沿用 URL 的（.png/.jpg/.webp/.bin），Garb 只按文件名匹配
+            val ext = url.substringAfterLast('.', "png").take(4).lowercase()
+                .let { if (it.any { c -> !c.isLetterOrDigit() }) "png" else it }
+            val out = File(dir, "$key.$ext")
+            if (out.isFile && out.length() > 0) {
+                ok++
+                continue
+            }
+            val got = runCatching {
+                download(url, out)
+                out.length() > 0
+            }.getOrDefault(false)
+            if (got) ok++ else Logger.w(TAG, "apply_from_props: download fail " + key)
+        }
+        return ok
+    }
+
+    /** properties → 宿主 Garb JSON（优先用已下载的本地资源，缺失则退回远程 URL）。 */
+    private fun buildGarbFromProps(
+        itemId: Long,
+        name: String,
+        data: JSONObject,
+        assetsDir: File?,
+    ): JSONObject {
+        val garb = JSONObject()
+        garb.put("id", itemId)
+        garb.put("name", name)
+        garb.put("ver", 0L)
+        garb.put("loadAllFile", true)
+        val light = data.optString("color_mode") == "light"
+        garb.put("fontColor", hexToInt(data.optString("color")))
+        garb.put("mainFontColor", hexToInt(data.optString("color")))
+        garb.put("secondaryPageColor", hexToInt(data.optString("color_second_page")))
+        garb.put("darkMode", light)
+        garb.put("mainDarkMode", light)
+        garb.put("sideBgColor", hexToInt(data.optString("side_bg_color")))
+        garb.put("sideLineColor", hexToInt(data.optString("side_line_color")))
+        garb.put("tailColor", hexToInt(data.optString("tail_color")))
+        garb.put("tailSelectedColor", hexToInt(data.optString("tail_color_selected")))
+        garb.put("btnBgStartColor", hexToInt(data.optString("pub_btn_shade_color_top")))
+        garb.put("btnBgEndColor", hexToInt(data.optString("pub_btn_shade_color_bottom")))
+        garb.put("btnIconColor", hexToInt(data.optString("pub_btn_plus_color")))
+        garb.put("animateLoop", data.optString("tail_icon_ani_mode") == "cycle")
+        garb.put("mineAnimateLoop", data.optString("head_myself_mp4_play") == "loop")
+        garb.put("tailColorModel", data.optString("tail_icon_mode") == "color")
+        garb.put("tailIconColor", hexToInt(data.optString("tail_icon_color")))
+        garb.put("tailIconColorNight", hexToInt(data.optString("tail_icon_color_dark")))
+        garb.put("tailIconColorSelected", hexToInt(data.optString("tail_icon_color_selected")))
+        garb.put("tailIconColorSelectedNight", hexToInt(data.optString("tail_icon_color_selected_dark")))
+
+        // 2026-11-09：优先用已下载的本地文件（file://），没有才退回远程 URL。
+        //   实测只塞 http URL 时宿主只认颜色、图全丢（用户反馈「只是底栏变透明了」）。
+        // 2026-11-10：递归收集（逐图下载是扁平目录，但旧数据可能带子目录）
+        val local = HashMap<String, File>()
+        runCatching {
+            assetsDir?.walkTopDown()?.filter { it.isFile }?.forEach {
+                local.putIfAbsent(it.nameWithoutExtension, it)
+            }
+        }
+        fun url(key: String): String {
+            local[key]?.let { return "file://" + it.absolutePath }
+            val v = data.optString(key)
+            return if (v.startsWith("http")) v else ""
+        }
+        garb.put("headBgPath", url("head_bg"))
+        garb.put("headTabBgPath", url("head_tab_bg"))
+        garb.put("sideBgPath", url("side_bg"))
+        garb.put("sideBottomBgPath", url("side_bg_bottom"))
+        garb.put("tailBgPath", url("tail_bg"))
+        garb.put("headMineBgPath", url("head_myself_bg"))
+        garb.put("headMineSquaredBgPath", url("head_myself_squared_bg"))
+        garb.put("headMineBgAnimatorPath", url("head_myself_mp4_bg"))
+        garb.put("btnIconPath", url("tail_icon_pub_btn_bg"))
+        garb.put("btnIconSelectedPath", url("tail_icon_selected_pub_btn_bg"))
+        val icons = arrayOf("main", "channel", "dynamic", "shop", "myself")
+        garb.put("tailIconPath", JSONArray().apply {
+            icons.forEach { put(url("tail_icon_$it")) }
+        })
+        garb.put("tailIconSelectedPath", JSONArray().apply {
+            icons.forEach { put(url("tail_icon_selected_$it")) }
+        })
+        garb.put("force", false)
+        garb.put("changeable", true)
+        garb.put("primaryOnly", false)
+        garb.put("op", false)
+        return garb
+    }
+
+    private fun hexToInt(s: String?): Int {
+        if (s.isNullOrBlank()) return 0
+        return runCatching { android.graphics.Color.parseColor(s) }.getOrDefault(0)
+    }
+
+    /** 上游 `convertToGarb` 同形：properties + 本地资源目录 → 宿主可读的 garb JSON。 */
+    private fun convertToGarb(
+        eq: JSONObject,
+        assetsDir: File,
+        skinId: Long,
+        ver: Long,
+    ): JSONObject {
+        // ★ 2026-11-10：zip 里的资源经常在子目录（assets/…），只列顶层会**整排丢图**
+        //   （底栏图标一个空 → 宿主回退整排原版），所以递归收集。
+        val paths = HashMap<String, String>()
+        runCatching {
+            assetsDir.walkTopDown().filter { it.isFile }.forEach {
+                paths.putIfAbsent(it.nameWithoutExtension, "file://" + it.absolutePath)
+            }
+        }
+        val data = eq.optJSONObject("properties") ?: eq.optJSONObject("data")
+        val garb = JSONObject()
+        garb.put("id", skinId)
+        garb.put("name", eq.optString("name", ""))
+        garb.put("ver", ver)
+        garb.put("loadAllFile", true)
+        if (data != null) {
+            val light = data.optString("color_mode") == "light"
+            garb.put("fontColor", hexToInt(data.optString("color")))
+            garb.put("mainFontColor", hexToInt(data.optString("color")))
+            garb.put("secondaryPageColor", hexToInt(data.optString("color_second_page")))
+            garb.put("darkMode", light)
+            garb.put("mainDarkMode", light)
+            garb.put("sideBgColor", hexToInt(data.optString("side_bg_color")))
+            garb.put("sideLineColor", hexToInt(data.optString("side_line_color")))
+            garb.put("tailColor", hexToInt(data.optString("tail_color")))
+            garb.put("tailSelectedColor", hexToInt(data.optString("tail_color_selected")))
+            garb.put("btnBgStartColor", hexToInt(data.optString("pub_btn_shade_color_top")))
+            garb.put("btnBgEndColor", hexToInt(data.optString("pub_btn_shade_color_bottom")))
+            garb.put("btnIconColor", hexToInt(data.optString("pub_btn_plus_color")))
+            garb.put("hasAnimate", data.optBoolean("tail_icon_ani"))
+            garb.put("animateLoop", data.optString("tail_icon_ani_mode") == "cycle")
+            garb.put("mineAnimateLoop", data.optString("head_myself_mp4_play") == "loop")
+            garb.put("tailColorModel", data.optString("tail_icon_mode") == "color")
+            garb.put("tailIconColor", hexToInt(data.optString("tail_icon_color")))
+            garb.put("tailIconColorNight", hexToInt(data.optString("tail_icon_color_dark")))
+            garb.put("tailIconColorSelected", hexToInt(data.optString("tail_icon_color_selected")))
+            garb.put("tailIconColorSelectedNight", hexToInt(data.optString("tail_icon_color_selected_dark")))
+        }
+        // 缺图时退回 properties 里的远程 URL（宿主的图片加载器能吃 http），
+        // 空字符串会让宿主认为「这个主题没有这张图」→ 该部件回原版。
+        fun url(key: String): String {
+            paths[key]?.let { return it }
+            val v = data?.optString(key).orEmpty()
+            return if (v.startsWith("http")) v else ""
+        }
+        garb.put("headBgPath", url("head_bg"))
+        garb.put("headTabBgPath", url("head_tab_bg"))
+        garb.put("sideBgPath", url("side_bg"))
+        garb.put("sideBottomBgPath", url("side_bg_bottom"))
+        garb.put("tailBgPath", url("tail_bg"))
+        garb.put("headMineBgPath", url("head_myself_bg"))
+        garb.put("headMineSquaredBgPath", url("head_myself_squared_bg"))
+        garb.put("headMineBgAnimatorPath", url("head_myself_mp4_bg"))
+        garb.put("btnIconPath", url("tail_icon_pub_btn_bg"))
+        garb.put("btnIconSelectedPath", url("tail_icon_selected_pub_btn_bg"))
+        val icons = arrayOf("main", "channel", "dynamic", "shop", "myself")
+        garb.put("tailIconPath", JSONArray().apply {
+            icons.forEach { put(url("tail_icon_$it")) }
+        })
+        garb.put("tailIconSelectedPath", JSONArray().apply {
+            icons.forEach { put(url("tail_icon_selected_$it")) }
+        })
+        garb.put("force", false)
+        garb.put("changeable", true)
+        garb.put("primaryOnly", false)
+        garb.put("op", false)
+        return garb
+    }
+}
+
+/** 读宿主当前登录 mid —— 决定 `files/garb/<mid>/` 目录。 */
+private object AccountsCompat {
+
+    /**
+     * 2026-11-08 关键修复：之前读 `files/account.json`（不存在）→ mid 恒为 0
+     * → 写到 `garb/0/garb.conf`，而宿主读的是 `garb/<真实mid>/garb.conf`，
+     * 所以「应用了没生效」。
+     *
+     * 现在的顺序：① 已有 garb.conf 的目录名；② 任一数字目录；③ 宿主 shared prefs。
+     */
+    fun mid(ctx: Context): Long {
+        val garbRoot = File(ctx.filesDir, "garb")
+        val dirs = runCatching { garbRoot.listFiles() }.getOrNull().orEmpty()
+        dirs.firstOrNull { it.isDirectory && File(it, "garb.conf").isFile }
+            ?.name?.toLongOrNull()?.let { if (it > 0) return it }
+        dirs.mapNotNull { it.name.toLongOrNull() }.firstOrNull { it > 0 }?.let { return it }
+        for (name in listOf("bili_account", "account", "bili_user")) {
+            val sp = runCatching { ctx.getSharedPreferences(name, Context.MODE_PRIVATE) }
+                .getOrNull() ?: continue
+            for (k in listOf("mid", "user_mid", "account_mid", "current_mid")) {
+                val v = runCatching { sp.getLong(k, 0L) }.getOrDefault(0L)
+                if (v > 0) return v
+                val s = runCatching { sp.getString(k, null) }.getOrNull()?.toLongOrNull() ?: 0L
+                if (s > 0) return s
+            }
+        }
+        return 0L
+    }
+}

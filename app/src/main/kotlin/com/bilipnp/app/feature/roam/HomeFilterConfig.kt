@@ -1,0 +1,191 @@
+package com.bilipnp.app.feature.roam
+
+import android.content.Context
+import com.bilipnp.app.feature.roam.HomeCardFilter.CardFacts
+import com.bilipnp.app.feature.roam.HomeCardFilter.CompiledRegexes
+import com.bilipnp.app.feature.roam.HomeCardFilter.Config
+import org.json.JSONObject
+
+/**
+ * home_filter 的配置读取与**宿主卡 JSON 字段映射**。
+ *
+ * 字段名全部核验自上游 `PegasusPatch.java` JSONObject 变体（逐字面）：
+ * `title` / `rcmd_reason` / `cover_left_text_1` / `player_args`→`duration` /
+ * `args`→`up_id`·`up_name`·`rname`·`tname`；
+ * `card_goto` / `card_type` / `goto` 为上游 JSONPatch 的 pegasus 卡标准键。
+ *
+ * 配置存于模块侧 SP（`roam.home.*`，均在 K_ROAM_PREFIX 白名单内，可被推送通道更新）。
+ * 所有键缺省 = 关：没有配置任何关键词/阈值时过滤器**零动作**。
+ */
+object HomeFilterConfig {
+
+    // ★ 这 13 个键全部落在 `Prefs.K_ROAM_PREFIX`（"roam."）白名单内，所以 `putLocal` 放行；
+    //   它们**不在** `Prefs.DEFAULTS` 里，因此读侧一律按「缺省 = 关」处理（[isConfigured]）。
+    //   可见性从 private 提到 internal：菜单（`ModuleMenu`）要拿这些键建编辑行 —— 之前这 13 个键
+    //   在 UI 上**完全没有入口**，用户只能靠导入配置文件才能用上首页过滤（评审 P1「反向缺口」）。
+    internal const val KEY_TYPES = "roam.home.types"
+
+    /** 按类型过滤的开关（默认开：配了类型就生效；关掉 = 保留选择但不参与过滤）。 */
+    internal const val KEY_TYPES_ENABLED = "roam.home.types_enabled"
+
+    // ★ 2026-10-19 用户定案：把「低播放 / 短时长 / 长时长」三个单阈值换成**开关 + 上限/下限区间**
+    //   （按时长 / 按播放量 / 按评论数）。旧键 `roam.home.low_play` / `short_dur` / `long_dur`
+    //   不再被读取 —— 菜单里没有入口的键留着生效只会让人困惑，代码里也没有它们的位置。
+    internal const val KEY_DUR_FILTER = "roam.home.dur_filter"
+    internal const val KEY_DUR_RANGE = "roam.home.dur_range"
+    internal const val KEY_PLAY_FILTER = "roam.home.play_filter"
+    internal const val KEY_PLAY_RANGE = "roam.home.play_range"
+    internal const val KEY_COMMENT_FILTER = "roam.home.comment_filter"
+    internal const val KEY_COMMENT_RANGE = "roam.home.comment_range"
+    internal const val KEY_LIKE_FILTER = "roam.home.like_filter"
+    internal const val KEY_LIKE_RANGE = "roam.home.like_range"
+    internal const val KEY_TITLE = "roam.home.title"
+    internal const val KEY_TITLE_REGEX = "roam.home.title_regex"
+    internal const val KEY_REASON = "roam.home.reason"
+    internal const val KEY_REASON_REGEX = "roam.home.reason_regex"
+    internal const val KEY_UP = "roam.home.up"
+    internal const val KEY_UP_REGEX = "roam.home.up_regex"
+    internal const val KEY_UIDS = "roam.home.uids"
+    internal const val KEY_CATEGORIES = "roam.home.categories"
+
+    /** 运行期见过的分区名（`args.rname`）——分区勾选列表的数据源，随首页刷新自动累积。 */
+    internal const val KEY_SEEN_RNAMES = "roam.home.seen_rnames"
+    internal const val KEY_CHANNELS = "roam.home.channels"
+
+    /**
+     * 关键词四组各自的开关（2026-10-22 用户：与关注页一致，四行都要有开关）。
+     * 默认开 = 配了就生效；关掉 = 保留内容但不参与过滤。
+     */
+    internal const val KEY_KW_TITLE_ENABLED = "roam.home.kw_title_enabled"
+    internal const val KEY_KW_UP_ENABLED = "roam.home.kw_up_enabled"
+    internal const val KEY_KW_CATEGORIES_ENABLED = "roam.home.kw_categories_enabled"
+    internal const val KEY_KW_CHANNELS_ENABLED = "roam.home.kw_channels_enabled"
+
+    /** 逗号/顿号/换行分隔的字符串集。 */
+    private fun split(sp: android.content.SharedPreferences, key: String): Set<String> =
+        runCatching {
+            sp.getString(key, null)
+                ?.split(',', '，', '\n', '、')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+        }.getOrNull() ?: emptySet()
+
+    fun read(ctx: Context): Config {
+        val sp = ctx.getSharedPreferences("bilipnp", Context.MODE_PRIVATE)
+        return Config(
+            // 存储的是上游 16 个 value（勾选=隐藏）；这里展开成宿主卡 token（`ad`/`pgc`…），
+            // 老配置里直接写的 token 原样保留 —— 展开表见 [HomeRecommendTypePolicy.TOKENS]。
+            // 类型过滤有独立开关（默认开）；关掉时保留用户勾选，只是不参与判定。
+            filterTypes = if (sp.getBoolean(KEY_TYPES_ENABLED, true)) {
+                HomeRecommendTypePolicy.expand(
+                    HomeRecommendTypePolicy.parse(sp.getString(KEY_TYPES, null)),
+                )
+            } else {
+                emptySet()
+            },
+            // 三道区间过滤：开关关 = null = 不过滤（开关在菜单里，紧挨着就是上限/下限输入行）。
+            durationRange = if (sp.getBoolean(KEY_DUR_FILTER, false)) {
+                HomeRangeFilter.parse(sp.getString(KEY_DUR_RANGE, null))
+            } else {
+                null
+            },
+            playRange = if (sp.getBoolean(KEY_PLAY_FILTER, false)) {
+                HomeRangeFilter.parse(sp.getString(KEY_PLAY_RANGE, null))
+            } else {
+                null
+            },
+            commentRange = if (sp.getBoolean(KEY_COMMENT_FILTER, false)) {
+                HomeRangeFilter.parse(sp.getString(KEY_COMMENT_RANGE, null))
+            } else {
+                null
+            },
+            likeRange = if (sp.getBoolean(KEY_LIKE_FILTER, false)) {
+                HomeRangeFilter.parse(sp.getString(KEY_LIKE_RANGE, null))
+            } else {
+                null
+            },
+            titleKeywords = if (sp.getBoolean(KEY_KW_TITLE_ENABLED, true)) split(sp, KEY_TITLE) else emptySet(),
+            titleRegex = sp.getBoolean(KEY_TITLE_REGEX, false),
+            reasonKeywords = split(sp, KEY_REASON),
+            reasonRegex = sp.getBoolean(KEY_REASON_REGEX, false),
+            upNames = if (sp.getBoolean(KEY_KW_UP_ENABLED, true)) split(sp, KEY_UP) else emptySet(),
+            upRegex = sp.getBoolean(KEY_UP_REGEX, false),
+            uids = split(sp, KEY_UIDS).mapNotNull { it.toLongOrNull() }.toSet(),
+            categories = if (sp.getBoolean(KEY_KW_CATEGORIES_ENABLED, true)) {
+                split(sp, KEY_CATEGORIES)
+            } else {
+                emptySet()
+            },
+            channels = if (sp.getBoolean(KEY_KW_CHANNELS_ENABLED, true)) split(sp, KEY_CHANNELS) else emptySet(),
+        )
+    }
+
+    /** 两个正则模式开关任一开启，或普通模式有关键词时才有编译动作。 */
+    fun compileRegexes(config: Config): CompiledRegexes = CompiledRegexes(
+        title = HomeCardFilter.compile(config.titleKeywords, config.titleRegex),
+        reason = HomeCardFilter.compile(config.reasonKeywords, config.reasonRegex),
+        up = HomeCardFilter.compile(config.upNames, config.upRegex),
+    )
+
+    /** 是否配置了任何过滤条件（全空 = 过滤器零动作）。 */
+    fun isConfigured(config: Config): Boolean =
+        config.filterTypes.isNotEmpty() ||
+            config.durationRange != null || config.playRange != null ||
+            config.commentRange != null || config.likeRange != null ||
+            config.titleKeywords.isNotEmpty() || config.reasonKeywords.isNotEmpty() ||
+            config.upNames.isNotEmpty() || config.uids.isNotEmpty() ||
+            config.categories.isNotEmpty() || config.channels.isNotEmpty()
+
+    /** 从 pegasus 卡 JSON 抽取中立事实（键名核验见类注释）。 */
+    fun factsFromJson(item: JSONObject): CardFacts {
+        val args = item.optJSONObject("args")
+        val playerArgs = item.optJSONObject("player_args")
+        return CardFacts(
+            cardGoto = item.optString("card_goto").ifEmpty { null },
+            cardType = item.optString("card_type").ifEmpty { null },
+            goTo = item.optString("goto").ifEmpty { null },
+            title = item.optString("title").ifEmpty { null },
+            reason = item.optString("rcmd_reason").ifEmpty { null },
+            upName = args?.optString("up_name")?.ifEmpty { null },
+            uid = args?.optLong("up_id") ?: 0L,
+            coverLeftText = item.optString("cover_left_text_1").ifEmpty { null },
+            coverRightText = item.optString("cover_right_text_1").ifEmpty { null },
+            durationSec = playerArgs?.optInt("duration") ?: 0,
+            likeCount = extractLikeCount(item),
+            category = args?.optString("rname")?.ifEmpty { null },
+            channel = args?.optString("tname")?.ifEmpty { null },
+        )
+    }
+
+    /**
+     * 从卡片 JSON 里取点赞数（2026-10-22 用户新增「按点赞数过滤」）。
+     *
+     * 宿主 `BasicIndexItem` 没有直接的点赞字段，但卡片 JSON 里带 `three_point_v4.like_button.count`
+     * （`LikeButtonItem.count`，classes4 实测）。兼容三种形态：
+     * ① `three_point_v4.like_button.count`；② `three_point` 数组里 type 含 like 的项；③ 平的 `like` 键。
+     * 取不到返回 -1 —— 判定侧对负数一律「不参与」（宁漏勿误杀）。
+     */
+    fun extractLikeCount(item: JSONObject): Long {
+        runCatching {
+            val c = item.optJSONObject("three_point_v4")
+                ?.optJSONObject("like_button")?.optLong("count", 0L) ?: 0L
+            if (c > 0) return c
+        }
+        runCatching {
+            val arr = item.optJSONArray("three_point") ?: return@runCatching
+            for (k in 0 until arr.length()) {
+                val o = arr.optJSONObject(k) ?: continue
+                if (o.optString("type").contains("like", true)) {
+                    val c = o.optLong("count", 0L)
+                    if (c > 0) return c
+                }
+            }
+        }
+        runCatching {
+            val c = item.optLong("like", 0L)
+            if (c > 0) return c
+        }
+        return -1L
+    }
+}

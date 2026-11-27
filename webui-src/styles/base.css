@@ -1,0 +1,256 @@
+/* 2026-10-29 用户：「直接嵌入用这个字体吧 https://github.com/lxgw/LxgwWenKai」
+     又说：「这个字体没有字重么？没有粗细之分么？」—— 因为先前只子集化了 Regular，
+     却写了 `font-weight: 100 900`（静态字体不能用区间描述符，浏览器不合成粗体）。
+
+     ⇒ **两个字重分别声明**：Regular 供 400 及以下，Medium 供 600~900（浏览器再合成到 900）。
+     LXGW WenKai 只有 300/400/500 三档，Medium(500) 已是最粗，足够区分标题与正文。
+
+     绝对 URL 是必须的：HTML 用 `loadDataWithBaseURL(null)` 注入，origin 为 null，
+     相对路径解析不了。字体响应头带 `Access-Control-Allow-Origin: *`（见 WebUiHost）。 */
+@font-face{
+  font-family: 'BiliNPSysUI';
+  src: url('https://appassets.androidplatform.net/assets/fonts/LXGWWenKai-Subset-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  /* ★ 2026-11-10 首屏流畅度：`block` 会让文字在 3.6MB 字体下载完之前**完全不显示**
+     （真机冷启动表现为"菜单打开后一片空白几百毫秒"）。改成 `swap`：
+     先用系统字体画出来，字体到位后自动替换。字体族最后一档本来就是系统字体，
+     所以视觉差异只体现在字形上，不会跳版。 */
+  font-display: swap;
+}
+@font-face{
+  font-family: 'BiliNPSysUI';
+  src: url('https://appassets.androidplatform.net/assets/fonts/LXGWWenKai-Subset-Medium.ttf') format('truetype');
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ==========================================================================
+   base.css — 重置与页面骨架
+   ========================================================================== */
+
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  /* 稳定滚动条槽：设置页内容变高时不会让整页左右移动 */
+  scrollbar-gutter: stable;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  -webkit-text-size-adjust: 100%;
+}
+html::-webkit-scrollbar { width: 0; height: 0; }
+
+body {
+  min-height: 100vh;
+  /* 壁纸层「淡化」= 透明度，减下去的那部分露出这里的底色 */
+  background: var(--bg-base);
+  color: var(--tx);
+  /* 2026-10-29 用户：「用系统字体」→「根本不是系统字体」→「必须显式写字体名，换手机那不完了么」。
+     根因（真机取证）：Android WebView 的 `sans-serif` 在 `/system/etc/fonts.xml` 里
+     **固定映射 Roboto**，不跟随厂商系统字体；三星的 OneUI Sans 注册名是 `sec`。
+
+     ⇒ **不在 CSS 里硬编码任何厂商字体名**。`--font-stack` 由原生按 `Build.MANUFACTURER`
+     探测后写入（见 MenuBridge.fontStack），换手机时那段代码自己给出对应厂商的字体名，
+     这里只做兜底：`sans-serif` 是标准 Android 默认，任何设备都能显示。 */
+  font-family: var(--font-stack, 'BiliNPSysUI', sans-serif);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+}
+
+/* 壁纸层：整页唯一的背景来源，卡片一律透出它。
+   filter / opacity / transform 三个属性由 app.js 的背景卡写入：
+     饱和 + 模糊 → filter，淡化 → opacity，缩放 → transform: scale()。
+   缩放不用 background-size：那会把 cover 语义换掉（图会变成一条带子），
+   用 transform 缩放整层才能保持「始终铺满」。 */
+#bg-layer {
+  position: fixed;
+  inset: 0;
+  background-color: var(--bg-base);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  transform-origin: center;
+  z-index: -2;
+  transition: filter .3s, opacity .3s, transform .3s;
+}
+
+/* 内容容器：宽度、左右留白、卡片间距都由这里决定 */
+.container {
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
+  padding: var(--page-top) var(--page-px) var(--page-bottom);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-card);
+}
+
+/* 页面：默认隐藏，.active 显示；内部纵向排列 */
+.page { display: none; }
+.page.active {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-card);
+}
+.page > * { margin: 0; }
+
+/* ---------- 页头 ---------- */
+/* 页头：左边标题栈，右边两个动作按钮。每页都有，高度一致。 */
+.global-header {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  padding: 0;
+  margin: 0;
+}
+.header-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  min-width: 0;
+}
+.global-header > * { margin: 0; padding: 0; }
+
+/* 页头两个按钮的横向容器 */
+.header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: calc(var(--u) * .5);
+  padding-top: calc(var(--u) * .125);
+}
+
+/* 页头按钮：和标题同一行、始终可见。
+   直接挂 `.glass` —— 磨砂、边缘高光、虹彩层全部和卡片同一套，
+   所以按钮看起来就是「小圆卡片」，不再另做一套材质。
+   选择器写成 `button.header-btn` 是为了赢过 glass.css 里的 `.glass`（同为单类时后者后加载），
+   否则圆角会被 .glass 的 --r-md 覆盖成方形。 */
+.header-btn {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  color: var(--tx2);
+  font-family: inherit;
+  font-size: calc(var(--u) * .9);
+  line-height: 1;
+  transition: transform .12s;
+}
+button.header-btn {
+  width: calc(var(--u) * 2.25);
+  height: calc(var(--u) * 2.25);
+  border-radius: 50%;
+}
+.header-btn:active { transform: scale(.92); }
+/* 返回按钮是「离开菜单」这种主操作，给它强调色，和重启区分开 */
+.header-btn[data-action="exit"] { color: var(--ac); }
+
+.main-title {
+  font-size: var(--fs-title);
+  font-weight: 900;
+  letter-spacing: -.02em;
+  line-height: var(--lh-tight);
+  color: var(--ac);
+}
+
+.sub-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: .04em;
+  line-height: var(--lh-sub);
+  color: var(--tx3);
+}
+
+/* 页面切换时的入场：只做页头淡入。
+   ★ 绝不能把这条动画挂到「装着玻璃元素的容器」上。
+   `.st-hero`（首页状态卡 + 右列两小卡）和 `#funcRoot`（功能页所有卡）都是这类容器，
+   它们一旦有 opacity 动画，内部的 `backdrop-filter` 就丢失背景采样根 ——
+   玻璃只剩白膜和 1.5px 白描边，看起来就是「这几张卡有白边，别的没有」。
+
+   实测（黑白条纹背景，卡内条纹对比度）：
+     有 opacity 动画的容器 → 231/228/199（条纹全部透出，磨砂失效）
+     去掉之后            →  17/ 16/  7（条纹被糊开，磨砂正常）
+   所以这里只留页头，卡片自己的入场由 cardSpring 负责（那是元素自身的动画，不影响 backdrop）。 */
+@keyframes pageIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.page.active > .global-header {
+  animation: pageIn var(--dur-page) ease-out both;
+}
+
+/* ---------- 卡片入场弹簧（原版 cardSpring，数值一字未改） ----------
+   上游：`.card.in{animation:cardSpring .5s var(--spring) var(--del,0ms) both;}`
+   0% 缩到 .76 并下沉 12px，60% 冲到 1.015 上浮 2px，80% 回 .996，100% 归位。
+   `--del` 由 app.js 按卡片顺序写成阶梯延迟（原版 55ms/张），
+   配合 `both` 让卡片在延迟期间保持不可见 —— 阶梯才是"一张张弹出来"的观感。
+
+   触发方式改成 class 而不是原版那种静态 HTML 的 `.in`：
+   本项目部分卡片是异步渲染的，切页后需要能重放。
+
+   覆盖范围：`.card` 之外还要带上首页那三块（`.st-main` / `.st-mini`）。
+   上游它们不在 `.card` 里、只有 `.card` 带 `.in`，所以原版首页那三块是**不动的**；
+   本项目要求它们一起弹，于是把选择器扩到这三类。 */
+@keyframes cardSpring {
+  0%   { opacity: 0; transform: scale(.76) translateY(12px); }
+  60%  { opacity: 1; transform: scale(1.015) translateY(-2px); }
+  80%  { transform: scale(.996) translateY(.5px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.card.spring-in,
+.st-main.spring-in,
+.st-mini.spring-in {
+  animation: cardSpring var(--dur-card) var(--spring) var(--del, 0ms) both;
+  /* 动画要动 transform/opacity，提前提层，避免首帧抖动（原版同样有这一行） */
+  will-change: transform, opacity;
+}
+
+/* 兜底：动画因任何原因没跑起来时，卡片也必须是可见的。
+   原版同样有这一行（`.page.active .card{opacity:1;transform:none;}`），
+   动画在播期间由动画值覆盖它，播完（both）也停在 1 —— 不会和弹簧打架。 */
+.page.active .card,
+.page.active .st-main,
+.page.active .st-mini { opacity: 1; transform: none; }
+
+/* 界面动效关闭（排版与动效卡的开关）：整页停掉动画与过渡。
+   特异性要算清楚：`.card.spring-in` 是 (0,2,0)，`html.motion-off *` 只有 (0,1,1)，
+   会输给它 —— 所以卡片这条必须显式点名，否则关了动效卡片还冻在 0% 帧（opacity 0）。 */
+html.motion-off *,
+html.motion-off *::before,
+html.motion-off *::after {
+  animation: none;
+  transition: none;
+}
+html.motion-off .dock-pill { transition: none; }
+html.motion-off .card.spring-in,
+html.motion-off .card,
+html.motion-off .st-main.spring-in,
+html.motion-off .st-mini.spring-in,
+html.motion-off .st-main,
+html.motion-off .st-mini {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+/* ---------- 壁纸层在有图时才透明 ---------- */
+#bg-layer.has-image { background-color: transparent; }

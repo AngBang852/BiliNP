@@ -1,0 +1,67 @@
+package com.bilipnp.app.feature.roam
+
+import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.util.Logger
+import io.github.libxposed.api.XposedInterface
+
+/**
+ * 「允许查看拉黑你的UP主空间」（site 105）的装钩层。
+ *
+ * 落在本模块既有的 okhttp 汇聚点 `com.bilibili.lib.moss.util.a#intercept`
+ * （见 [OkHttpJsonRewrite]），与 [VideoJsonFeature]（site 100/101）、
+ * `feature\adblock\BangumiAdsFeature`（site 46）同一宿主方法、**不同 id**。
+ */
+internal object SpaceJsonFeature {
+
+    private const val F = HookRegistry.FEATURE_ROAM
+
+    /** 短状态行（`HookRegistry.report()` 超 8192 字符会被 Logger 脱敏，见批次13 教训）。 */
+    private val statuses = linkedMapOf<Int, String>()
+
+    internal fun ignoreBlacklistOn(): Boolean =
+        RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_SPACE_IGNORE_BLACKLIST)
+
+    /**
+     * 只要「忽略拉黑」**或**「本地空间头图」任一需要改写，就要装钩。
+     *
+     * ★ 2026-11-13 用户：「空间头图应用不生效」。
+     *   原来 `on = ignoreBlacklistOn()` —— 用户没开那个拉黑开关时，`rewrite` 根本不会被执行，
+     *   `SpaceCoverOverride` 写得再对也永远没机会换图。
+     */
+    internal fun needSpaceRewrite(): Boolean =
+        ignoreBlacklistOn() || SpaceCoverOverride.enabled()
+
+    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+        statuses.clear()
+        val outcome = OkHttpJsonRewrite.arm(
+            xp = xp,
+            cl = cl,
+            feature = F,
+            site = SpaceJsonPolicy.SITE,
+            sig = SpaceJsonPolicy.SIG,
+            on = needSpaceRewrite(),
+            path = SpaceJsonPolicy.PATH_SPACE,
+            tag = "space json",
+            isTarget = SpaceJsonPolicy::isSpace,
+            rewrite = SpaceJsonPolicy::rewrite,
+        )
+        register(SpaceJsonPolicy.SIG, outcome.resolved, outcome.armed, outcome.reason)
+        Logger.i(
+            "roam",
+            "space_json batch17: " +
+                statuses.entries.joinToString(" ") { "${it.key}=${it.value}" } +
+                "  [site${SpaceJsonPolicy.SITE} ${SpaceJsonPolicy.PATH_SPACE} hidden_attribute]",
+        )
+        Logger.i("roam", HookRegistry.report())
+    }
+
+    private fun register(sig: String, resolved: Boolean, armed: Boolean, reason: String) {
+        val ok = HookRegistry.register(F, SpaceJsonPolicy.SITE, sig, resolved, armed, reason)
+        statuses[SpaceJsonPolicy.SITE] = when {
+            !ok -> "DUP"
+            armed -> "ARMED"
+            else -> "MISSED"
+        }
+    }
+}

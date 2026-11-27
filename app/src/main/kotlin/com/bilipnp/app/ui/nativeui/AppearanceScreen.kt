@@ -1,0 +1,202 @@
+package com.bilipnp.app.ui.nativeui
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.os.Build
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.bilipnp.app.BuildConfig
+import com.bilipnp.app.core.framework.HOST_PACKAGE
+import com.bilipnp.app.feature.roam.SubtitleStylePolicy
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** Native settings. Configuration callbacks request their respective user flows, never a direct restore/clear. */
+internal class AppearanceScreen(
+    private val ctx: Context,
+    private val onVisualChange: () -> Unit,
+    private val onExportConfig: (() -> Unit)? = null,
+    private val onImportConfig: (() -> Unit)? = null,
+    private val onClearConfig: (() -> Unit)? = null,
+) {
+    private val page = NativeUi.page(ctx, UiTheme.DOCK_HEIGHT + 40)
+    val scroll: ScrollView = page.first
+    private val column = page.second
+    private val root = FadeHeaderScaffold(ctx, scroll,
+        FeatureOverview.header(ctx, "设置", "", null, true),
+        NativeUi.px(ctx, if (UiTheme.isMiuix(ctx)) 78 else 60))
+    private val rows = WeKitSettingsRows(ctx)
+    private val hosted = ctx.packageName == HOST_PACKAGE
+    private val hostVersion: String? by lazy { currentHostVersion() }
+    private var popup: AnchoredLogMenu? = null
+    private var status: TextView? = null
+    private var closed = false
+    private var previewing = false
+
+    init {
+        column.setPadding(column.paddingLeft, 0, column.paddingRight, column.paddingBottom)
+    }
+
+    fun build(): View { render(); return root }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        popup?.dismiss(); popup = null
+        if (previewing) UiPrefs.save()
+        status = null; column.removeAllViews(); root.removeAllViews()
+    }
+
+    fun updateStatus() {
+        val label = if (previewing) "预览中 · 松手保存" else ""
+        status?.let {
+            if (it.text != label) it.text = label
+            it.visibility = if (previewing) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun repaint(focusKey: String) {
+        if (closed) return
+        val y = scroll.scrollY
+        popup?.dismiss(); popup = null
+        onVisualChange(); render()
+        scroll.post {
+            if (!closed && scroll.isAttachedToWindow) {
+                if (!root.isInTouchMode) root.findViewWithTag<View>(focusKey)?.requestFocus()
+                scroll.scrollTo(0, y)
+            }
+        }
+    }
+
+    private fun render() {
+        if (closed) return
+        status = null; column.removeAllViews()
+        root.setBackgroundColor(UiTheme.sheet(ctx))
+
+        val v = UiPrefs.values
+        val dock = StyleOptions.dockMode(ctx)
+        val ui = mutableListOf<View>()
+        ui += choice("ui-style", "style", "界面风格", "切换模块的页面和控件样式", StyleOptions.uiStyle(ctx), UI_STYLES) { StyleOptions.setUiStyle(ctx, it) }
+        ui += choice("theme", "mode", "主题模式", "选择模块的明暗外观", v.theme, THEMES, UiPrefs::setThemeMode)
+        val accentKey = "settings:accent"
+        val accent = UiPrefs.ACCENTS.getOrNull(v.accent)?.first ?: "自定义"
+        ui += rows.choice(accentKey, "color", "主题色", accent, "用于选中项和界面控件") { anchor ->
+            options(anchor, UiPrefs.ACCENTS.map { it.first } + "自定义颜色…", v.accent) { i ->
+                if (i == XmarkTheme.ACCENT_CUSTOM_INDEX) chooseCustomColor()
+                else if (i != v.accent) { UiPrefs.setAccentIndex(i); repaint(accentKey) }
+            }
+        }
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            ui += rows.toggle("settings:motion", "motion", "界面动效", "切换页面或移动底栏选中项时播放动画", v.motion) {
+                if (!closed) { UiPrefs.setMotionOn(it); repaint("settings:motion") }
+            }
+        }
+        // Route style affects push/pop only; the standalone app has no nested feature routes.
+        if (hosted && UiPrefs.motionOn()) {
+            ui += choice("page-motion", "transition", "页面过渡动效", "进入或返回功能子页时的动画", StyleOptions.pageMotion(ctx), PAGE_STYLES) { StyleOptions.setPageMotion(ctx, it) }
+        ui += rows.toggle("settings:predictive-back", "back", "预测性返回手势", "返回时使用系统预测性动画", StyleOptions.predictiveBack(ctx)) { on ->
+            StyleOptions.setPredictiveBack(ctx, on); repaint("settings:predictive-back")
+        }
+        }
+        ui += choice("dock-mode", "dock", "底部导航栏模式", "底栏的显示效果", dock, DOCK_STYLES) { StyleOptions.setDockMode(ctx, it) }
+        ui += slider("font", "type", "字体大小", "在系统字号基础上缩放模块文字", 85..140, "%", v.fontPercent) { a, n -> a.copy(fontPercent = n) }
+        rows.section(column, "界面", ui)
+
+        renderConfig()
+        // The liquid-glass values stay at their defaults. The optical trio used to be exposed here,
+        // but the final design treats the dock as one fixed material instead of user-tuned sliders.
+
+        val about = mutableListOf<View>()
+        about += rows.info("module", "模块版本", BuildConfig.VERSION_NAME)
+        hostVersion?.let { about += rows.info("host", "宿主版本", it) }
+        about += rows.info("build", "构建版本", "${BuildConfig.VERSION_CODE} · ${BuildConfig.BUILD_TYPE}")
+        about += rows.info("clock", "构建时间", BuildConfig.BUILD_TIME)
+        rows.section(column, "关于", about)
+        status = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MUTED).apply {
+            setPaddingRelative(NativeUi.px(ctx, 16), NativeUi.px(ctx, 14), NativeUi.px(ctx, 12), 0)
+            column.addView(this)
+        }
+        updateStatus()
+    }
+
+    private fun renderConfig() {
+        val entries = mutableListOf<View>()
+        fun action(key: String, title: String, summary: String, request: (() -> Unit)?) {
+            if (request != null) entries += rows.command("settings:$key", key, title, summary) {
+                if (!closed) request()
+            }
+        }
+        // WeKit SettingsPager.Configuration: upload, download, clear. The owner of the last callback
+        // must first show its confirmation UI, just as import must ask the user to select a document.
+        action("export", "导出配置", "将模块设置保存到文件", onExportConfig)
+        action("import", "导入配置", "从备份文件恢复模块设置", onImportConfig)
+        action("clear", "清空配置", "确认后将模块设置恢复为默认值", onClearConfig)
+        rows.section(column, "配置", entries)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentHostVersion(): String? {
+        if (!hosted) return null
+        return runCatching {
+            val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+            info.versionName?.takeIf { it.isNotBlank() }?.let { "$it ($code)" } ?: "版本号 $code"
+        }.getOrNull()
+    }
+
+    private fun choice(key: String, icon: String, title: String, detail: String, current: String,
+                       items: List<Pair<String, String>>, change: (String) -> Unit): View {
+        val tag = "settings:$key"
+        val selected = items.indexOfFirst { it.first == current }.coerceAtLeast(0)
+        return rows.choice(tag, icon, title, items[selected].second, detail) { anchor ->
+            options(anchor, items.map { it.second }, selected) { i ->
+                if (i != selected) { change(items[i].first); repaint(tag) }
+            }
+        }
+    }
+
+    private fun slider(key: String, icon: String, title: String, detail: String, limits: IntRange, unit: String,
+                       value: Int, set: (AppearanceValues, Int) -> AppearanceValues): View =
+        rows.slider("settings:$key", icon, title, detail, limits, unit, value, change = { n, commit ->
+            if (!closed) {
+                UiPrefs.update(persist = commit) { set(it, n) }; previewing = !commit
+                if (key == "font") NativeUi.refreshText(root)
+                onVisualChange(); updateStatus()
+            }
+        }, released = {
+            if (!closed) { previewing = false; UiPrefs.save(); updateStatus() }
+        })
+
+    private fun options(anchor: View, names: List<String>, selected: Int, pick: (Int) -> Unit) {
+        if (closed || !anchor.isAttachedToWindow) return
+        popup?.dismiss()
+        // Same measured, theme-aware anchored component as the log filters: width follows the
+        // longest actual option instead of PopupMenu's platform minimum.
+        val menu = AnchoredLogMenu(ctx)
+        val items = names.mapIndexed { i, label ->
+            AnchoredLogMenu.Item(label, selected = i == selected, click = {
+                if (!closed) { menu.dismiss(); if (i != selected) pick(i) }
+            })
+        }
+        menu.showOptions(anchor, "settings", items)
+        popup = menu
+    }
+
+    private fun chooseCustomColor() {
+        val color = UiPrefs.values.customAccent.takeIf { it != 0 } ?: UiPrefs.accentColor()
+        ColorWheelDialog.show(UiTheme.controlContext(ctx), String.format(Locale.ROOT, "#%08X", color), title = "自定义主题色") { hex ->
+            if (!closed) SubtitleStylePolicy.parseColor(hex)?.let { UiPrefs.setCustomAccent(it); repaint("settings:accent") }
+        }
+    }
+
+    private companion object {
+        val UI_STYLES = listOf(StyleOptions.MATERIAL to "Material", StyleOptions.MIUIX to "MIUIX")
+        val THEMES = listOf(UiPrefs.THEME_SYSTEM to "跟随系统", UiPrefs.THEME_LIGHT to "浅色模式", UiPrefs.THEME_DARK to "深色模式")
+        val PAGE_STYLES = listOf(StyleOptions.AOSP to "AOSP", StyleOptions.MIUIX to "MIUIX")
+        val DOCK_STYLES = listOf(StyleOptions.GLASS to "液态玻璃", StyleOptions.DOCKED to "贴底", StyleOptions.HIDDEN to "隐藏")
+    }
+}

@@ -1,0 +1,185 @@
+package com.bilipnp.app.feature.roam
+
+import android.content.Context
+import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.util.Logger
+import io.github.libxposed.api.XposedInterface
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 首页推荐流过滤的 **brpc 面**（site133）——「按类型 / 按关键词」在真机上真正生效的地方。
+ *
+ * ## 为什么要有这一条（2026-10-19 真机确认）
+ *
+ * JSON 面（`BaseTMApiParser#(JSONArray)->List`，site5）在同一份日志里**一次都不命中**：
+ * 装了钩、重启、等 30 秒都没有 `home_filter first call`。而 adblock 早就发现 7.4.0 的首页
+ * 走的是 **brpc**：`com.bilibili.pegasus.utils.BrpcRespConverterKt#a(List)`
+ * （见 [AdblockFeature] site10）。所以「按类型/按关键词」必须也挂在这条转换器上，
+ * 否则用户在菜单里勾得再认真，首屏也不会少一张卡。
+ *
+ * ## 判定口径
+ *
+ * 与 JSON 面完全一致：[HomeCardFilter.shouldFilter]（同一个纯逻辑引擎、同一套配置键），
+ * 只是「宿主卡 → 中立事实」的抽取方式从 `JSONObject` 换成**反射读对象字段**。
+ * 字段名同时尝试驼峰与下划线两套（宿主的 model 类在不同版本里换过命名），
+ * 读不到就当作该维度缺失（宁漏勿误杀）。
+ *
+ * 纪律：
+ * - 配置为空 ⇒ 零动作（[HomeFilterConfig.isConfigured]）；
+ * - 过滤失败一律放行原列表（异常不落到宿主）；
+ * - 只记数量（dropped/kept），不记卡片标题。
+ */
+internal object HomeFeedFilterFeature {
+
+    private const val F = HookRegistry.FEATURE_ROAM
+    internal const val SITE = 133
+    internal const val SIG = "roam.home_filter(brpc-converter)"
+
+    private const val BRPC_CONVERTER = "com.bilibili.pegasus.utils.BrpcRespConverterKt"
+
+    /** 非首页页面的包名标记（命中即不过滤）。 */
+    private val NON_HOME_MARKERS = listOf("channel", "category", "rank", "topic", "search")
+
+    /** 已记过日志的调用点。 */
+    private val callerLogged: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val firstCall = AtomicBoolean(false)
+
+    internal fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+        if (!RoamFeature.enabled()) {
+            HookRegistry.register(F, SITE, SIG, resolved = true, armed = false, reason = "roam feature off (gate)")
+            return
+        }
+        val ok = runCatching blk@{
+            val conv = Class.forName(BRPC_CONVERTER, false, cl)
+            val m = conv.declaredMethods.firstOrNull {
+                it.name == "a" && it.parameterCount == 1 &&
+                    java.util.List::class.java.isAssignableFrom(it.parameterTypes[0])
+            } ?: return@blk false
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG))
+                .intercept { chain ->
+                    val r = chain.proceed()
+                    if (r !is List<*>) return@intercept r
+                    val out = runCatching { filter(r, appContext) }.getOrElse {
+                        Logger.w("roam", "home_filter brpc failed: ${it.javaClass.simpleName}: ${it.message}")
+                        null
+                    }
+                    out ?: r
+                }
+            true
+        }.getOrElse { false }
+        HookRegistry.register(
+            F, SITE, SIG, resolved = true, armed = ok,
+            reason = if (ok) "filter home feed cards on the brpc converter output" else "$BRPC_CONVERTER#a(List) not found",
+        )
+        Logger.i("roam", "home_filter brpc armed=$ok site=$SITE")
+    }
+
+    /** 按配置过滤转换器输出；配置为空 / 未启用时返回 null（调用方放行原列表）。 */
+    /**
+     * 只在**首页推荐流**上过滤。
+     *
+     * 2026-10-20 真机事故：这个转换器不是首页专用的，分区 / 频道 / 排行等页面也走它；
+     * 在那里删卡片会让宿主认为数据不完整 → 页面直接「加载失败」。
+     * 这里用调用栈给个白名单式排除：命中分区/频道/排行/话题这些包名就**原样放行**，
+     * 并把首次见到的调用点打进日志（便于以后扩名单）。
+     */
+    private fun isNonHomeCaller(): Boolean {
+        val frames = Throwable().stackTrace
+        var hit = false
+        for (f in frames) {
+            val n = f.className
+            if (n.startsWith("io.github.angbang852") || n.startsWith("java.") || n.startsWith("android.")) continue
+            if (NON_HOME_MARKERS.any { n.contains(it, ignoreCase = true) }) {
+                hit = true
+                break
+            }
+        }
+        if (!hit) return false
+        if (callerLogged.add(frames.firstOrNull { !it.className.startsWith("io.github.angbang852") }?.className.orEmpty())) {
+            Logger.i(
+                "roam",
+                "home_filter skip non-home caller: " +
+                    frames.filter { !it.className.startsWith("io.github.angbang852") }
+                        .take(3).joinToString(" <- ") { "${it.className}#${it.methodName}" },
+            )
+        }
+        return true
+    }
+
+    private fun filter(src: List<*>, appContext: Context): List<*>? {
+        if (isNonHomeCaller()) return null
+        // 没有「过滤推荐内容」总开关：只看有没有配置（用户 2026-10-19 定案）。
+        val config = HomeFilterConfig.read(appContext)
+        if (!HomeFilterConfig.isConfigured(config)) return null
+        val regexes = HomeFilterConfig.compileRegexes(config)
+        val out = ArrayList<Any?>(src.size)
+        var dropped = 0
+        for (item in src) {
+            if (item == null) continue
+            val facts = factsOf(item)
+            runCatching { HomeTaxonomy.observeRname(facts.category) }
+            if (HomeCardFilter.shouldFilter(facts, config, regexes)) dropped++ else out.add(item)
+        }
+        if (firstCall.compareAndSet(false, true)) {
+            Logger.i(
+                "roam",
+                "home_filter brpc first call n=${src.size} types=${config.filterTypes.size} " +
+                    "kw=${config.titleKeywords.size + config.reasonKeywords.size + config.upNames.size}",
+            )
+        }
+        if (dropped > 0) {
+            Logger.i("roam", "home_filter brpc dropped=$dropped kept=${out.size}")
+        }
+        // ★ 2026-10-20 真机反馈「分区页面加载失败」：这条转换器不只服务首页 —— 把整页清空交给宿主，
+        //   宿主会直接把该页判成"加载失败"。所以**一页不留就整页放行**（宁漏勿误杀）。
+        if (out.isEmpty() && src.isNotEmpty()) {
+            Logger.w("roam", "home_filter brpc would empty the page -> keep original (${src.size})")
+            return null
+        }
+        return out
+    }
+
+    /**
+     * 宿主卡对象 → [HomeCardFilter.CardFacts]。
+     *
+     * 字段名两套都试（驼峰 / 下划线）：`cardGoto|card_goto`、`cardType|card_type`、`goto`、
+     * `title`、`rcmdReason|rcmd_reason`、`coverLeftText1|cover_left_text_1`；
+     * `args` 里取 `upId|up_id`、`upName|up_name`、`rname`、`tname`；
+     * `playerArgs|player_args` 里取 `duration`。读不到 = null/0（该维度不参与判定）。
+     */
+    internal fun factsOf(item: Any): HomeCardFilter.CardFacts {
+        val args = read(item, "args")
+        val playerArgs = read(item, "playerArgs", "player_args")
+        return HomeCardFilter.CardFacts(
+            cardGoto = asText(read(item, "cardGoto", "card_goto")),
+            cardType = asText(read(item, "cardType", "card_type")),
+            goTo = asText(read(item, "goto", "goTo")),
+            title = asText(read(item, "title")),
+            reason = asText(read(item, "rcmdReason", "rcmd_reason")),
+            upName = asText(args?.let { read(it, "upName", "up_name") }),
+            uid = (args?.let { read(it, "upId", "up_id") } as? Number)?.toLong() ?: 0L,
+            coverLeftText = asText(read(item, "coverLeftText1", "cover_left_text_1")),
+            coverRightText = asText(read(item, "coverRightText1", "cover_right_text_1")),
+            durationSec = (playerArgs?.let { read(it, "duration") } as? Number)?.toInt() ?: 0,
+            category = asText(args?.let { read(it, "rname") }),
+            channel = asText(args?.let { read(it, "tname") }),
+        )
+    }
+
+    /** 依名字顺序读**公有字段**（宿主 model 是 gson 数据类，字段公开），读不到返回 null。 */
+    private fun read(target: Any, vararg names: String): Any? {
+        for (name in names) {
+            val v = runCatching { target.javaClass.getField(name).get(target) }.getOrNull()
+            if (v != null) return v
+        }
+        return null
+    }
+
+    private fun asText(v: Any?): String? = when (v) {
+        null -> null
+        is String -> v.ifEmpty { null }
+        else -> v.toString()
+    }
+}

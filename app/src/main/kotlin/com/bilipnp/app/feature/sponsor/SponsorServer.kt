@@ -1,0 +1,238 @@
+package com.bilipnp.app.feature.sponsor
+
+import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.util.Logger
+
+/**
+ * 「空降助手」的**服务器连接**策略（2026-11-04，用户：「按浏览器插件加备用和自定义」）。
+ *
+ * ## 与浏览器插件对齐的三层
+ *
+ * 插件（`bsbsb.top` 官方扩展）的设置里是这么分的：
+ * - **主站**：官方下发、自动更新 → `https://bsbsb.top`；
+ * - **备用地址**：官方下发的备用节点（真机里是 2 个），主站不可用时自动切换；
+ * - **官方别名 / 官方镜像 / 自定义**：手填地址，走用户自己的中转。
+ *
+ * 本模块按同样的结构实现，只是**清单是编译期常量**（没有官方「下发」接口可用），
+ * 用户能：启用/停用每个备用、填一个自定义地址、一键重置回官方清单。
+ *
+ * ## 三条硬约束（都不能为了灵活性丢掉）
+ *
+ * 1. **只允许清单里的 base**：`SponsorClient` 每次请求都会把 host 拿来跟
+ *    [allowedHosts] 比对，不在清单里的 URL 直接拒绝（模块跑在宿主进程里，
+ *    宿主的 `usesCleartextTraffic=true` 对本模块同样生效，不能靠清单文件兜底）。
+ * 2. **失败自动降级**：一个节点连不上就按清单顺序换下一个，成功过的节点记成
+ *    `active`，下次优先用它（避免每次都从坏节点开始等超时）。
+ * 3. **不做后台轮询**：探活只在「用户点检测」和「请求失败」时发生，
+ *    静默联网不在本功能的设计里。
+ */
+internal object SponsorServer {
+
+    /** 官方主站（与浏览器插件一致）。 */
+    const val OFFICIAL_MAIN = "https://bsbsb.top"
+
+    /**
+     * 官方备用节点（顺序即优先级）。
+     *
+     * - `https://bsbsb.cc`：官方备用域名（2026-11-04 实测 `/api/videoLabels/70e3` 200，内容与主站一致）；
+     * - `http://103.236.70.57:9876`：官方别名（IP 直连，**明文 http** —— 走不通时才用，
+     *   因此排在 https 之后；宿主的 `usesCleartextTraffic=true` 让它可用）。
+     */
+    val OFFICIAL_BACKUPS: List<String> = listOf(
+        "https://bsbsb.cc",
+        "http://103.236.70.57:9876",
+    )
+
+    // ---- 纯函数（JVM 可测）------------------------------------------------------
+
+    /**
+     * 规范化一个 base 地址：去空白、去尾部 `/`、补 `http://`（缺协议时）。
+     *
+     * @return 规范化后的 base；空串或形态非法（无主机）返回 `null`
+     */
+    fun normalize(raw: String?): String? {
+        val v = raw?.trim().orEmpty()
+        if (v.isEmpty()) return null
+        // ★ 2026-11-04 单测抓到的坑：`ftp://example.com` 会被下面「补 https://」那段
+        //   拼成 `https://ftp://example.com`，然后当作合法地址放行。
+        //   ⇒ **已经带 `://` 的，协议不在白名单里就直接拒绝**，不补前缀。
+        val explicitScheme = v.substringBefore("://", "")
+        if (v.contains("://") && explicitScheme.lowercase() !in setOf("http", "https")) return null
+        val withScheme = when {
+            v.startsWith("http://", true) || v.startsWith("https://", true) -> v
+            v.startsWith("//") -> "https:$v"
+            else -> "https://$v"
+        }
+        val trimmed = withScheme.trimEnd('/')
+        // 至少要是 `scheme://host` 且 host 非空
+        val idx = trimmed.indexOf("://")
+        if (idx <= 0) return null
+        val scheme = trimmed.substring(0, idx).lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        val rest = trimmed.substring(idx + 3)
+        if (rest.isEmpty() || rest.startsWith("/")) return null
+        return "$scheme://$rest"
+    }
+
+    /** 从 base 里取 host（含端口），取不到返回空串。 */
+    fun hostOf(base: String?): String {
+        val v = base?.trim().orEmpty()
+        val idx = v.indexOf("://")
+        if (idx <= 0) return ""
+        return v.substring(idx + 3).substringBefore('/')
+    }
+
+    /**
+     * 组装候选清单：**主站 → 未停用的备用 → 自定义**（去重、去空）。
+     *
+     * @param disabled 被用户停用的 base（规范化后比对）
+     * @param custom   自定义地址（可空）
+     */
+    fun candidates(disabled: Set<String>, custom: String?): List<String> {
+        val out = ArrayList<String>(4)
+        fun add(raw: String?) {
+            val n = normalize(raw) ?: return
+            if (n in disabled) return
+            if (out.any { it.equals(n, ignoreCase = true) }) return
+            out.add(n)
+        }
+        add(OFFICIAL_MAIN)
+        OFFICIAL_BACKUPS.forEach { add(it) }
+        add(custom)
+        return out
+    }
+
+    /** 全清单（含被停用的，设置页要用它列出每一行）。 */
+    fun all(custom: String?): List<String> {
+        val out = ArrayList<String>(4)
+        (listOf(OFFICIAL_MAIN) + OFFICIAL_BACKUPS).forEach {
+            normalize(it)?.let { n -> if (out.none { o -> o.equals(n, true) }) out.add(n) }
+        }
+        normalize(custom)?.let { n -> if (out.none { o -> o.equals(n, true) }) out.add(n) }
+        return out
+    }
+
+    /** 这个 base 是否官方（主站或官方备用）。 */
+    fun isOfficial(base: String?): Boolean {
+        val n = normalize(base) ?: return false
+        return n == normalize(OFFICIAL_MAIN) ||
+            OFFICIAL_BACKUPS.any { normalize(it).equals(n, ignoreCase = true) }
+    }
+
+    /** 某项在设置页里的名字。 */
+    fun labelOf(base: String): String = when (normalize(base)) {
+        normalize(OFFICIAL_MAIN) -> "主站"
+        normalize("https://bsbsb.cc") -> "备用 1"
+        normalize("http://103.236.70.57:9876") -> "备用 2（官方别名）"
+        else -> "自定义"
+    }
+
+    // ---- 运行期状态（Prefs 落盘）-------------------------------------------------
+
+    /** 用户填的自定义地址（空 = 没有）。 */
+    fun custom(): String = Prefs.string(Prefs.K_SPONSOR_SERVER_CUSTOM)
+
+    /**
+     * 某个节点的**开关键**（用户 2026-11-04：「备用地址/自定义地址改成开关启用停用」）。
+     *
+     * 官方备用按 host 生成（`sponsor.server.on.bsbsb.cc`）；
+     * 自定义那格固定用 `sponsor.server.on.custom` —— 改地址不该丢开关状态。
+     */
+    fun enabledKey(base: String): String {
+        val n = normalize(base) ?: return Prefs.K_SPONSOR_SERVER_ON_CUSTOM
+        return if (isOfficial(n) && !n.equals(normalize(OFFICIAL_MAIN), true)) {
+            Prefs.K_SPONSOR_SERVER_ON_PREFIX + hostOf(n)
+        } else {
+            Prefs.K_SPONSOR_SERVER_ON_CUSTOM
+        }
+    }
+
+    /** 该节点是否启用（**没写过 = 启用**）。 */
+    fun isEnabled(base: String): Boolean {
+        val n = normalize(base) ?: return false
+        if (n.equals(normalize(OFFICIAL_MAIN), true)) return true   // 主站恒启用
+        return Prefs.bool(enabledKey(n), true)
+    }
+
+    /** 打开/关闭一个节点。 */
+    fun setEnabled(base: String, on: Boolean) {
+        val n = normalize(base) ?: return
+        if (n.equals(normalize(OFFICIAL_MAIN), true)) return
+        Prefs.putLocal(enabledKey(n), on)
+        Logger.i("sponsor", "server ${hostOf(n)} enabled=$on")
+        // 关掉的正好是当前节点 ⇒ 复位，让下次请求从清单第一个重新挑
+        if (!on && normalize(Prefs.string(Prefs.K_SPONSOR_SERVER_ACTIVE)) == n) {
+            Prefs.putLocal(Prefs.K_SPONSOR_SERVER_ACTIVE, "")
+        }
+    }
+
+    /**
+     * 被停用的节点集合。
+     *
+     * 2026-11-04 起由**逐节点开关**推导（`sponsor.server.off` 那个换行列表是上一版实现，
+     * 保留键位只是为了不破坏已存在的配置；这里同时把它当作「历史停用」兜底读一次）。
+     */
+    fun disabled(): Set<String> {
+        val legacy = Prefs.parseTokens(Prefs.string(Prefs.K_SPONSOR_SERVER_OFF))
+            .mapNotNull { normalize(it) }
+            .toSet()
+        return all(custom()).filterNot { isEnabled(it) }.toSet() + legacy
+    }
+
+    /** 恢复全部节点为启用（重置用）。 */
+    fun enableAll() {
+        val allNodes = listOf(OFFICIAL_MAIN) + OFFICIAL_BACKUPS + listOfNotNull(normalize(custom()))
+        allNodes.forEach { setEnabled(it, true) }
+    }
+
+    /** 当前生效的 base（上次成功过的，否则清单第一个）。 */
+    fun active(): String {
+        val list = candidates(disabled(), custom())
+        if (list.isEmpty()) return normalize(OFFICIAL_MAIN)!!
+        val saved = normalize(Prefs.string(Prefs.K_SPONSOR_SERVER_ACTIVE))
+        if (saved != null && list.any { it.equals(saved, true) }) {
+            return list.first { it.equals(saved, true) }
+        }
+        return list.first()
+    }
+
+    /** 记一次成功（下次优先用它）。 */
+    fun markOk(base: String) {
+        val n = normalize(base) ?: return
+        if (Prefs.string(Prefs.K_SPONSOR_SERVER_ACTIVE) != n) {
+            Prefs.putLocal(Prefs.K_SPONSOR_SERVER_ACTIVE, n)
+            Logger.i("sponsor", "server active -> $n")
+        }
+    }
+
+    /**
+     * 一个节点失败后，返回**下一个**候选；没有下一个返回 `null`。
+     *
+     * 只按「清单顺序里 current 之后的那一个」取，不做循环 —— 一轮都失败了
+     * 就该让调用方放弃本次请求（而不是绕回来继续打同一个死节点）。
+     */
+    fun nextAfter(base: String): String? {
+        val list = candidates(disabled(), custom())
+        val n = normalize(base)
+        val i = list.indexOfFirst { it.equals(n, true) }
+        if (i < 0) return list.firstOrNull()
+        return list.getOrNull(i + 1)
+    }
+
+    /** 这个 base 是否允许请求（在候选清单里）。 */
+    fun allowed(base: String): Boolean {
+        val n = normalize(base) ?: return false
+        return candidates(disabled(), custom()).any { it.equals(n, true) }
+    }
+
+    /** 供 `SponsorClient` 做 host 白名单校验。 */
+    fun allowedHosts(): Set<String> =
+        candidates(disabled(), custom()).map { hostOf(it) }.filter { it.isNotEmpty() }.toSet()
+
+    /** 设置页的一行摘要。 */
+    fun summary(): String {
+        val list = candidates(disabled(), custom())
+        val act = active()
+        return "当前 ${hostOf(act)} · 可用节点 ${list.size}/${all(custom()).size}"
+    }
+}

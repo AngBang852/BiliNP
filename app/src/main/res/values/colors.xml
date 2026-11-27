@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 图标背景：从用户提供的图标采样得到（#EDA8BB / #F8C4D1 四点采样均值），
+         与图标自带渐变同色系，保证自适应遮罩裁切后边缘不出现异色描边。 -->
+    <!-- 自适应图标背景色：从用户新图标 playstore/ic_launcher.png 四角采样（四角完全一致） -->
+    <color name="ic_launcher_background">#FEC7E4</color>
+
+    <!-- Material Design 3 色调（浅色）。种子色 = 哔哩哔哩粉 #FB7299。 -->
+    <color name="md_primary">#FB7299</color>
+    <color name="md_on_primary">#FFFFFF</color>
+    <color name="md_primary_container">#FFD9E2</color>
+    <color name="md_on_primary_container">#3E001D</color>
+
+    <color name="md_secondary">#74565F</color>
+    <color name="md_on_secondary">#FFFFFF</color>
+    <color name="md_secondary_container">#FFD9E2</color>
+    <color name="md_on_secondary_container">#2B151C</color>
+
+    <color name="md_tertiary">#7C5635</color>
+    <color name="md_on_tertiary">#FFFFFF</color>
+
+    <color name="md_error">#BA1A1A</color>
+    <color name="md_on_error">#FFFFFF</color>
+
+    <color name="md_surface">#FFFBFF</color>
+    <color name="md_on_surface">#201A1B</color>
+    <color name="md_surface_variant">#F3DDE0</color>
+    <color name="md_on_surface_variant">#524345</color>
+    <color name="md_surface_container">#FCE9EC</color>
+    <color name="md_surface_container_high">#F7E2E6</color>
+    <color name="md_outline">#857375</color>
+    <color name="md_outline_variant">#D6C2C5</color>
+</resources>

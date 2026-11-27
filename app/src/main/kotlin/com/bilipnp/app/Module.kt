@@ -1,0 +1,595 @@
+package com.bilipnp.app
+
+import android.app.Application
+import android.content.Context
+import android.widget.Toast
+import com.bilipnp.app.core.config.ConfigCommandFile
+import com.bilipnp.app.core.config.ConfigReceiver
+import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.framework.HOST_PACKAGE
+import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.framework.HostSignature
+import com.bilipnp.app.core.framework.HostVersion
+import com.bilipnp.app.core.framework.ProcessPolicy
+import com.bilipnp.app.core.framework.RunInfo
+import com.bilipnp.app.core.resolve.DexWarmUp
+import com.bilipnp.app.core.util.Logger
+import com.bilipnp.app.feature.adblock.AbConfigFeature
+import com.bilipnp.app.feature.adblock.AdblockFeature
+import com.bilipnp.app.feature.adblock.JsonHookFeature
+import com.bilipnp.app.feature.adblock.VipTipFeature
+import com.bilipnp.app.feature.compat.CompatFeature
+import com.bilipnp.app.feature.entry.HostSettingsEntry
+import com.bilipnp.app.feature.home.HomeSearchTextFeature
+import com.bilipnp.app.feature.quality.QualityFeature
+import com.bilipnp.app.feature.roam.FestivalThemeFeature
+import com.bilipnp.app.feature.entry.unlock.UnlockParseEntry
+import com.bilipnp.app.feature.picker.HostResultBridge
+import com.bilipnp.app.feature.unlock.UnlockOverlayAttach
+import com.bilipnp.app.feature.unlock.UnlockPlayInject
+import com.bilipnp.app.feature.roam.OnDemandComponentsFeature
+import com.bilipnp.app.feature.roam.PrivateStorageFeature
+import com.bilipnp.app.feature.roam.RoamFeature
+import com.bilipnp.app.feature.sponsor.SponsorFeature
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 哔哩NP 入口（libxposed Modern API 102）。
+ *
+ * 装载顺序（顺序即安全边界，不可调换）：
+ * 1. 进程判定 —— 用 `ModuleLoadedParam.processName`（权威），
+ *    **不用** `applicationInfo.processName`（子进程里会错报主包名）。
+ * 2. 只装一个 `Application.onCreate` 钩子（基础设施，非业务钩子）。
+ * 3. `onCreate` 内取到 `Context` 后，按 **版本闸门 → 签名校验 → 进程策略**
+ *    三道门依次判定，全部通过才注册业务 Hook。
+ * 4. 版本/签名不过 ⇒ **不装任何业务 Hook**，但**不调用 `detach()`** ——
+ *    `detach()` 是模块级操作，会连带关掉整个合并模块（技术方案 §3.2.2）。
+ */
+class Module : XposedModule() {
+
+    private val initGuard = AtomicBoolean(false)
+    private val onCreateDone = AtomicBoolean(false)
+
+    /** 崩溃兜底只装一次（见 [installCrashHandler]）。 */
+    private val crashGuard = AtomicBoolean(false)
+
+    /** 等待 DexKit bridge 就绪的上限；超时即按「未就绪」装钩（站点如实记 MISSED）。 */
+    private val DEX_READY_TIMEOUT_MS = 8000L
+
+
+    @Volatile
+    private var proc: ProcessPolicy.Proc = ProcessPolicy.Proc.OTHER
+
+    /**
+     * `onModuleLoaded` 是否真的回调过。
+     *
+     * 用途：[onPackageLoaded] 的早期装钩要靠它决定用哪份允许清单 ——
+     * 没拿到进程名时不能当成 OTHER（那样会把主进程的早装钩子一并关掉）。
+     */
+    @Volatile
+    private var procKnown = false
+
+    /** 宿主 ClassLoader，供业务 feature 装钩使用（onPackageLoaded 拿到后存下）。 */
+    @Volatile
+    private var hostCl: ClassLoader? = null
+
+    // ---- 生命周期 ------------------------------------------------------------
+
+    override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
+        proc = ProcessPolicy.classify(param.processName)
+        procKnown = true
+        // 框架信息：`this` 就是 XposedInterface，直接问它，不写死常量。
+        runCatching {
+            com.bilipnp.app.core.framework.FrameworkInfo.bind(
+                frameworkName, frameworkVersion, apiVersion,
+            )
+            Logger.i(
+                "lifecycle",
+                "framework=$frameworkName $frameworkVersion api=$apiVersion",
+            )
+        }.onFailure {
+            Logger.w("lifecycle", "framework info unavailable: ${it.javaClass.simpleName}")
+        }
+        Logger.i("lifecycle", "onModuleLoaded proc=${proc.name}")
+    }
+
+    override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
+        Logger.i("lifecycle", "onPackageReady first=${param.isFirstPackage}")
+    }
+
+    override fun onPackageLoaded(param: XposedModuleInterface.PackageLoadedParam) {
+        if (param.packageName != HOST_PACKAGE) return
+        // 宿主的插件化框架会重复触发 Application.onCreate（参考实现实测 13 次），
+        // 因此初始化必须幂等。
+        if (!initGuard.compareAndSet(false, true)) return
+
+        val cl = runCatching { param.defaultClassLoader }.getOrNull() ?: return
+        hostCl = cl
+        installEntryHook(cl)
+        // ★ 2026-11-08 真机取证：早期装钩**完全没看进程策略** —— `:web` 进程里同样装了
+        //   20+ 个主进程用的钩子（真机 hook report 在 :web 里也打出 `[adblock] armed=12/12`
+        //   与 `[roam] armed=5/5`，而进程矩阵规定 `:web` 只该有 compat）。
+        //   这里按 ProcessPolicy 的允许清单收敛；**proc 未知时退回"全装"** ——
+        //   框架没回调 onModuleLoaded 时，宁可多装，也不能因为拿不到进程名把主进程关掉。
+        val earlyAllowed: Set<String> =
+            if (procKnown) ProcessPolicy.allowedFeatures(proc) else HookRegistry.ALL_FEATURES
+
+        if (HookRegistry.FEATURE_ROAM in earlyAllowed) {
+            // ★ 2026-10-19 时序定论之后：底栏的**捕获 + 解析出口过滤**必须是早装的 ——
+            // 真机实测 tab 数据在 Application.onCreate 之前约 3 秒就装配完，晚装的钩子必然零命中。
+            // 配置与签名闸门在钩子内部延迟判定（见 BottomBarFeature.gateOpen）。
+            runCatching { com.bilipnp.app.feature.roam.BottomBarFeature.installEarly(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early bottom install failed: ${it.javaClass.simpleName}") }
+            // 首页头像 → 「我的」：同样是早装（晚装会错过启动期的入口配置）。
+            runCatching { com.bilipnp.app.feature.roam.AvatarToMineFeature.installEarly(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early avatar install failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-10-22 用户：「隐藏的项目会先显示再消失」——
+            //   「我的」页三个渲染点钩子（样式 / 入口 / 过滤+净化）原来要等 `DexWarmUp.awaitReady`
+            //   （实测 +3.2s）之后才装，而页面首帧可能在那之前就用**未过滤**数据渲染过，
+            //   之后重绑才滤掉 ⇒ 用户看到闪一下。这三处全靠 `Class.forName` + 反射、**不依赖 DexKit**，
+            //   所以提前到这里装；各 feature 内部有幂等守卫，`registerFeatures` 再装一次安全。
+            runCatching { com.bilipnp.app.feature.roam.MineStyleFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early mine_style failed: ${it.javaClass.simpleName}") }
+            runCatching { com.bilipnp.app.feature.roam.MinePurifyFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early mine_purify failed: ${it.javaClass.simpleName}") }
+            runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early mine_entry failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-11-08 用户：「启动图/Logo 选本地图片没生效」——真机截图证实冷启动
+            //   看到的是 Android 12+ **系统 SplashScreen**（白底+图标，system_server 在
+            //   App 代码前绘制），品牌启动页 Activity 不启动，`BrandSplashHelper#j` 无从触发。
+            //   SplashOverlayFeature 在 MainActivityV2#onCreate 后盖自绘启动页；
+            //   必须早装 —— registerFeatures 要等 DexWarmUp（实测 +0.4~3.2s），
+            //   会错过 onCreate。零 DexKit 依赖（Class.forName + 反射），符合早装标准；
+            //   开关在 onMainCreated 里现查（此刻 Prefs 可能还没 init）。
+            runCatching { com.bilipnp.app.feature.roam.SplashOverlayFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early splash_overlay failed: ${it.javaClass.simpleName}") }
+        }
+
+        if (HookRegistry.FEATURE_ADBLOCK in earlyAllowed) {
+            // ★ 2026-11-06 用户：「移除搜索框内文字」首次进首页不生效 → 装晚竞态修复。
+            //   旧路径 registerFeatures 要等 DexWarmUp.awaitReady（真机实测 +0.4~3.2s），
+            //   而首页搜索词的**第一轮**下发（gp → eu → du）早于它 ⇒ 首次写入落在未装钩窗口。
+            //   HomeSearchTextFeature 只用 Class.forName + getDeclaredMethod、零 DexKit 依赖，
+            //   提前到 onPackageLoaded 装（此刻在任何 UI/网络之前）；开关 home.rm_search_text
+            //   在拦截器里现查（此刻 Prefs 还没 init，判不了）。
+            runCatching { HomeSearchTextFeature.installEarly(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early home_search_text failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-11-06 用户：「搜索页的搜索框里开始进还有文字，重进就没文字了」→ 两个根因：
+            //   ① 首页胶囊点进搜索页时，宿主把胶囊词模型序列化进路由参数 search_default_word
+            //      （BaseMainFrameFragment#mt / HomeFragmentV2#it），BiliMainSearchActivity#o9
+            //      在 stardust-search 路由上把它交给 BiliMainSearchDiscoverDataLoader#f 的
+            //      fastjson 分支①直填 P5 —— 完全离线，moss 钩 site57/58 天然看不见；
+            //   ② SearchPurifyHost 原在 registerFeatures（要等 DexWarmUp.awaitReady，实测
+            //      +0.4~3.2s）才装钩，启动期极快的搜索页数据预取可能落在未装钩窗口。
+            //   SearchPurifyHost 五条钩全部只用 Class.forName + 反射、零 DexKit 依赖，
+            //   提前到 onPackageLoaded 装（此刻在任何 UI/网络之前）；开关
+            //   adblock.search.purify_types 在拦截器里现查（此刻 Prefs 还没 init，判不了）。
+            //   新增 site61：置空 b#f 的 extra 入参，让宿主落入已被清空的 LiveData 分支。
+            runCatching { com.bilipnp.app.feature.adblock.SearchPurifyHost.installEarly(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early search_purify failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-11-06 用户：「杂项里的净化开屏页面好像并没有生效，有时开屏还有广告」
+            //   → 根因之一就是**装晚了**：旧路径在 registerFeatures（要等 DexWarmUp.awaitReady，
+            //     真机日志实测 +0.4~3.2s），而 7.4.0 的开屏选片在 MainActivityV2/StartupFragmentV2
+            //     首帧之前就跑完了（`ad/z.s → Splash$isValid`），冷启动第一次必然漏。
+            //   开屏净化只用 Class.forName + 反射、零 DexKit/Context 依赖，所以提到这里早装；
+            //   开关 `roam.purify_splash` 在拦截器里现查（此刻 Prefs 还没 init，判不了）。
+            runCatching { AdblockFeature.installSplash(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early splash install failed: ${it.javaClass.simpleName}") }
+        }
+    }
+
+    // ---- 装钩 ----------------------------------------------------------------
+
+    /**
+     * 基础设施钩子。业务 Hook 全部在它内部、拿到 `Context` 之后才注册。
+     *
+     * ★ 2026-10-13 加固（用户反馈"没有看到入口"）：从**一条**入口扩成两条。
+     * 主路径 `Application.onCreate` 有个隐藏前提 —— 宿主的 Application 子类必须
+     * `super.onCreate()`；B站用自定义 `TribeAppComponentFactory`，这个前提不能假设。
+     * 因此再加一条**框架保证一定被调用**的兜底：
+     * `Instrumentation.callApplicationOnCreate(Application)`。
+     * 两条都只做同一件事，由 CAS 保证只执行一次。
+     */
+    private fun installEntryHook(cl: ClassLoader) {
+        runCatching {
+            val appCls = Class.forName("android.app.Application", false, cl)
+            hook(appCls.getDeclaredMethod("onCreate"))
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("bilipnp.app.onCreate")
+                .intercept { chain ->
+                    chain.proceed()
+                    val ctx = chain.thisObject as? Context
+                    if (ctx != null) onHostReadyOnce(ctx)
+                    null
+                }
+            Logger.i("hook", "primary entry hook installed (Application.onCreate)")
+        }.onFailure { Logger.e("hook", "primary entry hook failed", it) }
+
+        runCatching {
+            val instrCls = Class.forName("android.app.Instrumentation", false, cl)
+            val m = instrCls.getDeclaredMethod("callApplicationOnCreate", Application::class.java)
+            hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("bilipnp.instr.callApplicationOnCreate")
+                .intercept { chain ->
+                    val r = chain.proceed()
+                    (chain.args.firstOrNull() as? Application)?.let { onHostReadyOnce(it) }
+                    r
+                }
+            Logger.i("hook", "fallback entry hook installed (Instrumentation.callApplicationOnCreate)")
+        }.onFailure {
+            Logger.w("hook", "fallback entry hook failed: ${it.javaClass.simpleName}")
+        }
+    }
+
+    /** 入口收敛点：无论哪条入口先到，只执行一次 [onHostReady]。 */
+    private fun onHostReadyOnce(ctx: Context) {
+        if (!onCreateDone.compareAndSet(false, true)) return
+        Logger.i("lifecycle", "host ready via entry hook")
+        runCatching { onHostReady(ctx) }
+            .onFailure { Logger.e("lifecycle", "onHostReady failed", it) }
+    }
+
+    // ---- 三道门 --------------------------------------------------------------
+
+    private fun onHostReady(ctx: Context) {
+        // ★ 2026-11-08 审核 M-6（第一步：**先量化**）。
+        //   这里整段跑在宿主的 `Application.onCreate` 关键路径上（主线程）。之前只有
+        //   entry 一步有计时，没法回答"该把哪一步挪到后台"。先逐步计时，
+        //   真机看一条 `startup(ok) log=.. prefs=.. …` 再决定外移顺序 —— 见审核报告 §8。
+        val tStart = android.os.SystemClock.elapsedRealtime()
+        var tStep = tStart
+        val cost = LinkedHashMap<String, Long>()
+        fun note(name: String) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            cost[name] = now - tStep
+            tStep = now
+        }
+        fun dumpStartup(stage: String) {
+            Logger.i(
+                "lifecycle",
+                "startup($stage) " + cost.entries.joinToString(" ") { it.key + "=" + it.value } +
+                    " total=" + (android.os.SystemClock.elapsedRealtime() - tStart) + "ms(main)",
+            )
+        }
+
+        // 落盘目录：getExternalFilesDir(null) = /sdcard/Android/data/<宿主>/files/
+        // 选择理由（验收 BLOCKER-1）：内部 filesDir 在非 root 设备上 adb **读不到**，
+        // 而 getExternalFilesDir 仍属应用私有（Android 11+ 他应用不可读）且可被 adb 取证。
+        val dir = (ctx.getExternalFilesDir(null) ?: ctx.filesDir).let { File(it, "bilipnp") }
+        Logger.init(dir)
+        installCrashHandler(dir)
+        note("log")
+
+        // ★ 2026-11-09 真机取证后的顺序调整（M-6 落地）：
+        //   `Prefs.init` / `UiPrefs.init` / `ConfigReceiver.register` / 命令文件 /
+        //   维护标志全部**挪到三道门之后**。理由是真机数据：子进程（`:web` 之外的
+        //   各种子进程）每次冷启动都要在这套初始化上花 100~140ms（其中
+        //   `registerReceiver` 48~61ms、日志目录 20~46ms），而它们过完进程门就
+        //   `return` 了 —— 这部分开销是纯浪费。主进程实测 85ms，其中 recv=31ms
+        //   仍会保留（它确实需要）。
+        //   顺序安全性：三道门只用 `PackageManager` + `Logger`，不读 Prefs。
+
+        // 门 1：版本
+        val (code, name) = readHostVersion(ctx)
+        val version = HostVersion.resolve(code, name)
+        Logger.i("gate", "version code=$code name=$name -> ${version.name}")
+        note("gate-version")
+        if (version !in HostVersion.V1_SUPPORTED) {
+            Logger.w("gate", "reject: unsupported host version")
+            dumpStartup("reject-version")
+            return
+        }
+
+        // 门 2：签名
+        if (!HostSignature.verify(ctx)) {
+            note("gate-sign")
+            dumpStartup("reject-signature")
+            return
+        }
+        note("gate-sign")
+
+        // 门 3：进程
+        val allowed = ProcessPolicy.allowedFeatures(proc)
+        note("gate-proc")
+        if (allowed.isEmpty()) {
+            // ★ 注意：这里**不 detach()**。子进程只记诊断，生命周期回调保持存活。
+            Logger.i("gate", "proc=${proc.name} no feature allowed, diagnostics only")
+            dumpStartup("reject-proc")
+            return
+        }
+
+        // ---- 以下初始化只在**真要装业务钩子**的进程里做（主进程 / :web）----
+        //   顺序调整见上面的注释：子进程在门 3 就退出了，没必要付这些 IPC/磁盘开销。
+        Prefs.init(ctx)
+        note("prefs")
+        // 外观设置（独立 SP 文件，见 UiPrefs）：必须在任何界面构建之前初始化。
+        runCatching { com.bilipnp.app.ui.nativeui.UiPrefs.init(ctx) }
+        runCatching { ConfigReceiver.register(ctx) }
+            .onFailure { Logger.e("config", "receiver register failed", it) }
+        note("recv")
+
+        // ★ 2026-10-19：定点复位命令文件（`bilipnp/bilipnp-reset.txt`，每行一个键名）。
+        // 真机自动化/无 UI 场景改一项配置的成本太高，而广播通道被 PREFS_SYNC 权限保护
+        // （adb shell 发不进来）；这里给一个**只能删键**的文件通道，执行后立刻删文件。
+        runCatching { ConfigCommandFile.applyIfPresent(ctx) }
+            .onFailure { Logger.w("config", "reset-file failed: ${it.javaClass.simpleName}") }
+        note("cmd")
+
+        // ---- 批次6：一次性维护标志，必须在装钩**之前**消费 ----
+        // 用户在菜单点「清除 hook 缓存」时置位（HookCache.clear）；站点解析是每进程
+        // 一次性的、不重试，所以"重新扫描"只能靠冷启动 —— 这里就是那个冷启动点。
+        if (Prefs.bool(Prefs.K_MAINT_FORCE_RESCAN)) {
+            HookRegistry.clear()
+            Prefs.putLocal(Prefs.K_MAINT_FORCE_RESCAN, false)
+            Logger.i("resolve", "user-requested rescan: registry cleared before install")
+        }
+        note("maint")
+
+        // ---- AB 配置面：**提前装**（DexKit 之前）------------------------------------
+        // 2026-10-16 真机取证：宿主主进程在 `onModuleLoaded` 后约 1.2s 就出现
+        //   `com.bilibili.lib.blconfig.internal.h.f(String,String)` 的 monitor contention
+        // （blconfig 内部取值 + 加锁缓存），而 `registerFeatures` 要等 `DexWarmUp.awaitReady`
+        // （实测 +3.2s 才轮到 adblock）⇒ 启动期那次布尔读取全部落在装钩之前，覆盖表形同虚设。
+        // AbConfigFeature 只用 `Class.forName` + `Method#invoke` 反射、零 DexKit 依赖，
+        // 因此提到这里装；它自带幂等守卫，重复调用安全。
+        val earlyCl = hostCl
+        if (earlyCl != null && HookRegistry.FEATURE_ADBLOCK in allowed) {
+            val t0 = System.currentTimeMillis()
+            runCatching { AbConfigFeature.install(this, earlyCl) }
+                .onFailure { Logger.e("hook", "adblock.ab_config install failed", it) }
+            Logger.i(
+                "hook",
+                "install done: adblock.ab_config(early) in ${System.currentTimeMillis() - t0}ms",
+            )
+        }
+
+        // ★ 2026-10-13 真机修正（必须保留）：装钩必须在 DexKit 就绪**之后**。
+        // 原实现是「warmUp() 后立刻 registerFeatures()」，实测日志顺序为
+        //   [sponsor] armed=1/3 ... - 1 MISSED : state anchor unresolved by DexKit
+        //   [resolve] resolve: dexkit ready            ← 晚于装钩
+        // 而站点判定是一次性的、之后不重试，于是 sponsor 的 seek/state、roam 的
+        // live_float 等依赖 DexKit 的站点被**永久**记成 MISSED，功能实际不可用。
+        // 修法：warmUp 仍在后台启动，但装钩整体挪到后台线程并先 awaitReady。
+        // 主线程不再承担 native 装载与结构查询（架构评审 A8 的线程预算要求）。
+        DexWarmUp.warmUp(ctx)
+
+        // ★ entry 不依赖 DexKit，且是用户直接可见的功能：**立刻在主线程装**。
+        // 实测把 entry 放在 DexKit feature 之后，会被它们的结构解析拖住数十秒，
+        // 用户此时点开设置就是「没有入口」。
+        val cl = hostCl
+        if (cl != null && HookRegistry.FEATURE_ENTRY in allowed) {
+            val t0 = System.currentTimeMillis()
+            runCatching { HostSettingsEntry.install(this, cl, ctx) }
+                .onFailure { Logger.e("hook", "entry install failed", it) }
+            Logger.i("hook", "install done: entry in ${System.currentTimeMillis() - t0}ms (main thread)")
+        }
+        note("entry")
+
+        // ★★ 自动打开宿主设置页（模块菜单入口）：**只由用户开关控制**。
+        //
+        // 为什么需要它：模块菜单长在**宿主**的设置页里，而
+        // `com.bilibili.app.preferences.BiliPreferencesActivity` **不是 exported** ——
+        // `adb shell am start` 会被 `SecurityException: not exported from uid …` 拒掉，
+        // 只有宿主自己（或模块，因为跑在宿主进程里）能拉起。本机又没有 root、`uiautomator dump`
+        // 一律 Killed，没人点进设置页就取不到 `wire: rect` 坐标、也就没法自己驱动点击复验。
+        //
+        // 历史与用户报告（m00320「还是自动跳模块菜单」）：早期没有开关时靠
+        // `files/bilipnp/autoopen` 标志文件 + `adb shell touch` 触发。真机上那个文件一旦
+        // touch 过就一直躺着，于是「开关明明是关的，每次启动照样自动跳」。
+        // 现在标志文件**不再是触发源**，只做一次性清理。
+        val legacyMarker = File(dir, "autoopen")
+        if (legacyMarker.exists()) {
+            runCatching { legacyMarker.delete() }
+                .onSuccess {
+                    Logger.i("entry", "removed legacy autoopen marker")
+                }
+                .onFailure {
+                    Logger.w("entry", "legacy autoopen marker delete failed: ${it.javaClass.simpleName}")
+                }
+        }
+        // ★ 2026-11-05 用户：「启动哔哩哔哩时自动打开模块菜单…删掉」
+        //   菜单入口删了，这条**运行时触发器一并退休** —— 否则旧配置里是 true 的机器
+        //   会永远自动跳菜单、而且再没有地方能关掉它。
+        //   键 `maint.auto_open_menu` 保留（备份/还原不炸），值不再被读取。
+        if (Prefs.bool(Prefs.K_MAINT_AUTO_OPEN_MENU)) {
+            Prefs.putLocal(Prefs.K_MAINT_AUTO_OPEN_MENU, false)
+            Logger.i("entry", "auto-open menu retired; cleared stale pref")
+        }
+
+        // ---- 批次6：可选的启动运行信息提示（默认关，K_MAINT_TOAST_RUN_INFO）----
+        // 位置有讲究：必须在 entry 装好之后 —— 用户此刻已经能点开菜单，提示内容与事实
+        // 一致（"模块已加载"）。若放在 entry 之前，弹完提示却发现设置里没有入口，
+        // 这条提示就成了谎话。仍然在主线程，Toast 才能弹出来。
+        if (Prefs.bool(Prefs.K_MAINT_TOAST_RUN_INFO)) {
+            toastRunInfo(ctx, code, name)
+        }
+        note("toast")
+        dumpStartup("ok")
+
+        Thread({
+            if (!DexWarmUp.awaitReady(DEX_READY_TIMEOUT_MS)) {
+                Logger.w(
+                    "resolve",
+                    "dexkit not ready within ${DEX_READY_TIMEOUT_MS}ms " +
+                        "(lastError=${DexWarmUp.lastError}); dexkit-backed sites will be MISSED",
+                )
+            }
+            runCatching { registerFeatures(allowed - HookRegistry.FEATURE_ENTRY, ctx) }
+                .onFailure { Logger.e("hook", "registerFeatures failed", it) }
+            Logger.i("hook", HookRegistry.report())
+        }, "bilipnp-hooks").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * 注册业务 Hook。逐 feature × 逐锚点可见，避免聚合计数掩盖缺失（架构评审 A5）。
+     */
+    private fun registerFeatures(allowed: Set<String>, ctx: Context) {
+        val cl = hostCl ?: run {
+            Logger.e("hook", "host classloader lost, no feature installed")
+            return
+        }
+
+        // 每个 feature 前后各记一条：DexKit 查询在 32 位进程里是 concurrentQueries=1，
+        // 一旦某个查询卡住，没有这两条日志就无法定位卡在哪一步（实测踩过）。
+        fun install(name: String, body: () -> Unit) {
+            Logger.i("hook", "install start: $name")
+            val t0 = System.currentTimeMillis()
+            runCatching(body).onFailure { Logger.e("hook", "$name install failed", it) }
+            Logger.i("hook", "install done: $name in ${System.currentTimeMillis() - t0}ms")
+        }
+
+        // ★ 顺序有讲究：entry 不依赖 DexKit，且是用户直接可见的功能，
+        // 必须排在 DexKit 重的 feature 之前，否则会被它们的解析耗时拖住。
+        if (HookRegistry.FEATURE_ENTRY in allowed) {
+            install("entry") { HostSettingsEntry.install(this, cl, ctx) }
+        }
+
+        if (HookRegistry.FEATURE_SPONSOR in allowed) {
+            install("sponsor") { SponsorFeature.install(this, cl) }
+        }
+
+        if (HookRegistry.FEATURE_QUALITY in allowed) {
+            install("quality") { QualityFeature.install(this, cl, ctx) }
+        }
+
+        // 「净化开屏页面」：**已在 onPackageLoaded 早装**（见那里的注释），这里只兜底。
+        // 旧写法 `if (K_ROAM_PURIFY_SPLASH && FEATURE_ADBLOCK !in allowed)` 是死代码 ——
+        // `allowed` 来自 ProcessPolicy.allowedFeatures(proc)，主进程恒为 ALL_FEATURES，
+        // 条件永远不成立；真正生效的只有 adblock 总装里那句 site0，而它要等 DexKit。
+        // 现在 installSplash 自带幂等守卫，重复调用直接返回。
+        install("adblock.splash") { AdblockFeature.installSplash(this, cl) }
+
+        if (HookRegistry.FEATURE_ADBLOCK in allowed) {
+            install("adblock") { AdblockFeature.install(this, cl) }
+            // fastjson JSON 层净化（批1：用户空间/游戏中心/红点/大会员横幅/直播遮罩）
+            install("adblock.json") { JsonHookFeature.install(this, cl) }
+            // 2026-11-06：屏蔽视频详情页的「开通大会员」提示（ViewReply#getVipActive 置空）
+            install("adblock.rm_vip_tip") { VipTipFeature.install(this, cl) }
+            // 2026-11-06：移除首页搜索框内的轮播文字（home.rm_search_text）。
+            //   主装载点已提前到 onPackageLoaded（installEarly，修复首屏竞态）；
+            //   这里只是兜底重试 —— 早装成功时它直接返回，不会重复注册。
+            install("home.rm_search_text") { HomeSearchTextFeature.install(this, cl) }
+        }
+
+        if (HookRegistry.FEATURE_COMPAT in allowed) {
+            install("compat") { CompatFeature.install(this, cl, proc) }
+        }
+
+        if (HookRegistry.FEATURE_ROAM in allowed) {
+            install("roam") { RoamFeature.install(this, cl, ctx) }
+            // 2026-11-05 新增两项（开关在「杂项」页）
+            install("roam.on_demand") { OnDemandComponentsFeature.install(this, cl) }
+            install("roam.festival") { FestivalThemeFeature.install(this, cl) }
+            // 2026-11-05：重做后的「解锁番剧」——换源播放注入
+            install("unlock.swap") { UnlockPlayInject.install(this, cl) }
+            // 2026-11-06：详情页顶部 tab 条第三页（简介/评论/解析），宿主原生页对
+            //   premiere/c + PremiereFragment，只往宿主根布局 addView 模块 View
+            //   （见 UnlockParseTabEntry）。★ 上一版 hook Fragment#onCreateView 返回自有
+            //   View 的实现真机闪退，已整体删除：任何 hook 都不许向宿主返回非宿主原生
+            //   对象（原因见 UnlockParseTabEntry 文件头 §一）。
+            install("unlock.parse_tab") { UnlockParseEntry.installIfEnabled(this, cl) }
+            // 2026-11-07：把覆盖层接到播放页（番剧 BangumiPlayerFragmentV2 / 普通视频
+            //   UgcPlayerFragment 的 onViewCreated+onResume after）。
+            //   ★ 之前 UnlockOverlayRegistry.attach/attachFromFragmentView **没有任何调用点**，
+            //   于是「解析」页点线路只会记下地址然后静默返回（日志 play: no context）。
+            install("unlock.overlay_attach") { UnlockOverlayAttach.install(this, cl) }
+            // 2026-11-06：宿主内菜单的选图/选字体结果回收（B 站进程没有我们的 Activity）
+            install("picker.host_result") { HostResultBridge.install(this, cl) }
+            install("roam.storage") { PrivateStorageFeature.apply(ctx) }
+        }
+
+        // 以下 feature 尚未落地：如实登记"未装"，不得伪装成已装。
+        // ★ 2026-10-13 修正：原式漏减 FEATURE_ENTRY，导致 entry 多出一条
+        //   `- 0 MISSED : feature not yet ported`（与真实的 site 0 撞号），
+        //   真机报告里 [entry] 因此显示 armed=3/5 而实际只有 4 个站点。
+        val pending = allowed - HookRegistry.FEATURE_SPONSOR -
+            HookRegistry.FEATURE_QUALITY - HookRegistry.FEATURE_ADBLOCK -
+            HookRegistry.FEATURE_COMPAT - HookRegistry.FEATURE_ROAM -
+            HookRegistry.FEATURE_ENTRY
+        for (feature in pending) {
+            HookRegistry.register(
+                feature = feature,
+                siteIndex = 0,
+                targetSig = "not-implemented",
+                resolved = false,
+                armed = false,
+                reason = "feature not yet ported",
+            )
+        }
+    }
+
+    // ---- 工具 ----------------------------------------------------------------
+
+    /**
+     * 启动运行信息提示（批次6）。文案由 [RunInfo] 拼装（纯逻辑、有单测），
+     * 这里只负责取当前开关状态并弹出去；弹不出只记日志，不影响任何功能。
+     */
+    private fun toastRunInfo(ctx: Context, code: Long, name: String) {
+        runCatching {
+            val msg = RunInfo.text(
+                hostVersionName = name,
+                hostVersionCode = code,
+                master = Prefs.bool(Prefs.K_MASTER),
+                enabled = RunInfo.enabledLabels(
+                    adblock = Prefs.bool(Prefs.K_FEAT_ADBLOCK),
+                    // 2026-10-30 用户「删掉不需要总闸」：画质只看模块总开关，不再有单独的功能闸。
+                    quality = Prefs.bool(Prefs.K_MASTER),
+                    sponsor = Prefs.bool(Prefs.K_FEAT_SPONSOR),
+                    compat = Prefs.bool(Prefs.K_FEAT_COMPAT),
+                    roam = Prefs.bool(Prefs.K_FEAT_ROAM),
+                ),
+            )
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+        }.onFailure { Logger.w("lifecycle", "run info toast failed: ${it.javaClass.simpleName}") }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readHostVersion(ctx: Context): Pair<Long, String> = runCatching {
+        val pi = ctx.packageManager.getPackageInfo(HOST_PACKAGE, 0)
+        @Suppress("DEPRECATION")
+        val code = pi.versionCode.toLong()
+        val name = pi.versionName ?: ""
+        code to name
+    }.getOrDefault(-1L to "")
+
+    /**
+     * 崩溃兜底：把未捕获异常写进 `crash.log`（2026-10-29 用户：日志页分成运行日志 / 崩溃日志）。
+     *
+     * 纪律：
+     * - **链式转交**：先写自己的文件，再把异常交回原 handler —— 绝不吞掉宿主崩溃
+     *   （吞掉会让「宿主崩了但没记录」变成「宿主假死不崩」，比不装更糟）；
+     * - 只装一次（`crashGuard`），重复 onCreate 不重复包裹；
+     * - 同步 append（不走 [Logger] 的异步队列：崩溃时写线程多半已死）；
+     * - 内容只记类名 / 栈帧 / 消息，不额外采集用户数据（与 [Logger] 的脱敏口径一致）。
+     */
+    private fun installCrashHandler(dir: File) {
+        if (!crashGuard.compareAndSet(false, true)) return
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val sb = StringBuilder()
+                sb.append("\n=== ").append(java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()))
+                    .append(" · thread=").append(thread.name).append(" ===\n")
+                sb.append(error.javaClass.name).append(": ").append(error.message).append('\n')
+                error.stackTrace.take(40).forEach { sb.append("    at ").append(it).append('\n') }
+                var cause = error.cause
+                var depth = 0
+                while (cause != null && depth++ < 3) {
+                    sb.append("Caused by: ").append(cause.javaClass.name)
+                        .append(": ").append(cause.message).append('\n')
+                    cause.stackTrace.take(20).forEach { sb.append("    at ").append(it).append('\n') }
+                    cause = cause.cause
+                }
+                Logger.appendCrash(sb.toString())
+            }
+            if (previous != null) previous.uncaughtException(thread, error)
+        }
+        Logger.i("lifecycle", "crash handler installed dir=${dir.name}")
+    }
+}
