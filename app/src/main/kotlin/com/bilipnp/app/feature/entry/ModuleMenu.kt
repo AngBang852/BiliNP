@@ -10,6 +10,7 @@ import com.bilipnp.app.feature.entry.menu.AboutMenu
 import com.bilipnp.app.feature.entry.menu.BackupMenu
 import com.bilipnp.app.feature.entry.menu.BeautyMenu
 import com.bilipnp.app.feature.entry.menu.BeautySubMenus
+import com.bilipnp.app.feature.entry.menu.BottomBarMenu
 import com.bilipnp.app.feature.entry.menu.DynamicMenu
 import com.bilipnp.app.feature.entry.menu.DynKeywordMenu
 import com.bilipnp.app.feature.entry.menu.HomeFilterKeywordMenu
@@ -40,8 +41,8 @@ import com.bilipnp.app.feature.entry.menu.VideoMenu
  *
  * ## 结构（用户 2026-10-16 第二次定案：以 参考实现 的菜单为准）
  *
- * 用户指令原话（m00605）：「完全按照参考实现x的菜单结构包括菜单项目名称都按他的来，功能不能少只能多。
- * 另外空降助手参考实现x是通过搜索硬长字出来的，我们直接放在解锁番剧限制下面就行，
+ * 用户指令原话（m00605）：「完全按照哔哩漫游x的菜单结构包括菜单项目名称都按他的来，功能不能少只能多。
+ * 另外空降助手哔哩漫游x是通过搜索硬长字出来的，我们直接放在解锁番剧限制下面就行，
  * 其他没有对应的项目放搜索页项目下面。」＋「没有实现的项目也放上去，后面再实现。」
  *
  * 因此本模块的**一级入口 = 参考实现 根菜单的 `PreferenceScreen` 项，一页对一页**，
@@ -81,7 +82,7 @@ import com.bilipnp.app.feature.entry.menu.VideoMenu
  *
  * 仍然遵守 2026-10-13 定案里**没有被推翻**的三条：
  * 1. 不显示版本 / 激活状态 / 宿主 / 装钩点 / 日志 —— 诊断放模块 App；
- * 2. **来源模块不能作为菜单项**（「参考实现」「兼容修复」这类名字不许出现在任何一级）；
+ * 2. **来源模块不能作为菜单项**（「哔哩漫游」「兼容修复」这类名字不许出现在任何一级）；
  * 3. 每个子页的分组都 ≥2 项，没有子项的功能不单独开页。
  *
  * 所有写入都走 [com.bilipnp.app.core.config.Prefs.putLocal] —— 写的是**宿主进程内的**
@@ -128,6 +129,9 @@ internal object ModuleMenu {
             MenuKit.PAGE_SUBTITLE_STYLE ->
                 block(MenuKit.PAGE_SUBTITLE_STYLE) { SubtitleStyleMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_HOME -> block(MenuKit.PAGE_HOME) { HomeMenu.fill(screen, ctx, cl) }
+            MenuKit.PAGE_BOTTOM_ITEMS -> block(MenuKit.PAGE_BOTTOM_ITEMS) {
+                BottomBarMenu.fill(screen, ctx, cl)
+            }
             MenuKit.PAGE_HOME_FILTER ->
                 block(MenuKit.PAGE_HOME_FILTER) { HomeFilterMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_HOME_FILTER_KEYWORD ->
@@ -411,7 +415,7 @@ internal object ModuleMenu {
             }
         }
         if (!native) {
-            // 全页渲染完后统一把摘要对齐到上游 参考实现（用户 m01075-1：小字按参考实现来）。
+            // 全页渲染完后统一把摘要对齐到上游 参考实现（用户 m01075-1：小字按漫游X来）。
             block("align") { MenuKit.alignToUpstream(screen) }
             block("orders") { MenuKit.dumpOrders(screen, cl) }
         }

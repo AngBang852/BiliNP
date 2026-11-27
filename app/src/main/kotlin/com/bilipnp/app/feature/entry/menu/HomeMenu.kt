@@ -3,16 +3,13 @@ package com.bilipnp.app.feature.entry.menu
 import android.content.Context
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.feature.entry.PrefKit
-import com.bilipnp.app.feature.roam.BottomBarAction
-import com.bilipnp.app.feature.roam.BottomBarFeature
-import com.bilipnp.app.feature.roam.BottomBarPolicy
 import com.bilipnp.app.feature.roam.CoverRatioPolicy
 import com.bilipnp.app.feature.roam.HomeTabAction
 import com.bilipnp.app.feature.roam.HomeTabPolicy
 import com.bilipnp.app.feature.roam.TextListAction
 
 /**
- * 「首页」页 —— 对应 参考实现 `参考实现_setting_customize_home.xml`。
+ * 「首页」页 —— 对应 参考实现 `biliroaming_setting_customize_home.xml`。
  *
  * 上游这一页是**平铺的**（首行 `category_customize_home` 带摘要「部分选项需要重启两次才能生效」，
  * 之后 15 条同层），本模块照抄这个形状，不另加分组标题。
@@ -27,7 +24,7 @@ import com.bilipnp.app.feature.roam.TextListAction
  *    改标题为「隐藏首页底栏标签（按 tabId）」，它管的是**底栏**，不再冒充顶部标签。
  *
  * 2026-10-17 行序修正（本文件当前形态）：
- * 页内 37 行的顺序**严格照 `参考实现_setting_customize_home.xml` 的声明顺序**排：
+ * 页内 37 行的顺序**严格照 `biliroaming_setting_customize_home.xml` 的声明顺序**排：
  * ```
  * customize_bottom → home_tab → filter_home_recommend → filter_popular
  * → disable_auto_refresh → block_recommend_guidance → add_bangumi → add_movie → add_korea
@@ -35,11 +32,11 @@ import com.bilipnp.app.feature.roam.TextListAction
  * → block_home_recent_used → dynamic_no_up_recall → pegasus_cover_ratio
  * ```
  * 上游是子页、本模块内联的四块，展开在各自入口的位置上（子项顺序同样照上游子页 xml）：
- * - `customize_bottom`（上游 `参考实现_setting_customize_bottom.xml`，只有 `showing_bottom_items` 一项）
+ * - `customize_bottom`（上游 `biliroaming_setting_customize_bottom.xml`，只有 `showing_bottom_items` 一项）
  *   → 本模块**只保留**这一条底栏入口，放在页面**最前**（上游它就是第 1 条）。
  * - `filter_home_recommend`（上游 `FilterHomeRcmdFragment`）→ 13 个 `roam.home.*` 键直接铺在这里
  *   （原先这些键**没有任何 UI 入口**，用户只能导入配置文件才能用）。
- * - `filter_popular`（上游 `参考实现_setting_filter_popular.xml`：top_entrance / topic_list / rcmd_up / live / by_keyword）
+ * - `filter_popular`（上游 `biliroaming_setting_filter_popular.xml`：top_entrance / topic_list / rcmd_up / live / by_keyword）
  *   → 四开关内联，且「过滤热门内容」这个关键词行按上游放在这四条**后面**。
  * - `home_tab`（上游 `CustomizeHomeTabFragment`）→ 7 项多选对话框。
  *
@@ -81,13 +78,8 @@ internal object HomeMenu {
         //
         // 现在统一改成 `MenuKit.checkListRow`（产出 `UiNode.Nav` → `pick:*` 子页），
         // 与「我的页 → 需要隐藏的项目」同一条链路。
-        MenuKit.add(
-            screen,
-            MenuKit.checkListRow(
-                ctx, cl, BottomBarPolicy.TITLE_HIDE, BottomBarFeature.summary(ctx),
-                MenuKit.PAGE_PICK_BOTTOM,
-            ) { BottomBarAction.promptHide(ctx) { msg -> MenuKit.toast(ctx, msg) } },
-        )
+        // 底栏项已按 2026-11-27 需求迁到「功能 → 页面净化 → 底栏项」，
+        // 首页页只保留顶部标签和内容净化相关项。
 
         // —— 1. 上游第 2 条 `home_tab`：需要隐藏的顶部标签（固定 7 项多选）——
         // 用户 m03237：「需要隐藏的顶部标签你让我自己填？列出条目勾选啊」

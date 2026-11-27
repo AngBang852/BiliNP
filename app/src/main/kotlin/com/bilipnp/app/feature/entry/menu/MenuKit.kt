@@ -27,19 +27,19 @@ internal object MenuKit {
 
     // ---- 子页路由 id（写进 ARG_FEATURE）----------------------------------------
     //
-    // ★ 2026-10-16 用户 m00605 定案：菜单结构与条目名**完全照 参考实现（参考实现 整合包）**，
+    // ★ 2026-10-16 用户 m00605 定案：菜单结构与条目名**完全照 参考实现（哔哩漫游X 整合包）**，
     //   所以路由 id 直接采用 参考实现 那 47 个 Preference XML 里的 `android:key`，
     //   一页对一页、一一可追溯（`_scratch_brx/参考实现-菜单全清单.txt`）。
     //   例外只有两个：`PAGE_SPONSOR` 是历史 id（不能改，已存在的 Fragment extras 里写的是它）
-    //   与 `PAGE_OTHER`（本模块专有页，参考实现 没有对应物）。
+    //   与 `PAGE_OTHER`（本模块专有页，漫游X 没有对应物）。
 
-    /** 解锁番剧限制（参考实现 根菜单第 1 组，`参考实现_settings.xml` 的 `main_func_category`）。 */
+    /** 解锁番剧限制（漫游X 根菜单第 1 组，`biliroaming_settings.xml` 的 `main_func_category`）。 */
     const val PAGE_UNLOCK = "main_func_category"
 
     const val PAGE_PLAYER = "customize_player"
 
     /**
-     * 「播放器 → 字幕样式」子页（上游 `customize_subtitle_style`，参考实现 里是一个
+     * 「播放器 → 字幕样式」子页（上游 `customize_subtitle_style`，漫游X 里是一个
      * `CustomizeSubtitleStyleFragment` 入口行）。
      *
      * ★ 2026-10-30 用户 m00001：「字幕样式是一项，点进去才是那些样式项」——
@@ -65,7 +65,7 @@ internal object MenuKit {
     /** 「搜索页 → 净化搜索页面」子页（上游 XML key `purify_search_types`）。 */
     const val PAGE_SEARCH_PURIFY = "purify_search_types"
 
-    /** 本模块专有页：参考实现 里没有对应条目的功能都归到这里（用户 m00605 指定挂在「搜索页」后面）。 */
+    /** 本模块专有页：漫游X 里没有对应条目的功能都归到这里（用户 m00605 指定挂在「搜索页」后面）。 */
     const val PAGE_OTHER = "other"
 
     const val PAGE_MISC = "misc"
@@ -502,7 +502,10 @@ internal object MenuKit {
      */
     internal const val PAGE_PICK_MINE = "pick:mine"
 
-    /** 「首页 → 需要隐藏的底栏项目」子页。 */
+    /** 「页面净化 → 底栏项」子页（从首页迁出，直接显示底栏候选项）。 */
+    internal const val PAGE_BOTTOM_ITEMS = "bottom_items"
+
+    /** 旧「首页 → 需要隐藏的底栏项目」勾选页，保留给历史宿主路由。 */
     internal const val PAGE_PICK_BOTTOM = "pick:bottom"
 
     /** 「首页 → 需要隐藏的顶部标签」子页。 */
@@ -808,7 +811,7 @@ internal object MenuKit {
     }
 
     /**
-     * 把整页的小字统一对齐到上游 参考实现（用户 m01075-1：「有说明小字的也按照参考实现来」）。
+     * 把整页的小字统一对齐到上游 参考实现（用户 m01075-1：「有说明小字的也按照漫游X来」）。
      *
      * 逐行读 `getTitle()`，命中 [UPSTREAM_SUMMARY] 就用上游摘要覆盖 —— 上游没有摘要的条目
      * （表里值为空串）会被清空，本模块自己加的说明小字因此全部消失，与游X 一致。
@@ -854,7 +857,7 @@ internal object MenuKit {
         // matched = 命中上游摘要表的行数（= withSummary + cleared）。
         // ★ 之前只打 "summaries=$hits cleared=$cleared"，看到 summaries=0 会误判成
         //   「一行都没匹配上」—— 实际上根菜单命中的 17 行在上游 XML 里本来就没有
-        //   android:summary（参考实现 的 参考实现_settings.xml 全部无小字），
+        //   android:summary（参考实现 的 biliroaming_settings.xml 全部无小字），
         //   所以正确结果就是 cleared=17 / withSummary=0。
         Logger.i(
             "entry",
@@ -936,7 +939,7 @@ internal object MenuKit {
     }
 
     /**
-     * 「参考实现 里有、本模块还没做」的占位行。
+     * 「漫游X 里有、本模块还没做」的占位行。
      *
      * 用户 m00605 定案：菜单完全照 参考实现 铺，「功能不能少只能多」「没有实现的项目也放上去，
      * 后面再实现」。所以这些条目必须出现在菜单里，但**不能**做成可点的开关 ——
