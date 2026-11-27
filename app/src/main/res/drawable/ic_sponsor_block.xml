@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  空降助手图标（2026-11-01）。
+
+  图形逐字取自上游 `hanydd/BilibiliSponsorBlock` 的
+  `public/icons/PlayerStartIconSponsorBlocker.svg`（GPL-3.0，仅作为图标素材使用）：
+  一个盾牌里套一个播放三角，语义是「从这里开始标记片段」。
+
+  原 SVG 的 viewBox 是 `4 4 80 80`（不是 0 0 80 80），
+  VectorDrawable 不支持 viewBox 偏移，所以用 group 的 translate 补回来（-4,-4）。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="80"
+    android:viewportHeight="80">
+    <group
+        android:translateX="-4"
+        android:translateY="-4">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M44,14.88 C33.2,14.88 22.4,17.64 13.4,22.24 Q11.6,23.16 11.6,25.92 L11.6,38.8 C11.6,57.2 22.4,71.92 40.4,80.2 Q44,81.856 47.6,80.2 C65.6,71.92 76.4,57.2 76.4,38.8 L76.4,25.92 Q76.4,23.16 74.6,22.24 C65.6,17.64 54.8,14.88 44,14.88 Z M39.79,31.492087 L58.01,42.012087 C61.08,43.782087 61.08,48.222087 58.01,49.992087 L39.79,60.512087 C36.72,62.282087 32.88,60.072087 32.88,56.522087 L32.88,35.482087 C32.88,31.932087 36.72,29.712087 39.79,31.492087 L39.79,31.492087 Z" />
+    </group>
+</vector>

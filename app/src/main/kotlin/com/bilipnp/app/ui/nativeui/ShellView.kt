@@ -1,0 +1,310 @@
+package com.bilipnp.app.ui.nativeui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import com.bilipnp.app.core.util.Logger
+import com.bilipnp.app.feature.entry.ModuleMenu
+import com.bilipnp.app.feature.entry.menu.BeautySubMenus
+import com.bilipnp.app.feature.entry.menu.SponsorServerMenuRefresh
+import com.bilipnp.app.feature.entry.menu.UnlockLinesRefresh
+import com.bilipnp.app.feature.entry.menu.UposRefresh
+
+/** Framework-only, wallpaper-backed reproduction of the four web pages. All callbacks belong to this opening. */
+internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
+    private val onThemeChanged: () -> Unit = {}, private val onCloseRequested: () -> Unit = {},
+    private val onRestartRequested: () -> Unit = {}) {
+    private data class Page(val id: String?, val title: String)
+    private val featureStack = arrayListOf(Page(null, "功能"))
+    private val titles = HashMap<String, String>()
+    private val positions = HashMap<String, Int>()
+    private var tab = Tabs.Tab.HOME
+    private var shown: String? = null
+    private var lastTab: Tabs.Tab? = null
+    private var lastDepth = 0
+    private lateinit var motion: NativePageMotion
+    private var activePage: View? = null
+    private var closed = false
+    private lateinit var root: WallpaperSurface
+    private lateinit var content: FrameLayout
+    private lateinit var actions: LinearLayout
+    private lateinit var dock: DockBar
+    private var appearance: AppearanceScreen? = null
+    private var logPage: NativeLogPage? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val refreshFrame = Runnable { if (!closed && tab == Tabs.Tab.FEATURE) render() }
+    private val refreshHook: () -> Unit = { handler.removeCallbacks(refreshFrame); handler.postDelayed(refreshFrame, 80) }
+    private val searchIndex = ArrayList<SearchItem>()
+    private var indexReady = false
+    private var indexTask: Runnable? = null
+    private var chosenTarget: String? = null
+    private var query = ""
+    private var swipeSkipMotion = false
+    private fun px(n: Int) = NativeUi.px(ctx, n)
+
+    fun build(): View {
+        check(!closed && !::root.isInitialized)
+        UiPrefs.init(ctx)
+        root = WallpaperSurface(ctx, themeOnly = true)
+        content = SwipePagerFrame(ctx).apply {
+            onSwipe = { direction ->
+                if (tab != Tabs.Tab.FEATURE || featureStack.size == 1) {
+                    Tabs.Tab.entries.getOrNull(tab.ordinal + direction)?.let {
+                        swipeSkipMotion = true // the drag already put the page in place
+                        pick(it)
+                    }
+                }
+            }
+            pageProvider = { direction -> previewPage(direction) }
+        }
+        motion = NativePageMotion(content)
+        root.addView(content, FrameLayout.LayoutParams(-1, -1))
+        actions = LinearLayout(ctx).apply { gravity = Gravity.END; orientation = LinearLayout.HORIZONTAL }
+        fun action(symbol: String, label: String, fn: () -> Unit) {
+            val box = FrameLayout(ctx).apply {
+                contentDescription = label; isClickable = true; isFocusable = true
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(v: View, i: android.view.accessibility.AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(v, i); i.className = "android.widget.Button"
+                    }
+                }
+                setOnClickListener { if (!closed) fn() }
+            }
+            val glyph = object : View(ctx) {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+                override fun onDraw(c: Canvas) {
+                    val u = minOf(width,height)/36f
+                    if (u <= 0f) return
+                    val save = c.save(); c.scale(u,u); p.color = if (symbol == "close") UiTheme.primary(ctx) else UiTheme.text(ctx)
+                    p.strokeWidth = if (symbol == "close") 1.5f else 1.9f
+                    if (symbol == "close") { c.drawLine(12f,12f,24f,24f,p); c.drawLine(12f,24f,24f,12f,p) }
+                    else { c.drawLine(18f,11f,18f,18f,p); c.drawArc(11.8f,12.3f,24.2f,24.7f,-51f,282f,false,p) }
+                    c.restoreToCount(save)
+                }
+            }.apply { background = UiTheme.pill(ctx, UiTheme.container(ctx),0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            box.addView(glyph, FrameLayout.LayoutParams(px(36),px(36), Gravity.CENTER_VERTICAL or Gravity.END))
+            actions.addView(box, LinearLayout.LayoutParams(px(48), px(48)))
+        }
+        action("power", "重启哔哩哔哩", onRestartRequested); action("close", "关闭菜单", onCloseRequested)
+        val actionsLp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
+        root.addView(actions, actionsLp)
+        dock = DockBar(ctx, Tabs.Tab.entries.toList(), ::pick)
+        val bar = dock.build(); val dockLp = FrameLayout.LayoutParams(-1, px(UiTheme.DOCK_HEIGHT), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        root.addView(bar, dockLp)
+        fun geometry(width: Int, top: Int, bottom: Int) {
+            if (width <= 0) return
+            val pane = (width * .84f).toInt().coerceAtMost(px(400))
+            val gap = ((width-NativeUi.paneWidth(ctx,width))/2).coerceAtLeast(px(12))
+            if (content.paddingTop != top || content.paddingBottom != bottom) content.setPadding(0, top, 0, bottom)
+            if (actionsLp.marginEnd != gap || actionsLp.topMargin != top + px(5)) {
+                actionsLp.marginEnd = gap; actionsLp.topMargin = top + px(5); actions.layoutParams = actionsLp
+            }
+            val dockMode = StyleOptions.dockMode(ctx)
+            bar.visibility = if (dockMode == StyleOptions.HIDDEN) View.GONE else View.VISIBLE
+            val dockBottom = if (dockMode == StyleOptions.DOCKED) bottom else bottom + px(12)
+            val dockWidth = if (dockMode == StyleOptions.DOCKED) width else pane
+            if (dockLp.width != dockWidth || dockLp.bottomMargin != dockBottom) {
+                dockLp.width = dockWidth; dockLp.bottomMargin = dockBottom; bar.layoutParams = dockLp
+            }
+        }
+        fun layoutWindow() {
+            if (root.width <= 0 || root.height <= 0) return
+            val loc = IntArray(2); root.getLocationOnScreen(loc)
+            val visible = Rect(); root.getWindowVisibleDisplayFrame(visible)
+            val bars = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
+                (ctx as? android.app.Activity)?.windowManager?.currentWindowMetrics?.windowInsets
+                    ?.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            }.getOrNull() else null
+            // Host parents may have consumed the insets before dispatching them to our attached view.
+            val safeTop = maxOf(visible.top, bars?.top ?: 0)
+            val bottom = (loc[1] + root.height - visible.bottom).coerceIn(0,px(48))
+            geometry(root.width, (safeTop - loc[1]).coerceIn(0,px(80)), bottom)
+        }
+        root.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> layoutWindow() }
+        root.setOnApplyWindowInsetsListener { v, insets -> v.post { if (!closed) layoutWindow() }; insets }
+        root.post { if (!closed) { root.requestApplyInsets(); layoutWindow() } }
+        root.onFrameReady = { if (!closed && tab == Tabs.Tab.SETTING) appearance?.updateStatus() }
+        UposRefresh.hook = refreshHook; UnlockLinesRefresh.hook = refreshHook
+        SponsorServerMenuRefresh.hook = refreshHook; BeautySubMenus.hook = refreshHook
+        if (com.bilipnp.app.BuildConfig.DEBUG) android.util.Log.i("BiliNP-NativeUI", "native menu palette=${UiPrefs.themeMode()} dark=${UiTheme.isDark(ctx)} scale=${UiTheme.fontScale()} uiStyle=${StyleOptions.uiStyle(ctx)}")
+        Logger.i("entry", "native theme ready: imageBackground=false")
+        render(); onThemeChanged()
+        return root
+    }
+
+    private fun pick(next: Tabs.Tab) { if (tab != next) { tab = next; render() } }
+    private fun nav(id: String) { featureStack.add(Page(id, titles[id] ?: id)); tab = Tabs.Tab.FEATURE; render() }
+    private fun key() = if (tab == Tabs.Tab.FEATURE) "feature:${featureStack.last().id ?: "root"}" else tab.name
+    private fun scroll(v: View = activePage ?: content): ScrollView? {
+        if (v is ScrollView) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) scroll(v.getChildAt(i))?.let { return it }
+        return null
+    }
+    private fun appearanceChanged() {
+        if (closed) return
+        if (com.bilipnp.app.BuildConfig.DEBUG) android.util.Log.i("BiliNP-NativeUI", "native menu palette=${UiPrefs.themeMode()} dark=${UiTheme.isDark(ctx)} scale=${UiTheme.fontScale()} uiStyle=${StyleOptions.uiStyle(ctx)}")
+        root.refresh(); dock.refreshAppearance(); logPage?.themeChanged()
+        for (i in 0 until actions.childCount) {
+            val icon=(actions.getChildAt(i) as? ViewGroup)?.getChildAt(0) ?: continue
+            icon.background=UiTheme.pill(ctx,UiTheme.container(ctx),0); icon.invalidate()
+        }
+        onThemeChanged()
+    }
+    private fun afterConfigurationChanged() {
+        if (closed) return
+        // Re-read the original preference sources only after confirmed import/reset. No host restart.
+        indexTask?.let(handler::removeCallbacks); indexTask=null; indexReady=false; searchIndex.clear()
+        appearanceChanged(); if (tab==Tabs.Tab.SETTING) render()
+    }
+    private fun previewPage(direction: Int): View? {
+        if (tab == Tabs.Tab.FEATURE && featureStack.size > 1) return null
+        val target = Tabs.Tab.entries.getOrNull(tab.ordinal + direction) ?: return null
+        if (target == tab) return null
+        // Building SETTING/LOG here has side effects (cached pages, file readers, animations) and
+        // caused empty cached pages. The pager still follows the finger with a blank sheet, then
+        // the actual target is built once on release.
+        if (target == Tabs.Tab.SETTING || target == Tabs.Tab.LOG) return null
+        return runCatching { buildPage(target) }.getOrNull()
+    }
+
+    private fun buildPage(target: Tabs.Tab): View = when (target) {
+        Tabs.Tab.HOME -> OverviewScreen.build(ctx, ::pick)
+        Tabs.Tab.SETTING -> {
+            // A cached root can be reattached after a swipe without a full measure pass. Build a
+            // fresh settings page so its scroll column and header always have their children.
+            appearance?.close(); appearance = null
+            val owner = com.bilipnp.app.core.util.HostActivity.unwrap(ctx)
+            (if(owner==null) AppearanceScreen(ctx, ::appearanceChanged) else AppearanceScreen(ctx, ::appearanceChanged,
+                onExportConfig = { MenuBackupActions.requestExport(owner) },
+                onImportConfig = { MenuBackupActions.requestImport(owner, ::afterConfigurationChanged) },
+                onClearConfig = { MenuBackupActions.requestClear(owner, ::afterConfigurationChanged) })
+                ).also { appearance = it }.build()
+        }
+        Tabs.Tab.LOG -> {
+            logPage?.close(); logPage = null
+            NativeLogPage(ctx).also { logPage = it }.build()
+        }
+        Tabs.Tab.FEATURE -> {
+            val top = featureStack.last()
+            val plain = collect(top.id)
+            plain.forEach { n -> destination(n)?.let { titles[it] = n.title } }
+            val nodes = if (featureStack.size > 1) listOf(UiNode.Action("返回上一页", "feature:back", run = { goBack() })) + plain else plain
+            val k = key()
+            UiRenderer.render(ctx, nodes, header = top.title, subtitle = "",
+                onNav = ::nav, onChanged = { if (!closed && shown == k) refreshHook() }, ownBackground = false,
+                bottomPadding = UiTheme.DOCK_HEIGHT + 36, rootFeature = featureStack.size == 1,
+                initialQuery = if (featureStack.size == 1) query else "",
+                search = { q, show -> query = q.trim(); search(query, plain, show) })
+        }
+    }
+
+    private fun render() {
+        if (closed) return
+        indexTask?.let(handler::removeCallbacks); indexTask = null
+        shown?.let { positions[it] = scroll()?.scrollY ?: 0 }
+        val k = key(); dock.select(tab); dock.refreshAppearance()
+        val view = buildPage(tab)
+        val prior=lastTab; val depth=if(tab==Tabs.Tab.FEATURE) featureStack.size else 1
+        val kind=if (swipeSkipMotion) NativePageMotion.Kind.NONE else when {
+            prior == null || k == shown -> NativePageMotion.Kind.NONE
+            prior != tab -> NativePageMotion.Kind.TAB
+            depth < lastDepth -> NativePageMotion.Kind.POP
+            else -> NativePageMotion.Kind.PUSH
+        }
+        val forward=if (kind==NativePageMotion.Kind.TAB && prior!=null) tab.ordinal>prior.ordinal else kind!=NativePageMotion.Kind.POP
+        motion.swap(view,kind,forward,UiPrefs.motionOn(),StyleOptions.pageMotion(ctx).uppercase(java.util.Locale.ROOT)); activePage=view
+        swipeSkipMotion=false
+        dock.setBackdropSource(view) // Active module page only, never Activity decor or the host UI.
+        lastTab=tab; lastDepth=depth; shown=k
+        Logger.i("entry", "native menu: page=$k depth=${if (tab == Tabs.Tab.FEATURE) featureStack.size else 1}")
+        val target = chosenTarget; chosenTarget = null
+        view.post { if (!closed && shown == k) {
+            val sc = scroll(); val hit = target?.let { view.findViewWithTag<View>(it) }
+            if (sc != null && hit != null) { val rect = Rect(); hit.getDrawingRect(rect); sc.offsetDescendantRectToMyCoords(hit,rect); sc.scrollTo(0,(rect.top-px(56)).coerceAtLeast(0)) }
+            else sc?.scrollTo(0, positions[k] ?: 0)
+        } }
+    }
+    private fun collect(id: String?): List<UiNode> = synchronized(NativeScreen::class.java) {
+        val list = NativeScreen.begin()
+        try { ModuleMenu.fill(Any(),ctx,cl,id); list.nodes.toList() }
+        catch (e: Exception) { listOf(UiNode.Note("页面加载失败：${e.javaClass.simpleName}")) }
+        finally { NativeScreen.end() }
+    }
+    private fun destination(n: UiNode) = when(n) { is UiNode.Nav -> n.pageId; is UiNode.Link -> n.pageId; else -> null }
+    private data class SearchItem(val title: String, val detail: String, val key: String, val route: List<Page>, val dest: Page?)
+    private fun detail(n: UiNode): String = when(n) {
+        is UiNode.Nav -> n.summary; is UiNode.Link -> n.summary; is UiNode.Switch -> n.summary; is UiNode.Action -> n.summary
+        is UiNode.Cycle -> n.summary; is UiNode.Text -> n.summary.ifBlank { n.hint }; is UiNode.Range -> n.summary
+        is UiNode.Slider -> n.summary; is UiNode.Color -> n.summary; is UiNode.Radio -> n.summary; is UiNode.CheckList -> n.summary
+        is UiNode.Info -> n.summary; is UiNode.Buttons -> n.summary; is UiNode.SearchBox -> n.hint; else -> ""
+    }
+    /** The original indexes title/summary to depth three. Build only on demand, yielding between pages. */
+    private fun search(q: String, first: List<UiNode>, publish: (List<UiNode>, Boolean) -> Unit) {
+        indexTask?.let(handler::removeCallbacks); indexTask = null
+        if (q.isEmpty() || closed) return
+        fun matches() {
+            val hits = searchIndex.mapNotNull { item ->
+                val rank = when { item.title.equals(q,true) -> 0; item.title.startsWith(q,true) -> 1
+                    item.title.contains(q,true) -> 2; item.detail.contains(q,true) -> 3; else -> return@mapNotNull null }
+                rank to item
+            }.sortedWith(compareBy<Pair<Int,SearchItem>> { it.first }.thenBy { it.second.title.length }).take(60)
+            publish(hits.map { (_,it) -> UiNode.Action(it.title, "search:${it.key}", it.route.drop(1).joinToString(" › ") { p -> p.title }.ifBlank { it.detail }, run = {
+                featureStack.clear(); featureStack.addAll(it.route); it.dest?.let(featureStack::add)
+                query = ""; chosenTarget = if (it.dest == null) it.key else null; render()
+            }) }, false)
+        }
+        if (indexReady) { matches(); return }
+        searchIndex.clear(); val queue = java.util.ArrayDeque<List<Page>>(); queue.add(listOf(Page(null, "功能")))
+        val seen = hashSetOf<String?>(null); publish(emptyList(), true)
+        val visit = object : Runnable {
+            override fun run() {
+                if (closed || q != query || tab != Tabs.Tab.FEATURE || featureStack.size != 1) return
+                val path = queue.poll() ?: kotlin.run { indexReady = true; indexTask = null; matches(); return }
+                val nodes = if (path.size == 1) first else collect(path.last().id)
+                for (n in nodes) {
+                    if (n is UiNode.Section || n is UiNode.Note || n.title.isBlank()) continue
+                    val child = destination(n)?.let { Page(it,n.title) }
+                    searchIndex.add(SearchItem(n.title,detail(n),n.key,path,child))
+                    if (child != null && path.size < 4 && seen.size < 192 && child.id != null &&
+                        !child.id.startsWith("pick:") && !child.id.startsWith("checklist:") &&
+                        !child.id.startsWith("beauty:skin_detail:") && !child.id.startsWith("beauty:item:") && seen.add(child.id)) queue.add(path + child)
+                    if (searchIndex.size >= 6000) { queue.clear(); break }
+                }
+                handler.postDelayed(this, 16)
+            }
+        }; indexTask = visit; handler.postDelayed(visit, 140)
+    }
+    fun goBack(): Boolean {
+        if (!closed && tab == Tabs.Tab.FEATURE && featureStack.size == 1 && query.isNotEmpty()) {
+            query=""; render(); return true
+        }
+        if (!closed && tab == Tabs.Tab.FEATURE && featureStack.size > 1) { featureStack.removeAt(featureStack.lastIndex); render(); return true }
+        return false
+    }
+    fun close() {
+        if (closed) return
+        closed = true; handler.removeCallbacksAndMessages(null)
+        com.bilipnp.app.core.util.HostActivity.unwrap(ctx)?.let(MenuBackupActions::cancel)
+        if (UposRefresh.hook === refreshHook) UposRefresh.hook = null
+        if (UnlockLinesRefresh.hook === refreshHook) UnlockLinesRefresh.hook = null
+        if (SponsorServerMenuRefresh.hook === refreshHook) SponsorServerMenuRefresh.hook = null
+        if (BeautySubMenus.hook === refreshHook) BeautySubMenus.hook = null
+        if (::root.isInitialized) { root.onFrameReady = null; root.setOnApplyWindowInsetsListener(null) }
+        if (::dock.isInitialized) dock.close()
+        appearance?.close(); appearance = null
+        logPage?.close(); logPage = null
+        if (::motion.isInitialized) motion.clear(); activePage=null
+        if (::content.isInitialized) content.removeAllViews()
+        if (::root.isInitialized) root.removeAllViews()
+        searchIndex.clear(); positions.clear(); titles.clear(); UiPrefs.save()
+    }
+}

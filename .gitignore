@@ -1,0 +1,40 @@
+# ---- Build and IDE state ----
+**/build/
+.gradle/
+.gradle.bak-*/
+.kotlin/
+.idea/
+*.iml
+local.properties
+captures/
+
+# ---- Local artifacts and secrets ----
+*.apk
+*.aab
+*.jks
+*.keystore
+*.log
+*.bak
+*.bak-*
+*.zip
+
+# ---- Working directories and private evidence ----
+_scratch/
+_upstream/
+.graphflow/
+交付/
+模块背景/
+图标/
+docs/回退/
+docs/**/*.png
+docs/**/*.jpg
+docs/**/*.jpeg
+docs/**/*.webp
+tools/fonts/
+
+# ---- One-off local probe scripts ----
+tools/_*
+
+# ---- OS metadata ----
+.DS_Store
+Thumbs.db

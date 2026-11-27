@@ -1,0 +1,109 @@
+package com.bilipnp.app.ui.nativeui
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** UI-only storage. Never mixed into the host feature/backup namespace. */
+internal object UiPrefs {
+    private const val SP_NAME = "bilipnp_ui"
+    private var sp: SharedPreferences? = null
+    @Volatile var values = AppearanceValues()
+        private set
+
+    const val THEME_SYSTEM = "system"
+    const val THEME_DARK = "dark"
+    const val THEME_LIGHT = "light"
+    /** 强调色：默认第一个就是 设计参考 / iOS 的 `systemBlue #007aff`。 */
+    val ACCENTS = ThemeTokens.ACCENT_CHOICES
+
+    /** 圆角档位：默认 16（设计参考 `--r-md`）。 */
+    val RADII = listOf(10, 16, 20, 24, 28, 32)
+    val FONT_SCALES = listOf("小" to 0.9f, "标准" to 1f, "大" to 1.12f)
+
+    @Synchronized fun init(ctx: Context) {
+        if (sp != null) return
+        sp = ctx.applicationContext.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+        values = AppearanceValues.fromMap(sp!!.all)
+    }
+
+
+    /**
+     * Dragging updates memory only; one disk write at gesture end.
+     *
+     * ★ 2026-11-08 审核修复 M-4：`values = change(values)` 是**非原子读-改-写**。
+     * `WebUiHost.installJsInterface` 里的 `@JavascriptInterface.postMessage` 跑在
+     * WebView 的 JavaBridge 线程上，与主线程的开关/滑杆写入并发时会互相覆盖 ——
+     * 症状是"同时改两个外观项，只有一个生效"，而且不报错、下次读到的值也自洽，
+     * 极难归因。加锁让 RMW 串行化（`@Synchronized` 同对象可重入，`save()` 里再进不会死锁）。
+     */
+    @Synchronized
+    fun update(persist: Boolean = true, change: (AppearanceValues) -> AppearanceValues) {
+        values = change(values).normalized()
+        if (persist) save()
+    }
+
+    /** The backup coordinator commits exact selected keys; synchronise with update/save and reload the cache. */
+    @Synchronized internal fun checkedBackupStore(ctx: Context): SharedPreferences { init(ctx); return checkNotNull(sp) }
+    @Synchronized internal fun reloadAfterBackup() { values = AppearanceValues.fromMap(checkNotNull(sp).all) }
+
+    @Synchronized
+    fun save() {
+        val editor = sp?.edit() ?: return
+        values.toMap().forEach { (key, value) ->
+            when (value) {
+                is String -> editor.putString(key, value)
+                is Int -> editor.putInt(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+            }
+        }
+        editor.apply()
+    }
+
+    fun reset() { values = AppearanceValues(); save() }
+
+    /**
+     * 从备份导入外观设置（2026-10-29 用户：「备份是要备份模块本身的设置和功能页的设置」）。
+     *
+     * 走 [AppearanceValues.fromMap] —— 它自带 schema 迁移与值域钳制，
+     * 所以旧版本备份、被手改坏的字段都能安全落地，不会把界面搞成非法值。
+     *
+     * @param map 备份文件里的 `appearance` 段（键形如 `theme.mode` / `radius`）
+     */
+    fun applyBackup(map: Map<String, Any?>) {
+        if (map.isEmpty()) return
+        values = AppearanceValues.fromMap(map)
+        save()
+    }
+    fun themeMode() = values.theme
+    fun accentIndex() = values.accent
+    /** 自定义色优先；未设置（0）时回落到预设。 */
+    fun accentColor() =
+        if (values.accent == ThemeTokens.ACCENT_CUSTOM_INDEX && values.customAccent != 0) values.customAccent
+        else ACCENTS[values.accent.coerceIn(ACCENTS.indices)].second
+    fun blurDp() = values.blur
+    fun radiusDp() = values.radius
+    fun glassPercent() = values.glass
+    fun strokePercent() = (values.rimBrightness * 4).coerceAtMost(100)
+    fun fontIndex() = FONT_SCALES.indices.minByOrNull { kotlin.math.abs(FONT_SCALES[it].second - fontScale()) } ?: 1
+    fun fontScale() = values.fontPercent / 100f
+    fun motionOn() = values.motion && android.animation.ValueAnimator.areAnimatorsEnabled()
+    fun isDark(ctx: Context, systemDark: Boolean) = when (values.theme) {
+        THEME_DARK -> true
+        THEME_LIGHT -> false
+        else -> systemDark
+    }
+    fun setThemeMode(v: String) = update { it.copy(theme = v) }
+    fun setAccentIndex(v: Int) = update { it.copy(accent = v) }
+
+    /** 自定义强调色：写色值的同时把下标切到第 12 格，两处状态永远一致。 */
+    fun setCustomAccent(argb: Int) = update {
+        it.copy(accent = ThemeTokens.ACCENT_CUSTOM_INDEX, customAccent = argb or 0xFF000000.toInt())
+    }
+
+    fun setBlurDp(v: Int) = update { it.copy(blur = v) }
+    fun setRadiusDp(v: Int) = update { it.copy(radius = v) }
+    fun setGlassPercent(v: Int) = update { it.copy(glass = v) }
+    fun setStrokePercent(v: Int) = update { it.copy(rimBrightness = v / 4) }
+    fun setFontIndex(v: Int) = update { it.copy(fontPercent = ((FONT_SCALES.getOrNull(v)?.second ?: 1f) * 100).toInt()) }
+    fun setMotionOn(v: Boolean) = update { it.copy(motion = v) }
+}

@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- ★ 包可见性声明：Android 11（API 30）起应用默认只能看到自己，
+         查询宿主包名会抛 NameNotFoundException（即使确实装着）。
+         需要的能力：读哔哩哔哩版本号（getPackageInfo）、启动宿主
+         （getLaunchIntentForPackage）、宿主内入口跳回本模块设置页。 -->
+    <queries>
+        <package android:name="tv.danmaku.bili" />
+    </queries>
+
+    <!-- ★ 配置同步鉴权：signature 级 —— 只有本模块（同证书）能向宿主进程内的
+         配置接收器投递广播，第三方 app 无法伪造/篡改配置。
+         技术方案 §4.1.2/§9.1；参考实现曾因漏下一行 uses-permission 导致
+         「app→宿主」广播从未真正工作过（Enqueued broadcast: 0）。 -->
+    <permission
+        android:name="com.bilipnp.app.permission.PREFS_SYNC"
+        android:protectionLevel="signature" />
+
+    <!-- ★★ 必须成对声明。`registerReceiver(r, f, permission, ...)` 中 permission
+         参数的语义是「**发送方**必须持有该权限，广播才会被投递给这个接收器」。
+         只定义不申请 ⇒ 本 app 自己不持有该权限 ⇒ 它发出的所有定向广播
+         （配置推送 / 菜单唤醒）全部在系统投递层被丢弃，且**不报错**。
+         实测证据（参考实现）：系统日志 `Enqueued broadcast ... : 0`、
+         接收侧 `recv=OK`、`dumpsys package` 的 requested permissions 无 PREFS_SYNC。 -->
+    <uses-permission
+        android:name="com.bilipnp.app.permission.PREFS_SYNC" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:description="@string/module_desc"
+        android:theme="@style/Theme.BiliNP">
+
+        <!-- ★ LSPosed「打开模块设置」入口。MODULE_SETTINGS 是 Xposed 生态公认约定；
+             APPLICATION_PREFERENCES 让系统设置的「应用信息 → 高级 → 应用偏好」也能直达。
+             ⚠️ 技术方案 §9.1 / 安全评审 A3：**宿主内注入的入口不得用隐式 action 跳转**，
+             必须用显式 ComponentName（setClassName/setComponent）。否则任何应用声明
+             同一 action 即可成为候选并被选中 → 伪装设置页（钓鱼）。
+             本 intent-filter 仅用于框架侧与系统侧拉起，不用于宿主内跳转。
+             ⚠️ MAIN/LAUNCHER 由下方 activity-alias 承载：设置页「隐藏桌面图标」
+             开关 disable 该 alias 即可隐藏启动器图标（对齐漫游 hide_icon 语义，
+             PackageManager.setComponentEnabledSetting + DONT_KILL_APP）。 -->
+        <activity
+            android:name=".ui.nativemenu.NativeMenuActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:label="@string/app_name" />
+
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+            </intent-filter>
+        </activity>
+
+<!-- ★ 2026-11-08 播放器收口：`ui.UnlockPlayerActivity` 与 `ui.PlayerCommandReceiver`
+             已随「独立播放器」整条链路一起删除（GitHub 依赖 GSYVideoPlayer 同步移除）。
+             当前唯一播放器是 UnlockOverlay（宿主播放页内嵌 WebView + hls.js，
+             HEVC 走它内部的 ExoPlayer 硬解兜底），不再有任何导出组件接受外部播放地址。 -->
+
+        <!-- 桌面图标别名：唯一 LAUNCHER 入口；隐藏=disable 本 alias（组件状态即持久存储）。 -->
+        <activity-alias
+            android:name=".ui.LauncherAlias"
+            android:targetActivity=".ui.SettingsActivity"
+            android:exported="true"
+            android:enabled="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 2026-11-12：模块资源通道。宿主进程解析不出模块 APK 路径
+             （codeSource 非 file + 包可见性拦 getApplicationInfo），
+             于是 WebUI 的 assets 和 dexkit 的 .so 都读不到。
+             这里让模块自己的进程当搬运工，宿主用 content:// 读字节。 -->
+        <provider
+            android:name=".ui.nativeui.AssetProvider"
+            android:authorities="${applicationId}.assets"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
+        <!-- libxposed 102 服务提供者：走 Manifest authorities + 远程接口反射 -->
+        <provider
+            android:name="io.github.libxposed.service.XposedProvider"
+            android:authorities="${applicationId}.XposedService"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
+        <!-- 框架识别模块身份。xposedminversion 为模块声明的**最低可运行**版本
+             （传统 API 51）；实际运行在 libxposed Modern API 102，
+             由 META-INF/xposed/module.prop 的 minApiVersion=102 约束。 -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="51" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="@string/module_desc" />
+
+    </application>
+
+</manifest>

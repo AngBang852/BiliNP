@@ -1,0 +1,2 @@
+# Copy to local.properties for a local build. Never commit the real file.
+sdk.dir=C\:\\path\\to\\Android\\Sdk

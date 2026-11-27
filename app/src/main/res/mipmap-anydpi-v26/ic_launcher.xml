@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标（minSdk 27 ⇒ anydpi-v26 覆盖全部设备）。
+     背景 = 从用户图标采样的粉色（与图标自带渐变同色系，遮罩边缘不出现异色描边）；
+     前景 = 用户提供的图标本体（drawable-nodpi，满幅 432x432）。
+     注意：前景必须是满幅位图；原先的矢量 ic_launcher_*.xml 已删除，
+     因为与 drawable-nodpi 下的同名 PNG 会构成重复资源。 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>

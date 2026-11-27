@@ -1,0 +1,99 @@
+package com.bilipnp.app.core.framework
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * [HookRegistry] 的登记语义：唯一性守卫、逐 site 明细、以及 `update = true` 的改写路径。
+ *
+ * `update` 是 2026-10-16 真机复验后补的：AB 配置面在装机期解析不到 `Contract` 实现类，
+ * 只能先记一条 `MISSED`，运行期 watcher 解析到再挂 —— 不提供改写通道的话，面板上
+ * 「明明已经在用」的 site 会永远显示 MISSED，而二次 `register` 又会 fail-loud 成
+ * `DUPLICATE hook id=…`（真机实测踩过）。
+ */
+class HookRegistryTest {
+
+    @Before
+    fun setUp() {
+        HookRegistry.clear()
+    }
+
+    @After
+    fun tearDown() {
+        HookRegistry.clear()
+    }
+
+    @Test
+    fun `register writes one entry that reportOf reads back`() {
+        assertTrue(HookRegistry.register("adblock", 47, "sig", true, true, "armed on X#get"))
+
+        val detail = HookRegistry.reportOf("adblock")
+        assertTrue(detail, detail.contains("ARMED"))
+        assertTrue(detail, detail.contains("47"))
+        assertTrue(detail, detail.contains("armed on X#get"))
+        assertEquals(1 to 1, HookRegistry.statsOf("adblock"))
+    }
+
+    @Test
+    fun `same id twice fails loud and keeps the first entry`() {
+        assertTrue(HookRegistry.register("adblock", 47, "sig", false, false, "unresolved"))
+        assertFalse(HookRegistry.register("adblock", 47, "sig", true, true, "armed later"))
+
+        val detail = HookRegistry.reportOf("adblock")
+        assertTrue(detail, detail.contains("MISSED"))
+        assertFalse(detail, detail.contains("armed later"))
+        assertEquals(0 to 1, HookRegistry.statsOf("adblock"))
+    }
+
+    @Test
+    fun `update rewrites the entry so the panel stops lying`() {
+        assertTrue(HookRegistry.register("adblock", 47, "sig", false, false, "unresolved"))
+        assertTrue(HookRegistry.register("adblock", 47, "sig", true, true, "armed later", update = true))
+
+        val detail = HookRegistry.reportOf("adblock")
+        assertTrue(detail, detail.contains("ARMED"))
+        assertTrue(detail, detail.contains("armed later"))
+        assertFalse(detail, detail.contains("unresolved"))
+        assertEquals(1 to 1, HookRegistry.statsOf("adblock"))
+    }
+
+    @Test
+    fun `update is idempotent and never adds a second entry`() {
+        HookRegistry.register("adblock", 50, "sig", false, false, "a")
+        HookRegistry.register("adblock", 50, "sig", true, true, "b", update = true)
+        HookRegistry.register("adblock", 50, "sig", true, true, "c", update = true)
+
+        assertEquals(1 to 1, HookRegistry.statsOf("adblock"))
+        assertTrue(HookRegistry.reportOf("adblock").contains("c"))
+    }
+
+    @Test
+    fun `different sites under one feature stay separate`() {
+        assertTrue(HookRegistry.register("adblock", 47, "sig", true, true, "a"))
+        assertTrue(HookRegistry.register("adblock", 48, "sig", true, true, "b"))
+
+        assertEquals(2 to 2, HookRegistry.statsOf("adblock"))
+        assertEquals(2, HookRegistry.report().split("\n").count { it.trimStart().startsWith("- 4") })
+    }
+
+    @Test
+    fun `clear resets entries and id claims`() {
+        HookRegistry.register("adblock", 47, "sig", true, true, "a")
+        HookRegistry.clear()
+
+        assertEquals(0 to 0, HookRegistry.statsOf("adblock"))
+        assertTrue(HookRegistry.register("adblock", 47, "sig", true, true, "again"))
+    }
+
+    @Test
+    fun `report lists every feature even when empty`() {
+        val report = HookRegistry.report()
+        for (f in HookRegistry.ALL_FEATURES) {
+            assertTrue(report, report.contains("[$f]"))
+        }
+    }
+}

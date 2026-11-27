@@ -1,0 +1,517 @@
+package com.bilipnp.app.feature.sponsor
+
+import com.bilipnp.app.core.util.Logger
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+
+/**
+ * 「空降助手」数据源客户端。
+ *
+ * 数据源 = `bsbsb.top`（小电视空降助手，作者 hanydd），
+ * 上游仓库 `hanydd/BilibiliSponsorBlock`（GPL-3.0）。
+ *
+ * **本文件只调用其公开 HTTP API，不复制其任何源码** —— 因此不构成衍生作品，
+ * 模块整体保持 MIT（技术方案 §5.2.1 / 风险 R20）。
+ *
+ * 契约（已按官方 API 文档核对，2026-10-13）：
+ * - `GET /api/skipSegments/{sha256(BVID) 前 4 位}`
+ * - 响应是**数组的数组**：`[{ videoID, segments: [...] }]`，哈希前缀会命中多个视频
+ * - `segment` 单位是**秒（浮点）**，不是毫秒
+ * - 必带请求头 `origin` 与 `x-ext-version`
+ * - `404`（无数据）与 `429`（请求过快）是**正常语义**，不是故障
+ *
+ * 安全约束（技术方案 §5.2 / 风险 R16）：URL 由常量拼接，运行期再校验
+ * `scheme == "https"` 且 `host` 命中白名单，且**禁止跟随重定向** ——
+ * 模块代码跑在宿主进程里，宿主的 `usesCleartextTraffic=true` 对本模块同样生效，
+ * 不能依赖清单文件兜底。
+ */
+object SponsorClient {
+
+    /**
+     * API 根 —— **运行期从 [SponsorServer] 取**（主站 → 备用 → 自定义，见该文件）。
+     *
+     * 2026-11-04 之前这里是 `private const val BASE = "https://bsbsb.top/api"`，
+     * 主站挂了就整条功能停摆。现在每个请求都走 `base()`，失败自动换下一个节点。
+     */
+    private fun base(): String = SponsorServer.active() + "/api"
+
+    /**
+     * 必带请求头。官方文档要求，原「空降助手」实现**缺失**这两个头（§5.2.1 修正项 1）。
+     * 具体取值服务端如何校验未经验证，此处取稳定标识。
+     */
+    private const val HEADER_ORIGIN = "https://bsbsb.top"
+    private const val HEADER_EXT_VERSION = "bilipnp/1.0"
+    private const val USER_AGENT = "bilipnp/1.0"
+
+    private const val CONNECT_TIMEOUT_MS = 5_000
+    private const val READ_TIMEOUT_MS = 8_000
+
+    /** 响应体上限，防止恶意/异常响应把内存打满。 */
+    private const val MAX_BODY_BYTES = 256 * 1024
+
+    /** 同一视频两次请求之间的最小间隔，避免触发 429。 */
+    private const val MIN_INTERVAL_MS = 1_000L
+
+    @Volatile
+    private var lastRequestAt = 0L
+
+    /** 最近一次请求失败的原因（404/429 属正常语义，不记）；空 = 无失败。供「请求失败提示」消费。 */
+    @Volatile
+    var lastFailure: String? = null
+        private set
+
+    private fun noteFailure(reason: String?) {
+        lastFailure = reason
+    }
+
+    /**
+     * BVID 的 SHA256 十六进制**前 4 位**。
+     *
+     * ★ 这是隐私设计，不要"优化"成直接发 bvid：只发哈希前缀，服务端无法从请求反推
+     * 用户在看什么（技术方案 §5.2 保留项）。
+     */
+    fun hashPrefix(bvid: String, chars: Int = 4): String {
+        val d = MessageDigest.getInstance("SHA-256").digest(bvid.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(d.size * 2)
+        for (b in d) {
+            val v = b.toInt() and 0xFF
+            sb.append("0123456789abcdef"[v ushr 4])
+            sb.append("0123456789abcdef"[v and 0xF])
+        }
+        return sb.substring(0, chars.coerceIn(4, 32))
+    }
+
+    /**
+     * 拉取并解析片段。
+     *
+     * 任何失败（网络不可达 / TLS 失败 / 5xx / 响应被劫持 / 解析失败）都返回空列表
+     * 并只记一行诊断 —— 空降是**增强功能**，绝不能因为它让宿主播放出错。
+     */
+    fun fetchSegments(bvid: String, cid: Long, durationMs: Long): List<SkipSegment> {
+        if (bvid.isEmpty()) return emptyList()
+        val prefix = runCatching { hashPrefix(bvid) }.getOrNull() ?: return emptyList()
+        val url = "${base()}/skipSegments/$prefix"
+
+        val body = get(url) ?: return emptyList()
+        val list = SegmentParser.parse(body, bvid, cid, durationMs)
+        Logger.d("sponsor", "fetch ok bvid=$bvid cid=$cid -> ${list.size} seg")
+        return list
+    }
+
+    /**
+     * URL 是否允许：scheme 合法（https，或清单里显式给出的 http 备用别名）且 host 在清单里。
+     *
+     * 白名单是**运行期从 [SponsorServer] 当前候选清单**算出来的，所以用户停用/新增节点后
+     * 立刻生效，不需要改代码里的常量。
+     */
+    private fun allowedUrl(u: URL): Boolean {
+        val scheme = u.protocol.lowercase()
+        if (scheme != "https" && scheme != "http") return false
+        val host = if (u.port > 0) "${u.host}:${u.port}" else u.host
+        return host in SponsorServer.allowedHosts() && u.host.isNotEmpty()
+    }
+
+    /** 当前 base 里请求失败时，按清单换下一个节点（返回 null = 没有下一个）。 */
+    private fun failover(fromBase: String): String? = SponsorServer.nextAfter(fromBase)
+
+    /**
+     * 带**自动降级**的 GET：主站失败就换清单里的下一个节点，最多换 [MAX_FAILOVER] 次。
+     *
+     * 为什么不再直接把 url 传进来：url 里已经烧死了某个 base，降级时必须换 base。
+     * 这里保留原签名（调用方只拼一次），内部按「把 base 前缀替换成候选节点」重试。
+     */
+    private fun get(url: String): String? {
+        val startBase = SponsorServer.active()
+        var base = startBase
+        var attemptUrl = url
+        var hops = 0
+        while (true) {
+            val r = getOnce(attemptUrl)
+            if (r != null) {
+                SponsorServer.markOk(base)
+                return r
+            }
+            // 没结果：区分「正常无数据」与「节点不可用」
+            if (!lastFailoverWorthy) return null
+            val next = SponsorServer.nextAfter(base) ?: return null
+            if (hops >= MAX_FAILOVER) return null
+            hops++
+            Logger.i("sponsor", "server failover ${SponsorServer.hostOf(base)} -> ${SponsorServer.hostOf(next)}")
+            base = next
+            attemptUrl = rebase(url, base)
+        }
+    }
+
+    /** 把 url 的协议+主机段换成 [base]（路径与查询串保持不变）。 */
+    private fun rebase(url: String, base: String): String {
+        val idx = url.indexOf("://")
+        if (idx < 0) return url
+        val rest = url.substring(idx + 3)
+        val slash = rest.indexOf('/')
+        if (slash < 0) return base
+        return base + rest.substring(slash)
+    }
+
+    /** 最多换几个节点（避免一串坏节点把一次请求拖成十几秒）。 */
+    private const val MAX_FAILOVER = 2
+
+    /** 上一次失败是否值得换节点（404/429 = 正常语义，不换）。 */
+    @Volatile
+    private var lastFailoverWorthy = false
+
+    /** 单次 GET（不降级）。返回响应体；失败返回 null（是否需要换节点见 [lastFailoverWorthy]）。 */
+    private fun getOnce(url: String): String? {
+        lastFailoverWorthy = false
+        // 限流：同一进程内串行化，避免短时间内反复触发 429
+        synchronized(this) {
+            val now = System.currentTimeMillis()
+            val wait = MIN_INTERVAL_MS - (now - lastRequestAt)
+            if (wait > 0) runCatching { Thread.sleep(wait) }
+            lastRequestAt = System.currentTimeMillis()
+        }
+
+        var conn: HttpURLConnection? = null
+        return try {
+            val u = URL(url)
+            // 运行期双重校验：scheme + host 必须在**当前候选清单**里
+            if (!allowedUrl(u)) {
+                Logger.e("sponsor", "refuse non-whitelisted url scheme=${u.protocol} host=${u.host}")
+                return null
+            }
+
+            conn = (u.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                // 禁止自动跟随重定向：跟随会把请求（含查询串）带到任意主机
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("origin", HEADER_ORIGIN)
+                setRequestProperty("x-ext-version", HEADER_EXT_VERSION)
+            }
+
+            val code = conn.responseCode
+            when {
+                code == HttpURLConnection.HTTP_OK -> {
+                    noteFailure(null)
+                    readCapped(conn.inputStream)
+                }
+                // 404 = 该视频没有标注；429 = 请求过快。两者都是正常语义，不是故障。
+                code == HttpURLConnection.HTTP_NOT_FOUND -> {
+                    Logger.d("sponsor", "no data (404)")
+                    noteFailure(null)
+                    null
+                }
+                code == 429 -> {
+                    Logger.d("sponsor", "rate limited (429)")
+                    noteFailure(null)
+                    null
+                }
+                code in 300..399 -> {
+                    Logger.w("sponsor", "unexpected redirect code=$code")
+                    noteFailure("redirect $code")
+                    lastFailoverWorthy = true
+                    null
+                }
+                else -> {
+                    Logger.w("sponsor", "http code=$code")
+                    noteFailure("HTTP $code")
+                    // 5xx / 403 之类：换节点可能就好了；4xx（除 404/429）不折腾
+                    lastFailoverWorthy = code >= 500
+                    null
+                }
+            }
+        } catch (t: Throwable) {
+            Logger.d("sponsor", "request failed: ${t.javaClass.simpleName}")
+            noteFailure(t.javaClass.simpleName)
+            lastFailoverWorthy = true
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun readCapped(input: InputStream): String? = input.use { ins ->
+        val out = ByteArrayOutputStream(8 * 1024)
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val n = ins.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > MAX_BODY_BYTES) {
+                Logger.w("sponsor", "body too large, aborted")
+                return null
+            }
+            out.write(buf, 0, n)
+        }
+        out.toString("UTF-8")
+    }
+
+    // ---- 批次3：提交 / 投票 / 用户名 / 贡献数据（上游 SponsorBlockClient 语义） ----
+
+    /** 一次变更请求（提交/投票/改名）的结果。 */
+    data class MutationResult(val successful: Boolean, val statusCode: Int, val message: String)
+
+    /** 用户贡献数据（getViewsForUser + getSavedTimeForUser）。 */
+    data class UserContributionStats(val viewCount: Long, val minutesSaved: Double)
+
+    /**
+     * 提交载荷（internal 纯逻辑，JVM 单测）。
+     * 与上游 `createSubmitPayload` 字段逐一对应：cid/segment[秒]/UUID/category/
+     * actionType=skip/source=1 + 外层 videoID/cid/userID/segments/videoDuration/userAgent。
+     */
+    internal fun createSubmitPayload(
+        bvid: String,
+        cid: String,
+        userId: String,
+        category: String,
+        startMs: Int,
+        endMs: Int,
+        durationMs: Int,
+    ): JSONObject {
+        val segment = JSONObject().apply {
+            put("cid", cid)
+            put("segment", JSONArray().put(msToSeconds(startMs)).put(msToSeconds(endMs)))
+            put("UUID", SponsorIdentity.generate())
+            put("category", category)
+            put("actionType", "skip")
+            put("source", 1)
+        }
+        return JSONObject().apply {
+            put("videoID", bvid)
+            put("cid", cid)
+            put("userID", userId)
+            put("segments", JSONArray().put(segment))
+            put("videoDuration", msToSeconds(durationMs))
+            put("userAgent", USER_AGENT)
+        }
+    }
+
+    fun submitSegment(
+        bvid: String,
+        cid: String,
+        userId: String,
+        category: String,
+        startMs: Int,
+        endMs: Int,
+        durationMs: Int,
+    ): MutationResult {
+        val body = createSubmitPayload(bvid, cid, userId, category, startMs, endMs, durationMs)
+        return post("${base()}/skipSegments", body.toString())
+    }
+
+    /** type：1 = 赞成，0 = 反对（上游 voteOnSponsorTime 语义）。 */
+    fun vote(uuid: String, userId: String, type: Int): MutationResult =
+        post("${base()}/voteOnSponsorTime?UUID=${urlEncode(uuid)}&userID=${urlEncode(userId)}&type=$type", null)
+
+    fun setUsername(userId: String, username: String): MutationResult =
+        post("${base()}/setUsername?userID=${urlEncode(userId)}&username=${urlEncode(username)}", null)
+
+    /**
+     * **记录跳过**（`POST /api/viewedVideoSponsorTime`，2026-10-31 补）。
+     *
+     * 上游在每次成功跳过时都调它一次，服务端据此累加片段的 `views`，
+     * 也直接决定用户的 `viewCount` 贡献值 —— 不调的话「贡献数据」永远涨不上去。
+     *
+     * 语义要点：
+     * - **不需要 userID**（官方参数只有 `UUID`）：这是匿名计数，不关联账号；
+     * - 失败**静默**（返回 false 只进日志）：播放路径上的附属动作，绝不能因为它报错。
+     */
+    fun reportView(uuid: String): Boolean {
+        if (uuid.isEmpty()) return false
+        val body = JSONObject().put("UUID", uuid).toString()
+        val r = post("${base()}/viewedVideoSponsorTime", body)
+        if (!r.successful) {
+            Logger.d("sponsor", "reportView failed code=${r.statusCode}")
+        }
+        return r.successful
+    }
+
+    /**
+     * 用户公开资料（`GET /api/userInfo`，2026-10-31 补）。
+     *
+     * 比原来的 `getViewsForUser` + `getSavedTimeForUser` 两个接口信息量大得多：
+     * 声誉 `reputation`、VIP 等级 `vip`、警告数 `warnings` + 原因 `warningReason`、
+     * 片段数 `segmentCount`、被忽略的片段数 `ignoredSegmentCount`。
+     *
+     * ⚠ `userID` 传**私有 ID**（服务端据此鉴权），返回体里的 `userID` 是**公开 ID** ——
+     * 两者不要混：本方法返回的 [UserInfo.publicId] 才可以对外展示。
+     */
+    data class UserInfo(
+        val publicId: String,
+        val userName: String,
+        val reputation: Double,
+        val vip: Int,
+        val warnings: Int,
+        val warningReason: String,
+        val segmentCount: Long,
+        val ignoredSegmentCount: Long,
+        val viewCount: Long,
+        val minutesSaved: Double,
+    ) {
+        /**
+         * 用户名是否**真的设置过**。
+         *
+         * ★ 2026-11-01 关键细节：官方 API 文档写的是
+         * `userName: string, // Public userID if not set`
+         * —— **没设用户名时，服务端把公开 ID 当 userName 返回**。
+         * 所以「用户资料里有一串字符名字」不等于「用户设过名字」，
+         * 那串很可能就是 64 位公开 ID（或其截断）。
+         *
+         * 判定：`userName` 为空，或它等于 `publicId`（含前缀关系）⇒ 视为**未设置**。
+         */
+        val hasRealUserName: Boolean
+            get() {
+                val n = userName.trim()
+                val p = publicId.trim()
+                if (n.isEmpty()) return false
+                if (p.isEmpty()) return true
+                return !(n == p || p.startsWith(n) || n.startsWith(p))
+            }
+    }
+
+    /** 404 = 该 ID 在服务端还没有记录（新用户），按「全 0」返回而不是失败。 */
+    fun fetchUserInfo(userId: String): Result<UserInfo> {
+        if (userId.isEmpty()) return Result.failure(IllegalStateException("empty userId"))
+        val body = get("${base()}/userInfo?userID=${urlEncode(userId)}")
+            ?: return Result.failure(IllegalStateException("userInfo unavailable"))
+        return runCatching {
+            val o = JSONObject(body)
+            UserInfo(
+                publicId = o.optString("userID", ""),
+                userName = o.optString("userName", ""),
+                reputation = o.optDouble("reputation", 0.0),
+                vip = o.optInt("vip", 0),
+                warnings = o.optInt("warnings", 0),
+                warningReason = o.optString("warningReason", ""),
+                segmentCount = o.optLong("segmentCount", 0L),
+                ignoredSegmentCount = o.optLong("ignoredSegmentCount", 0L),
+                viewCount = o.optLong("viewCount", 0L),
+                minutesSaved = o.optDouble("minutesSaved", 0.0),
+            )
+        }
+    }
+
+    /**
+     * **视频标签块**（`GET /api/videoLabels/<hash前4位>`，2026-11-01）。
+     *
+     * 与 [fetchSegments] 的差别是**极轻**（实测同一视频：82 字节 vs 5724 字节）：
+     * 只返回 `videoID` + `segments[0].category`，没有时间点/UUID/投票数。
+     * 它是专门为「缩略图上打个分类角标」设计的，也正因如此才能拿来做列表页标记。
+     *
+     * 响应：`[{"videoID":"BV...","segments":[{"cid":"...","category":"sponsor"}]}]`
+     * 404 = 该前缀下没有标签（正常语义）→ 返回空块（**要缓存**，否则会反复重查）。
+     */
+    internal fun fetchVideoLabels(prefix: String): Map<String, String> {
+        if (prefix.isEmpty()) return emptyMap()
+        // ★★★ 2026-11-02 修（用户：「电脑上标的数量明显比手机上的数量少，怎么标这么多？」）。
+        //
+        // 上一版我把它改成了 `/api/skipSegments/` —— **错了**，标得太多。
+        //
+        // 两个接口语义完全不同：
+        // - `/api/videoLabels/<prefix>` = **整片标记**：只包含 `actionType == "full"`
+        //   （`segment: [0, 0]`）的视频，即「整个视频都是赞助」。**插件缩略图标签就用它**
+        //   （`videoLabelRequest.ts` 直接 `GET /api/videoLabels/${prefix}`）。
+        // - `/api/skipSegments/<prefix>` = **任何位置有片段**的视频。
+        //
+        // 真机实证（同一批空间页视频）：
+        // ```
+        // BV16taJ6qEGx  videoLabels=1  有 full 段 = True    ← 两边都标
+        // BV1T4nd6REWN  videoLabels=0  有 full 段 = False   ← 插件不标，我错标了
+        // BV1YEnv6zEM9  videoLabels=0  有 full 段 = False   ← 同上
+        // ```
+        // ⇒ 必须用 `videoLabels`，标签数量才与电脑端一致。
+        val body = get("${base()}/videoLabels/${urlEncode(prefix)}") ?: return emptyMap()
+        return runCatching {
+            val arr = JSONArray(body)
+            val out = LinkedHashMap<String, String>()
+            for (i in 0 until arr.length()) {
+                val v = arr.optJSONObject(i) ?: continue
+                val id = v.optString("videoID", "").trim()
+                if (id.isEmpty()) continue
+                val segs = v.optJSONArray("segments") ?: continue
+                // 上游就是取**第一个**片段的分类（`segments?.[0]?.category`）
+                val cat = segs.optJSONObject(0)?.optString("category", "").orEmpty().trim()
+                if (cat.isNotEmpty()) out[id] = cat
+            }
+            out
+        }.getOrElse {
+            Logger.w("sponsor", "videoLabels parse failed: ${it.javaClass.simpleName}")
+            emptyMap()
+        }
+    }
+
+    /**
+     * **锁定分类**（`GET /api/lockCategories`，2026-11-01 第二批）。
+     *
+     * 服务端可以锁定某个视频的某些分类（不接受标注、也不返回片段）。
+     * 拿到锁之后要**告诉用户**，否则「明明有标注却不跳」看起来像模块坏了。
+     *
+     * 404 = 没有锁定（正常语义），返回空列表而不是失败。
+     */
+    internal fun fetchLockCategories(bvid: String): List<LockCategoryPolicy.Lock> {
+        if (bvid.isEmpty()) return emptyList()
+        val body = get("${base()}/lockCategories?videoID=${urlEncode(bvid)}") ?: return emptyList()
+        return LockCategoryPolicy.parse(body)
+    }
+
+    /** 贡献数据：任一请求失败 → Failure；404 = 无记录按 0 处理（上游语义）。 */    fun fetchUserStats(userId: String): Result<UserContributionStats> {
+        val encoded = urlEncode(userId)
+        val views = statField("${base()}/getViewsForUser?userID=$encoded", "viewCount")
+            ?: return Result.failure(IllegalStateException("views unavailable"))
+        val saved = statField("${base()}/getSavedTimeForUser?userID=$encoded", "timeSaved")
+            ?: return Result.failure(IllegalStateException("savedTime unavailable"))
+        return Result.success(UserContributionStats(views.toLong().coerceAtLeast(0L), saved.coerceAtLeast(0.0)))
+    }
+
+    private fun statField(url: String, field: String): Double? {
+        val body = get(url) ?: return null
+        return runCatching { JSONObject(body).optDouble(field, 0.0) }
+            .getOrElse { Logger.w("sponsor", "stat parse failed: ${it.javaClass.simpleName}"); null }
+    }
+
+    private fun post(url: String, body: String?): MutationResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            val u = URL(url)
+            if (!allowedUrl(u)) {
+                Logger.e("sponsor", "refuse non-whitelisted post url host=${u.host}")
+                return MutationResult(false, -1, "refused url")
+            }
+            conn = (u.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("origin", HEADER_ORIGIN)
+                setRequestProperty("x-ext-version", HEADER_EXT_VERSION)
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                }
+            }
+            if (body != null) conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            MutationResult(code in 200..299, code, text.ifBlank { "HTTP $code" })
+        } catch (t: Throwable) {
+            MutationResult(false, -1, t.message ?: t.javaClass.simpleName)
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun urlEncode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    internal fun msToSeconds(value: Int): Double =
+        kotlin.math.round(value.coerceAtLeast(0) / 1000.0 * 1000.0) / 1000.0
+}

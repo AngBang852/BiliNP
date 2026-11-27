@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material Design 3 色调（深色）。同一颗种子色 #FB7299 的暗色音阶。 -->
+    <color name="md_primary">#FFB1C8</color>
+    <color name="md_on_primary">#5E1133</color>
+    <color name="md_primary_container">#7B2949</color>
+    <color name="md_on_primary_container">#FFD9E2</color>
+
+    <color name="md_secondary">#E3BDC6</color>
+    <color name="md_on_secondary">#422931</color>
+    <color name="md_secondary_container">#5A4048</color>
+    <color name="md_on_secondary_container">#FFD9E2</color>
+
+    <color name="md_tertiary">#EFBD94</color>
+    <color name="md_on_tertiary">#47290B</color>
+
+    <color name="md_error">#FFB4AB</color>
+    <color name="md_on_error">#690005</color>
+
+    <color name="md_surface">#191113</color>
+    <color name="md_on_surface">#EDE0E1</color>
+    <color name="md_surface_variant">#524345</color>
+    <color name="md_on_surface_variant">#D6C2C5</color>
+    <color name="md_surface_container">#26191C</color>
+    <color name="md_surface_container_high">#312326</color>
+    <color name="md_outline">#9E8C8F</color>
+    <color name="md_outline_variant">#524345</color>
+</resources>

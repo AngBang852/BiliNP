@@ -1,0 +1,182 @@
+package com.bilipnp.app.feature.roam
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.util.Logger
+import com.bilipnp.app.feature.compat.CompatReflect
+import io.github.libxposed.api.XposedInterface
+
+/**
+ * 「报告评论审查结果」的装钩层（批次20，site 110）。
+ *
+ * 链路：`com.bilibili.lib.moss.util.a#intercept` 命中 `POST /x/v2/reply/add` 且响应 `code == 0` →
+ * 取 `data.rpid`（附带从表单请求体取 `oid` / `pictures`）→ 500ms 后 `ReplyMoss#replyInfo(rpid)` 快查 →
+ * 结果「有效」则 8s（带图 15s）后复查一次；异常时按时序用 Toast 报告。
+ *
+ * 为什么走 okhttp 而不是 Moss 钩子：7.4.0 的 `ReplyMoss` **没有**「发评论」方法
+ * （实测只有 atSearch/detailList/dialogList/mainList/previewList/replyInfo/searchItem/
+ * searchItemPreHook/shareRepliesInfo/suggestEmotes/userCallback），发布动作在 okhttp 的
+ * `/x/v2/reply/add` 上，且该路径在 classes5/classes15 各 1 条字符串命中 —— 只能从这一层观察。
+ */
+internal object CommentCheckFeature {
+
+    private const val F = HookRegistry.FEATURE_ROAM
+    private const val TAG = "comment_check"
+
+    private val main = Handler(Looper.getMainLooper())
+    private val statuses = linkedMapOf<Int, String>()
+    private var appCtx: Context? = null
+
+    internal fun enabled(): Boolean = RoamFeature.enabled() && Prefs.bool(CommentCheckPolicy.KEY)
+
+    internal fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+        statuses.clear()
+        appCtx = runCatching { appContext.applicationContext }.getOrNull()
+
+        val outcome = OkHttpJsonRewrite.armObserve(
+            xp, cl,
+            F, CommentCheckPolicy.SITE, CommentCheckPolicy.SIG,
+            on = enabled(),
+            path = CommentCheckPolicy.PATH_ADD,
+            tag = TAG,
+            isTarget = { CommentCheckPolicy.isAddReply(it) },
+            observe = { request, text -> onAddReply(cl, request, text) },
+        )
+        register(outcome.resolved, outcome.armed, outcome.reason)
+
+        Logger.i(
+            "roam",
+            "comment_check batch20: " + statuses.entries.joinToString(" ") { "${it.key}=${it.value}" } +
+                "  [site110 POST ${CommentCheckPolicy.PATH_ADD} -> ReplyMoss.replyInfo]",
+        )
+        Logger.i("roam", HookRegistry.report())
+    }
+
+    /** 观察点：只在 `code == 0` 且拿得到 `rpid` 时才排检查，其他情况一律不动。 */
+    private fun onAddReply(cl: ClassLoader, request: Any?, text: String?) {
+        if (!enabled()) return
+        if (CommentCheckPolicy.codeOf(text) != 0) return
+        val rpid = CommentCheckPolicy.rpidOf(text) ?: return
+        val body = requestBodyText(request, cl)
+        val oid = CommentCheckPolicy.formField(body, "oid")?.toLongOrNull()?.takeIf { it > 0L }
+        val picture = CommentCheckPolicy.hasPicture(body)
+        Logger.i("roam", "$TAG: published rpid=$rpid oid=$oid picture=$picture")
+        main.postDelayed(
+            { checkAsync(cl, rpid, oid, picture, quick = true) },
+            CommentCheckPolicy.QUICK_DELAY_MS,
+        )
+    }
+
+    /** 快查 →（有效则）复查。两次都在工作线程上跑 Moss，结果回主线程。 */
+    private fun checkAsync(cl: ClassLoader, rpid: Long, oid: Long?, picture: Boolean, quick: Boolean) {
+        Thread {
+            val verdict = runCatching { probe(cl, rpid, oid) }.getOrDefault(CommentCheckPolicy.Verdict.UNKNOWN)
+            main.post {
+                if (quick) {
+                    if (verdict == CommentCheckPolicy.Verdict.VALID) {
+                        // 快查有效先是静默的（上游同）：排复查
+                        main.postDelayed(
+                            { checkAsync(cl, rpid, oid, picture, quick = false) },
+                            CommentCheckPolicy.normalDelayMs(picture),
+                        )
+                    } else {
+                        report(verdict, checked = false)
+                    }
+                } else {
+                    report(verdict, checked = true)
+                }
+            }
+        }.also { it.isDaemon = true }.start()
+    }
+
+    private fun report(verdict: CommentCheckPolicy.Verdict, checked: Boolean) {
+        val msg = CommentCheckPolicy.message(verdict, checked)
+        Logger.i("roam", "$TAG: verdict=${verdict.name} checked=$checked -> $msg")
+        val ctx = appCtx ?: return
+        runCatching { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show() }
+    }
+
+    /**
+     * 一次完整判定（照抄上游 `checkCommentInternal`）：
+     * `replyInfo(rpid)` 抛 `BusinessException(code=-404)` ⇒ 有效（还没索引到也是存在）；
+     * 否则「抛了非 -404 异常 / 返回了默认实例」都算异常，再用 `detailList(oid, root=rpid, type=1)`
+     * 里的 `BusinessException(code=12006)` 区分删除。
+     */
+    private fun probe(cl: ClassLoader, rpid: Long, oid: Long?): CommentCheckPolicy.Verdict {
+        val mossCls = Class.forName(CommentCheckPolicy.MOSS_CLASS, false, cl)
+        val moss = CompatReflect.newInstance(mossCls) ?: return CommentCheckPolicy.Verdict.UNKNOWN
+
+        val reqCls = Class.forName(CommentCheckPolicy.REQ_CLASS, false, cl)
+        val reqBuilder = CompatReflect.callStatic(reqCls, "newBuilder")
+            ?: return CommentCheckPolicy.Verdict.UNKNOWN
+        CompatReflect.callMethod(reqBuilder, "setRpid", rpid)
+        val req = CompatReflect.callMethod(reqBuilder, "build")
+            ?: return CommentCheckPolicy.Verdict.UNKNOWN
+
+        val (reply, error) = invokeOrError(moss, CommentCheckPolicy.MOSS_REPLY_INFO, req)
+        val notFound = errorCode(error) == CommentCheckPolicy.CODE_NOT_FOUND
+
+        val replyCls = Class.forName(CommentCheckPolicy.REPLY_CLASS, false, cl)
+        val default = CompatReflect.callStatic(replyCls, CommentCheckPolicy.REPLY_INFO_DEFAULT)
+        val isDefault = reply == null || reply == default
+
+        if (!isDefault && reply != null) return CommentCheckPolicy.Verdict.VALID
+        if (notFound) return CommentCheckPolicy.Verdict.VALID
+
+        // ---- 到这里是「异常」：只有拿到 oid 才能细分折叠 / 删除 -----------------------
+        if (oid == null) {
+            return CommentCheckPolicy.verdict(true, false, false, oidKnown = false)
+        }
+        val detailCls = Class.forName(CommentCheckPolicy.DETAIL_REQ_CLASS, false, cl)
+        val detailBuilder = CompatReflect.callStatic(detailCls, "newBuilder")
+            ?: return CommentCheckPolicy.verdict(true, false, false, oidKnown = false)
+        CompatReflect.callMethod(detailBuilder, "setOid", oid)
+        CompatReflect.callMethod(detailBuilder, "setRoot", rpid)
+        // 上游写的是 `type = 1`（Int），但 7.4.0 的 setType 收的是 J —— 这里必须传 Long
+        CompatReflect.callMethod(detailBuilder, "setType", 1L)
+        val detailReq = CompatReflect.callMethod(detailBuilder, "build")
+            ?: return CommentCheckPolicy.verdict(true, false, false, oidKnown = false)
+
+        val (_, detailError) = invokeOrError(moss, CommentCheckPolicy.MOSS_DETAIL_LIST, detailReq)
+        val deleted = errorCode(detailError) == CommentCheckPolicy.CODE_DELETED
+        return CommentCheckPolicy.verdict(true, false, deleted, oidKnown = true)
+    }
+
+    /** 读表单请求体（`RequestBody.writeTo(okio.Buffer)` → `Buffer.readUtf8()`）。拿不到返 null。 */
+    private fun requestBodyText(request: Any?, cl: ClassLoader): String? = runCatching {
+        val body = CompatReflect.callMethod(request ?: return null, "body") ?: return null
+        val bufferCls = Class.forName("okio.Buffer", false, cl)
+        val buffer = bufferCls.getDeclaredConstructor().also { it.isAccessible = true }.newInstance()
+        if (!CompatReflect.invokeVoid(body, "writeTo", buffer)) return null
+        CompatReflect.callMethod(buffer, "readUtf8") as? String
+    }.getOrNull()
+
+    /** 直接 `Method.invoke` 一次，把 `InvocationTargetException` 的 cause 交出来（`CompatReflect` 会把它吞掉）。 */
+    private fun invokeOrError(target: Any, name: String, arg: Any?): Pair<Any?, Throwable?> {
+        val method = target.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 1 }
+            ?: return null to null
+        return runCatching {
+            method.isAccessible = true
+            method.invoke(target, arg) to null
+        }.getOrElse { null to (it.cause ?: it) }
+    }
+
+    /** 从 `BusinessException` 取 `code`（不是该类型或取不到返 null）。 */
+    private fun errorCode(error: Throwable?): Int? {
+        if (error == null) return null
+        return runCatching { CompatReflect.callMethod(error, "getCode") as? Int }.getOrNull()
+    }
+
+    private fun register(resolved: Boolean, armed: Boolean, reason: String) {
+        val ok = HookRegistry.register(F, CommentCheckPolicy.SITE, CommentCheckPolicy.SIG, resolved, armed, reason)
+        statuses[CommentCheckPolicy.SITE] = when {
+            !ok -> "DUP"
+            armed -> "ARMED"
+            else -> "MISSED"
+        }
+    }
+}

@@ -1,0 +1,120 @@
+package com.bilipnp.app.feature.entry.menu
+
+import android.content.Context
+import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.feature.entry.PrefKit
+import com.bilipnp.app.feature.sponsor.SponsorServer
+import com.bilipnp.app.feature.sponsor.SponsorServerAction
+
+/**
+ * 子页「空降助手 → 服务器连接」（2026-11-04）。
+ *
+ * ## 与浏览器插件对齐的层次
+ *
+ * | 行 | 地址 | 控件 |
+ * |---|---|---|
+ * | 主站 | `https://bsbsb.top` | 只读（不可停用） |
+ * | 备用 1 | `https://bsbsb.cc` | **开关** |
+ * | 备用 2（官方别名） | `http://103.236.70.57:9876` | **开关** |
+ * | 自定义地址 | 手填 | **开关** + 输入框 |
+ * | 检测全部节点 | — | 点行执行 |
+ * | 重置为官方清单 | — | 点行执行 |
+ *
+ * 用户 2026-11-04：「备用地址/自定义地址改成开关启用停用」——所以前几行都是
+ * 右侧开关（`MenuKit.switchRow`），点行不再切换状态；只有「检测」「重置」是点行动作。
+ *
+ * 开关的键由 [SponsorServer.enabledKey] 给出：官方备用按 host 生成，
+ * 自定义那格固定一个键（改地址不丢状态）。**没写过 = 启用**。
+ */
+internal object SponsorServerMenu {
+
+    fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
+        MenuKit.section(screen, ctx, cl, "服务器连接") { sink ->
+            // ---- 主站（只读）----
+            sink(
+                PrefKit.infoRow(
+                    ctx, cl,
+                    "主站 ${SponsorServer.hostOf(SponsorServer.OFFICIAL_MAIN)}",
+                    SponsorServerAction.currentText(),
+                ),
+            )
+
+            // ---- 官方备用：开关 ----
+            for (base in SponsorServer.OFFICIAL_BACKUPS) {
+                sink(
+                    MenuKit.switchRow(
+                        ctx, cl,
+                        SponsorServer.enabledKey(base),
+                        "备用地址 ${SponsorServer.hostOf(base)}",
+                        SponsorServerAction.rowSummary(base),
+                        SponsorServer.isEnabled(base),
+                    ),
+                )
+            }
+
+            // ---- 自定义：开关 + 地址输入框 ----
+            sink(
+                MenuKit.switchRow(
+                    ctx, cl,
+                    Prefs.K_SPONSOR_SERVER_ON_CUSTOM,
+                    "自定义地址",
+                    SponsorServer.custom().ifEmpty { "未填写" },
+                    Prefs.bool(Prefs.K_SPONSOR_SERVER_ON_CUSTOM, true),
+                ),
+            )
+            sink(
+                MenuKit.textRowPlain(
+                    ctx, cl,
+                    Prefs.K_SPONSOR_SERVER_CUSTOM,
+                    "自定义地址（输入）",
+                    hint = "https://example.com（空 = 不用）",
+                    summary = "",
+                    read = { Prefs.string(Prefs.K_SPONSOR_SERVER_CUSTOM) },
+                    write = { raw ->
+                        val msg = SponsorServerAction.saveCustom(raw)
+                        MenuKit.toast(ctx, msg)
+                        SponsorServerMenuRefresh.hook?.invoke()
+                        msg
+                    },
+                ),
+            )
+
+            // ---- 检测全部（一行）----
+            sink(
+                PrefKit.infoRowClickable(
+                    ctx, cl, "检测全部节点",
+                    "依次请求各节点的标注接口，结果会写在这里",
+                ) {
+                    MenuKit.toast(ctx, "正在检测…")
+                    SponsorServerAction.probeAll { text ->
+                        MenuKit.toast(ctx, text)
+                        SponsorServerMenuRefresh.hook?.invoke()
+                    }
+                },
+            )
+
+            // ---- 重置 ----
+            sink(
+                PrefKit.infoRowClickable(
+                    ctx, cl, "重置为官方清单",
+                    "清掉自定义地址、恢复所有节点、重新从主站开始",
+                ) {
+                    val msg = SponsorServerAction.reset()
+                    MenuKit.toast(ctx, msg)
+                    SponsorServerMenuRefresh.hook?.invoke()
+                },
+            )
+        }
+    }
+}
+
+/**
+ * 页面重绘钩子（与 `UposRefresh` 同一套路）。
+ *
+ * 行上的状态文案（「使用中」/「候选」/「已停用」）是在**填充页面时**算出来的，
+ * 所以点完按钮必须让页面重建一次，否则看到的还是旧状态。
+ */
+internal object SponsorServerMenuRefresh {
+    @Volatile
+    var hook: (() -> Unit)? = null
+}
