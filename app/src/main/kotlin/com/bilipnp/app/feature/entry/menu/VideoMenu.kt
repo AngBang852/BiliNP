@@ -49,6 +49,18 @@ internal object VideoMenu {
                 MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SAVE_IMAGE, "笔记图片长按预览保存", ""),
             )
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_CMD_DMS, "移除视频浮窗", ""))
+            it(
+                MenuKit.switchRow(
+                    ctx, cl, Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER,
+                    "屏蔽播放器下方广告横幅", "",
+                ),
+            )
+            it(
+                MenuKit.switchRow(
+                    ctx, cl, Prefs.K_ADBLOCK_BLOCK_PAUSE_AD,
+                    "屏蔽暂停弹出广告", "",
+                ),
+            )
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_DM_FEEDBACK, "屏蔽弹幕氛围反馈", ""))
             it(
                 MenuKit.switchRow(ctx, cl, Prefs.K_VIDEO_BLOCK_FAN_GUIDE, "屏蔽关注UP主引导", ""),

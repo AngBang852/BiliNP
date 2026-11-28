@@ -391,6 +391,8 @@ class Module : XposedModule() {
                 // ★ 2026-11-29 目标：视频详情页剩余项。
                 runCatching { AdblockFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "video adblock install failed", it) }
+                runCatching { com.bilipnp.app.feature.adblock.PlayerAdBlockFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "player ad block install failed", it) }
                 runCatching { com.bilipnp.app.feature.adblock.VipTipFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "video vip tip install failed", it) }
                 runCatching { com.bilipnp.app.feature.adblock.BangumiAdsFeature.install(this, cl) }
