@@ -61,7 +61,7 @@ internal object HomeMenu {
         // （只带摘要「部分选项需要重启两次才能生效」），本模块早先把它渲染成了一条可点行，等于在
         // 「首页」页里又放了一个「首页」按钮。现在改成把摘要挂到页面自身（PreferenceScreen#setSummary），
         // 页内不再出现同名行。
-        PrefKit.set(screen, "setSummary", "部分选项需要重启两次才能生效")
+        PrefKit.set(screen, "setSummary", "修改后一般重启一次生效，部分选项即时生效")
 
         // —— 0. 上游第 1 条 `customize_bottom`（底栏子页）在本模块内联，位置保持在最前 ——
         // 上游这一项是**白名单**（`showing_bottom_items`，勾选=展示）；本模块按用户 2026-10-19 定案
@@ -119,17 +119,15 @@ internal object HomeMenu {
         // —— 4. 上游第 5 条：屏蔽个性化推荐指引（「禁止自动刷新」同日要求删除）——
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE, "屏蔽个性化推荐指引", "当关闭个性化推荐时，屏蔽开启指引弹窗"))
 
-        // —— 6~8. 上游第 7~9 条：其它地区分页 ——
-        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_ADD_BANGUMI, "添加其他地区番剧", "在顶部标签添加大陆/港澳台番剧分页"))
-        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_ADD_MOVIE, "添加其他地区影视", "在顶部标签添加大陆/港澳台影视分页"))
-        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_ADD_KOREA, "添加其他地区韩综", "在顶部标签添加港澳台韩综分页"))
+        // —— 6~8. 上游第 7~9 条「添加其他地区番剧/影视/韩综」已按用户要求删除 ——
+        //   菜单行与 TabInjectFeature 装钩一并移除，不再提供该入口。
 
-        // —— 9~10. 上游第 10~11 条：入口净化 ——
+        // —— 9~10. 入口净化 ——
         MenuKit.add(
             screen,
-            MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_PURIFY_GAME, "隐藏游戏中心", "移除游戏中心入口的在线数据；首页标签里的游戏入口同样需开启「启用隐藏功能」"),
+            MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_PURIFY_GAME, "隐藏游戏中心", "移除游戏中心入口的在线数据与首页顶部标签里的游戏入口"),
         )
-        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BLOCK_TOP_ACTIVITY, "隐藏右上角热门活动图标", ""))
+        // 「隐藏右上角热门活动图标」已按用户要求删除（TopActivityFeature 不再安装）。
 
         // —— 10.5（本模块自带，无上游对应项，2026-11-06 用户提出）：移除搜索框内文字 ——
         // 首页顶部搜索胶囊里的轮播热搜词/占位文本置空，搜索图标与点击跳转保留。
@@ -142,17 +140,8 @@ internal object HomeMenu {
             ),
         )
 
-        // —— 11. 上游第 13 条：头像跳转（上游键 `disable_main_page_story`）——
-        // 「移动我的页面到侧边栏」（上游 `drawer`）**已于 2026-10-20 按用户定案整项删除**：
-        // 7.4.0 主框架没有左侧抽屉可弹（见 docs 阶段记录 §3n），菜单行不出现、
-        // 底层键也不再被消费（`BottomBarFeature.drawerOn()` 恒 false）。
-        MenuKit.add(
-            screen,
-            MenuKit.switchRow(
-                ctx, cl, Prefs.K_ROAM_AVATAR_TO_MINE, "点击头像跳转“我的”页面",
-                "点击头像跳转至「我的」页面而不是快捷刷短视频",
-            ),
-        )
+        // —— 11. 上游第 13 条「点击头像跳转我的页」已按用户要求删除 ——
+        //   AvatarToMineFeature 的早装/晚装调用一并移除。
 
         // —— 13. 上游第 14~16 条（最近使用 / 动态角标 / 封面比例）：**2026-10-20 用户要求整组删除** ——
         // 三行不再出现；底层键（roam.block_recent / roam.dyn_no_up_recall / roam.cover_ratio）

@@ -112,7 +112,6 @@ object AdblockFeature {
         site20RemoveCmdDms(xp, cl)
         site21BlockUpdate(xp, cl)
         site41DmFeedback(xp, cl)
-        site42TopActivity(xp, cl)
         site43SearchPurify(xp, cl)
         site45SearchPurifyPage(xp, cl)
         site46BangumiAds(xp, cl)
@@ -138,10 +137,7 @@ object AdblockFeature {
         DmFeedbackFeature.install(xp, cl)
     }
 
-    /** site42：隐藏右上角热门活动图标（moss 响应处理器代理，见 [TopActivityFeature]）。 */
-    private fun site42TopActivity(xp: XposedInterface, cl: ClassLoader) {
-        TopActivityFeature.install(xp, cl)
-    }
+    // site42「隐藏右上角热门活动图标」已按用户要求删除，TopActivityFeature 不再安装。
 
     /** site43/44：按类型净化搜索结果（同步改返回值 + 异步代理 handler，见 [SearchPurifyFeature]）。 */
     private fun site43SearchPurify(xp: XposedInterface, cl: ClassLoader) {

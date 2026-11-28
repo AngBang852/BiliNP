@@ -578,9 +578,7 @@ internal object BottomBarFeature {
         capture(bottom)
         filterBottom(bottom)
         filterTopTabs(tabData)
-        // 同一出口处理「添加其他地区番剧/影视/韩综」与「隐藏游戏中心」——旧钩点 a#k 在真机不触发。
-        runCatching { TabInjectFeature.injectIntoTabData(tabData) }
-            .onFailure { Logger.w("roam", "tab inject failed: ${it.javaClass.simpleName}") }
+        // 「添加其他地区番剧/影视/韩综」已按用户要求删除；这里只保留隐藏游戏中心。
         runCatching { TabInjectFeature.purifyGameTabData(tabData) }
             .onFailure { Logger.w("roam", "purify game failed: ${it.javaClass.simpleName}") }
     }

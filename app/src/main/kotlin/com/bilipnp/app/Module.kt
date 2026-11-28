@@ -123,7 +123,13 @@ class Module : XposedModule() {
         //   等 onHostReady 的 entry-only 分支只装入口，避免未适配的 early Hook 先挂上去。
         val entryOnlyHost = HostVersion.isEntryOnlyHostClassLoader(cl)
         if (entryOnlyHost) {
-            Logger.i("lifecycle", "entry-only host detected: skip all early feature hooks")
+            Logger.i("lifecycle", "entry-only host detected: install home tab/search early hooks only")
+            // 9.21 首页 tab 数据在 Application.onCreate 前装配完；顶部标签/游戏中心
+            // 必须走 BottomBarFeature 的早期解析出口，搜索框文字同理走 installEarly。
+            runCatching { com.bilipnp.app.feature.roam.BottomBarFeature.installEarly(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only bottom early failed: ${it.javaClass.simpleName}") }
+            runCatching { HomeSearchTextFeature.installEarly(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only search early failed: ${it.javaClass.simpleName}") }
         }
         val earlyAllowed: Set<String> =
             if (entryOnlyHost) emptySet()
@@ -136,9 +142,7 @@ class Module : XposedModule() {
             // 配置与签名闸门在钩子内部延迟判定（见 BottomBarFeature.gateOpen）。
             runCatching { com.bilipnp.app.feature.roam.BottomBarFeature.installEarly(this, cl) }
                 .onFailure { Logger.w("lifecycle", "early bottom install failed: ${it.javaClass.simpleName}") }
-            // 首页头像 → 「我的」：同样是早装（晚装会错过启动期的入口配置）。
-            runCatching { com.bilipnp.app.feature.roam.AvatarToMineFeature.installEarly(this, cl) }
-                .onFailure { Logger.w("lifecycle", "early avatar install failed: ${it.javaClass.simpleName}") }
+            // 「点击头像跳转我的页」已按用户要求删除，不再早装 AvatarToMineFeature。
             // ★ 2026-10-22 用户：「隐藏的项目会先显示再消失」——
             //   「我的」页三个渲染点钩子（样式 / 入口 / 过滤+净化）原来要等 `DexWarmUp.awaitReady`
             //   （实测 +3.2s）之后才装，而页面首帧可能在那之前就用**未过滤**数据渲染过，
@@ -362,6 +366,13 @@ class Module : XposedModule() {
                     .onFailure { Logger.e("hook", "mine_style install failed", it) }
                 runCatching { MinePurifyFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "mine_purify install failed", it) }
+                // ★ 2026-11-29 目标：首页顶部标签/游戏中心图标/搜索框文字。
+                //   JsonHookFeature 负责 TabResponse（隐藏顶部标签 + 游戏中心 tab）；
+                //   HomeSearchTextFeature 负责搜索胶囊文字；两者都只按开关生效。
+                runCatching { JsonHookFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "home json install failed", it) }
+                runCatching { HomeSearchTextFeature.installEarly(this, cl) }
+                    .onFailure { Logger.e("hook", "home search text install failed", it) }
                 Logger.i(
                     "hook",
                     "install done: entry-only surface in ${System.currentTimeMillis() - t0}ms",

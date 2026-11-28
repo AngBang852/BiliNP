@@ -42,7 +42,7 @@ internal object HomeTabPolicy {
 
     internal const val TITLE = "需要隐藏的顶部标签"
     internal const val MSG_KEEP_ONE = "请勿全部选择：至少保留一个顶部标签（本次未保存）"
-    internal const val MSG_SAVED = "已保存，重启两次后生效"
+    internal const val MSG_SAVED = "已保存，重启一次或下拉刷新首页后生效"
     internal const val MSG_SAVE_FAILED = "保存失败：该键未开放或配置过长"
     internal const val MSG_DIALOG_FAILED = "打开配置框失败："
 

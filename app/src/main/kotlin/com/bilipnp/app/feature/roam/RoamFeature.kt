@@ -147,8 +147,7 @@ object RoamFeature {
         // ---- 批次5 site23：详情页显示 AV 号（EnableAvFeature，BVCompat+blconfig�?--
         EnableAvFeature.install(xp, cl)
 
-        // ---- 批次5 site25：点击首页头像跳转「我的」（AvatarToMineFeature�?-----------
-        AvatarToMineFeature.install(xp, cl)
+        // 批次5 site25「点击首页头像跳转我的」已按用户要求删除，不再安装。
 
         // ---- 批次7 site27..29：复制治理（CopyGuardFeature，框架锚�?+ 栈分类） --------
         CopyGuardFeature.install(xp, cl)
@@ -231,8 +230,7 @@ object RoamFeature {
         // ---- 批次8 A �?site37..39：下载权�?+ 小窗（DownloadRightsFeature，宿主判定入口） --
         DownloadRightsFeature.install(xp, cl)
 
-        // ---- 批次8 A �?site40：首页添加其它地区分区（TabInjectFeature，TabResponse 钩点�?--
-        TabInjectFeature.install(xp, cl)
+        // 批次8 site40「添加其他地区番剧/影视/韩综」已按用户要求删除，不再安装。
 
         // ---- 批次8 A �?site41：禁用免费试看大会员清晰度（TryWatchFeature，protobuf getter�?--
         TryWatchFeature.install(xp, cl)

@@ -212,6 +212,9 @@ object JsonHookFeature {
             Prefs.bool(Prefs.K_ROAM_BLOCK_TIPS, false) ||
             // 批次14：屏蔽个性化推荐指引（`RecommendModeGuidanceConfig` → null）也挂在这个钩面上
             Prefs.bool(Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE, false) ||
+            // ★ 2026-11-29：首页顶部标签隐藏也走 TabResponse 的 fastjson 出口；
+            //   之前漏在总门控外，菜单勾了但 JsonHookFeature 根本不装。
+            HomeTabPolicy.parse(Prefs.string(HomeTabPolicy.KEY)).isNotEmpty() ||
             drawerOn || hiddenTitles.isNotEmpty()
         if (!anyTargetOn) {
             HookRegistry.register(F, 22, sig, resolved = true, armed = false, reason = "disabled by config")
@@ -321,7 +324,9 @@ object JsonHookFeature {
     @Suppress("UNCHECKED_CAST")
     private fun purifyHomeTabs(resp: Any) {
         val hidden = parseHiddenTabs(Prefs.string(Prefs.K_ADBLOCK_HOME_TABS))
-        val dropGame = HiddenGateFeature.gate(Prefs.bool(Prefs.K_ADBLOCK_PURIFY_GAME, false))
+        // 用户 2026-11-29 明确要「隐藏游戏中心图标」：不再要求额外开启隐藏总闸，
+        // 开关本身就是唯一门控（TabResponse 的 top 游戏入口 + EventEntranceModel 同键）。
+        val dropGame = Prefs.bool(Prefs.K_ADBLOCK_PURIFY_GAME, false)
         val hideTop = HomeTabPolicy.parse(Prefs.string(HomeTabPolicy.KEY))
         // ★ 2026-10-21：净化红点同时覆盖底栏 tab 角标（MainResourceManager$Tab.redDot，
         //   RedDot{number,type}；用户：「底栏关注按钮有红点」——关注流未读数 9 那个）。

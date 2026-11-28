@@ -191,7 +191,7 @@ internal object BottomBarPolicy {
     internal const val MSG_NO_CAPTURE =
         "没有读到首页底栏数据（读取顺序：运行期捕获 → 宿主缓存 $HOST_TAB_CACHE_FILE）：先打开一次首页，再回来配置"
     internal const val MSG_KEEP_ONE = "至少要保留一项底栏：不能全部勾选（本次未保存）"
-    internal const val MSG_SAVED = "已保存，重启两次后生效"
+    internal const val MSG_SAVED = "已保存，重启一次或切回首页后生效"
     internal const val MSG_DIALOG_FAILED = "打开配置框失败："
 
     /** 一项底栏（`id` = tabId，`name` = 中文名，`uri` = 跳转地址，用于「我的」识别）。 */
