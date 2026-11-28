@@ -494,6 +494,11 @@ object RoamFeature {
      *   （上�?`DynAll.kt` / `DynVideo.kt` 正是分别挂这两处）；
      * - 红线：新建列表（[ProtoListFilter]）；判定失败不过滤；两项配置全空 = 零动作�?
      */
+    /** 入口先行模式只装动态页过滤（不装其它漫游功能）。 */
+    internal fun installDynFilterOnly(xp: XposedInterface, cl: ClassLoader) {
+        installDynFilter(xp, cl)
+    }
+
     private fun installDynFilter(xp: XposedInterface, cl: ClassLoader) {
         val sig = "roam.dyn_filter(dynAll+dynVideo)"
         val types = DynFilterPolicy.parseTypes(Prefs.string(Prefs.K_ROAM_DYN_TYPES))

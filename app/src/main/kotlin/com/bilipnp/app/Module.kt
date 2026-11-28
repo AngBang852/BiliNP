@@ -384,6 +384,10 @@ class Module : XposedModule() {
                     .onFailure { Logger.e("hook", "home feed brpc install failed", it) }
                 runCatching { HomeFeedConvertFeature.install(this, cl, ctx) }
                     .onFailure { Logger.e("hook", "home feed convert install failed", it) }
+                // ★ 2026-11-29 目标：动态页按类型/关键词/时长/播放/评论/点赞过滤。
+                //   只装 DynFilter（DynamicMoss.dynAll/dynVideo），不放开其它 roam 功能。
+                runCatching { com.bilipnp.app.feature.roam.RoamFeature.installDynFilterOnly(this, cl) }
+                    .onFailure { Logger.e("hook", "dyn filter install failed", it) }
                 Logger.i(
                     "hook",
                     "install done: entry-only surface in ${System.currentTimeMillis() - t0}ms",
