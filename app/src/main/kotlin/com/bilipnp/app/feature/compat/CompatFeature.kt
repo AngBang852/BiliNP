@@ -44,14 +44,11 @@ object CompatFeature {
                 PartFixResumeHub.install(xp, cl)
                 // site 1：新式动态详情页评论修复（锚点 classes18 全量实测，2026-10-14）。
                 DynamicCommentFix.install(xp, cl)
-                // site 2：图文评论+图片查看器（锚点 c13/classes3/classes14 全量实测，2026-10-14）。
-                CommentImageFix.install(xp, cl)
+                // 修复图文评论已按用户要求删除，不再安装 CommentImageFix。
                 // site 4：小站图文/Opus 帖子恢复（resume 驱动，i2 锚 c18:728742 实测）。
                 SmallStationPostFix.install(xp, cl)
-                // site 5：UGC 合集多 P 路由修复（w1 锚 dex10_dump:121919/113175 实测）。
-                UgcSeasonMultipartFix.install(xp, cl)
-                // site 6：稍后再看（BiliCall.n/m 锚 dex4_dump:325/667 实测）。
-                WatchLaterFix.install(xp, cl)
+                // 修复合集分P播放已按用户要求删除，不再安装 UgcSeasonMultipartFix。
+                // 修复稍后再看已按用户要求删除，不再安装 WatchLaterFix。
                 // site 7：普通/充电 UGC 升级错误兜底（PlayURLMoss 锚 dex12_dump:25397，
                 // gRPC 头链 MethodDescriptor$i/$b + lite/b.b + HeadersKt d/i/n/j 全实测）。
                 PlayerUniteFix.install(xp, cl)

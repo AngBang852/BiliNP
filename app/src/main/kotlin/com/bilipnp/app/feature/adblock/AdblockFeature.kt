@@ -295,6 +295,12 @@ object AdblockFeature {
      * 分隔符集合与 [HomeFilterConfig] 一致（`,`, `，`, `\n`, `、`）。
      */
     private fun relateTitleFilter(): ((String?) -> Boolean)? {
+        // 「按关键词过滤（视频下方推荐）」已按用户要求删除。
+        return null
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun relateTitleFilterRemoved(): ((String?) -> Boolean)? {
         if (!Prefs.bool(Prefs.K_ROAM_ALSO_RELATE)) return null
         val keywords = Prefs.string("roam.home.title")
             .split(',', '，', '\n', '、')
@@ -317,8 +323,9 @@ object AdblockFeature {
         val relateMode = AdFilter.normalizeRelateMode(Prefs.string(Prefs.K_ROAM_RELATE_MODE, "off"))
         // 批次16：上游另有两个独立开关（仅UP主投稿视频 / 移除所有内容），并进同一处过滤，
         // 优先级 nothing > only_av > relateMode（上游 RemoveRelateNothing 本来就清空全部）。
-        val sweepAll = Prefs.bool(Prefs.K_VIDEO_RELATE_NOTHING) || relateMode == "nothing"
-        val avOnly = !sweepAll && (Prefs.bool(Prefs.K_VIDEO_RELATE_ONLY_AV) || relateMode == "only_av")
+        // 「仅UP主投稿视频 / 移除所有内容」已按用户要求删除，不再读取旧配置。
+        val sweepAll = relateMode == "nothing"
+        val avOnly = !sweepAll && relateMode == "only_av"
         val ok = runCatching blk@{
             val reply = Class.forName(VIEW_REPLY, false, cl)
             val relate = Class.forName(RELATE, false, cl)
@@ -746,14 +753,14 @@ object AdblockFeature {
     )
 
     private fun siteComments(xp: XposedInterface, cl: ClassLoader) {
-        val keywords = Prefs.string(Prefs.K_ADBLOCK_COMMENT_KEYWORDS)
-            .split('\n').map { it.trim() }.filter { it.isNotEmpty() }.take(64).toSet()
-        val regexMode = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_REGEX, false)
+        // 评论关键词/正则/等级/屏蔽评论区已按用户要求删除；保留 onlyAt/goods/feedback。
+        val keywords = emptySet<String>()
+        val regexMode = false
         val onlyAt = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_ONLYAT, false)
-        val levelThreshold = Prefs.string(Prefs.K_ADBLOCK_COMMENT_LEVEL)
-            .trim().toIntOrNull()?.coerceIn(0, 10) ?: 0
+        // 按评论等级过滤已按用户要求删除。
+        val levelThreshold = 0
         // 「屏蔽视频评论区」（哔哩漫游 He De(4)：MainListReq.getType()==1 → 空 MainListReply）
-        val blockComment = Prefs.bool(Prefs.K_ADBLOCK_BLOCK_COMMENT, false)
+        val blockComment = false
         // 屏蔽UP主带货评论（上游 Settings.BlockCommentGoods → ReplyListBase.needRemove(goods)）
         val goods = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_GOODS, false)
         // 屏蔽评论氛围反馈（上游 Settings.BlockCommentFeedback → reply.qoe.type==3 清 qoe）
@@ -1001,7 +1008,8 @@ object AdblockFeature {
 
     private fun site18ViewReplyExtras(xp: XposedInterface, cl: ClassLoader) {
         val guideOn = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_GUIDE, false)
-        val seasonRaw = Prefs.bool(Prefs.K_ADBLOCK_RM_UGC_SEASON, false)
+        // 「移除视频下方的分集列表」已按用户要求删除。
+        val seasonRaw = false
         val vipLabelRaw = Prefs.bool(Prefs.K_ADBLOCK_RM_UP_VIP_LABEL, false)
         // 上游 He.java:379-384：分集列表与UP大会员标识都在 `hidden && 该项开关` 的门控里，
         // 本模块照做（见 HiddenGatePolicy.GATED）。评论引导无对应上游门控证据，不联动。

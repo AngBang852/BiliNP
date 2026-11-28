@@ -142,7 +142,7 @@ object RoamFeature {
         RoamUiBeautify.install(xp, cl)
 
         // ---- 批次5 site22：进入视频页自动点赞（AutoLikeFeature�?.4.0 替代数据面） -
-        AutoLikeFeature.install(xp, cl)
+        // 自动点赞已按用户要求删除，不再安装 AutoLikeFeature。
 
         // ---- 批次5 site23：详情页显示 AV 号（EnableAvFeature，BVCompat+blconfig�?--
         EnableAvFeature.install(xp, cl)
@@ -276,8 +276,7 @@ object RoamFeature {
         // ---- 批次8 第八�?site51：强制旧版直播间样式（LiveRoomLegacyFeature�?----
         LiveRoomLegacyFeature.install(xp, cl)
 
-        // ---- 批次8 第八�?site52：过滤渐变色弹幕（BlockColorfulFeature�?----
-        BlockColorfulFeature.install(xp, cl)
+        // 过滤渐变色弹幕已按用户要求删除，不再安装 BlockColorfulFeature。
 
         // ---- 批次8 第八�?site54：启动图与启�?Logo（SplashFeature�?----
         Logger.i("roam", "roam install: reach splash section")
@@ -291,7 +290,7 @@ object RoamFeature {
 
         // ---- 批次8 第八�?site55：解除播放限制（PlayLimitFeature，playurl 回包�?PlayAbilityConf.show_�?----
         Logger.i("roam", "install-enter: play_limit")
-        PlayLimitFeature.install(xp, cl)
+        // 解除播放限制已按用户要求删除，不再安装 PlayLimitFeature。
         Logger.i("roam", "install-leave: play_limit")
 
         // ---- 批次8 第九�?site56：强制开启番剧评论弹幕（ForceCommentFeature，分�?rights bean 构造器�?--
@@ -362,7 +361,7 @@ object RoamFeature {
         // ---- 批次18 site106：数量精确展示（宿主 com.bilibili.base.util.NumberFormat�?----
         NumberFormatFeature.install(xp, cl)
         // 批次19：不锁定屏幕旋转方向（site 107 响应侧看 dash 宽高，site 108 追踪详情页实例）----
-        NolockOrientationFeature.install(xp, cl)
+        // 不锁定屏幕旋转方向已按用户要求删除，不再安装 NolockOrientationFeature。
         // 批次20：报告评论审查结果（site 110 观察 POST /x/v2/reply/add，再�?ReplyMoss 回查�?---
         CommentCheckFeature.install(xp, cl, appContext)
         // 批次28（site 142）：长按官方表情按钮 �?弹出「本地表情」悬浮面板（评论 / 私信两处�?---
@@ -386,7 +385,7 @@ object RoamFeature {
         // 批次27：本地保存泰区视频播放进度（site 117 只看不改，记录进 roam.th.history.<sid>�?---
         ThaiHistoryFeature.install(xp, cl)
         // 批次28：禁止自动订阅合集（site 118 拦收藏请求体，把 subscribe �?0�?---
-        FavSubscribeFeature.install(xp, cl)
+        // 禁止自动订阅合集已按用户要求删除，不再安装 FavSubscribeFeature。
         // 批次29：外部视频下载器（site 119 菜单点击 + 120 播放地址缓存�?---------------
         ExternalDownloaderFeature.install(xp, cl, appContext)
         // 批次30：重定义双指缩放手势（site 121 捕获播放�?+ 122/123/124 手势三方法）------
