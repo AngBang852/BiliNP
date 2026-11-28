@@ -388,6 +388,27 @@ class Module : XposedModule() {
                 //   只装 DynFilter（DynamicMoss.dynAll/dynVideo），不放开其它 roam 功能。
                 runCatching { com.bilipnp.app.feature.roam.RoamFeature.installDynFilterOnly(this, cl) }
                     .onFailure { Logger.e("hook", "dyn filter install failed", it) }
+                // ★ 2026-11-29 目标：视频详情页剩余项。
+                runCatching { AdblockFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video adblock install failed", it) }
+                runCatching { com.bilipnp.app.feature.adblock.VipTipFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video vip tip install failed", it) }
+                runCatching { com.bilipnp.app.feature.adblock.BangumiAdsFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video bangumi ads install failed", it) }
+                runCatching { com.bilipnp.app.feature.adblock.DmFeedbackFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video dm feedback install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.CommentCheckFeature.install(this, cl, ctx) }
+                    .onFailure { Logger.e("hook", "video comment check install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.GifReplyFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video gif reply install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.ImageSaveFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video image save install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.VideoJsonFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video json install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.DmPlayerFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video dm player install failed", it) }
+                runCatching { com.bilipnp.app.feature.compat.PreviewNotice.install(this, cl) }
+                    .onFailure { Logger.e("hook", "video charge entry install failed", it) }
                 Logger.i(
                     "hook",
                     "install done: entry-only surface in ${System.currentTimeMillis() - t0}ms",
