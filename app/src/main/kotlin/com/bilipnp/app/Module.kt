@@ -23,6 +23,9 @@ import com.bilipnp.app.feature.entry.HostSettingsEntry
 import com.bilipnp.app.feature.home.HomeSearchTextFeature
 import com.bilipnp.app.feature.quality.QualityFeature
 import com.bilipnp.app.feature.roam.FestivalThemeFeature
+import com.bilipnp.app.feature.roam.HomeFeedConvertFeature
+import com.bilipnp.app.feature.roam.HomeFeedFilterFeature
+import com.bilipnp.app.feature.roam.HomeFilterFeature
 import com.bilipnp.app.feature.roam.MinePurifyFeature
 import com.bilipnp.app.feature.roam.MineStyleFeature
 import com.bilipnp.app.feature.entry.unlock.UnlockParseEntry
@@ -373,6 +376,14 @@ class Module : XposedModule() {
                     .onFailure { Logger.e("hook", "home json install failed", it) }
                 runCatching { HomeSearchTextFeature.installEarly(this, cl) }
                     .onFailure { Logger.e("hook", "home search text install failed", it) }
+                // ★ 2026-11-29 目标：过滤推荐内容（类型/关键词/时长/播放/评论/点赞）。
+                //   三条链路都接：JSON 面、brpc 转换器、pegasus convert。
+                runCatching { HomeFilterFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "home filter json install failed", it) }
+                runCatching { HomeFeedFilterFeature.install(this, cl, ctx) }
+                    .onFailure { Logger.e("hook", "home feed brpc install failed", it) }
+                runCatching { HomeFeedConvertFeature.install(this, cl, ctx) }
+                    .onFailure { Logger.e("hook", "home feed convert install failed", it) }
                 Logger.i(
                     "hook",
                     "install done: entry-only surface in ${System.currentTimeMillis() - t0}ms",

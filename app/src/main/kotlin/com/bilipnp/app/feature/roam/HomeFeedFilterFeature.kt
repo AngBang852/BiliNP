@@ -36,6 +36,8 @@ internal object HomeFeedFilterFeature {
     internal const val SIG = "roam.home_filter(brpc-converter)"
 
     private const val BRPC_CONVERTER = "com.bilibili.pegasus.utils.BrpcRespConverterKt"
+    /** 9.20+ 首页数据模型；`getItems()` 是最终渲染用的卡列表。 */
+    private const val PEGASUS_RESPONSE = "com.bilibili.pegasus.data.base.PegasusResponse"
 
     /** 非首页页面的包名标记（命中即不过滤）。 */
     private val NON_HOME_MARKERS = listOf("channel", "category", "rank", "topic", "search")
@@ -49,6 +51,7 @@ internal object HomeFeedFilterFeature {
             HookRegistry.register(F, SITE, SIG, resolved = true, armed = false, reason = "roam feature off (gate)")
             return
         }
+        armPegasusResponse(xp, cl, appContext)
         val ok = runCatching blk@{
             val conv = Class.forName(BRPC_CONVERTER, false, cl)
             val m = conv.declaredMethods.firstOrNull {
@@ -108,6 +111,31 @@ internal object HomeFeedFilterFeature {
         return true
     }
 
+    /**
+     * 9.20+ 首页真正的卡列表出口：`PegasusResponse#getItems()`。
+     * `BrpcRespConverterKt` 在 9.21 已不存在；只靠旧 brpc 钩点会 `armed=false`。
+     */
+    private fun armPegasusResponse(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+        runCatching {
+            val cls = Class.forName(PEGASUS_RESPONSE, false, cl)
+            val getter = cls.declaredMethods.firstOrNull {
+                it.name == "getItems" && it.parameterCount == 0 &&
+                    java.util.List::class.java.isAssignableFrom(it.returnType)
+            } ?: return@runCatching
+            getter.isAccessible = true
+            xp.hook(getter)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, 134, "roam.home_filter(PegasusResponse.getItems)"))
+                .intercept { chain ->
+                    val r = chain.proceed()
+                    val list = r as? List<*> ?: return@intercept r
+                    val filtered = runCatching { filter(list, appContext) }.getOrNull()
+                    filtered ?: r
+                }
+            Logger.i("roam", "home_filter pegasus getItems armed")
+        }.onFailure { Logger.w("roam", "home_filter pegasus hook failed: ${it.javaClass.simpleName}") }
+    }
+
     private fun filter(src: List<*>, appContext: Context): List<*>? {
         if (isNonHomeCaller()) return null
         // 没有「过滤推荐内容」总开关：只看有没有配置（用户 2026-10-19 定案）。
@@ -128,6 +156,16 @@ internal object HomeFeedFilterFeature {
                 "home_filter brpc first call n=${src.size} types=${config.filterTypes.size} " +
                     "kw=${config.titleKeywords.size + config.reasonKeywords.size + config.upNames.size}",
             )
+            // 一次性采样真实卡片类型，供「按类型过滤」清单核对 9.21 的信息流形态。
+            for (item in src.take(40)) {
+                if (item == null) continue
+                val f = factsOf(item)
+                Logger.i(
+                    "roam",
+                    "home_card cardGoto=${f.cardGoto} cardType=${f.cardType} goTo=${f.goTo} " +
+                        "cat=${f.category} ch=${f.channel} dur=${f.durationSec}",
+                )
+            }
         }
         if (dropped > 0) {
             Logger.i("roam", "home_filter brpc dropped=$dropped kept=${out.size}")
@@ -152,30 +190,43 @@ internal object HomeFeedFilterFeature {
     internal fun factsOf(item: Any): HomeCardFilter.CardFacts {
         val args = read(item, "args")
         val playerArgs = read(item, "playerArgs", "player_args")
+        // 9.20+ 的卡对象是 `PegasusHolderData` 实现，类型在 `getHolderType()` 里；
+        // 普通字段读不到时用它兜底，避免「按类型过滤」在新模型上整条失效。
+        val holderType = runCatching {
+            item.javaClass.getMethod("getHolderType").invoke(item) as? String
+        }.getOrNull()
         return HomeCardFilter.CardFacts(
             cardGoto = asText(read(item, "cardGoto", "card_goto")),
-            cardType = asText(read(item, "cardType", "card_type")),
+            cardType = asText(read(item, "cardType", "card_type")) ?: holderType,
             goTo = asText(read(item, "goto", "goTo")),
             title = asText(read(item, "title")),
             reason = asText(read(item, "rcmdReason", "rcmd_reason")),
             upName = asText(args?.let { read(it, "upName", "up_name") }),
             uid = (args?.let { read(it, "upId", "up_id") } as? Number)?.toLong() ?: 0L,
-            coverLeftText = asText(read(item, "coverLeftText1", "cover_left_text_1")),
-            coverRightText = asText(read(item, "coverRightText1", "cover_right_text_1")),
+            coverLeftText = asText(read(item, "coverLeftText1", "cover_left_text_1"))
+                ?: asText(callGetter(item, "getCoverLeftText1")),
+            coverRightText = asText(read(item, "coverRightText1", "cover_right_text_1"))
+                ?: asText(callGetter(item, "getCoverRightText1")),
             durationSec = (playerArgs?.let { read(it, "duration") } as? Number)?.toInt() ?: 0,
             category = asText(args?.let { read(it, "rname") }),
             channel = asText(args?.let { read(it, "tname") }),
         )
     }
 
-    /** 依名字顺序读**公有字段**（宿主 model 是 gson 数据类，字段公开），读不到返回 null。 */
+    /** 依名字顺序读公有字段，再退回 `getXxx()` getter（9.21 的 PegasusHolderData 走 getter）。 */
     private fun read(target: Any, vararg names: String): Any? {
         for (name in names) {
             val v = runCatching { target.javaClass.getField(name).get(target) }.getOrNull()
             if (v != null) return v
+            val getter = "get" + name.replaceFirstChar { it.uppercaseChar() }
+            val g = runCatching { target.javaClass.getMethod(getter).invoke(target) }.getOrNull()
+            if (g != null) return g
         }
         return null
     }
+
+    private fun callGetter(target: Any, name: String): Any? =
+        runCatching { target.javaClass.getMethod(name).invoke(target) }.getOrNull()
 
     private fun asText(v: Any?): String? = when (v) {
         null -> null

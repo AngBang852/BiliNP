@@ -477,14 +477,10 @@ internal object MineEntryFeature {
                 hookOne(callback, m, selfIsFragment = false)
             }
         }
-        val frag = runCatching { Class.forName(LEGACY_FRAGMENT, false, cl) }.getOrNull()
-        if (frag != null) {
-            val wf = frag.declaredMethods.firstOrNull {
-                it.name == "Wf" && it.parameterCount >= 1 &&
-                    it.parameterTypes[0].name.endsWith("MenuGroup\$Item")
-            }
-            if (wf != null) hookOne(frag, wf, selfIsFragment = true)
-        }
+        // 注意：不要 hook `HomeUserCenterFragment.Wf(Item,Z)`。9.21 反编译确认它是
+        // 「为每个带 uri 的条目注册路由处理器」的装配方法，页面加载时会对我们注入的
+        // 「哔哩NP」条目自动调用一次 —— 挂它会在用户点「我的」页时自动打开模块菜单。
+        // 真正的点击回调是 HomeUserCenterFragment$e.c/b，上面已经处理。
         if (armed > 0) Logger.i("roam", "mine_entry legacy click hooked armed=$armed")
         armed > 0
     }.getOrDefault(false)

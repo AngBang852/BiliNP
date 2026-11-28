@@ -54,22 +54,26 @@ internal object HomeRecommendTypePolicy {
      * `vertical` 覆盖 `vertical` / `story`；`notify` 是 `notify_tunnel`；`course` 是 `ketang`。
      */
     internal val TOKENS: Map<String, List<String>> = mapOf(
-        "advertisement" to listOf("ad", "cm", "special_s"),
+        // 2026-11-29 对 9.21 真机 `PegasusResponse#getItems` 采样：
+        // holderType 实际出现 `small_cover_v2`、`small_cover_v9`、`cm_v2:3`；
+        // 旧 token 仍能 contains 命中，但把新后缀显式列出来，避免以后宿主改成
+        // `cm_v3` / `small_cover_v10` 时菜单项“看着有、实际不中”。
+        "advertisement" to listOf("ad", "cm", "special_s", "cm_v2", "cm_v3"),
         "article" to listOf("article"),
         "bangumi" to listOf("bangumi", "special", "pgc"),
-        "game" to listOf("game"),
+        "game" to listOf("game", "game_v2"),
         "picture" to listOf("picture"),
-        "vertical" to listOf("vertical", "story"),
-        "banner" to listOf("banner"),
-        "live" to listOf("live"),
-        "inline" to listOf("inline"),
+        "vertical" to listOf("vertical", "story", "vertical_v2"),
+        "banner" to listOf("banner", "banner_v2"),
+        "live" to listOf("live", "live_v2"),
+        "inline" to listOf("inline", "inline_av", "inline_v2"),
         "notify" to listOf("notify_tunnel"),
         "course" to listOf("ketang"),
         "comic" to listOf("comic"),
         "cannot_play" to listOf("cannot_play"),
-        "large_cover" to listOf("large_cover"),
-        "middle_cover" to listOf("middle_cover"),
-        "small_cover" to listOf("small_cover"),
+        "large_cover" to listOf("large_cover", "large_cover_v1", "large_cover_v9"),
+        "middle_cover" to listOf("middle_cover", "middle_cover_v1", "middle_cover_v9"),
+        "small_cover" to listOf("small_cover", "small_cover_v2", "small_cover_v9"),
     )
 
     /** 解析配置：换行/逗号/顿号分隔；合法 value 与未知 token 都保留（见类注释的兼容段）。 */

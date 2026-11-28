@@ -117,7 +117,7 @@ internal object HomeMenu {
         // 需要时可经配置导入或命令文件打开，只是不再占菜单。
 
         // —— 4. 上游第 5 条：屏蔽个性化推荐指引（「禁止自动刷新」同日要求删除）——
-        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE, "屏蔽个性化推荐指引", "当关闭个性化推荐时，屏蔽开启指引弹窗"))
+        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE, "屏蔽个性化推荐指引", ""))
 
         // —— 6~8. 上游第 7~9 条「添加其他地区番剧/影视/韩综」已按用户要求删除 ——
         //   菜单行与 TabInjectFeature 装钩一并移除，不再提供该入口。
@@ -125,7 +125,7 @@ internal object HomeMenu {
         // —— 9~10. 入口净化 ——
         MenuKit.add(
             screen,
-            MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_PURIFY_GAME, "隐藏游戏中心", "移除游戏中心入口的在线数据与首页顶部标签里的游戏入口"),
+            MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_PURIFY_GAME, "隐藏游戏中心", ""),
         )
         // 「隐藏右上角热门活动图标」已按用户要求删除（TopActivityFeature 不再安装）。
 
@@ -134,10 +134,7 @@ internal object HomeMenu {
         // hook 点与失败降级见 feature/home/HomeSearchTextFeature.kt 文件头。
         MenuKit.add(
             screen,
-            MenuKit.switchRow(
-                ctx, cl, Prefs.K_HOME_RM_SEARCH_TEXT, "移除搜索框内文字",
-                "去掉首页顶部搜索框里的轮播热搜文字，保留搜索图标与点击跳转",
-            ),
+            MenuKit.switchRow(ctx, cl, Prefs.K_HOME_RM_SEARCH_TEXT, "移除搜索框内文字", ""),
         )
 
         // —— 11. 上游第 13 条「点击头像跳转我的页」已按用户要求删除 ——
