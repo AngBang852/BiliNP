@@ -51,7 +51,69 @@ object SponsorFeature {
         }
     }
 
-    private val fetching = AtomicBoolean(false)
+    private val requests = PlaybackRequestGate()
+    private val playbackMain by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    @Volatile private var unitePlayer = false
+    @Volatile private var playbackWork = false
+    private val segmentWorker by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+            Thread(task, "bilipnp-sponsor").apply { isDaemon = true }
+        }
+    }
+
+    internal fun runOnPlaybackMain(block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block()
+        else playbackMain.post { block() }
+    }
+
+    internal fun postOnPlaybackMain(block: () -> Unit) { playbackMain.post { block() } }
+    internal fun hasPlaybackWork(): Boolean = playbackWork || Prefs.bool(Prefs.K_SPONSOR_DANMAKU_SKIP)
+
+    internal fun acceptUniteSource(bvid: String, cid: Long, duration: Long) = onIdentity(bvid, cid, duration)
+
+    internal fun clearUniteSource() {
+        val player = PlayerHook.lastPlayer
+        if (player != null && mutedActive) applyMute(player, false)
+        PlayerHook.lastPlayer = null
+        selectVideo(null)
+    }
+
+    internal fun onUnitePosition(player: Any, position: Long) {
+        if (!UniteSponsorPlayer.isCurrent(player, lastBvid, lastCid)) return
+        if (!enabled() || whitelisted() || !Prefs.bool(Prefs.K_SPONSOR_NET)) {
+            if (mutedActive) applyMute(player, false)
+            if (!enabled() || whitelisted()) return
+        }
+        if (Prefs.bool(Prefs.K_SPONSOR_DANMAKU_SKIP)) {
+            val seek = PlayerHook.seekMethod
+            val hint = if (seek != null) takeDanmakuTarget() else null
+            if (seek != null && hint != null && hint.toMs > position &&
+                (controller.durationMs <= 0L || hint.toMs < controller.durationMs)) {
+                if (runCatching { invokeSeek(seek, player, hint.toMs) }.isSuccess) {
+                    if (Prefs.bool(Prefs.K_SPONSOR_NOTIFY_SKIPPED)) {
+                        SponsorNotice.toast("按弹幕空降到 ${DanmakuSkipPolicy.formatTime(hint.toMs)}")
+                    }
+                    return
+                }
+            }
+        }
+        if (!playbackWork || !Prefs.bool(Prefs.K_SPONSOR_NET)) return
+        handleManualNotice(player, position)
+        when (val decision = controller.decide(position)) {
+            is SkipDecision.Skip -> {
+                val seek = PlayerHook.seekMethod
+                val ok = seek != null && runCatching { invokeSeek(seek, player, decision.toMs) }.isSuccess
+                if (ok) {
+                    onSkipped(decision.segment, decision.toMs - position)
+                    Logger.i("sponsor", "skip to=${decision.toMs} from=$position cat=${decision.segment.category}")
+                } else controller.markFailed(decision.segment)
+            }
+            is SkipDecision.Mute -> applyMute(player, true)
+            SkipDecision.Unmute -> applyMute(player, false)
+            SkipDecision.None -> Unit
+        }
+    }
+
 
     @Volatile
     private var lastBvid: String = ""
@@ -95,7 +157,7 @@ object SponsorFeature {
 
     fun enabled(): Boolean = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_SPONSOR)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: XposedInterface, cl: ClassLoader, context: android.content.Context) {
         // 列表页扫描需要用到这两个（2026-11-02）
         hookApi = xp
         hostClassLoader = cl
@@ -103,9 +165,33 @@ object SponsorFeature {
         runCatching { SponsorNotice.install(xp, cl) }
             .onFailure { Logger.w("sponsor", "notice install: ${it.javaClass.simpleName}") }
 
-        // ★ 2026-11-01：启动独立轮询（tick 只在播放/暂停切换时触发，不足以做跳过判断）
-        startTicker()
+        unitePlayer = UniteSponsorPlayer.install(xp, cl)
+        HookRegistry.register(HookRegistry.FEATURE_SPONSOR, 7, "unite.media", unitePlayer, unitePlayer,
+            if (unitePlayer) "source + host progress + seek" else "legacy playback fallback")
+        if (!unitePlayer) {
+            startTicker()
+            installLegacyPlayback(xp, cl)
+            runCatching { installProgressFeed(xp, cl) }
+                .onFailure { Logger.w("sponsor", "progress feed install: ${it.javaClass.simpleName}") }
+        }
+        runCatching { installDanmakuSkip(xp, cl) }
+            .onFailure { Logger.w("sponsor", "danmaku skip install: ${it.javaClass.simpleName}") }
+        if (!unitePlayer) runCatching { installBvidSource(xp, cl) }
+            .onFailure { Logger.w("sponsor", "bvid source install: ${it.javaClass.simpleName}") }
+        runCatching { installThumbnailLabels(xp, cl) }
+            .onFailure { Logger.w("sponsor", "thumb label install: ${it.javaClass.simpleName}") }
+        SponsorUi.install(
+            context = context,
+            snapshotProvider = {
+                if (enabled() && Prefs.bool(Prefs.K_SPONSOR_NET) && !whitelisted()) uiSnapshot() else null
+            },
+            labelProvider = { "" },
+            submitClickListener = { },
+            markersEnabled = { Prefs.bool(Prefs.K_SPONSOR_PROGRESS_MARKERS) },
+        )
+    }
 
+    private fun installLegacyPlayback(xp: XposedInterface, cl: ClassLoader) {
         // ---- site 0：视频身份 --------------------------------------------------
         // 注意：同一 (site, targetSig) 只能登记一次 —— 重复 id 会 fail-loud。
         if (!PlayerHook.identityClassesPresent(cl)) {
@@ -174,6 +260,12 @@ object SponsorFeature {
                     }
                     result
                 }
+            // ★ 2026-11-28：9.20 起宿主实际走 **异步** `playView(PlayViewReq, MossResponseHandler)`，
+            //   同步 `executePlayView` 虽存在但无人调用 —— 只钩同步会永远等不到视频身份
+            //   （真机日志：0 条 `playView identity`）。这里再钩异步重载，用动态代理包一层
+            //   handler，在 `onNext(reply)` 时拿时长，随后照常转发给宿主原 handler。
+            runCatching { hookAsyncIdentity(xp, mossCls, reqCls) }
+                .onFailure { Logger.w("sponsor", "async identity: ${it.javaClass.simpleName}") }
             true
         }.getOrElse {
             Logger.e("sponsor", "playView hook failed", it)
@@ -242,114 +334,59 @@ object SponsorFeature {
             Logger.i("sponsor", HookRegistry.report())
         }
 
-        // ---- site 3：弹幕空降（2026-11-01 第二批）------------------------------
-        runCatching { installDanmakuSkip(xp, cl) }
-            .onFailure { Logger.w("sponsor", "danmaku skip install: ${it.javaClass.simpleName}") }
-
-        // ---- site 6：真 bvid 来源（2026-11-01，修新式 bvid 换算错误）------------
-        runCatching { installBvidSource(xp, cl) }
-            .onFailure { Logger.w("sponsor", "bvid source install: ${it.javaClass.simpleName}") }
-
-        // ---- site 7：播放位置来源（2026-11-02，修「不跳过 / 不弹按钮」）----------
-        runCatching { installProgressFeed(xp, cl) }
-            .onFailure { Logger.w("sponsor", "progress feed install: ${it.javaClass.simpleName}") }
-
-        // ---- site 4/5：首页缩略图标签（2026-11-01）-----------------------------
-        runCatching { installThumbnailLabels(xp, cl) }
-            .onFailure { Logger.w("sponsor", "thumb label install: ${it.javaClass.simpleName}") }
-
-        // ---- UI：标题标签/进度条标记/提交入口（View 层，无 hook 面）--------------
-        runCatching {
-            SponsorUi.install(
-                snapshotProvider = {
-                    if (enabled() && Prefs.bool(Prefs.K_SPONSOR_NET)) uiSnapshot() else null
-                },
-                // ★ 2026-11-01 用户：「标题标签是什么，在详情页标题后面加空降助手？是这种的话，
-                //   那这个项目就不要了删掉」—— 确认就是这个意思，**整条链路删掉**。
-                //   `labelProvider` 现在恒返回空串，`decorateTitle` 拿到空串会**还原原文**，
-                //   所以既不再加后缀、也能把之前版本加过的后缀清掉。
-                labelProvider = { "" },
-                // ★ 片段面板已按用户要求删除（「就左边的按钮和菜单就不该存在」），
-                //   所以不再需要点击回调。保留形参只为不改 SponsorUi.install 的签名。
-                submitClickListener = { },
-                markersEnabled = { Prefs.bool(Prefs.K_SPONSOR_PROGRESS_MARKERS) },
-            )
-        }.onFailure { Logger.w("sponsor", "ui install: ${it.javaClass.simpleName}") }
     }
 
-    /** 拿到新视频身份：切状态，必要时后台拉片段（受 `sponsor.net` 门控）。 */
-    private fun onIdentity(bvid: String, cid: Long, durationMs: Long) {
-        // ★★ 2026-11-01 修（用户：「视频还会缓冲」）：同一个视频**只拉一次**。
-        //
-        // 真机日志：同一个 (bvid,cid) 在 7 秒内 fetch 了 6 次
-        // （`fetch ok bvid=BV1Ku4q1o7Wc ... -> 0 seg` 反复出现）。
-        // 原因是宿主 `playView` 会被调用很多次（切码率/切分P/重试/预加载都会），
-        // 而这里每次都起线程 + 发 HTTPS 请求 + 写日志 —— 网络与主线程双双被拖住。
-        //
-        // 现在：`(bvid/cid)` 相同就直接返回，不再重复请求。
-        val key = "$bvid/$cid"
-        if (key == lastFetchedKey) {
+    /** Identity, decisions and UI publication are serialized on the main thread for 9.20. */
+    private fun onIdentity(bvid: String, cid: Long, durationMs: Long) = runOnPlaybackMain {
+        if (!enabled() || bvid.isEmpty() || cid <= 0L) return@runOnPlaybackMain
+        selectVideo(PlaybackRequestGate.Video(bvid, cid))
+        if (durationMs > 0L && controller.durationMs != durationMs) {
             controller.updateDuration(durationMs)
-            return
+            SponsorUi.invalidatePlayback()
         }
-        controller.onVideoChanged(bvid, cid)
-        // 换视频 ⇒ 清空位置缓存（外推用，旧值对新视频完全无效）
-        runCatching { SponsorUi.resetPositionCache() }
-        // 换视频 ⇒ 撤掉上一支视频的「跳过」按钮（segment 档不会因离开片段自动撤）
+        if (whitelisted() || !Prefs.bool(Prefs.K_SPONSOR_NET)) return@runOnPlaybackMain
+        requests.submit(controller.durationMs)?.let(::fetchActive)
+    }
+
+    private fun selectVideo(video: PlaybackRequestGate.Video?) {
+        if (!requests.select(video)) return
+        playbackWork = false
+        lastBvid = video?.bvid.orEmpty()
+        lastCid = video?.cid ?: 0L
+        if (mutedActive) PlayerHook.lastPlayer?.let { applyMute(it, false) }
+        controller.onVideoChanged(lastBvid, lastCid)
+        SponsorUi.resetPositionCache()
         if (manualShownKey != null) {
             manualShownKey = null
             SponsorNotice.dismiss()
-            runCatching { SponsorUi.showManualButton(false) }
+            SponsorUi.showManualButton(false)
         }
         manualDismissed.clear()
-        controller.updateDuration(durationMs)
-        lastBvid = bvid
-        lastCid = cid
-        // ★ 2026-11-01 第二批：白名单里的 UP 主整段不介入（不拉、不画、不跳、不静音）。
-        if (whitelisted()) {
-            Logger.i("sponsor", "up mid in whitelist, sponsor disabled for this video")
-            controller.onSegments(emptyList())
-            return
-        }
-        if (!Prefs.bool(Prefs.K_SPONSOR_NET)) {
-            Logger.d("sponsor", "net off (default), no egress")
-            return
-        }
-        if (!fetching.compareAndSet(false, true)) return
-        lastFetchedKey = key
-        Thread({
-            try {
-                val segs = SponsorClient.fetchSegments(bvid, cid, durationMs)
-                controller.onSegments(segs)
-                // ★ 2026-11-01 用户：「进入视频时提示有几个片段这个提示没必要，只要跳过时有提示就行了」
-                //   ⇒ **不再**弹「本视频有 N 个片段」。只在真正跳过时提示（见 tickOnce 的 Skip 分支）。
-                //   失败提示（网络/服务器错误）保留 —— 那是用户需要知道的异常。
-                notifyFetchFailure(key)
-                // 顺手查锁定分类：让「有标注却不跳」有解释，而不是让用户以为模块坏了。
-                noteLockCategories(bvid)
-                Logger.i("sponsor", "bvid=$bvid segments=${segs.size} dur=$durationMs")
-            } finally {
-                fetching.set(false)
-                // ★★ 2026-11-01（用户：「我自己打开的视频没有标记」）：
-                //   时序问题 —— 首次 playView 用的是**换算出来的错 bvid**，官方 API 的真值
-                //   要几百毫秒后才回来，而那时 `fetching` 还被这次请求占着 ⇒ 纠正被丢弃。
-                //   ⇒ 请求结束后再检查一次：如果真 bvid 已经到了且和刚才用的不一样，立刻重拉。
-                val real = lastRealBvid
-                if (real.isNotEmpty() && real != bvid && lastRealCid == cid) {
-                    Logger.i("sponsor", "retry with real bvid after first fetch finished")
-                    lastFetchedKey = ""
-                    runCatching { onIdentity(real, cid, durationMs) }
+        SponsorUi.invalidatePlayback()
+    }
+
+    private fun fetchActive(ticket: PlaybackRequestGate.Ticket) {
+        segmentWorker.execute {
+            val (bvid, cid) = ticket.video
+            val segments = runCatching { SponsorClient.fetchSegments(bvid, cid, ticket.durationMs) }
+                .getOrDefault(emptyList())
+            val failure = SponsorClient.lastFailure
+            postOnPlaybackMain {
+                if (requests.finish(ticket) && enabled() && Prefs.bool(Prefs.K_SPONSOR_NET) && !whitelisted()) {
+                    controller.onSegments(segments)
+                    playbackWork = segments.isNotEmpty()
+                    SponsorUi.invalidatePlayback()
+                    if (failure != null) notifyFetchFailure("$bvid/$cid", failure)
+                    Logger.i("sponsor", "bvid=$bvid segments=${segments.size} dur=${ticket.durationMs}")
+                    if (!unitePlayer) segmentWorker.execute { noteLockCategories(bvid) }
                 }
+                requests.next()?.let(::fetchActive)
             }
-        }, "bilipnp-sponsor").apply { isDaemon = true }.start()
+        }
     }
 
     /** 片段数据版本（给 `SponsorUi.poke` 判「要不要重绘」）。 */
     fun dataGeneration(): Int = controller.dataGeneration
-
-    /** 已拉过片段的 `bvid/cid`（避免宿主反复 playView 导致重复请求）。 */
-    @Volatile
-    private var lastFetchedKey: String = ""
 
     /** tick 调用计数（只用于低频诊断，无反射开销）。 */
     @Volatile
@@ -378,9 +415,8 @@ object SponsorFeature {
     }
 
     /** 上游「请求失败时提示」：仅真失败（网络/5xx/劫持）提示，404/429 属正常语义不提示；每视频一次。 */
-    private fun notifyFetchFailure(key: String) {
+    private fun notifyFetchFailure(key: String, reason: String) {
         if (!Prefs.bool(Prefs.K_SPONSOR_NOTIFY_ERROR)) return
-        val reason = SponsorClient.lastFailure ?: return
         if (errorNotifiedKey == key) return
         errorNotifiedKey = key
         SponsorNotice.toast("空降片段请求失败（$reason）")
@@ -565,6 +601,191 @@ object SponsorFeature {
         return armed > 0
     }
 
+    /**
+     * 9.20 首页数据面：`com.bilibili.pegasus.data.base.PegasusResponse`。
+     *
+     * 旧锚点 `pegasus.api.b0#convert` 在 9.20 已不存在（`thumb label data armed=false`）。
+     * 新模型是 Kotlin data class，`items` 是 `List<PegasusHolderData>`；
+     * 钩 `getItems()`（以及带 List 的构造器兜底），拿到列表后走统一的
+     * [ingestFeedItems] 入库。
+     */
+    // ---- 9.20 动态/空间页：数据模型角标注入 ------------------------------------
+    //
+    // 这两页是 Compose 渲染，RecyclerView 的 View overlay 覆盖不到；但卡片模型本身
+    // 带封面角标字段：动态 `MdlDynArchive.setCoverLeftText1`、空间 `BiliSpaceVideo.cover_left_text`。
+    private val modelLabelRefs =
+        java.util.concurrent.ConcurrentHashMap<String, MutableList<java.lang.ref.WeakReference<Any>>>()
+
+    private fun rememberModelLabel(obj: Any, bvid: String) {
+        if (!HomeFeedLabels.enabled() || bvid.isBlank()) return
+        VideoLabelCache.cachedOnly(bvid)?.let { applyModelLabel(obj, it); return }
+        if (modelLabelRefs.size >= 256 && bvid !in modelLabelRefs.keys) modelLabelRefs.keys.firstOrNull()?.let(modelLabelRefs::remove)
+        val list = modelLabelRefs.computeIfAbsent(bvid) { java.util.concurrent.CopyOnWriteArrayList() }
+        if (list.size < 16 && list.none { it.get() === obj }) list.add(java.lang.ref.WeakReference(obj))
+        VideoLabelCache.labelOf(bvid) { postOnPlaybackMain { applyModelLabels(bvid) } }
+            ?.let { applyModelLabels(bvid) }
+    }
+
+    private fun applyModelLabels(bvid: String) {
+        val list = modelLabelRefs.remove(bvid) ?: return
+        if (!HomeFeedLabels.enabled()) return
+        val cat = VideoLabelCache.cachedOnly(bvid) ?: return
+        for (ref in list) ref.get()?.let { applyModelLabel(it, cat) }
+    }
+
+    private fun applyModelLabel(obj: Any, cat: String) {
+        val label = SponsorCategory.of(cat)?.label ?: return
+        // 动态卡（protobuf generated）：setCoverLeftText1(String)
+        runCatching {
+            obj.javaClass.getMethod("setCoverLeftText1", String::class.java).invoke(obj, label)
+        }
+        // 空间卡（fastjson bean）：public String cover_left_text
+        runCatching {
+            var c: Class<*>? = obj.javaClass
+            while (c != null && c != Any::class.java) {
+                val f = c.declaredFields.firstOrNull { it.name == "cover_left_text" }
+                if (f != null) {
+                    f.isAccessible = true
+                    f.set(obj, label)
+                    break
+                }
+                c = c.superclass
+            }
+        }
+    }
+
+    /** 空间页 `BiliSpaceVideo.displayedTitle()` 是渲染必经点：在这里补封面角标字段。 */
+    private fun installSpaceModelLabel(xp: XposedInterface, cl: ClassLoader): Boolean {
+        val cls = runCatching {
+            Class.forName("com.bilibili.app.authorspace.api.BiliSpaceVideo", false, cl)
+        }.getOrNull() ?: return false
+        val m = cls.declaredMethods.firstOrNull { it.name == "displayedTitle" && it.parameterCount == 0 }
+            ?: return false
+        m.isAccessible = true
+        return runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(space.model)"))
+                .intercept { chain ->
+                    val r = chain.proceed()
+                    runCatching {
+                        val self = chain.thisObject
+                        val bv = CompatReflect.getField(self, "bvid") as? String
+                        if (!bv.isNullOrBlank()) rememberModelLabel(self, bv)
+                    }
+                    r
+                }
+            // 空间页 Compose 可能完全不调用 displayedTitle（直接读字段）：
+            // 在模型构造后延迟一帧读 bvid 并写 cover_left_text。
+            val ctor = runCatching { cls.getDeclaredConstructor() }.getOrNull()
+            if (ctor != null) {
+                ctor.isAccessible = true
+                xp.hook(ctor)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(space.ctor)"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        val self = chain.thisObject
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            runCatching {
+                                val bv = CompatReflect.getField(self, "bvid") as? String
+                                if (!bv.isNullOrBlank()) rememberModelLabel(self, bv)
+                            }
+                        }, 80L)
+                        r
+                    }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 空间页列表容器（`BiliSpaceVideoList` / `BiliSpaceArchiveVideo`）构造后，
+     * fastjson 才把 `videos` 字段灌进去；延迟 200ms 统一给每个卡片补角标字段。
+     */
+    private fun installSpaceListHook(xp: XposedInterface, cl: ClassLoader): Boolean {
+        var ok = false
+        for (clsName in listOf(
+            "com.bilibili.app.authorspace.api.BiliSpaceVideoList",
+            "com.bilibili.app.authorspace.api.BiliSpaceArchiveVideo",
+        )) {
+            val cls = runCatching { Class.forName(clsName, false, cl) }.getOrNull() ?: continue
+            val ctor = runCatching { cls.getDeclaredConstructor() }.getOrNull() ?: continue
+            ctor.isAccessible = true
+            runCatching {
+                xp.hook(ctor)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(${cls.simpleName}.ctor)"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        val self = chain.thisObject
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            runCatching {
+                                val videos = CompatReflect.getField(self, "videos") as? List<*> ?: return@runCatching
+                                var hit = 0
+                                for (v in videos) {
+                                    val bv = v?.let { CompatReflect.getField(it, "bvid") as? String } ?: continue
+                                    if (bv.isNotBlank()) {
+                                        rememberModelLabel(v, bv)
+                                        hit++
+                                    }
+                                }
+                                if (hit > 0) Logger.i("sponsor", "space list model cards=$hit")
+                            }
+                        }, 200L)
+                        r
+                    }
+                ok = true
+            }.onFailure { Logger.d("sponsor", "space list hook ${cls.simpleName}: ${it.javaClass.simpleName}") }
+        }
+        return ok
+    }
+
+    private fun installPegasusResponseHook(xp: XposedInterface, cl: ClassLoader): Boolean {
+        var ok = false
+        for (clsName in listOf(
+            "com.bilibili.pegasus.data.base.PegasusResponse",
+            "com.bilibili.pegasus.api.modelv2.PegasusHotFeedResponse",
+        )) {
+            val cls = runCatching { Class.forName(clsName, false, cl) }.getOrNull() ?: continue
+            val getter = cls.declaredMethods.firstOrNull {
+                it.name == "getItems" && it.parameterCount == 0 &&
+                    java.util.List::class.java.isAssignableFrom(it.returnType)
+            }
+            if (getter != null) {
+                runCatching {
+                    getter.isAccessible = true
+                    xp.hook(getter)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(${cls.simpleName}.getItems)"))
+                        .intercept { chain ->
+                            val r = chain.proceed()
+                            runCatching { (r as? List<*>)?.let { ingestFeedItems(it, clsName) } }
+                            r
+                        }
+                    ok = true
+                    Logger.i("sponsor", "thumb label data hook: $clsName#getItems")
+                }.onFailure { Logger.w("sponsor", "thumb label getItems: ${it.javaClass.simpleName}") }
+            }
+            for (c in cls.declaredConstructors) {
+                if (c.parameterTypes.firstOrNull() != java.util.List::class.java) continue
+                runCatching {
+                    c.isAccessible = true
+                    xp.hook(c)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(${cls.simpleName}.ctor${c.parameterCount})"))
+                        .intercept { chain ->
+                            val r = chain.proceed()
+                            runCatching { (chain.getArg(0) as? List<*>)?.let { ingestFeedItems(it, "$clsName#ctor") } }
+                            r
+                        }
+                    ok = true
+                }.onFailure { Logger.d("sponsor", "thumb label ctor: ${it.javaClass.simpleName}") }
+            }
+        }
+        return ok
+    }
+
     /** 从 `GeneralResponse` 信封里取 items，转成顺序表。 */
     private fun takeFeedEnvelope(envelope: Any?, via: String) {
         envelope ?: return
@@ -575,7 +796,18 @@ object SponsorFeature {
             ?: return
         // ② data.items（公有字段）
         val items = findFeedItems(data) ?: return
+        ingestFeedItems(items, via)
+    }
+
+    /**
+     * 把一批首页卡（`PegasusHolderData` 等）转成顺序表并更新标签缓存。
+     *
+     * 9.20 的首页数据模型换成了 `com.bilibili.pegasus.data.base.PegasusResponse`，
+     * 老 `pegasus.api.b0#convert` 已不存在；这里作为统一入口，供多条数据源复用。
+     */
+    private fun ingestFeedItems(items: List<*>, via: String) {
         if (items.isEmpty()) return
+        if (!HomeFeedLabels.enabled()) return
         val cards = cardsOf(items)
         val hit = cards.count { it.bvid.isNotEmpty() }
         if (feedDataProbe < 6) {
@@ -621,44 +853,26 @@ object SponsorFeature {
             }
         }
         dumpFeedTitles("home feed", cards)
-        if (hit > 0) HomeFeedLabels.update(cards)
+        if (hit > 0) {
+            if (via.contains("PegasusHotFeedResponse")) HomeFeedLabels.updatePopular(cards)
+            else HomeFeedLabels.update(cards)
+        }
         // ★★★ 2026-11-03（用户：「加载标签的速度跟不上滑动速度」）：
         //   一次把**这一批**卡片的标签前缀**预先拉好**（后台线程、去重、限流），
         //   等卡片滚到屏幕时分类已在缓存里 ⇒ 立刻出标签，不再等网络。
         prefetchLabels(cards)
     }
 
-    /**
-     * 预取一批卡片的分类标签。
-     *
-     * ★★★ 2026-11-03 定稿（用户：「滑动掉帧」）。A/B 实测：首页标签开 20.04%
-     * vs 关 6.57% —— 开销**不在贴标签**（`label SHOWN=0`，根本没贴），而在预取：
-     *
-     * 旧实现每次 `onFeedUpdated` 都 `Executors.newFixedThreadPool(4)` 建新池、
-     * 提交 N 个任务、再 shutdown —— 而 [VideoLabelCache] 自己还有 6 线程池，
-     * 两者叠加 ⇒ **几十个线程抢 CPU** ⇒ 主线程被饿死（`Slow UI thread` 279）。
-     *
-     * 现在：
-     * - **不建池**，用一个常驻的单线程调度器顺序提交；
-     * - 真正的并发由 [VideoLabelCache] 的 6 线程池负责（它内部有 `inFlight` 去重）。
-     */
+    /** Only warm roughly the first screen; off-screen cards request on bind. */
     private fun prefetchLabels(cards: List<HomeFeedLabels.FeedCard>) {
-        val bvids = cards.map { it.bvid }.filter { it.isNotEmpty() }.distinct()
-        if (bvids.isEmpty()) return
-        for (bv in bvids) {
-            runCatching {
-                prefetchScheduler.execute {
-                    runCatching { VideoLabelCache.labelOf(bv) { scheduleRescan() } }
-                }
-            }
+        VideoLabelCache.warmDisk()
+        var remaining = 8
+        for (card in cards) {
+            if (card.bvid.isEmpty()) continue
+            VideoLabelCache.labelOf(card.bvid)
+            if (--remaining == 0) break
         }
     }
-
-    /** 预取调度器：**单线程**，只负责把任务交给 `VideoLabelCache` 的池。 */
-    private val prefetchScheduler =
-        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-            Thread(r, "bilipnp-label-prefetch").apply { isDaemon = true }
-        }
 
     /** 诊断：把首页顺序表里的标题打出来（对比视图层实际标题）。 */
     private fun dumpFeedTitles(tag: String, cards: List<HomeFeedLabels.FeedCard>) {
@@ -820,14 +1034,14 @@ object SponsorFeature {
                 ?.takeIf { it.isNotBlank() }?.let { return it }
         }
         // ② uri 里的 aid → bvid
-        val uri = runCatching { CompatReflect.callMethod(base, "getUri") as? String }.getOrNull()
-            ?: runCatching { CompatReflect.getField(base, "uri") as? String }.getOrNull()
-            ?: return null
+        val args = CompatReflect.callMethod(base, "getArgs")
+        val aidInArgs = (CompatReflect.callMethod(args, "getAid") as? Number)?.toLong() ?: 0L
+        val uri = (CompatReflect.callMethod(base, "getUri") as? String)
+            ?: (CompatReflect.getField(base, "uri") as? String).orEmpty()
         if (uri.contains("BV")) {
             BVID_IN_VIEW.find(uri)?.let { return it.value }
         }
-        val aid = Regex("""(?:aid|avid|/video/)(\d+)""").find(uri)?.groupValues?.getOrNull(1)
-            ?.toLongOrNull() ?: return null
+        val aid = AID_IN_URI.find(uri)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: aidInArgs
         return com.bilipnp.app.core.util.BvConverter.toBvid(aid).orEmpty()
             .takeIf { it.isNotBlank() }
     }
@@ -863,9 +1077,12 @@ object SponsorFeature {
             "getThreeItemV1", "getThreeItemAllV2", "getMiddleCoverV3",
             "getSmallCoverV5Ad", "getRcmdOneItem",
         )) {
-            val sub = runCatching { CompatReflect.callMethod(card, n) }.getOrNull() ?: continue
-            val base = runCatching { CompatReflect.callMethod(sub, "getBase") }.getOrNull()
-            if (base != null) return base
+            if (CompatReflect.callMethod(card, "has${n.substring(3)}") == false) continue
+            val sub = CompatReflect.callMethod(card, n) ?: continue
+            if (CompatReflect.callMethod(sub, "hasBase") == false) continue
+            val base = CompatReflect.callMethod(sub, "getBase") ?: continue
+            if (!(CompatReflect.callMethod(base, "getTitle") as? String).isNullOrBlank() ||
+                !(CompatReflect.callMethod(base, "getUri") as? String).isNullOrBlank()) return base
         }
         return null
     }
@@ -883,6 +1100,7 @@ object SponsorFeature {
     /** Adapter 绑定回调次数（诊断）。 */
     @Volatile
     private var bindProbe = 0
+    private var bindItemProbe = 0
 
     /**
      * 给「首页/热门」的 Adapter 实现类挂 `onBindViewHolder`。
@@ -1217,7 +1435,25 @@ object SponsorFeature {
                                     //   （真机 dump：banner holder `i:V8Banner`、
                                     //     LargeCoverSingleV9Card holder `i:c`）
                                     //   ⇒ 从 holder 的字段里找「有 goto/cardGoto 的对象」= 卡数据本体。
-                                    val item = dataItemOfHolder(holder)
+                                    // 9.20 首页 adapter `boy1`：数据在字段 `b`（ArrayList），
+                                    // 优先用它 —— holder 里的“数据对象”不一定是卡片本体。
+                                    val item = runCatching {
+                                        (CompatReflect.getField(chain.thisObject, "b") as? List<*>)?.getOrNull(pos)
+                                    }.getOrNull() ?: dataItemOfHolder(holder)
+                                    if (bindItemProbe < 6) {
+                                        bindItemProbe++
+                                        val aid = runCatching {
+                                            (CompatReflect.callMethod(
+                                                CompatReflect.callMethod(item, "getArgs"),
+                                                "getAid",
+                                            ) as? Number)?.toLong()
+                                        }.getOrNull()
+                                        Logger.i(
+                                            "sponsor",
+                                            "bindobj " + item?.javaClass?.name + " adapter " +
+                                                chain.thisObject?.javaClass?.simpleName + " a " + aid,
+                                        )
+                                    }
                                     // ★★★ 2026-11-03：`chain.thisObject` **就是 adapter 本身**
                                     //   （`onBindViewHolder` 是 Adapter 的方法）。翻页兜底
                                     //   直接用它，不用再去找 RecyclerView（真机实证找不到）。
@@ -1230,6 +1466,7 @@ object SponsorFeature {
                                 r
                             }
                         armed++
+                        Logger.i("sponsor", "bind hook armed ${cls.simpleName} p${m.parameterCount}")
                     }
                 }
             }
@@ -1761,6 +1998,14 @@ object SponsorFeature {
                     }
                 }
                 if (hit) break
+                // 9.20 的卡片（zyh2 等）字段私有且混淆：改看 getter/接口方法。
+                if (c.declaredMethods.any {
+                        it.parameterCount == 0 && (it.name == "getArgs" || it.name == "getCardGoto" || it.name == "getGoTo")
+                    }
+                ) {
+                    hit = true
+                    break
+                }
                 c = c.superclass
             }
             hit
@@ -1813,6 +2058,8 @@ object SponsorFeature {
      * 任何一步拿到的 aid 都用 [BvConverter] 换算（该算法已用 150 条真实数据校验）。
      */
     private fun bvidFromItemStrict(item: Any): String? {
+        // 9.20 新卡片（zyh2 等）字段私有：先走 getter（getBvid / getArgs().getAid()）
+        directBvidOf(item)?.takeIf { it.isNotBlank() }?.let { return it }
         val goTo = itemGoto(item)
         // ⓪ 空间页卡（`BiliSpaceVideo`）：**直接带 `bvid` 字段**，无需换算
         runCatching { CompatReflect.getField(item, "bvid") as? String }.getOrNull()
@@ -1844,7 +2091,8 @@ object SponsorFeature {
         for (aid in candidates) {
             com.bilipnp.app.core.util.BvConverter.toBvid(aid)?.let { return it }
         }
-        return null
+        // 9.20：字段私有 + 混淆，改走 getter（getArgs().getAid() / getParam() / getUri()）
+        return bvidOfCard(item).takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -1855,6 +2103,8 @@ object SponsorFeature {
      * 其余按 dexsql 查到的候选一起挂（挂不上的静默跳过）。
      */
     private val ADAPTER_CLASSES = listOf(
+        // ★ 2026-11-28 9.20 首页主 RecyclerView 的 adapter（真机：`rv ad=boy1`）。
+        "boy1",
         "com.bilibili.pegasus.promo.index.i",
         "com.bilibili.pegasus.promo.index.ConvergeContentFragment\$c",
         "com.bilibili.pegasus.promo.converge.c",
@@ -1921,6 +2171,7 @@ object SponsorFeature {
             .onFailure { Logger.w("sponsor", "label cache install: ${it.javaClass.simpleName}") }
         // ★ 2026-11-02：数据面更新后主动重扫（数据比视图晚到，见 HomeFeedLabels 注释）
         HomeFeedLabels.onFeedUpdated = { scheduleRescan() }
+        VideoLabelCache.onLabelsChanged = ::scheduleRescan
         // ---- ① 数据面：首页卡顺序表 ----
         //
         // ★★ 2026-11-02 真机实证：原来只钩 `BrpcRespConverterKt.a(List)`
@@ -1934,7 +2185,9 @@ object SponsorFeature {
         //   （`GeneralResponse.data` → `.items`），不是 `BrpcRespConverterKt`。
         //   现在改成钩这同一批 parser（与 `HomeFeedConvertFeature` 同一锚点，
         //   那边已验证在位），从信封里取 items 记顺序表。
-        val dataOk = installPegasusFeedData(xp, cl)
+        val newFeed = installPegasusResponseHook(xp, cl)
+        val oldFeed = !newFeed && installPegasusFeedData(xp, cl)
+        val dataOk = newFeed || oldFeed
         Logger.i("sponsor", "thumb label data armed=$dataOk")
 
         // ---- ①b 热门页数据面（2026-11-02，用户：「首页热门覆盖上」）------------
@@ -1957,39 +2210,44 @@ object SponsorFeature {
         // 这样关注页、以及任何走动态流的页面都自动覆盖。
         val dynOk = runCatching {
             val cls = Class.forName(DYN_ARCHIVE, false, cl)
-            val m = cls.getDeclaredMethod("getBvid")
-            xp.hook(m)
+            val cover = cls.getDeclaredMethod("getCoverLeftText1")
+            val bvidField = cls.getDeclaredField("bvid_").apply { isAccessible = true }
+            val aidField = cls.getDeclaredField("avid_").apply { isAccessible = true }
+            val titleField = cls.getDeclaredField("title_").apply { isAccessible = true }
+            val models = java.util.WeakHashMap<Any, String>()
+            xp.hook(cover)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "sponsor.thumb_label(dyn.getBvid)"))
+                .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "sponsor.thumb_label(dyn.cover)"))
                 .intercept { chain ->
-                    val r = chain.proceed()
+                    val original = chain.proceed()
+                    if (!HomeFeedLabels.enabled()) return@intercept original
+                    val model = chain.thisObject ?: return@intercept original
                     runCatching {
-                        val bvid = r as? String
-                        val self = chain.thisObject
-                        if (!bvid.isNullOrBlank() && self != null) {
-                            val title = runCatching {
-                                CompatReflect.callMethod(self, "getTitle") as? String
-                            }.getOrNull()
-                            if (!title.isNullOrBlank()) {
-                                HomeFeedLabels.rememberTitle(title, bvid)
-                                dynSeen++
-                                if (dynSeen <= 5) {
-                                    Logger.i(
-                                        "sponsor",
-                                        "dyn card bvid=${bvid.take(12)} title='${title.take(16)}'",
-                                    )
-                                }
-                            }
+                        val bvid = (bvidField.get(model) as? String)?.takeIf(BvConverter::looksLikeBvid)
+                            ?: BvConverter.toBvid(aidField.getLong(model)) ?: return@runCatching original
+                        // Reflection reads fields directly; no getTitle/getBvid hook recursion.
+                        val remember = synchronized(models) { models.put(model, bvid) != bvid }
+                        if (remember) {
+                            (titleField.get(model) as? String)?.takeIf { it.isNotBlank() }
+                                ?.let { HomeFeedLabels.rememberTitle(it, bvid) }
                         }
-                    }
-                    r
+                        val category = VideoLabelCache.labelOf(bvid, ::scheduleRescan)
+                        SponsorCategory.of(category.orEmpty())?.label ?: original
+                    }.getOrDefault(original)
                 }
             true
-        }.getOrElse {
-            Logger.d("sponsor", "dyn getBvid hook: ${it.javaClass.simpleName}")
-            false
-        }
-        Logger.i("sponsor", "thumb label dyn getBvid armed=$dynOk")
+        }.onFailure { Logger.d("sponsor", "dyn cover hook: ${it.javaClass.simpleName}") }.getOrDefault(false)
+        Logger.i("sponsor", "thumb label dyn cover armed=$dynOk")
+        val spaceModelOk = runCatching { installSpaceModelLabel(xp, cl) }.getOrDefault(false)
+        Logger.i("sponsor", "thumb label space model armed=$spaceModelOk")
+        val spaceListOk = runCatching { installSpaceListHook(xp, cl) }.getOrDefault(false)
+        Logger.i("sponsor", "thumb label space list model armed=$spaceListOk")
+        runCatching { SpaceHttpTags.install(xp, cl) }
+            .onFailure { Logger.d("sponsor", "space http tags install: ${it.javaClass.simpleName}") }
+        runCatching { HiloSpaceCards.install(xp, cl) }
+            .onFailure { Logger.d("sponsor", "hilo space cards install: ${it.javaClass.simpleName}") }
+        runCatching { SpaceWebLabels.install(xp, cl) }
+            .onFailure { Logger.d("sponsor", "space web labels install: ${it.javaClass.simpleName}") }
 
         // ---- ①e 搜索页数据面（2026-11-04 用户：「覆盖到搜索页」）----------------
         //
@@ -2299,7 +2557,9 @@ object SponsorFeature {
                                 val itemView = CompatReflect.getField(holder!!, "itemView")
                                     as? android.view.View ?: return@runCatching
                                 // ① 从 adapter 自身的 List/Map 字段里按 position 找 bvid
-                                var bvid = digBvidFromAdapter(chain.thisObject, pos)
+                                if (!HomeFeedLabels.enabled()) return@runCatching
+                                var bvid = itemView.tag?.let(::directBvidOf)?.takeIf { it.isNotEmpty() }
+                                    ?: digBvidFromAdapter(chain.thisObject, pos)
                                 // ② 退路：卡片标题反查
                                 if (bvid == null) bvid = HomeFeedLabels.bvidByTitle(mainTitleOf(itemView))
                                 // ③ 再退路：ViewHolder 内挖
@@ -2578,10 +2838,9 @@ object SponsorFeature {
         // ⇒ 改成**尾部节流**：第一次调用排一次 120ms 后的重扫，窗口内的后续调用直接并进去。
         //   效果：一串分类回来只扫 1~2 次，且不会像「100ms 合并」那样把最后一波吞掉
         //   （尾部触发 = 数据到齐后再扫一次）。
-        if (rescanPending) return
-        rescanPending = true
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            rescanPending = false
+        if (!rescanPending.compareAndSet(false, true)) return
+        playbackMain.postDelayed({
+            rescanPending.set(false)
             runCatching {
                 // ★ 2026-11-04 诊断（用户：「先测试下各个页面能不能正常贴标」）：
                 //   这一支有三个静默 return（无 decor / 无 Activity / 不在列表页），
@@ -2611,8 +2870,7 @@ object SponsorFeature {
     private const val RESCAN_THROTTLE_MS = 120L
 
     /** 是否已排了一次尾部重扫。 */
-    @Volatile
-    private var rescanPending = false
+    private val rescanPending = AtomicBoolean()
 
     /** 空间页重新贴一遍标签（数据已就绪时调用）。 */
     /**
@@ -2661,6 +2919,7 @@ object SponsorFeature {
 
     /** 空间页列表适配器实现类（dexsql + 真机 dump 实证）。 */
     private val SPACE_ADAPTER_CLASSES = listOf(
+        "com.bilibili.app.authorspace.ui.pages.AuthorSpaceVideoListFragment\$e",
         "com.bilibili.app.authorspace.ui.pages.AuthorVideosFragmentV2\$b",
         "b",
     )
@@ -3044,6 +3303,15 @@ object SponsorFeature {
         // ⇒ 每帧最多解析 `MAX_WALKS_PER_SCAN` 张，其余排队下一帧续跑：
         //   主线程单帧额外开销被钉死在 2~3 张卡的量级，标签在几十毫秒内陆续出现（无感）。
         var walkBudget = MAX_WALKS_PER_SCAN
+        // 9.20 首页 adapter `boy1`：字段 `b` 就是 `List<PegasusHolderData>`，
+        // 用 `getChildAdapterPosition` 拿到下标后可直接取卡片本体 → bvid，
+        // 不再依赖标题文本（标题截断时一定失败）。
+        val homeAdapter = RvAccess.adapter(rv)
+        val adapterList = runCatching {
+            if (homeAdapter?.javaClass?.simpleName == "boy1") {
+                CompatReflect.getField(homeAdapter, "b") as? List<*>
+            } else null
+        }.getOrNull()
         for (i in 0 until kids) {
             val child = runCatching { RvAccess.childAt(rv, i) }.getOrNull() ?: continue
             val peeked = peekCardCache(child)
@@ -3056,9 +3324,22 @@ object SponsorFeature {
                 }
                 walkBudget--
                 scanLastWalks++
-                val probe = probeCard(child, isSpace)
-                bvid = probe.bvid
-                coverHint = probe.cover
+                val adapterItem = runCatching {
+                    adapterList?.getOrNull(RvAccess.childAdapterPosition(rv, child))
+                }.getOrNull()
+                if (adapterItem != null) {
+                    bvid = directBvidOf(adapterItem) ?: bvidOfCard(adapterItem)
+                    if (bvid.isNullOrEmpty()) {
+                        // 兜底：旧路径（标题/tag）
+                        val probe = probeCard(child, isSpace)
+                        bvid = probe.bvid
+                        coverHint = probe.cover
+                    }
+                } else {
+                    val probe = probeCard(child, isSpace)
+                    bvid = probe.bvid
+                    coverHint = probe.cover
+                }
                 writeCardCache(child, bvid)
             } else {
                 bvid = peeked as? String
@@ -3521,6 +3802,17 @@ object SponsorFeature {
 
         private val vhCache = java.util.concurrent.ConcurrentHashMap<Class<*>, java.lang.reflect.Method?>()
 
+        /** `RecyclerView.getChildAdapterPosition(View)`（9.20 首页卡片 → adapter 下标）。 */
+        private val posCache = java.util.concurrent.ConcurrentHashMap<Class<*>, java.lang.reflect.Method?>()
+
+        fun childAdapterPosition(rv: android.view.View, child: android.view.View): Int = runCatching {
+            val m = posCache.getOrPut(rv.javaClass) {
+                runCatching {
+                    rv.javaClass.getMethod("getChildAdapterPosition", android.view.View::class.java)
+                }.getOrNull()
+            } ?: return -1
+            (m.invoke(rv, child) as? Number)?.toInt() ?: -1
+        }.getOrDefault(-1)
     }
 
     /** 卡片里所有可当标题的文本（诊断用）。 */
@@ -3667,7 +3959,12 @@ object SponsorFeature {
             }
             c = c.superclass
         }
-        return null
+        // 9.20：`getArgs().getAid()` → 官方 aid → bvid（比标题匹配可靠）
+        return runCatching {
+            val args = CompatReflect.callMethod(obj, "getArgs")
+            val aid = (args?.let { CompatReflect.callMethod(it, "getAid") } as? Number)?.toLong() ?: 0L
+            if (aid > 0) com.bilipnp.app.core.util.BvConverter.toBvid(aid) else null
+        }.getOrNull()
     }
 
     /** 兼容旧调用（只要 bvid 的地方）。 */
@@ -3685,6 +3982,13 @@ object SponsorFeature {
             if (d > 6) return
             val tag = v.tag
             if (tag is String && tag.startsWith("bilipnp.sponsor.label")) return
+            // 9.20 的卡片根节点把完整标题放在 contentDescription（`视频,<标题>,xx万观看,...`），
+            // 比截断的 TextView 更可靠 —— 先收它，标题反查命中率最高。
+            val cd = v.contentDescription?.toString().orEmpty()
+            if (cd.contains("观看") && texts.size < 4) {
+                val seg = cd.split(',').getOrNull(1)?.trim().orEmpty()
+                if (seg.length >= 4 && !seg.startsWith("视频") && !seg.startsWith("竖版")) texts.add(seg)
+            }
             if (tagObj == null && tag != null && tag !is String && looksLikeCardData(tag)) {
                 tagObj = tag
             }
@@ -3805,6 +4109,8 @@ object SponsorFeature {
     private val LIST_ACTIVITIES = setOf(
         // UP 主空间页（2026-11-02）
         "com.bilibili.app.authorspace.ui.AuthorSpaceActivity",
+        // ★ 2026-11-28 9.20 新空间页（真机 topResumedActivity 实测）
+        "com.bilibili.app.authorspace.local.LocalAuthorSpaceActivity",
         // 首页：推荐 / 热门 / 关注（2026-11-02）
         HOME_ACTIVITY,
         // 搜索页（2026-11-04 用户：「覆盖到搜索页」）
@@ -3814,6 +4120,7 @@ object SponsorFeature {
     /** 只按「空间页规则」（标题查 spaceOrder）处理的 Activity。 */
     private val SPACE_ONLY_ACTIVITIES = setOf(
         "com.bilibili.app.authorspace.ui.AuthorSpaceActivity",
+        "com.bilibili.app.authorspace.local.LocalAuthorSpaceActivity",
     )
 
     /** 当前前台 Activity 类名。 */
@@ -3939,8 +4246,14 @@ object SponsorFeature {
      * - 从 `param` / `id` / `uri` 里取 aid，再换算。
      */
     private fun bvidOfCard(item: Any): String {
-        fun str(n: String): String =
-            runCatching { CompatReflect.getField(item, n) }.getOrNull()?.toString().orEmpty()
+        // 9.20 的卡片（如 `zyh2`）字段全是 private + 混淆短名，必须优先走 getter；
+        // 老版本字段名可直接读，这里两路都试。
+        fun str(n: String): String {
+            val direct = runCatching { CompatReflect.getField(item, n) }.getOrNull()?.toString()
+            if (!direct.isNullOrEmpty()) return direct
+            val getter = "get" + n.replaceFirstChar { it.uppercaseChar() }
+            return runCatching { CompatReflect.callMethod(item, getter) }.getOrNull()?.toString().orEmpty()
+        }
 
         val goTo = str("cardGoto").ifEmpty { str("goTo") }
         // ① 字段里现成的 BV 号（极少数卡带）
@@ -3964,10 +4277,13 @@ object SponsorFeature {
                     ?.let { return it }
             }
         }
-        // ④ 兜底：args.aid
+        // ④ 兜底：args.aid（9.20：`getArgs()` → `getAid()`）
         val aid = runCatching {
-            val args = CompatReflect.getField(item, "args")
-            val fromArgs = args?.let { CompatReflect.getField(it, "aid") as? Number }?.toLong()
+            val args = CompatReflect.callMethod(item, "getArgs")
+                ?: CompatReflect.getField(item, "args")
+            val fromArgs = args?.let {
+                (CompatReflect.callMethod(it, "getAid") ?: CompatReflect.getField(it, "aid")) as? Number
+            }?.toLong()
             fromArgs ?: (CompatReflect.getField(item, "aid") as? Number)?.toLong()
         }.getOrNull() ?: 0L
         return com.bilipnp.app.core.util.BvConverter.toBvid(aid).orEmpty()
@@ -4164,8 +4480,7 @@ object SponsorFeature {
                 aidToBvid.keys.firstOrNull()?.let { aidToBvid.remove(it) }
             }
         }
-        // 当前正在播的那个视频直接置为最新（playView 可能已经先跑过了）
-        if (aid == lastAid) lastBvid = bvid
+        // The playback gate owns the active identity; view replies may belong to prefetches.
         Logger.d("sponsor", "real bvid=${if (bvid.isEmpty()) "EMPTY" else "ok"} aid=${if (aid > 0) "ok" else "0"}")
     }
 
@@ -4221,9 +4536,8 @@ object SponsorFeature {
             lastRealBvid = real
             lastRealCid = cid
             // 纠正：当前正在播的就是这个 cid ⇒ 用它重拉一次片段
-            if (cid > 0L && cid == lastCid) {
-                lastFetchedKey = ""          // 允许重新拉
-                onIdentity(real, cid, durationMs)
+            runOnPlaybackMain {
+                if (cid > 0L && cid == lastCid) onIdentity(real, cid, durationMs)
             }
         }, "bilipnp-bvid").apply { isDaemon = true }.start()
     }
@@ -4277,8 +4591,7 @@ object SponsorFeature {
             ?: runCatching { bvidFromFields(act) }.getOrNull()
             ?: return
         if (found == lastBvid) return
-        lastBvid = found
-        Logger.i("sponsor", "bvid from activity (len=${found.length})")
+        BvConverter.toAid(found)?.let { aidToBvid.putIfAbsent(it, found) }
     }
 
     /** `BV` + 10 位 base58（B 站 bvid 的固定形态）。 */
@@ -4336,6 +4649,64 @@ object SponsorFeature {
      *
      * 开销：每 500ms 一次 reflect 调用 + 一次纯算术判定，可忽略。
      */
+    /**
+     * 钩 9.20 的**异步** `PlayURLMoss#playView(PlayViewReq, MossResponseHandler)`。
+     *
+     * 宿主实际走这条重载（同步 `executePlayView` 只是生成的阻塞包装，没人调用）。
+     * 用动态代理替换 handler：`onNext(reply)` 时先取时长、触发身份识别，再原样转发。
+     */
+    private fun hookAsyncIdentity(xp: XposedInterface, mossCls: Class<*>, reqCls: Class<*>) {
+        val handlerCls = runCatching {
+            Class.forName("com.bilibili.lib.moss.api.MossResponseHandler", false, mossCls.classLoader)
+        }.getOrNull() ?: return
+        val m = mossCls.declaredMethods.firstOrNull {
+            it.name == "playView" && it.parameterCount == 2 &&
+                it.parameterTypes[0] == reqCls && it.parameterTypes[1] == handlerCls
+        } ?: run {
+            Logger.i("sponsor", "async playView absent")
+            return
+        }
+        m.isAccessible = true
+        runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 0, "playView.async"))
+                .intercept { chain ->
+                    val req = chain.getArg(0)
+                    val handler = chain.getArg(1)
+                    val aid = req?.let { PlayerHook.aidOf(it) } ?: 0L
+                    val cid = req?.let { PlayerHook.cidOf(it) } ?: 0L
+                    val realBvid = cidToBvid[cid]
+                        ?: aidToBvid[aid]
+                        ?: runCatching { SponsorUi.currentActivityOrNull()?.let { bvidFromIntent(it) } }.getOrNull()
+                        ?: runCatching { SponsorUi.currentActivityOrNull()?.let { bvidFromFields(it) } }.getOrNull()
+                    val bvid = when {
+                        !realBvid.isNullOrEmpty() -> realBvid
+                        else -> req?.let { PlayerHook.bvidOf(it) } ?: ""
+                    }
+                    val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                        handlerCls.classLoader,
+                        arrayOf(handlerCls),
+                        java.lang.reflect.InvocationHandler { _, method, args ->
+                            if (method.name == "onNext" && args != null && args.isNotEmpty() && enabled()) {
+                                runCatching {
+                                    Logger.d("sponsor", "async playView identity bvid=${if (bvid.isEmpty()) "EMPTY" else "ok"} cid=$cid")
+                                    if (bvid.isNotEmpty()) {
+                                        val dur = PlayerHook.durationOf(args[0])
+                                        onIdentity(bvid, cid, dur)
+                                        if (realBvid.isNullOrEmpty() && aid > 0L) requestRealBvid(aid, cid, dur)
+                                    }
+                                }.onFailure { Logger.w("sponsor", "async identity: ${it.javaClass.simpleName}") }
+                            }
+                            method.invoke(handler, *(args ?: emptyArray<Any?>()))
+                        },
+                    )
+                    chain.proceed(arrayOf<Any?>(req, proxy))
+                }
+            Logger.i("sponsor", "async playView hooked")
+        }.onFailure { Logger.w("sponsor", "async playView hook failed: ${it.javaClass.simpleName}") }
+    }
+
     private fun startTicker() {
         if (tickerStarted.compareAndSet(false, true)) {
             Thread({
@@ -4360,7 +4731,7 @@ object SponsorFeature {
 
     /** 轮询一次：读位置 + 判定 + 执行。 */
     private fun tickOnce() {
-        if (!enabled()) return
+        if (!enabled() || lastCid <= 0L || !playbackWork) return
         // ★ 2026-11-02：`PlayerHook.lastPlayer` 在冷启动时可能还没赋值
         //   （`playView` 钩子尚未触发），之前直接 return ⇒ 轮询形同停摆。
         //   现在没有 player 也继续跑 —— `handleManualNotice` 与 `decide`
@@ -5142,7 +5513,21 @@ object SponsorFeature {
                 "hideIn=${manualHideAt - now}ms",
         )
         val label = SponsorCategory.of(cand.category)?.shortLabel ?: cand.category
-        val playerRef = java.lang.ref.WeakReference(player)  // 可能为 null，点击时再取
+        val playerRef = java.lang.ref.WeakReference(player)
+        val bvid = lastBvid
+        val cid = lastCid
+        fun stillCurrent(p: Any) = lastBvid == bvid && lastCid == cid && enabled() &&
+            Prefs.bool(Prefs.K_SPONSOR_NET) && !whitelisted() &&
+            (!unitePlayer || UniteSponsorPlayer.isCurrent(p, bvid, cid))
+        playbackMain.postDelayed({
+            if (lastBvid == bvid && lastCid == cid && manualShownKey == key &&
+                android.os.SystemClock.elapsedRealtime() >= manualHideAt) {
+                manualShownKey = null
+                manualDismissed.add(key)
+                SponsorNotice.dismiss()
+                SponsorUi.showManualButton(false)
+            }
+        }, (manualHideAt - now).coerceAtLeast(0L))
         // ★ 2026-11-01 用户：「跳过时的提示按照浏览器插件来吧」。
         //   上游文案（`_locales/zh_CN`）：
         //   - 手动跳过询问：`skip_to_category = 要跳到 {0} 吗?`，按钮 `skip = 跳过`
@@ -5153,9 +5538,7 @@ object SponsorFeature {
             durationMs = SponsorNotice.PERSISTENT_NOTICE_DURATION_MS,
             onAction = {
                 val p = playerRef.get() ?: PlayerHook.lastPlayer ?: return@showAction
-                skipManual(p, cand)
-                // 跳过后按上游 `skipped_to_category` 复述结果
-                SponsorNotice.toast("已跳至${label}")
+                if (stillCurrent(p)) skipManual(p, cand)
             },
             onDismiss = {},
         )
@@ -5166,8 +5549,7 @@ object SponsorFeature {
             runCatching {
                 SponsorUi.showManualButton(true, label) {
                     val p = playerRef.get() ?: PlayerHook.lastPlayer ?: return@showManualButton
-                    skipManual(p, cand)
-                    SponsorNotice.toast("已跳至$label")
+                    if (stillCurrent(p)) skipManual(p, cand)
                     runCatching { SponsorUi.showManualButton(false) }
                 }
             }
@@ -5176,7 +5558,7 @@ object SponsorFeature {
 
     private fun skipManual(player: Any, segment: SkipSegment) {
         val seek = PlayerHook.seekMethod ?: return
-        val pos = toLongSafe(PlayerHook.positionGetter?.invoke(player)) ?: 0L
+        val pos = runCatching { toLongSafe(PlayerHook.positionGetter?.invoke(player)) }.getOrNull() ?: 0L
         val ok = runCatching { invokeSeek(seek, player, segment.endMs) }.isSuccess
         if (ok) onSkipped(segment, (segment.endMs - pos).coerceAtLeast(0L))
     }

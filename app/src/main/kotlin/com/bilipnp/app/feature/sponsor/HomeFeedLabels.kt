@@ -388,6 +388,18 @@ internal object HomeFeedLabels {
     /** 取某个 bvid 登记过的标题（诊断/校验用；未登记返回空串）。 */
     fun titleOf(bvid: String): String = bvidToTitle[bvid].orEmpty()
 
+    /** 规范化标题 → 标签文字（仅含已缓存分类的条目），供 H5 空间页按标题贴标。 */
+    fun titleLabelSnapshot(): Map<String, String> {
+        val out = HashMap<String, String>(64)
+        for ((bv, title) in bvidToTitle) {
+            val cat = VideoLabelCache.cachedOnly(bv) ?: continue
+            val label = SponsorCategory.of(cat)?.label ?: continue
+            val t = normalizeTitle(title)
+            if (t.length >= 4) out[t] = label
+        }
+        return out
+    }
+
     /** bvid → 登记过的标题（用于贴标前的身份校验）。 */
     private val bvidToTitle = java.util.concurrent.ConcurrentHashMap<String, String>()
 

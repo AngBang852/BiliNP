@@ -119,10 +119,15 @@ object JsonHookFeature {
     /** 可隐藏条目的快照（最后一次 AccountMine 解析结果，供菜单展示/排错）。 */
     internal data class MineEntry(val kind: String, val label: String)
 
-    /** 隐藏集：标题/按钮文案/提示 id，换行或逗号分隔，上限 32（对齐 adblock.home.tabs 形态）。 */
+    /**
+     * 隐藏集：标题/按钮文案/提示 id，换行或逗号分隔。
+     * ★ 2026-11-28 上限 32→64：与 [MineHideAction.MAX_ROWS]=64 对齐 —— 旧值 32 会把
+     * 第 33 条起的勾选在**读回时**静默丢弃（保存允许 64、读取只认 32），
+     * 用户视角就是「勾了的项目勾选不上/勾选后消失」。
+     */
     internal fun parseHiddenTitles(raw: String?): Set<String> =
         raw.orEmpty().split('\n', ',', '，', '、')
-            .map { it.trim() }.filter { it.isNotEmpty() }.take(32).toSet()
+            .map { it.trim() }.filter { it.isNotEmpty() }.take(64).toSet()
 
     /** 命中隐藏集即处理；标题取不到 = 保留（宁漏勿误杀）。 */
     internal fun shouldHideByTitle(title: String?, hidden: Set<String>): Boolean =

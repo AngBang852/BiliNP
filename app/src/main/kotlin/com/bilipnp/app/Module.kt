@@ -23,6 +23,8 @@ import com.bilipnp.app.feature.entry.HostSettingsEntry
 import com.bilipnp.app.feature.home.HomeSearchTextFeature
 import com.bilipnp.app.feature.quality.QualityFeature
 import com.bilipnp.app.feature.roam.FestivalThemeFeature
+import com.bilipnp.app.feature.roam.MinePurifyFeature
+import com.bilipnp.app.feature.roam.MineStyleFeature
 import com.bilipnp.app.feature.entry.unlock.UnlockParseEntry
 import com.bilipnp.app.feature.picker.HostResultBridge
 import com.bilipnp.app.feature.unlock.UnlockOverlayAttach
@@ -115,8 +117,18 @@ class Module : XposedModule() {
         //   与 `[roam] armed=5/5`，而进程矩阵规定 `:web` 只该有 compat）。
         //   这里按 ProcessPolicy 的允许清单收敛；**proc 未知时退回"全装"** ——
         //   框架没回调 onModuleLoaded 时，宁可多装，也不能因为拿不到进程名把主进程关掉。
+        //
+        // ★ 2026-11-28：13.1 入口先行宿主（9.21.0）在 onPackageLoaded 阶段拿不到 Context，
+        //   用 MineUserCenterViewModelV2#B1 这个本版独有方法识别；识别到就跳过全部早装，
+        //   等 onHostReady 的 entry-only 分支只装入口，避免未适配的 early Hook 先挂上去。
+        val entryOnlyHost = HostVersion.isEntryOnlyHostClassLoader(cl)
+        if (entryOnlyHost) {
+            Logger.i("lifecycle", "entry-only host detected: skip all early feature hooks")
+        }
         val earlyAllowed: Set<String> =
-            if (procKnown) ProcessPolicy.allowedFeatures(proc) else HookRegistry.ALL_FEATURES
+            if (entryOnlyHost) emptySet()
+            else if (procKnown) ProcessPolicy.allowedFeatures(proc)
+            else HookRegistry.ALL_FEATURES
 
         if (HookRegistry.FEATURE_ROAM in earlyAllowed) {
             // ★ 2026-10-19 时序定论之后：底栏的**捕获 + 解析出口过滤**必须是早装的 ——
@@ -136,6 +148,8 @@ class Module : XposedModule() {
                 .onFailure { Logger.w("lifecycle", "early mine_style failed: ${it.javaClass.simpleName}") }
             runCatching { com.bilipnp.app.feature.roam.MinePurifyFeature.install(this, cl) }
                 .onFailure { Logger.w("lifecycle", "early mine_purify failed: ${it.javaClass.simpleName}") }
+            runCatching { com.bilipnp.app.feature.roam.MineV2Purify.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "early mine_v2_purify failed: ${it.javaClass.simpleName}") }
             runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(this, cl) }
                 .onFailure { Logger.w("lifecycle", "early mine_entry failed: ${it.javaClass.simpleName}") }
             // ★ 2026-11-08 用户：「启动图/Logo 选本地图片没生效」——真机截图证实冷启动
@@ -330,6 +344,37 @@ class Module : XposedModule() {
         }
         note("maint")
 
+        // ---- 入口先行宿主（9.21.0）：只装入口，不初始化 DexKit、不装任何业务 Hook ----
+        // 用户 2026-11-28：「模块适配新版b站，优先适配入口」——入口先独立成一层，
+        // 其余功能在后续轮次按 9.21 锚点逐个复核后再放开（HostVersion.entryOnly）。
+        if (version.entryOnly) {
+            val cl = hostCl
+            if (cl != null && HookRegistry.FEATURE_ENTRY in allowed) {
+                val t0 = System.currentTimeMillis()
+                runCatching { HostSettingsEntry.install(this, cl, ctx) }
+                    .onFailure { Logger.e("hook", "entry install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(this, cl, ctx) }
+                    .onFailure { Logger.e("hook", "mine_entry install failed", it) }
+                // ★ 2026-11-29 目标「先适配我的页」：入口之后先接我的页样式/净化/隐藏。
+                //   MinePurifyFeature 内部会连锁安装 MineV2Compat + MineV2Purify；
+                //   MineStyleFeature 负责旧页 MenuGroup.style 的渲染点强制。
+                runCatching { MineStyleFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "mine_style install failed", it) }
+                runCatching { MinePurifyFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "mine_purify install failed", it) }
+                Logger.i(
+                    "hook",
+                    "install done: entry-only surface in ${System.currentTimeMillis() - t0}ms",
+                )
+            }
+            if (Prefs.bool(Prefs.K_MAINT_TOAST_RUN_INFO)) {
+                toastRunInfo(ctx, code, name)
+            }
+            note("entry-only")
+            dumpStartup("entry-only")
+            return
+        }
+
         // ---- AB 配置面：**提前装**（DexKit 之前）------------------------------------
         // 2026-10-16 真机取证：宿主主进程在 `onModuleLoaded` 后约 1.2s 就出现
         //   `com.bilibili.lib.blconfig.internal.h.f(String,String)` 的 monitor contention
@@ -450,7 +495,7 @@ class Module : XposedModule() {
         }
 
         if (HookRegistry.FEATURE_SPONSOR in allowed) {
-            install("sponsor") { SponsorFeature.install(this, cl) }
+            install("sponsor") { SponsorFeature.install(this, cl, ctx) }
         }
 
         if (HookRegistry.FEATURE_QUALITY in allowed) {

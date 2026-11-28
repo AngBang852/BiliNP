@@ -10,12 +10,15 @@ import com.bilipnp.app.feature.entry.menu.AboutMenu
 import com.bilipnp.app.feature.entry.menu.BackupMenu
 import com.bilipnp.app.feature.entry.menu.BeautyMenu
 import com.bilipnp.app.feature.entry.menu.BeautySubMenus
+import com.bilipnp.app.feature.entry.menu.BottomBarMenu
 import com.bilipnp.app.feature.entry.menu.DynamicMenu
 import com.bilipnp.app.feature.entry.menu.DynKeywordMenu
 import com.bilipnp.app.feature.entry.menu.HomeFilterKeywordMenu
 import com.bilipnp.app.feature.entry.menu.HomeFilterMenu
 import com.bilipnp.app.feature.entry.menu.HomeMenu
+import com.bilipnp.app.feature.entry.menu.HomeTabMenu
 import com.bilipnp.app.feature.entry.menu.LiveMenu
+import com.bilipnp.app.feature.entry.menu.MineHideMenu
 import com.bilipnp.app.feature.entry.menu.MenuKit
 import com.bilipnp.app.feature.entry.menu.MineMenu
 import com.bilipnp.app.feature.entry.menu.MiscMenu
@@ -128,6 +131,18 @@ internal object ModuleMenu {
             MenuKit.PAGE_SUBTITLE_STYLE ->
                 block(MenuKit.PAGE_SUBTITLE_STYLE) { SubtitleStyleMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_HOME -> block(MenuKit.PAGE_HOME) { HomeMenu.fill(screen, ctx, cl) }
+            MenuKit.PAGE_BOTTOM_ITEMS -> block(MenuKit.PAGE_BOTTOM_ITEMS) {
+                BottomBarMenu.fill(screen, ctx, cl)
+            }
+            MenuKit.PAGE_PICK_BOTTOM -> block(MenuKit.PAGE_PICK_BOTTOM) {
+                BottomBarMenu.fillPick(screen, ctx, cl)
+            }
+            MenuKit.PAGE_PICK_TOP -> block(MenuKit.PAGE_PICK_TOP) {
+                HomeTabMenu.fill(screen, ctx, cl)
+            }
+            MenuKit.PAGE_PICK_MINE -> block(MenuKit.PAGE_PICK_MINE) {
+                MineHideMenu.fill(screen, ctx, cl)
+            }
             MenuKit.PAGE_HOME_FILTER ->
                 block(MenuKit.PAGE_HOME_FILTER) { HomeFilterMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_HOME_FILTER_KEYWORD ->

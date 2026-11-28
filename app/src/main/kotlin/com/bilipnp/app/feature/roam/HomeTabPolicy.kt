@@ -100,11 +100,20 @@ internal object HomeTabPolicy {
     /** 只按**标签名**匹配的项（没有稳定 uri 的官方活动标签，例如「新征程」）。 */
     internal val NAME_MATCH_VALUES: Set<String> = setOf("新征程")
 
-    /** 名字命中（当前只用于 [NAME_MATCH_VALUES]）。 */
+    /** 名字命中。9.20 的「番剧」页显示名为「动画」，不能只依赖旧 URI 表。 */
     internal fun shouldHideByName(name: String?, hidden: Set<String>): Boolean {
         if (hidden.isEmpty() || name.isNullOrEmpty()) return false
+        val aliases = mapOf(
+            "bangumi" to listOf("番剧", "动画"),
+            "movie" to listOf("影视", "电影"),
+            "korea" to listOf("韩综"),
+            "live" to listOf("直播"),
+            "promo" to listOf("推荐"),
+            "hottopic" to listOf("热门"),
+        )
         for (v in hidden) {
             if (v in NAME_MATCH_VALUES && name.contains(v)) return true
+            if (aliases[v]?.any { name.contains(it) } == true) return true
         }
         return false
     }

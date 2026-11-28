@@ -1,41 +1,40 @@
-# ---- Gradle / Android ----
-build/
+# ---- Build and IDE state ----
+**/build/
 .gradle/
 .gradle.bak-*/
 .kotlin/
+.idea/
+*.iml
 local.properties
 captures/
-*.iml
-.idea/
 
-# ---- 构建产物（debug APK ~27 MB，不入库）----
+# ---- Local artifacts and secrets ----
 *.apk
 *.aab
 *.jks
 *.keystore
-
-# ---- 历史快照（docs/回退 累计 110 MB+，走外部归档）----
-docs/回退/
-
-# ---- 工具与临时输出 ----
-_scratch/
 *.log
+*.bak
+*.bak-*
+*.zip
 
-# ---- 交付物 / 上游镜像 / 工作区缓存（不入源码库）----
-交付/
+# ---- Working directories and private evidence ----
+_scratch/
 _upstream/
 .graphflow/
+交付/
 模块背景/
 图标/
-docs/webui-preview/
-docs/visual-review-20261026/
-docs/phone-lens-20261026/
-docs/lens-preview/
-docs/menu-preview/
-docs/ui-preview/
-docs/ui-xmark/
-docs/verification-20261026/
+docs/回退/
+docs/**/*.png
+docs/**/*.jpg
+docs/**/*.jpeg
+docs/**/*.webp
+tools/fonts/
 
-# ---- 系统/编辑器 ----
+# ---- One-off local probe scripts ----
+tools/_*
+
+# ---- OS metadata ----
 .DS_Store
 Thumbs.db

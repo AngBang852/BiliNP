@@ -153,7 +153,7 @@ internal object MineHideAction {
             Logger.w("roam", "mine_hide: Prefs.putLocal rejected")
             return MSG_SAVE_FAILED
         }
-        Logger.i("roam", "mine_hide saved=${picked.size} titles")
+        Logger.i("roam", "mine_hide saved=${picked.size} titles: " + picked.joinToString(",").take(300))
         return if (picked.isEmpty()) "已清空，全部项目重新显示" else "已保存，隐藏 ${picked.size} 条"
     }
 

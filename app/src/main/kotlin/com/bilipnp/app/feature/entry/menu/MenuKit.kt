@@ -502,7 +502,10 @@ internal object MenuKit {
      */
     internal const val PAGE_PICK_MINE = "pick:mine"
 
-    /** 「首页 → 需要隐藏的底栏项目」子页。 */
+    /** 「页面净化 → 底栏项」子页（从首页迁出，直接显示底栏候选项）。 */
+    internal const val PAGE_BOTTOM_ITEMS = "bottom_items"
+
+    /** 旧「首页 → 需要隐藏的底栏项目」勾选页，保留给历史宿主路由。 */
     internal const val PAGE_PICK_BOTTOM = "pick:bottom"
 
     /** 「首页 → 需要隐藏的顶部标签」子页。 */
@@ -518,6 +521,7 @@ internal object MenuKit {
         items: () -> List<Pair<String, Boolean>>,
         emptyText: String,
         onSave: (List<String>) -> Unit,
+        disabled: Set<String> = emptySet(),
     ): Any? {
         if (NativeScreen.active()) {
             return UiNode.CheckList(
@@ -526,6 +530,7 @@ internal object MenuKit {
                 summary = "",
                 pageId = pageId,
                 emptyText = emptyText,
+                disabled = disabled,
                 read = items,
                 write = onSave,
             )
@@ -553,10 +558,11 @@ internal object MenuKit {
         key: String, title: String,
         labels: Array<CharSequence>, values: Array<CharSequence>,
         read: () -> String,
+        bodyTitle: String? = null,
         onPick: (String) -> Unit,
     ): Any? {
         val cur = runCatching { read() }.getOrDefault("")
-        radioSources[key] = RadioSource(title, labels, values, read, onPick)
+        radioSources[key] = RadioSource(title, bodyTitle, labels, values, read, onPick)
         val curLabel = values.indexOfFirst { it.toString() == cur }
             .takeIf { it >= 0 }?.let { labels[it].toString() } ?: cur
         if (NativeScreen.active()) {
@@ -576,6 +582,8 @@ internal object MenuKit {
     /** 一个单选组的档位源。 */
     private class RadioSource(
         val title: String,
+        /** 子页正文里的分组标题；null = 沿用 [title]，空串 = 不显示（页面标题已说明）。 */
+        val bodyTitle: String?,
         val labels: Array<CharSequence>,
         val values: Array<CharSequence>,
         val read: () -> String,
@@ -591,7 +599,7 @@ internal object MenuKit {
         )
         return listOf(
             UiNode.Radio(
-                title = src.title,
+                title = src.bodyTitle ?: src.title,
                 key = key,
                 summary = "",
                 options = src.values.mapIndexed { i, v ->

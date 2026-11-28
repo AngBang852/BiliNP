@@ -1,258 +1,216 @@
 package com.bilipnp.app.feature.sponsor
 
 import com.bilipnp.app.core.util.Logger
+import org.json.JSONObject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * **首页缩略图标签**的本地缓存（2026-11-01，对齐上游 `videoLabelCache`）。
- *
- * ## 为什么必须有这层缓存
- *
- * 上游把这件事做成的关键不是「查询便宜」，而是**按哈希前缀成块缓存**：
- * 查询键是 `sha256(bvid)` 的前 4 位（16 bit = 65536 个桶），
- * 一个前缀块里装着**所有共享该前缀的视频**，一次请求就能覆盖一屏里好几个卡。
- *
- * 上游配置（`backgroundCache.ts`）：`PersistentTTLCache("video_labels", 1 小时, 5000 块, 500KB)`。
- * 本实现等价：LRU 5000 块 + 1 小时 TTL。
- *
- * ## 持久化到磁盘（2026-11-04 加）
- *
- * 上游存 `chrome.storage.local`（1 小时 TTL）。本模块原来只在内存，
- * 代价是**每次进 App 都要重新查一遍**，而单次 `/videoLabels/` 往返约 1 秒
- * —— 用户滚动比网络快，标签回来时卡片已经滚出屏幕
- * ⇒ 体感「后面的视频永远没标记」。
- *
- * 现在按上游做法落盘到 `bilipnp/video-labels.json`（**不走 `Prefs`**，
- * 避免污染配置库）：
- * - 启动时读入内存（O(1)，不阻塞主线程）；
- * - 每写入一个新块，**异步**刷盘（合并 3 秒内的多次写入）；
- * - TTL 仍然是 1 小时，过期的块读入时直接丢弃。
- */
+/** Shared video-label blocks; downloads and disk work have bounded concurrency and queue size. */
 internal object VideoLabelCache {
-
-    /** 一个前缀块：`bvid → category`。 */
     private class Entry(val block: Map<String, String>, val at: Long)
+    private class Pending {
+        val listeners = ArrayList<() -> Unit>(2)
+    }
 
-    /** 1 小时，与上游一致。 */
+    const val LABEL_PREFIX_LEN = 4
     private const val TTL_MS = 60L * 60L * 1000L
-
-    /** 最多 5000 块，与上游一致。 */
     private const val MAX_BLOCKS = 5000
-
-    /** 落盘文件（在模块自己的目录里，与日志同处）。 */
+    private const val MAX_PREFIX_MEMO = 4096
+    private const val MAX_QUEUED = 24
+    private const val MAX_LISTENERS = 16
+    private const val MAX_DISK_BYTES = 512 * 1024L
     private const val DISK_FILE = "video-labels.json"
 
-    /** 是否已经从磁盘读过（只读一次）。 */
-    @Volatile
-    private var diskLoaded = false
+    private val lock = Any()
+    private val blocks = object : LinkedHashMap<String, Entry>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > MAX_BLOCKS
+    }
+    private val prefixes = object : LinkedHashMap<String, String>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > MAX_PREFIX_MEMO
+    }
+    private val pending = HashMap<String, Pending>()
+    private val diskStarted = AtomicBoolean()
+    private val dirty = AtomicBoolean()
+    private val flushScheduled = AtomicBoolean()
+    @Volatile private var diskDir: File? = null
+    @Volatile var onLabelsChanged: (() -> Unit)? = null
 
-    /** 是否有待刷盘的新写入。 */
-    @Volatile
-    private var dirty = false
+    private val pool by lazy {
+        val workers = if (android.os.Process.is64Bit()) 4 else 2
+        ThreadPoolExecutor(workers, workers, 15L, TimeUnit.SECONDS, ArrayBlockingQueue(MAX_QUEUED)) { task ->
+            Thread(task, "bilipnp-video-labels").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+    }
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
-    /** 刷盘任务是否已排队。 */
-    @Volatile
-    private var flushScheduled = false
-
-    /** 访问序 LRU（`LinkedHashMap` + accessOrder=true，超限删最老的）。 */
-    private val blocks = object : LinkedHashMap<String, Entry>(256, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
-            size > MAX_BLOCKS
+    private fun trySubmit(task: () -> Unit): Boolean = try {
+        pool.execute { task() }
+        true
+    } catch (_: RejectedExecutionException) {
+        false
+    } catch (_: OutOfMemoryError) {
+        false // The host must still dispatch its original callback if a worker stack cannot be mapped.
     }
 
-    /** 正在请求的前缀（同一前缀并发只发一次）。 */
-    private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-
-    /**
-     * bvid → prefix 的**记忆**（避免每张卡每次都做 SHA-256）。
-     *
-     * ★ 2026-11-03 性能（用户：「滑动掉帧」）：`hashPrefix` 是 SHA-256，
-     * 滚动时一屏 6 张卡 × 每帧都算 ⇒ 明显掉帧。这里缓存住。
-     */
-    private val prefixMemo = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    /**
-     * 拉取线程池：**6 个线程**。
-     *
-     * ★ 2026-11-03 性能（用户：「显示标签还是慢」）。
-     *
-     * 真机实测：单次 `/videoLabels/` 往返约 1s。原来 2 线程处理 20 张卡的前缀，
-     * 屏幕可见的第 5 张卡要等 5 轮才轮上 ⇒ 首批标签要 6 秒。
-     * 提到 6 线程后首批基本 1 秒内出。
-     */
-    private val pool = java.util.concurrent.Executors.newFixedThreadPool(6) { r ->
-        Thread(r, "bilipnp-video-labels").apply { isDaemon = true }
+    /** No hashing or network on scroll-only cache reads. */
+    fun cachedOnly(bvid: String): String? = synchronized(lock) {
+        val prefix = prefixes[bvid] ?: return null
+        getLocked(prefix)?.get(bvid)
     }
 
-    /** 取该 bvid 的 prefix（带记忆）。 */
-    private fun prefixOf(bvid: String): String? =
-        prefixMemo.getOrPut(bvid) {
-            runCatching { SponsorClient.hashPrefix(bvid, LABEL_PREFIX_LEN) }.getOrNull() ?: ""
-        }.takeIf { it.isNotEmpty() }
-
-    /**
-     * **只读缓存**，绝不发起请求。
-     *
-     * 给「滚动重扫」这种热路径用 —— 滚动时只做 O(1) 的 Map 查，
-     * 不发网络、不算哈希。真正的拉取只在**绑定那一刻**（[labelOf]）发生。
-     */
-    fun cachedOnly(bvid: String): String? {
+    fun labelOf(bvid: String, onReady: (() -> Unit)? = null): String? {
         if (bvid.isEmpty()) return null
-        val prefix = prefixOf(bvid) ?: return null
-        return get(prefix)?.get(bvid)
-    }
-
-    /**
-     * 取某 BVID 的分类标签；命中缓存直接返回，否则返回 null 并**异步**补齐。
-     *
-     * 这是给 UI 层用的「不阻塞」入口：第一次滚到某个前缀时先不显示标签，
-     * 请求回来后在下次绑定时出现（用户滚动时自然就看到了）。
-     */
-    fun labelOf(bvid: String, onReady: () -> Unit): String? {
-        if (bvid.isEmpty()) return null
-        val prefix = prefixOf(bvid) ?: return null
-        get(prefix)?.let { return it[bvid] }
-        if (!inFlight.add(prefix)) return null
-        pool.execute {
-            try {
-                val block = SponsorClient.fetchVideoLabels(prefix)
-                // 空块也写：不然「这个前缀下确实没有标注」会每次都重查
-                put(prefix, block)
-                Logger.d("sponsor", "videoLabels $prefix -> ${block.size}")
-                onReady()
-            } catch (t: Throwable) {
-                Logger.d("sponsor", "videoLabels $prefix failed: ${t.javaClass.simpleName}")
-            } finally {
-                inFlight.remove(prefix)
+        val prefix = synchronized(lock) { prefixes[bvid] } ?: runCatching {
+            SponsorClient.hashPrefix(bvid, LABEL_PREFIX_LEN)
+        }.getOrNull()?.also { synchronized(lock) { prefixes[bvid] = it } } ?: return null
+        val request = synchronized(lock) {
+            getLocked(prefix)?.let { return it[bvid] }
+            pending[prefix]?.let {
+                if (onReady != null && it.listeners.size < MAX_LISTENERS) it.listeners.add(onReady)
+                return null
+            }
+            Pending().also {
+                if (onReady != null) it.listeners.add(onReady)
+                pending[prefix] = it
             }
         }
+        if (!trySubmit { fetch(prefix, request) }) synchronized(lock) { pending.remove(prefix, request) }
         return null
     }
 
-    fun get(prefix: String): Map<String, String>? {
-        val e = synchronized(blocks) { blocks[prefix] } ?: return null
-        if (System.currentTimeMillis() - e.at > TTL_MS) {
-            synchronized(blocks) { blocks.remove(prefix) }
-            return null
+    private fun fetch(prefix: String, request: Pending) {
+        val block = if (HomeFeedLabels.enabled()) runCatching { SponsorClient.fetchVideoLabels(prefix) }.getOrNull() else null
+        synchronized(lock) {
+            if (!pending.remove(prefix, request)) return
+            if (block != null) blocks[prefix] = Entry(block, System.currentTimeMillis())
         }
-        return e.block
+        if (block != null) {
+            dirty.set(true)
+            scheduleFlush()
+            if (block.isNotEmpty()) runCatching { onLabelsChanged?.invoke() }
+        }
+        for (listener in request.listeners) runCatching { listener() }
     }
 
+    private fun getLocked(prefix: String): Map<String, String>? {
+        val entry = blocks[prefix] ?: return null
+        if (System.currentTimeMillis() - entry.at > TTL_MS) {
+            blocks.remove(prefix)
+            return null
+        }
+        return entry.block
+    }
+
+    fun get(prefix: String): Map<String, String>? = synchronized(lock) { getLocked(prefix) }
+
     fun put(prefix: String, block: Map<String, String>) {
-        synchronized(blocks) { blocks[prefix] = Entry(block, System.currentTimeMillis()) }
-        dirty = true
+        synchronized(lock) {
+            blocks[prefix] = Entry(block, System.currentTimeMillis())
+            for (bvid in block.keys) prefixes[bvid] = prefix
+        }
+        dirty.set(true)
         scheduleFlush()
     }
 
-    /** 该前缀是否已经查过（含「查过但没有数据」——空块也要缓存，否则会反复重查）。 */
     fun contains(prefix: String): Boolean = get(prefix) != null
 
     fun clear() {
-        synchronized(blocks) { blocks.clear() }
-        inFlight.clear()
-        dirty = true
+        synchronized(lock) {
+            blocks.clear()
+            prefixes.clear()
+            pending.clear()
+        }
+        dirty.set(true)
         scheduleFlush()
     }
 
-    /**
-     * **首次使用时从磁盘读回缓存**（对齐上游 `chrome.storage.local`）。
-     *
-     * 只读一次；过期的块（`at` 超过 TTL）直接丢弃。
-     * 调用方在 App 启动时调一次即可，读盘在**后台线程**，不阻塞 UI。
-     */
-    fun loadFromDiskIfNeeded(dir: java.io.File) {
-        if (diskLoaded) return
-        diskLoaded = true
-        Thread({
-            runCatching {
-                val f = java.io.File(dir, DISK_FILE)
-                if (!f.isFile || f.length() <= 0) return@runCatching
-                val text = f.readText(Charsets.UTF_8)
-                if (text.isBlank()) return@runCatching
-                val root = org.json.JSONObject(text)
-                val now = System.currentTimeMillis()
-                var n = 0
-                for (key in root.keys()) {
-                    val o = root.optJSONObject(key) ?: continue
-                    val at = o.optLong("at", 0L)
-                    if (now - at > TTL_MS) continue      // 过期
-                    val blk = o.optJSONObject("block") ?: continue
-                    val map = HashMap<String, String>(blk.length())
-                    for (k in blk.keys()) {
-                        val v = blk.optString(k, "")
-                        if (v.isNotEmpty()) map[k] = v
-                    }
-                    if (map.isEmpty()) continue
-                    synchronized(blocks) { blocks[key] = Entry(map, at) }
-                    n++
-                }
-                Logger.i("sponsor", "label cache loaded from disk: $n blocks")
-            }.onFailure { Logger.d("sponsor", "label cache load: ${it.javaClass.simpleName}") }
-        }, "bilipnp-label-cache-load").apply { isDaemon = true }.start()
+    fun snapshot(): Map<String, String> = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        val result = HashMap<String, String>(128)
+        for (e in blocks.values) if (now - e.at <= TTL_MS) result.putAll(e.block)
+        result
     }
 
-    /** 落盘目录（由启动方注入；为空则不落盘）。 */
-    @Volatile
-    private var diskDir: java.io.File? = null
-
-    /** 绑定落盘目录（App 启动时调一次）。 */
-    fun bindDiskDir(dir: java.io.File?) {
-        diskDir = dir
+    fun loadFromDiskIfNeeded(dir: File) {
+        if (!diskStarted.compareAndSet(false, true)) return
+        if (!trySubmit { loadFromDisk(dir) }) diskStarted.set(false)
     }
 
-    /**
-     * 启动时调用：绑定目录 + 从磁盘读回缓存。
-     *
-     * 目录直接复用 `Logger.currentDir`（`<externalFilesDir>/bilipnp/`），
-     * 与日志、崩溃日志同处，用户能自己翻到，也便于排查。
-     */
-    fun install() {
-        bindDiskDir(Logger.currentDir)
-        Logger.currentDir?.let { loadFromDiskIfNeeded(it) }
-    }
-
-    /** 合并 3 秒内的多次写入，只刷一次盘。 */
-    private fun scheduleFlush() {
-        if (flushScheduled || diskDir == null) return
-        flushScheduled = true
-        Thread({
-            try {
-                Thread.sleep(3000L)
-                flushNow()
-            } catch (t: Throwable) {
-                // 忽略
-            } finally {
-                flushScheduled = false
+    private fun loadFromDisk(dir: File) = runCatching {
+        val file = File(dir, DISK_FILE)
+        if (!file.isFile || file.length() !in 1L..MAX_DISK_BYTES) return@runCatching
+        val root = JSONObject(file.readText(Charsets.UTF_8))
+        val now = System.currentTimeMillis()
+        var changed = false
+        for (prefix in root.keys()) {
+            if (prefix.length != LABEL_PREFIX_LEN) continue
+            val item = root.optJSONObject(prefix) ?: continue
+            val at = item.optLong("at", 0L)
+            if (now - at !in 0L..TTL_MS) continue
+            val stored = item.optJSONObject("block") ?: continue
+            val block = HashMap<String, String>(stored.length())
+            for (bvid in stored.keys()) {
+                val cat = stored.optString(bvid, "")
+                if (cat.isNotEmpty()) block[bvid] = cat
             }
-        }, "bilipnp-label-cache-flush").apply { isDaemon = true }.start()
+            synchronized(lock) {
+                if (blocks[prefix]?.at?.let { it > at } != true) {
+                    blocks[prefix] = Entry(block, at)
+                    for (bvid in block.keys) prefixes[bvid] = prefix
+                    changed = changed || block.isNotEmpty()
+                }
+            }
+        }
+        if (changed) onLabelsChanged?.invoke()
+    }.onFailure { Logger.d("sponsor", "label cache load: ${it.javaClass.simpleName}") }
+
+    fun bindDiskDir(dir: File?) { diskDir = dir }
+
+    fun install() { bindDiskDir(Logger.currentDir) }
+    fun warmDisk() { diskDir?.let(::loadFromDiskIfNeeded) }
+
+    private fun scheduleFlush() {
+        if (diskDir == null || !flushScheduled.compareAndSet(false, true)) return
+        main.postDelayed({
+            if (!trySubmit {
+                try {
+                    flushNow()
+                } finally {
+                    flushScheduled.set(false)
+                    if (dirty.get()) scheduleFlush()
+                }
+            }) flushScheduled.set(false)
+        }, 3000L)
     }
 
-    /** 真正写盘（只在后台线程调用）。 */
     private fun flushNow() {
         val dir = diskDir ?: return
-        if (!dirty) return
-        dirty = false
+        if (!dirty.getAndSet(false)) return
         runCatching {
-            val root = org.json.JSONObject()
             val now = System.currentTimeMillis()
-            synchronized(blocks) {
-                for ((k, e) in blocks) {
-                    if (now - e.at > TTL_MS) continue
-                    val blk = org.json.JSONObject()
-                    for ((bvid, cat) in e.block) blk.put(bvid, cat)
-                    root.put(k, org.json.JSONObject().put("at", e.at).put("block", blk))
-                }
+            val entries = synchronized(lock) { blocks.map { it.key to it.value } }
+            val root = JSONObject()
+            var estimatedBytes = 2L
+            // Keep the most recently used blocks and stop well within the disk-read limit.
+            for ((prefix, entry) in entries.asReversed()) {
+                if (now - entry.at > TTL_MS) continue
+                val block = JSONObject(entry.block)
+                val serialized = block.toString()
+                estimatedBytes += 64L + serialized.toByteArray(Charsets.UTF_8).size
+                if (estimatedBytes > MAX_DISK_BYTES) break
+                root.put(prefix, JSONObject().put("at", entry.at).put("block", block))
             }
             if (!dir.isDirectory) dir.mkdirs()
-            val f = java.io.File(dir, DISK_FILE)
-            // 先写临时文件再改名，避免半截文件
-            val tmp = java.io.File(dir, "$DISK_FILE.tmp")
+            val file = File(dir, DISK_FILE)
+            val tmp = File(dir, "$DISK_FILE.tmp")
             tmp.writeText(root.toString(), Charsets.UTF_8)
-            if (f.exists()) f.delete()
-            tmp.renameTo(f)
-            Logger.d("sponsor", "label cache flushed: ${root.length()} blocks")
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         }.onFailure { Logger.d("sponsor", "label cache flush: ${it.javaClass.simpleName}") }
     }
-
-    /** 上游用 4 位（`slice(0, 4)`）。改大只会让命中率骤降，没有好处。 */
-    const val LABEL_PREFIX_LEN = 4
 }

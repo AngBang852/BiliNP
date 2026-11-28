@@ -13,6 +13,14 @@ package com.bilipnp.app.core.framework
 enum class HostVersion(
     val versionCode: Long,
     val versionName: String,
+    /**
+     * 入口先行版本：只装「模块入口」两条链路（设置页入口 + 我的页入口），
+     * 其余业务 Hook 等逐项适配后再放行。
+     *
+     * 2026-11-28：9.21.0 的 R8 类名再次漂移，先保证用户能打开模块菜单；
+     * 不做「全量装上、各自 MISSED」——那会让未适配的锚点有机会命中错误类。
+     */
+    val entryOnly: Boolean = false,
 ) {
     BILI_7_4_0(7040300L, "7.4.0"),
 
@@ -33,6 +41,14 @@ enum class HostVersion(
 
     /** ★ 2026-11-24 新目标：9.20.0（9200300），官方签名与 7.4.0 相同。 */
     BILI_9_20_0(9200300L, "9.20.0"),
+
+    /**
+     * ★ 2026-11-28 新目标：9.21.0（9210300，arm64-v8a 官方包）。
+     *
+     * 本版先走「入口先行」：设置页入口 + 我的页入口可用；
+     * 其余功能仍按 9.20 的锚点逐项复核后再放开，不随版本门一起放行。
+     */
+    BILI_9_21_0(9210300L, "9.21.0", entryOnly = true),
     UNSUPPORTED(-1L, ""),
     ;
 
@@ -43,11 +59,27 @@ enum class HostVersion(
          * 支持版本集合。名字保留 V1_SUPPORTED 以免牵动调用方（Module.kt），
          * 语义已从「v1 唯一目标」扩展为「多版本支持清单」。
          */
-        val V1_SUPPORTED: Set<HostVersion> = setOf(BILI_7_4_0, BILI_9_18_0, BILI_9_20_0)
+        val V1_SUPPORTED: Set<HostVersion> =
+            setOf(BILI_7_4_0, BILI_9_18_0, BILI_9_20_0, BILI_9_21_0)
 
         fun resolve(versionCode: Long, versionName: String): HostVersion =
             entries.firstOrNull { it.versionCode == versionCode && it.versionName == versionName }
                 ?: UNSUPPORTED
+
+        /**
+         * 早期（onPackageLoaded，尚无 Context）判定 9.21 入口先行宿主。
+         *
+         * 9.20 的 `MineUserCenterViewModelV2` 只有 `y1(J,List)` / `z1(List)`；
+         * 9.21 把 Item 工厂改名成 `z1(J,List)`、Tip 改成 `A1(List)`、事件入口改成 `B1(j)`。
+         * `B1` 是本版独有的稳定判据，用于把 `onPackageLoaded` 的早装范围收敛到入口。
+         *
+         * 拿不到类就返回 false（退回原全量早装逻辑，绝不因为探测失败把功能关掉）。
+         */
+        fun isEntryOnlyHostClassLoader(cl: ClassLoader): Boolean = runCatching {
+            Class.forName(
+                "tv.danmaku.bili.ui.main2.mineV2.MineUserCenterViewModelV2", false, cl,
+            ).declaredMethods.any { it.name == "B1" && it.parameterCount == 1 }
+        }.getOrDefault(false)
     }
 }
 

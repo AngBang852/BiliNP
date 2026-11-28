@@ -1,5 +1,9 @@
 # Xposed 入口：META-INF/xposed/java_init.list 按类名反射加载，
-# R8 静态分析看不到该引用，必须显式保留
+# R8 静态分析看不到该引用，必须显式保留。
+# ★ 2026-11-28：清单里写的是 com.bilipnp.app.Module；旧行保留的
+#   io.github.angbang852.bilipnp.Module 早已不存在，等于没保留 —— 9.21 入口
+#   适配首次 release 构建就是因此把 Module 整类裁掉、LSPosed 静默不加载。
+-keep class com.bilipnp.app.Module { *; }
 -keep class io.github.angbang852.bilipnp.Module { *; }
 
 # libxposed API：api 包由 LSPosed 运行时注入（compileOnly）；

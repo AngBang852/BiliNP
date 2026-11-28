@@ -68,9 +68,11 @@ internal class SwipePagerFrame(context: Context) : FrameLayout(context) {
 
     private fun begin(dir: Int): Boolean {
         val current = base ?: return false
-        // A cheap sheet-coloured stand-in keeps the gesture interactive when the neighbouring page
-        // is expensive or stateful; the real page is built on release.
-        val next = pageProvider?.invoke(dir) ?: View(context).apply { setBackgroundColor(UiTheme.sheet(context)) }
+        // ★ 2026-11-29 用户「设置页向右滑动直接滑出空白」：pageProvider 返回 null
+        //   表示这个方向没有可预览的页面（页签边界 / SETTING/LOG 这类有副作用页）。
+        //   以前 null 会被替换成一张空白 sheet，手势照样滑出空白再弹回；现在直接不让
+        //   这个方向开始拖拽，页面保持原位。
+        val next = pageProvider?.invoke(dir) ?: return false
         direction = dir
         pending = next
         next.translationX = if (dir > 0) width.toFloat() else -width.toFloat()

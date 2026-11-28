@@ -341,6 +341,7 @@ object RoamFeature {
         //   �?7.4.0 �?AccountMine �?prostschema 生成类�?*不走 fastjson** �?钩子永不触发、开关点了没反应�?
         //   现在改挂在「我的」页 holder 的渲染点（M0 / d2），�?MinePurifyFeature 类注释�?
         MinePurifyFeature.install(xp, cl)
+        MineV2Purify.install(xp, cl)
 
         // ---- site135：修复分区页（接口地址改写，开�?+ 可填 host/path�?---
         // 2026-11-05：「解锁番剧」整页重做，旧的 RegionFixFeature（反代改写）已删�?

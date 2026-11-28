@@ -127,6 +127,11 @@ internal sealed class UiNode {
         val emptyText: String = "暂无可选项",
         /** 项数少时并排成一行（2026-11-08 用户：「三个勾选不能并成一排么」）。 */
         val compact: Boolean = false,
+        /**
+         * 只显示、不可勾选的条目（2026-11-28 用户：「设置为不可勾选就行，只显示」）。
+         * 渲染为灰色行、点击无效；write 时由调用方过滤（disabled 的值绝不入库）。
+         */
+        val disabled: Set<String> = emptySet(),
         val read: () -> List<Pair<String, Boolean>>,
         val write: (List<String>) -> Unit,
     ) : UiNode()

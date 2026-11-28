@@ -3,9 +3,6 @@ package com.bilipnp.app.feature.entry.menu
 import android.content.Context
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.feature.entry.PrefKit
-import com.bilipnp.app.feature.roam.BottomBarAction
-import com.bilipnp.app.feature.roam.BottomBarFeature
-import com.bilipnp.app.feature.roam.BottomBarPolicy
 import com.bilipnp.app.feature.roam.CoverRatioPolicy
 import com.bilipnp.app.feature.roam.HomeTabAction
 import com.bilipnp.app.feature.roam.HomeTabPolicy
@@ -81,13 +78,8 @@ internal object HomeMenu {
         //
         // 现在统一改成 `MenuKit.checkListRow`（产出 `UiNode.Nav` → `pick:*` 子页），
         // 与「我的页 → 需要隐藏的项目」同一条链路。
-        MenuKit.add(
-            screen,
-            MenuKit.checkListRow(
-                ctx, cl, BottomBarPolicy.TITLE_HIDE, BottomBarFeature.summary(ctx),
-                MenuKit.PAGE_PICK_BOTTOM,
-            ) { BottomBarAction.promptHide(ctx) { msg -> MenuKit.toast(ctx, msg) } },
-        )
+        // 底栏项已按 2026-11-27 需求迁到「功能 → 页面净化 → 底栏项」，
+        // 首页页只保留顶部标签和内容净化相关项。
 
         // —— 1. 上游第 2 条 `home_tab`：需要隐藏的顶部标签（固定 7 项多选）——
         // 用户 m03237：「需要隐藏的顶部标签你让我自己填？列出条目勾选啊」

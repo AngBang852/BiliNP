@@ -244,20 +244,34 @@ internal object MineEntryFeature {
         // 图标完全交给宿主的加载链（只给 item.icon=file://），不再自己 setImageDrawable，
         // 避免出现「和正常图标模式不一样」的观感。
         val iconArmed = hookIconBind(xp, cl)
-        // 9.20.0（Compose mineV2）唯一汇聚点。
-        val v2ListArmed = false // 9.20.0: MenuGroupV2 不是「更多服务」渲染源（实证），停用
+        // ★ 2026-11-28：9.20/9.21 的「我的」页都是 Compose mineV2，真正渲染的是
+        //   `hrm1.<init>` 里对 `MenuGroupV2#getItemList()` 的拷贝（只收 localShow=true 的条目）。
+        //   旧 holder 链接（holder.b#M0）在 9.20 已整包消失；v2 数据层是唯一可用落点。
+        val v2ListArmed = hookV2ItemList(xp, cl)
+        val v2ClickArmed = hookV2Click(xp, cl)
+        // ★ 9.21 真机：我的页仍可能走旧 `HomeUserCenterFragment` + `MenuGroup`（非 V2）管线。
+        //   两条管线都接：哪条渲染都能出现入口。
+        val legacyArmed = hookLegacyMineUpdate(xp, cl)
+        val legacyClickArmed = hookLegacyClick(xp, cl)
         HookRegistry.register(
             F, SITE, SIG, resolved = true,
-            armed = clickArmed || gridArmed || v2ListArmed,
+            armed = clickArmed || gridArmed || v2ListArmed || v2ClickArmed || legacyArmed ||
+                legacyClickArmed,
             reason = when {
-                v2ListArmed -> "mine entry '$ENTRY_TITLE' via MenuGroupV2#getItemList (9.20.0)"
-                clickArmed || gridArmed -> "mine entry '$ENTRY_TITLE' + user icon (click -> module menu)"
-                else -> "mine holder hooks unavailable"
+                legacyArmed && (v2ListArmed || clickArmed || gridArmed) ->
+                    "mine entry '$ENTRY_TITLE' via legacy MenuGroup + V2 MenuGroupV2"
+                legacyArmed -> "mine entry '$ENTRY_TITLE' via HomeUserCenterFragment#Uf(MenuGroup)"
+                v2ListArmed && v2ClickArmed ->
+                    "mine entry '$ENTRY_TITLE' via MenuGroupV2#getItemList + BLRouter click"
+                v2ListArmed -> "mine entry '$ENTRY_TITLE' injected; click anchor MISSED"
+                clickArmed || gridArmed -> "mine entry '$ENTRY_TITLE' + user icon (legacy holder)"
+                else -> "mine entry hooks unavailable"
             },
         )
         Logger.i(
             "roam",
-            "mine_entry armed=click:$clickArmed grid:$gridArmed v2list:$v2ListArmed site=$SITE",
+            "mine_entry armed=click:$clickArmed grid:$gridArmed v2list:$v2ListArmed " +
+                "v2click:$v2ClickArmed legacy:$legacyArmed legacyClick:$legacyClickArmed site=$SITE",
         )
     }
 
@@ -306,29 +320,303 @@ internal object MineEntryFeature {
                 val orig = chain.proceed() as? List<*> ?: return@intercept null
                 val group = chain.getThisObject()
                 val title = readField(group, "title") as? String
+                // 9.20/9.21 真机：真正的「更多服务」组 title 可能为空，但一定含「设置」/「联系客服」。
+                val hasSettings = orig.any { readField(it, "title") == HOST_SETTINGS_TITLE }
                 val hasContact = orig.any { readField(it, "title") == "联系客服" }
-                val hit = hasContact || title == "其他设置" || title == "更多服务"
+                // 只认真正有内容的「更多服务」组：9.21 本地默认组可能叫「推荐服务」；
+                // 「其他设置」通常只有 1 条，不能插（否则同屏出现第二个入口）。
+                val hit = title == MORE_SERVICES_TITLE ||
+                    ((hasSettings || hasContact) && orig.size >= 3)
                 if (!hit) return@intercept orig
                 if (orig.any { isOurs(it) }) return@intercept orig
+                // moduleType==2 的组（游戏中心）在 ViewModel 里会把 getItemList 的返回原地
+                // clear()+addAll()，不能给它换成新 List；入口也不需要插在那里。
+                if ((readField(group, "moduleType") as? Int) == 2) return@intercept orig
+                val proto = orig.lastOrNull { it != null } ?: return@intercept orig
                 if (v2ListProbe++ < 8) {
                     val st = Thread.currentThread().stackTrace.drop(3).take(6).joinToString(" <- ") {
                         it.className.substringAfterLast('.') + "#" + it.methodName
                     }
                     Logger.i("roam", "mine_entry v2list caller[$title]: $st")
                 }
-
-                // 【临时实验】直接改组内第一条的标题，验证该组到底渲染不渲染。
-                val first = orig.firstOrNull()
-                if (first != null) {
-                    setForce(first, "title", ENTRY_TITLE)
-                    setForce(first, "uri", ENTRY_URI)
-                    Logger.i("roam", "mine_entry v2list: rewrite first of [$title]")
+                // Compose 的 changed() 用 equals 判等：同内容的新 List 会让页面反复重组。
+                // key = group 身份 + 原列表 size + 首尾条目身份；key 不变就复用同一份返回实例。
+                val key = System.identityHashCode(group).toString() + ":" + orig.size + ":" +
+                    System.identityHashCode(orig.firstOrNull()).toString() + ":" +
+                    System.identityHashCode(proto)
+                val cached = synchronized(v2ListLock) {
+                    if (key == v2ListKey) v2ListCached else null
                 }
-                return@intercept orig
+                if (cached != null) return@intercept cached
+                val entry = buildV2Entry(proto) ?: return@intercept orig
+                val out = ArrayList<Any?>(orig.size + 1)
+                out.addAll(orig)
+                val at = insertionIndex(out)
+                out.add(at, entry)
+                synchronized(v2ListLock) {
+                    v2ListKey = key
+                    v2ListCached = out
+                }
+                Logger.i(
+                    "roam",
+                    "mine_entry v2list injected: group=[$title] size=${out.size} at=$at",
+                )
+                out
             }
         Logger.i("roam", "mine_entry v2list hooked: MenuGroupV2#getItemList")
         true
     }.getOrDefault(false)
+
+    // ========================================================================
+    // 旧管线：HomeUserCenterFragment#Uf(AccountMine) -> List<MenuGroup>
+    // ========================================================================
+    //
+    // 9.21 真机实测：我的页仍会走 `tv.danmaku.bili.ui.main2.mine.HomeUserCenterFragment`，
+    // 数据模型是旧 `com.bilibili.lib.homepage.mine.MenuGroup`（字段 public、itemList 是 ArrayList）。
+    // 入口必须同时兼容这条管线，否则「设置」上面的「哔哩NP」不会出现。
+    private const val LEGACY_FRAGMENT = "tv.danmaku.bili.ui.main2.mine.HomeUserCenterFragment"
+    private const val SITE_LEGACY = 159
+
+    @Volatile
+    private var legacyProbe = 0
+
+    private fun hookLegacyMineUpdate(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val cls = Class.forName(LEGACY_FRAGMENT, false, cl)
+        // 9.21 的 `Uf` 是主数据入口；再兜住同类单参 AccountMine 方法（dg/ig/kg/ng 等），
+        // 宿主重构入口名时仍能命中。全部按「方法返回后 f1 里有没有设置组」判断，幂等去重。
+        val candidates = cls.declaredMethods.filter {
+            !it.name.startsWith("<") && it.parameterCount == 1 &&
+                it.parameterTypes[0].name.endsWith("AccountMine") &&
+                it.returnType == Void.TYPE
+        }
+        Logger.i(
+            "roam",
+            "mine_entry legacy candidates=" + candidates.joinToString(",") { it.name },
+        )
+        if (candidates.isEmpty()) return@runCatching false
+        var armed = 0
+        for (m in candidates) {
+            m.isAccessible = true
+            val ok = runCatching {
+                xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE_LEGACY, "mine_entry_legacy_${m.name}"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        runCatching {
+                            val frag = chain.getThisObject()
+                            val f1 = readField(frag, "f1") as? MutableList<Any?>
+                            if (f1 != null) {
+                                dumpLegacyGroups(f1)
+                                injectLegacyGroups(f1, "f1")
+                            }
+                            val adapter = readField(frag, "e1")
+                            val adapterList = readField(adapter, "a") as? MutableList<Any?>
+                            if (adapterList != null && adapterList !== f1) {
+                                injectLegacyGroups(adapterList, "adapter")
+                            }
+                            if (adapter != null) {
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    runCatching { CompatReflect.callMethod(adapter, "notifyDataSetChanged") }
+                                }
+                            }
+                        }
+                        r
+                    }
+                true
+            }.getOrDefault(false)
+            if (ok) armed++
+        }
+        if (armed > 0) Logger.i("roam", "mine_entry legacy hooked armed=$armed/${candidates.size}")
+        armed > 0
+    }.getOrElse {
+        Logger.w("roam", "mine_entry legacy hook failed: ${it.javaClass.simpleName}: ${it.message}")
+        false
+    }
+
+    /** 旧页条目点击：`HomeUserCenterFragment$e.c(MenuGroup$Item)`（以及 `b(Int,MenuGroup,Item)`）。 */
+    private const val LEGACY_CALLBACK = "tv.danmaku.bili.ui.main2.mine.HomeUserCenterFragment\$e"
+    private const val SITE_LEGACY_CLICK = 160
+
+    private fun hookLegacyClick(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        var armed = 0
+        fun hookOne(owner: Class<*>, m: java.lang.reflect.Method, selfIsFragment: Boolean) {
+            m.isAccessible = true
+            val ok = runCatching {
+                xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE_LEGACY_CLICK, "mine_entry_legacy_click_${m.name}"))
+                    .intercept { chain ->
+                        val item = chain.args.firstOrNull {
+                            it != null && it.javaClass.name.endsWith("MenuGroup\$Item")
+                        }
+                        if (isOurs(item)) {
+                            if (clickLogged.compareAndSet(false, true)) {
+                                Logger.i("roam", "mine_entry legacy clicked -> open module menu (${m.name})")
+                            }
+                            val host = chain.thisObject
+                            val frag = if (selfIsFragment) host else readField(host, "a")
+                            val ctx = runCatching {
+                                frag?.javaClass?.getMethod("getContext")?.invoke(frag) as? Context
+                            }.getOrNull() ?: appContext
+                            com.bilipnp.app.ui.nativeui.NativeMenuDialog.show(ctx, cl)
+                            return@intercept null
+                        }
+                        chain.proceed()
+                    }
+                true
+            }.getOrDefault(false)
+            if (ok) armed++
+        }
+        val callback = runCatching { Class.forName(LEGACY_CALLBACK, false, cl) }.getOrNull()
+        if (callback != null) {
+            for (name in listOf("c", "b")) {
+                val m = callback.declaredMethods.firstOrNull {
+                    it.name == name && it.parameterTypes.any { p -> p.name.endsWith("MenuGroup\$Item") }
+                } ?: continue
+                hookOne(callback, m, selfIsFragment = false)
+            }
+        }
+        val frag = runCatching { Class.forName(LEGACY_FRAGMENT, false, cl) }.getOrNull()
+        if (frag != null) {
+            val wf = frag.declaredMethods.firstOrNull {
+                it.name == "Wf" && it.parameterCount >= 1 &&
+                    it.parameterTypes[0].name.endsWith("MenuGroup\$Item")
+            }
+            if (wf != null) hookOne(frag, wf, selfIsFragment = true)
+        }
+        if (armed > 0) Logger.i("roam", "mine_entry legacy click hooked armed=$armed")
+        armed > 0
+    }.getOrDefault(false)
+
+    private fun dumpLegacyGroups(groups: List<*>) {
+        if (legacyProbe++ > 3) return
+        val text = groups.joinToString("|") { g ->
+            val t = readField(g, "title") as? String ?: "?"
+            val vt = readField(g, "viewType") ?: "?"
+            val mt = readField(g, "moduleType") ?: "?"
+            val items = readField(g, "itemList") as? List<*> ?: emptyList<Any>()
+            "$t/vt=$vt/mt=$mt:${items.size}[" +
+                items.joinToString(",") { readField(it, "title") as? String ?: "?" } + "]"
+        }
+        Logger.i("roam", "mine_entry legacy groups=${groups.size}: $text")
+    }
+
+    /** 往旧 `MenuGroup.itemList` 插入口（克隆同组最后一条，清掉原动作载荷）。 */
+    private fun injectLegacyGroups(groups: List<Any?>, from: String): Boolean {
+        val group = groups.firstOrNull { g ->
+            val t = readField(g, "title") as? String
+            if (t == MORE_SERVICES_TITLE || t == "其他设置") return@firstOrNull true
+            val items = readField(g, "itemList") as? List<*> ?: return@firstOrNull false
+            items.any { readField(it, "title") == HOST_SETTINGS_TITLE }
+        } ?: return false
+        val items = readField(group, "itemList") as? MutableList<Any?> ?: return false
+        if (items.any { isOurs(it) }) return false
+        val proto = items.lastOrNull { it != null } ?: return false
+        val item = newItem(items) ?: return false
+        readField(proto, "type")?.let { t ->
+            runCatching { item.javaClass.getField("type").set(item, t) }
+        }
+        set(item, "id", ENTRY_ID)
+        set(item, "title", ENTRY_TITLE)
+        set(item, "uri", ENTRY_URI)
+        set(item, "visible", 1)
+        set(item, "localShow", true)
+        set(item, "icon", appContext?.let { entryIconFileUrl(it) } ?: "")
+        for (f in listOf("commonOpItem", "itemMngResource", "redDotSecond")) {
+            runCatching { item.javaClass.getField(f).set(item, null) }
+        }
+        set(item, "needLogin", 0)
+        set(item, "redDot", 0)
+        set(item, "globalRedDot", 0)
+        set(item, "localRedDot", 0)
+        val at = insertionIndex(items)
+        if (!runCatching { items.add(at, item) }.isSuccess) return false
+        Logger.i(
+            "roam",
+            "mine_entry legacy injected: group=[${readField(group, "title")}] via=$from " +
+                "items=${items.size} at=$at",
+        )
+        return true
+    }
+
+    /** 9.21 Compose 条目点击：最终都走 `BLRouter.routeTo(RouteRequest, Context)`。 */
+    private const val SITE_V2_CLICK = 158
+
+    private fun hookV2Click(xp: XposedInterface, cl: ClassLoader): Boolean {
+        var armed = 0
+        // ① 稳定锚点：BLRouter（包名/类名跨版本稳定，7.4~9.21 都在）。
+        runCatching {
+            val routerCls = Class.forName("com.bilibili.lib.blrouter.BLRouter", false, cl)
+            val reqCls = Class.forName("com.bilibili.lib.blrouter.RouteRequest", false, cl)
+            val ctxCls = Class.forName("android.content.Context", false, cl)
+            val m = routerCls.declaredMethods.firstOrNull {
+                it.name == "routeTo" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == reqCls && it.parameterTypes[1] == ctxCls
+            } ?: return@runCatching
+            m.isAccessible = true
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE_V2_CLICK, "mine_entry_v2_router"))
+                .intercept { chain ->
+                    val request = chain.args.getOrNull(0)
+                    val uri = runCatching {
+                        request?.javaClass?.getMethod("getData")?.invoke(request)?.toString()
+                    }.getOrNull()
+                    if (uri == ENTRY_URI) {
+                        if (clickLogged.compareAndSet(false, true)) {
+                            Logger.i("roam", "mine_entry v2 clicked -> open module menu (BLRouter)")
+                        }
+                        com.bilipnp.app.ui.nativeui.NativeMenuDialog.show(
+                            chain.args.getOrNull(1) as? Context, cl,
+                        )
+                        return@intercept okRouteResponse(cl, request)
+                    }
+                    chain.proceed()
+                }
+            armed++
+        }.onFailure {
+            Logger.w("roam", "mine_entry v2 router click hook failed: ${it.javaClass.simpleName}")
+        }
+        // ② 9.21 的菜单点击委托类 `csm1`（无包名）；找不到就靠 ① 兜底。
+        runCatching {
+            val cls = Class.forName("csm1", false, cl)
+            val m = cls.declaredMethods.firstOrNull {
+                it.name == "c" && it.parameterCount == 2 &&
+                    it.parameterTypes[1].name.endsWith("MenuGroupV2\$Item")
+            } ?: return@runCatching
+            m.isAccessible = true
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE_V2_CLICK, "mine_entry_v2_click_delegate"))
+                .intercept { chain ->
+                    if (isOurs(chain.args.getOrNull(1))) {
+                        if (clickLogged.compareAndSet(false, true)) {
+                            Logger.i("roam", "mine_entry v2 clicked -> open module menu (delegate)")
+                        }
+                        com.bilipnp.app.ui.nativeui.NativeMenuDialog.show(
+                            chain.args.getOrNull(0) as? Context, cl,
+                        )
+                        return@intercept null
+                    }
+                    chain.proceed()
+                }
+            armed++
+        }.onFailure {
+            Logger.w("roam", "mine_entry v2 delegate hook failed: ${it.javaClass.simpleName}")
+        }
+        if (armed > 0) Logger.i("roam", "mine_entry v2 click hooked armed=$armed")
+        return armed > 0
+    }
+
+    /** 给 BLRouter 返回一个合法的 OK 响应；构造失败就返回 null（`csm1.c` 忽略返回值）。 */
+    private fun okRouteResponse(cl: ClassLoader, request: Any?): Any? = runCatching {
+        if (request == null) return null
+        val respCls = Class.forName("com.bilibili.lib.blrouter.RouteResponse", false, cl)
+        val codeCls = Class.forName("com.bilibili.lib.blrouter.RouteResponse\$Code", false, cl)
+        val ok = codeCls.getField("OK").get(null)
+        respCls.getConstructor(codeCls, request.javaClass).newInstance(ok, request)
+    }.getOrNull()
 
     /** 用同组第一条做模板克隆，再覆盖 title/uri/id/icon。 */
     private fun buildV2Entry(proto: Any?): Any? {
@@ -342,6 +630,16 @@ internal object MineEntryFeature {
         setForce(item, "localRedDot", 0)
         setForce(item, "redDot", 0)
         setForce(item, "globalRedDot", 0)
+        // 克隆体不能继承模板的跳转/角标载荷，否则点击会执行「设置」或「联系客服」的原动作。
+        setForce(item, "commonOpItem", null)
+        setForce(item, "itemMngResource", null)
+        setForce(item, "redDotSecond", null)
+        setForce(item, "tempIcon", "")
+        setForce(item, "iconResId", 0)
+        setForce(item, "needLogin", 0)
+        setForce(item, "dismissRedDotOnClicked", false)
+        setForce(item, "redDotRorNew", false)
+        setForce(item, "isReportMngResourceId", false)
         // 组内可能按 bizKey 去重；克隆体与模板同 bizKey 会被丢掉。
         setForce(item, "bizKey", "bilinp_entry")
         Logger.i(

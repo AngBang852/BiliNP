@@ -74,12 +74,12 @@ internal object RootMenu {
         MenuKit.section(screen, ctx, cl, "播放与番剧") {
             it(navPage(ctx, cl, "bilipnp_nav_unlock", "解析播放", MenuKit.PAGE_UNLOCK))
             it(MenuKit.nav(ctx, cl, "bilipnp_nav_sponsor", "空降助手", "", MenuKit.PAGE_SPONSOR))
-            // ★ 2026-11-05 用户：「空降助手下面加美化项目」
-            it(navPage(ctx, cl, "bilipnp_nav_beauty", "美化", MenuKit.PAGE_BEAUTY))
+            it(navPage(ctx, cl, "bilipnp_nav_player", "播放器", MenuKit.PAGE_PLAYER))
         }
 
         MenuKit.section(screen, ctx, cl, "页面净化") {
-            it(navPage(ctx, cl, "bilipnp_nav_player", "播放器", MenuKit.PAGE_PLAYER))
+            it(navPage(ctx, cl, "bilipnp_nav_beauty", "美化", MenuKit.PAGE_BEAUTY))
+            it(navPage(ctx, cl, "bilipnp_nav_bottom_items", "底栏", MenuKit.PAGE_BOTTOM_ITEMS))
             it(navPage(ctx, cl, "bilipnp_nav_home", "首页", MenuKit.PAGE_HOME))
             it(navPage(ctx, cl, "bilipnp_nav_dynamic", "动态页", MenuKit.PAGE_DYNAMIC))
             it(navPage(ctx, cl, "bilipnp_nav_mine", "我的页", MenuKit.PAGE_MINE))

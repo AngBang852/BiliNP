@@ -194,6 +194,15 @@ object PlayerHook {
         }
     }
 
+    /** Theseus2/9.20: exact methods on the same player that owns the media resource. */
+    internal fun bindVerifiedPlayer(seek: Method, position: Method, duration: Method, getVolume: Method?, setVolume: Method?) {
+        seekMethod = seek.apply { isAccessible = true }
+        positionGetter = position.apply { isAccessible = true }
+        durationGetter = duration.apply { isAccessible = true }
+        volumeGetter = getVolume
+        volumeSetter = setVolume
+    }
+
     /** 读取 `PlayViewReq` 的 aid（7.4.0 主要靠这个对身份）；失败返回 0。 */
     fun aidOf(req: Any): Long {
         runCatching {

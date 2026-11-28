@@ -95,5 +95,6 @@ internal object MineStyleFeature {
             reason = if (armed) "force MenuGroup.style at 我的页 holder bind" else "hook() rejected by framework",
         )
         Logger.i("roam", "mine_style bind armed=$armed site=$SITE")
+        MineV2Compat.install(xp, cl)
     }
 }

@@ -51,6 +51,35 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     private var swipeSkipMotion = false
     private fun px(n: Int) = NativeUi.px(ctx, n)
 
+    /**
+     * 打开动画只动 [content]（页面区域），不动 [root]：`layoutWindow()` 依赖
+     * `root.getLocationOnScreen()`，如果缩放/位移 root 会让状态栏内边距首帧算错。
+     * 页面内容上移 22dp + 淡入，dock/右上角动作按钮保持原位。
+     */
+    fun playOpen() {
+        if (!UiPrefs.motionOn()) return
+        val dy = px(22).toFloat()
+        content.translationY = dy
+        content.alpha = 0f
+        content.animate().cancel()
+        content.animate()
+            .alpha(1f).translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
+            .start()
+    }
+
+    fun playClose(onEnd: () -> Unit) {
+        if (!UiPrefs.motionOn()) { onEnd(); return }
+        content.animate().cancel()
+        content.animate()
+            .alpha(0f).translationY(px(16).toFloat())
+            .setDuration(180L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f))
+            .withEndAction(onEnd)
+            .start()
+    }
+
     fun build(): View {
         check(!closed && !::root.isInitialized)
         UiPrefs.init(ctx)
@@ -169,11 +198,30 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         if (tab == Tabs.Tab.FEATURE && featureStack.size > 1) return null
         val target = Tabs.Tab.entries.getOrNull(tab.ordinal + direction) ?: return null
         if (target == tab) return null
-        // Building SETTING/LOG here has side effects (cached pages, file readers, animations) and
-        // caused empty cached pages. The pager still follows the finger with a blank sheet, then
-        // the actual target is built once on release.
-        if (target == Tabs.Tab.SETTING || target == Tabs.Tab.LOG) return null
-        return runCatching { buildPage(target) }.getOrNull()
+        // SETTING/LOG 直接 build 有副作用（缓存页/文件读取/动画）；以前返回 null 会让
+        // SwipePagerFrame 用空白 sheet 或直接不让滑。现在给一个带页名的占位页，
+        // 松手提交后由 pick() 构建真正页面 —— 既能滑动，也不会滑出纯空白。
+        if (target == Tabs.Tab.SETTING || target == Tabs.Tab.LOG) return previewPlaceholder(target)
+        return runCatching { buildPage(target) }.getOrNull() ?: previewPlaceholder(target)
+    }
+
+    private fun previewPlaceholder(target: Tabs.Tab): View = FrameLayout(ctx).apply {
+        setBackgroundColor(UiTheme.sheet(ctx))
+        addView(
+            NativeUi.text(
+                ctx,
+                when (target) {
+                    Tabs.Tab.HOME -> "首页"
+                    Tabs.Tab.FEATURE -> "功能"
+                    Tabs.Tab.LOG -> "日志"
+                    Tabs.Tab.SETTING -> "设置"
+                },
+                24f,
+                NativeUi.Tone.MUTED,
+                true,
+            ),
+            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER),
+        )
     }
 
     private fun buildPage(target: Tabs.Tab): View = when (target) {

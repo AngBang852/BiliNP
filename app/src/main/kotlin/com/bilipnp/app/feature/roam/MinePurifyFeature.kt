@@ -146,6 +146,8 @@ internal object MinePurifyFeature {
             .onFailure {
                 Logger.w("roam", "mine_purify AccountMine bean hook failed: ${it.javaClass.simpleName}")
             }
+        MineV2Compat.install(xp, cl)
+        MineV2Purify.install(xp, cl)
         HookRegistry.register(
             F, SITE, SIG,
             resolved = adapter || rows > 0,
@@ -177,6 +179,36 @@ internal object MinePurifyFeature {
      */
     private fun hookVipBannerView(xp: XposedInterface, cl: ClassLoader): Boolean {
         var ok = false
+        // ★ 9.21：旧的 MineVipEntranceView 整类消失，改由 `MineVipModuleManager`
+        //   （modularvip 包）驱动；字段 a 是 `e2i` 视图持有者，getRoot() 就是横幅根视图。
+        val managerCls = runCatching {
+            Class.forName("tv.danmaku.bili.ui.main2.mine.modularvip.MineVipModuleManager", false, cl)
+        }.getOrNull()
+        if (managerCls != null) {
+            val update = managerCls.declaredMethods.firstOrNull {
+                it.name == "e" && it.parameterCount == 2 &&
+                    it.parameterTypes[0].name.endsWith("AccountMine")
+            }
+            if (update != null) {
+                update.isAccessible = true
+                runCatching {
+                    xp.hook(update)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId(HookRegistry.makeId(F, SITE, "$SIG/vip manager update"))
+                        .intercept { chain ->
+                            if (vipBannerOn()) {
+                                runCatching { hideVipManagerRoot(chain.thisObject) }
+                                return@intercept null
+                            }
+                            chain.proceed()
+                        }
+                    ok = true
+                    Logger.i("roam", "mine_purify vip manager hooked (9.21)")
+                }.onFailure {
+                    Logger.w("roam", "mine_purify vip manager hook failed: ${it.javaClass.simpleName}")
+                }
+            }
+        }
         val fragmentCls = runCatching {
             Class.forName("tv.danmaku.bili.ui.main2.mine.HomeUserCenterFragment", false, cl)
         }.getOrNull()
@@ -233,6 +265,19 @@ internal object MinePurifyFeature {
             }
         }
         return ok
+    }
+
+    /** 9.21：MineVipModuleManager.a (e2i) -> getRoot() -> GONE。 */
+    private fun hideVipManagerRoot(manager: Any?) {
+        if (manager == null || !vipBannerOn()) return
+        val holder = CompatReflect.getField(manager, "a") ?: return
+        val root = runCatching {
+            holder.javaClass.getMethod("getRoot").invoke(holder) as? android.view.View
+        }.getOrNull() ?: return
+        if (root.visibility != android.view.View.GONE) {
+            root.visibility = android.view.View.GONE
+            Logger.i("roam", "mine_purify vip manager root GONE")
+        }
     }
 
     /** onViewCreated after：把 Fragment 上所有 `MineVipEntranceView` 类型字段 GONE。 */

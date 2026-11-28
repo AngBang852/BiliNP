@@ -1,6 +1,10 @@
 package com.bilipnp.app.feature.sponsor
 
 import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.os.Bundle
+import java.lang.ref.WeakReference
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -17,7 +21,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.util.Logger
-import com.bilipnp.app.feature.compat.PartFixResumeHub
 import com.bilipnp.app.R
 import java.util.WeakHashMap
 
@@ -88,13 +91,28 @@ internal object SponsorUi {
     private var markersEnabled: (() -> Boolean)? = null
 
     private val markers = WeakHashMap<View, SegmentMarkerDrawable>()
-    private val observed = WeakHashMap<Activity, Boolean>()
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    @Volatile private var activityRef: WeakReference<Activity>? = null
+    private var playerRoot: WeakReference<ViewGroup>? = null
+    private var lastSeekHosts = emptyList<WeakReference<View>>()
+    private var layoutPending = false
+    private var groupPending = true
+    private var playbackActivityName = VIDEO_ACTIVITY
+    private val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+        if (!layoutPending) {
+            layoutPending = true
+            main.postDelayed({
+                layoutPending = false
+                discoverAndRender()
+            }, 120L)
+        }
+    }
 
-    /** 当前 activity 的 decorView（[refreshGroupButtons] 从 tag 找组时要用）。 */
-    @Volatile
-    private var currentDecor: ViewGroup? = null
+    private val currentActivity get() = activityRef?.get()
+    private val currentDecor get() = playerRoot?.get()
 
     fun install(
+        context: Context,
         snapshotProvider: () -> SponsorFeature.UiSnapshot?,
         labelProvider: () -> String,
         submitClickListener: (Activity) -> Unit,
@@ -105,106 +123,63 @@ internal object SponsorUi {
         this.labelProvider = labelProvider
         this.submitClickListener = submitClickListener
         this.markersEnabled = markersEnabled
-        PartFixResumeHub.register(activityClassName) { activity -> onResumed(activity) }
-        // ★★ 2026-11-02 用户：「做广告恰饭视频封面标记，现在覆盖 up 主用户空间页面」。
-        //
-        // 试过给空间页注册 `PartFixResumeHub`，**不生效** —— 那个 hub hook 的是
-        // `android.app.Activity#onResume` 基类方法，而 `AuthorSpaceActivity`
-        // **重写了 onResume**，虚拟派发不会走到基类 ⇒ 回调永远不来。
-        //
-        // ⇒ 换触发点：**hook `RecyclerView.onLayout`**（RecyclerView 自己实现了它，
-        //   不是抽象方法，可以 hook）。列表每次布局完就扫一遍可见卡片。
+        playbackActivityName = activityClassName
+        val app = context.applicationContext as? Application
+        app?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) = resumed(activity)
+            override fun onActivityPaused(activity: Activity) {
+                if (activity === currentActivity) activityRef = null
+                if (activity.window.peekDecorView() === currentDecor) detachPlayerRoot()
+            }
+            override fun onActivityDestroyed(activity: Activity) = onActivityPaused(activity)
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+        })
+        main.post {
+            if (currentActivity == null) currentActivityViaReflection()?.let(::resumed)
+        }
         runCatching { SponsorFeature.installListScan() }
             .onFailure { Logger.w("sponsor", "list scan install: ${it.javaClass.simpleName}") }
     }
 
-    private fun onResumed(activity: Any) {
-        val act = activity as? Activity ?: return
-        // ★ 2026-11-01 修：原来这里 `observed.put(act,true)==true` 就 return，
-        //   而 hook 是**在 onResume 之后**才装上的 ⇒ 这一次 resume 永远被漏掉，
-        //   之后同一个 Activity 实例再也不会重试 ⇒ render 一次都没跑过（真机现象：看不到按钮）。
-        //   现在改成：**每次都尝试**（render 内部幂等，按钮组有 tag 去重），
-        //   只是重复挂 layoutListener 没意义，用另一个标记防重。
-        if (listenerAttached.put(act, true) != true) {
-            runCatching {
-                act.window?.decorView?.viewTreeObserver?.addOnGlobalLayoutListener {
-                    renderSafely(act)
-                }
-            }
-        }
-        // 立刻试一次（不等下一次布局）
-        renderSafely(act)
+    private fun resumed(activity: Activity) {
+        activityRef = WeakReference(activity)
+        val isPlayback = activity.javaClass.name == playbackActivityName ||
+            activity.javaClass.name == "com.bilibili.video.videodetail.VideoDetailsActivity"
+        val root = if (isPlayback) activity.window.decorView as? ViewGroup else null
+        if (root === currentDecor) return
+        detachPlayerRoot()
+        if (root == null) return
+        playerRoot = WeakReference(root)
+        groupPending = true
+        root.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        discoverAndRender()
     }
 
-    /** 只防「重复挂 layoutListener」；渲染本身幂等。 */
-    private val listenerAttached = WeakHashMap<Activity, Boolean>()
+    private fun detachPlayerRoot() {
+        currentDecor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        playerRoot = null
+        lastSeekHosts = emptyList()
+        markers.forEach { (view, mark) -> view.overlay.remove(mark) }
+        markers.clear()
+    }
 
-    /**
-     * 让外部（播放器 tick）也能推一次渲染。
-     *
-     * tick 走的是播放器状态回调，**必然在 Activity 起来之后**才发生，
-     * 所以它是 `onResume` 漏挂时最可靠的兜底。
-     *
-     * ★★ 2026-11-01 性能修复（用户：「视频开头放出一点然后就开始一直缓冲加载不出来」）：
-     * 原来**每次 tick 都无条件调这个**，而 `render()` 要遍历整棵 View 树（300+ 个 View）
-     * 再扫一遍所有 RecyclerView —— tick 每秒触发好几次，等于持续抢占主线程，
-     * 播放器解码/缓冲被饿死，表现就是「播一点就卡住」。
-     *
-     * ⇒ 现在两道闸：
-     * 1. **时间节流**：[POKE_INTERVAL_MS] 内最多跑一次；
-     * 2. **无事可做就不跑**：按钮组已经挂好、且草稿状态没变 ⇒ 直接返回。
-     */
     fun poke(activity: Any?) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastPokeAt < POKE_INTERVAL_MS) return
-        lastPokeAt = now
-
-        // ★★ 2026-11-01 关键修复（用户：「有标记但不显示 / 一直没标记」）。
-        //
-        // 原来的提前返回条件只看了「按钮组是否已挂」+「草稿是否变化」，
-        // 而**片段数据**是异步拉回来的（初次渲染 5 秒后才有）：
-        //   20:49:22  render（segs=0，按钮组挂上了）
-        //   20:49:24  fetch ok -> 1 seg
-        //   之后      poke 每次都因 groupAttached && 草稿未变 直接 return
-        //            ⇒ render 再没跑过 ⇒ 标记永远画不出来。
-        //
-        // 现在加第三个条件：**片段数据版本**。数据一变就必须重绘。
-        val decor = currentDecor
-        val groupAttached = decor?.findViewWithTag<ViewGroup>(GROUP_TAG) != null
-        val dataGen = SponsorFeature.dataGeneration()
-        if (groupAttached && SegmentDraft.generation() == lastDraftGen && dataGen == lastDataGen) return
-
-        val act = activity as? Activity ?: currentActivity ?: currentActivityViaReflection() ?: return
-        currentActivity = act
-        lastDraftGen = SegmentDraft.generation()
-        lastDataGen = dataGen
-        renderSafely(act)
+        if (activity is Activity) {
+            if (android.os.Looper.myLooper() == main.looper) resumed(activity) else main.post { resumed(activity) }
+        } else invalidatePlayback()
     }
 
-    /** 上一次渲染时看到的片段数据版本。 */
-    @Volatile
-    private var lastDataGen = -1
+    fun invalidatePlayback() {
+        if (android.os.Looper.myLooper() == main.looper) renderMarkers()
+        else main.post { renderMarkers() }
+    }
 
-    /** 当前 Activity（给 `SponsorFeature` 抓 bvid 用）。 */
     fun currentActivityOrNull(): Activity? = currentActivity ?: currentActivityViaReflection()
 
-    /** 当前 decorView（给 `SponsorFeature` 的列表扫描用）。 */
-    fun currentDecorOrNull(): ViewGroup? =
-        currentDecor ?: (currentActivityOrNull()?.window?.decorView as? ViewGroup)
-
-    /** 上一次 poke 的时刻（`elapsedRealtime`）。 */
-    @Volatile
-    private var lastPokeAt = 0L
-
-    /** 上一次渲染时看到的草稿版本（[SegmentDraft.generation]）。 */
-    @Volatile
-    private var lastDraftGen = -1
-
-    /** poke 最小间隔：250ms 足够让按钮状态跟上，又不会持续占主线程。 */
-    private const val POKE_INTERVAL_MS = 250L
-
-    @Volatile
-    private var currentActivity: Activity? = null
+    fun currentDecorOrNull(): ViewGroup? = currentActivityOrNull()?.window?.peekDecorView() as? ViewGroup
 
     /**
      * **反射取当前前台 Activity**（2026-11-01 兜底链的最后一环）。
@@ -233,58 +208,56 @@ internal object SponsorUi {
             if (v == null) continue
             val rec = v.javaClass
             val resumed = runCatching {
-                rec.getDeclaredField("activity").apply { isAccessible = true }.get(v) as? Activity
+                val paused = rec.getDeclaredField("paused").apply { isAccessible = true }.getBoolean(v)
+                if (paused) null else rec.getDeclaredField("activity").apply { isAccessible = true }.get(v) as? Activity
             }.getOrNull()
             if (resumed != null && !resumed.isFinishing) return@runCatching resumed
         }
         null
     }.getOrNull()
 
-    private fun renderSafely(activity: Activity) {
-        currentActivity = activity
-        runCatching { render(activity) }
-            .onFailure { Logger.d("sponsor", "render: ${it.javaClass.simpleName}: ${it.message}") }
-    }
-
-    private fun render(activity: Activity) {
-        val decor = activity.window?.decorView as? ViewGroup ?: return
-        currentDecor = decor
-
-        // ★★ 2026-11-01 修：提交按钮组**不再依赖 snapshotProvider**。
-        //
-        // 原来第一行是 `val snap = snapshotProvider?.invoke() ?: return`，而
-        // snapshotProvider 在 `sponsor.net` 关闭时返回 null（默认就是关）⇒
-        // **整页 render 直接 return，按钮组从来没被创建过**。
-        // 真机现象就是「看不到任何新加的图标」。
-        //
-        // 正确分工：
-        // - 按钮组是纯 UI（点了才联网），**只要总开关开着就该出现**；
-        // - 标题标签 / 进度条标记 / 片段列表才需要 snapshot（它们要展示片段数据）。
-        ensureSubmitButton(activity)
-
-        val views = ArrayList<View>(64)
-        collect(decor, views)
-
-        // 首页封面标签：主动扫 RecyclerView（不 hook 绑定方法，见 SponsorFeature 的注释）
-        runCatching { SponsorFeature.scanThumbnails(views) }
-
-        // 1) 进度条标记 —— ★ 2026-11-01 用户：「进度条标记没有实现」。
-        //    原因同上：`snap` 依赖联网开关。标记只是**画已有片段**，有就画、没有就空，
-        //    不需要联网门控（联网只影响「能不能拉到片段」，不影响「能不能画」）。
-        if (markersEnabled?.invoke() != false) {
-            val snap = snapshotProvider?.invoke()
-            // ★★ 2026-11-01 修（用户：「半屏的没对上，全屏没显示出来」）：
-            //   视图树里**同时存在**半屏与全屏两条 seek 条（各自 818x84 / 2541x84 / 962x7），
-            //   原来只挑一条 ⇒ 另一半永远没标记。
-            //   ⇒ 改成**给每一条都挂**，各自独立绘制；哪条可见就用哪条。
-            if (snap != null && snap.segments.isNotEmpty()) {
-                for (seek in views.filter { isSeekView(it) }) {
-                    attachMarkers(seek, snap)
+    private fun discoverAndRender() {
+        val root = currentDecor ?: return
+        val activity = currentActivity ?: return
+        runCatching {
+            val tracked = lastSeekHosts.isNotEmpty() && lastSeekHosts.all { it.get()?.isAttachedToWindow == true }
+            if (!tracked || groupPending) {
+                val views = ArrayList<View>(128)
+                collect(root, views)
+                lastSeekHosts = views.asSequence().filter(::isSeekView).map { WeakReference(it) }.toList()
+                if (groupPending) {
+                    ensureSubmitButton(activity, views)
+                    groupPending = root.findViewWithTag<ViewGroup>(GROUP_TAG) == null
+                }
+            } else {
+                // Fullscreen may attach after the half-screen seekbar was already found.
+                for (id in PROGRESS_ID_NAMES) {
+                    val resId = root.resources.getIdentifier(id, "id", activity.packageName)
+                    val view = if (resId != 0) root.findViewById<View>(resId) else null
+                    if (view != null && lastSeekHosts.none { it.get() === view }) {
+                        lastSeekHosts = lastSeekHosts + WeakReference(view)
+                    }
                 }
             }
-        }
+            renderMarkers()
+        }.onFailure { Logger.d("sponsor", "render: ${it.javaClass.simpleName}") }
     }
 
+    private fun renderMarkers() {
+        val snap = if (markersEnabled?.invoke() == true) snapshotProvider?.invoke() else null
+        val segments = snap?.segments.orEmpty()
+        if (segments.isEmpty() || snap == null || snap.durationMs <= 0L) {
+            if (markers.isNotEmpty()) {
+                markers.forEach { (view, mark) -> view.overlay.remove(mark) }
+                markers.clear()
+            }
+            return
+        }
+        for (ref in lastSeekHosts) {
+            val host = ref.get() ?: continue
+            if (host.isAttachedToWindow) attachMarkers(host, snap)
+        }
+    }
 
     // ---- 标题 ---------------------------------------------------------------
 
@@ -706,48 +679,20 @@ internal object SponsorUi {
     }.getOrDefault(false)
 
     private fun attachMarkers(host: View, snap: SponsorFeature.UiSnapshot) {
-        val drawable = markers[host]
-        if (drawable != null) {
-            drawable.update(snap.segments, snap.durationMs)
+        val existing = markers[host]
+        if (existing != null) {
+            existing.update(host, snap.segments, snap.durationMs)
             return
         }
         val created = SegmentMarkerDrawable(host)
+        host.overlay.add(created)
         markers[host] = created
-        val ok = runCatching { host.overlay.add(created) }.isSuccess
-        created.update(snap.segments, snap.durationMs)
-        // 真机诊断：画了几条、加进 overlay 成功没有（一次就够，不刷屏）
-        if (markerLogged.put(host, true) != true) {
-            Logger.i(
-                "sponsor",
-                "markers attached ok=$ok segs=${snap.segments.size} " +
-                    "dur=${snap.durationMs} hostWh=${host.width}x${host.height} " +
-                    "cls=${host.javaClass.simpleName} id=${host.resourceName()}",
-            )
-        }
-        // ★★ 2026-11-01 关键修复（用户：「没有标记片段」）：
-        //   日志实证 `markers attached ok=true segs=1 hostWh=0x0` ——
-        //   挂载那一刻宿主 View **还没测量完**（宽高 0），drawable 的 bounds 被设成 0×0
-        //   ⇒ 之后即使 View 变成 2541×7，bounds 也不会自己更新 ⇒ **永远画不出来**。
-        //   ⇒ 补一次布局回调：View 尺寸一确定就重新 update（重设 bounds + invalidate）。
-        if (host.width <= 0 || host.height <= 0) {
-            host.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
-                override fun onLayoutChange(
-                    v: View, l: Int, t: Int, r: Int, b: Int,
-                    ol: Int, ot: Int, or: Int, ob: Int,
-                ) {
-                    if (v.width <= 0 || v.height <= 0) return
-                    v.removeOnLayoutChangeListener(this)
-                    created.update(snap.segments, snap.durationMs)
-                    Logger.i("sponsor", "markers relaid out after measure: ${v.width}x${v.height}")
-                }
-            })
-        }
+        created.update(host, snap.segments, snap.durationMs)
+        Logger.i("sponsor", "markers attached segs=${snap.segments.size} dur=${snap.durationMs} cls=${host.javaClass.simpleName}")
     }
 
-    /** 已打过诊断日志的 seek 条（避免每次布局都刷一行）。 */
-    private val markerLogged = WeakHashMap<View, Boolean>()
-
-    private class SegmentMarkerDrawable(private val host: View) : Drawable() {
+    private class SegmentMarkerDrawable(host: View) : Drawable() {
+        private val hostRef = WeakReference(host)
 
         private data class Marker(val start: Float, val end: Float, val color: Int)
 
@@ -755,21 +700,26 @@ internal object SponsorUi {
         private val paint = Paint().apply { alpha = MARKER_ALPHA }
         private val density = host.resources.displayMetrics.density
 
-        fun update(segments: List<SkipSegment>, durationMs: Long) {
+        private var previous: List<SkipSegment> = emptyList()
+        private var previousDuration = -1L
+
+        fun update(host: View, segments: List<SkipSegment>, durationMs: Long) {
+            val geometryChanged = bounds.width() != host.width || bounds.height() != host.height
+            val dataChanged = previousDuration != durationMs || previous != segments
+            if (!geometryChanged && !dataChanged) return
+            if (geometryChanged) setBounds(0, 0, host.width, host.height)
+            if (!dataChanged) return
+            previous = segments
+            previousDuration = durationMs
             list.clear()
             if (durationMs > 0L) {
                 for (s in segments) {
                     val st = (s.startMs.toFloat() / durationMs).coerceIn(0f, 1f)
                     val en = (s.endMs.toFloat() / durationMs).coerceIn(0f, 1f)
-                    if (en <= st) continue
+                    if (en < st || (en == st && s.action != ActionType.POI)) continue
                     list.add(Marker(st, en, categoryColor(s.category)))
                 }
             }
-            // ★ 2026-11-01：宿主宽高为 0 时**不要**把 bounds 设成 0×0 就完事 ——
-            //   保留上一次的有效 bounds，等 layout 回调再刷新（见 attachMarkers）。
-            val w = host.width
-            val h = host.height
-            if (w > 0 && h > 0) setBounds(0, 0, w, h)
             invalidateSelf()
         }
 
@@ -785,6 +735,7 @@ internal object SponsorUi {
          * 2. **水平扣掉 padding**（`paddingLeft` / `paddingRight`）—— 与轨道等宽。
          */
         override fun draw(canvas: Canvas) {
+            val host = hostRef.get() ?: return
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0 || list.isEmpty()) return
             // ★ 2026-11-01 用户：「标记也太粗了」+「半屏的没对上」。
@@ -792,7 +743,7 @@ internal object SponsorUi {
             //   上下都是触摸热区。所以：
             //   1. 色块固定 3dp（上游 MARKER_HEIGHT_DP），不铺满；
             //   2. 垂直范围扣掉 paddingTop/Bottom（轨道在内容区里居中）。
-            val barH = (MARKER_HEIGHT_DP * density).toInt().coerceIn(2, b.height())
+            val barH = (MARKER_HEIGHT_DP * density).toInt().coerceIn(1, b.height())
             val minWidth = MIN_MARKER_WIDTH_DP * density
             // 轨道实际范围（扣掉 thumb 占位与触摸热区）
             val trackLeft = b.left + host.paddingLeft
@@ -808,8 +759,9 @@ internal object SponsorUi {
                 paint.color = m.color
                 val x0 = trackLeft + m.start * trackW
                 val x1 = trackLeft + m.end * trackW
-                val width = (x1 - x0).coerceAtLeast(minWidth)
-                canvas.drawRect(x0, top, x0 + width, bottom, paint)
+                paint.alpha = MARKER_ALPHA
+                val right = (x0 + (x1 - x0).coerceAtLeast(minWidth)).coerceAtMost(trackRight.toFloat())
+                canvas.drawRect(x0, top, right, bottom, paint)
             }
         }
 
@@ -1085,15 +1037,12 @@ internal object SponsorUi {
     @Volatile
     private var manualClick: (() -> Unit)? = null
 
-    private fun ensureSubmitButton(activity: Activity) {
+    private fun ensureSubmitButton(activity: Activity, views: List<View>) {
         val decor = activity.window?.decorView as? ViewGroup ?: return
         if (decor.findViewWithTag<ViewGroup>(GROUP_TAG) != null) {
             refreshGroupButtons()
             return
         }
-        val views = ArrayList<View>(256)
-        collect(decor, views)
-
         val anchor = findSubtitleButton(views)
         val bar = anchor?.parent as? ViewGroup ?: findGeminiRow(views) ?: findControlRow(views)
         // ★★ 9.20.0：Gemini 半屏播放器的控制栏**默认就是 GONE**（自动隐藏，点一下视频才出来）。

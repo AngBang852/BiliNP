@@ -724,22 +724,39 @@ internal object UiRenderer {
         }
         items.forEachIndexed { idx, (title, checked) ->
             if (idx > 0) wrap.addView(NativeUi.divider(ctx))
+            val locked = title in node.disabled
             val line = NativeUi.row(ctx).apply {
                 minimumHeight = NativeUi.px(ctx, 44)
                 setPadding(0, NativeUi.px(ctx, 6), 0, NativeUi.px(ctx, 6))
-                isClickable = true
-                foreground = UiTheme.rowRipple(ctx)
+                isClickable = !locked
+                if (!locked) foreground = UiTheme.rowRipple(ctx)
             }
-            line.addView(NativeUi.text(ctx, title, XmarkTheme.FS_XS),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val box = checkControl(ctx, title, checked) { v ->
-                if (v) picked.add(title) else picked.remove(title)
-                node.write(picked.toList())
-                onChanged()
+            // ★ 2026-11-28 用户定案：禁用项（如「设置」）只显示、不可勾 —— 灰字 + 关闭的勾选框。
+            line.addView(
+                NativeUi.text(ctx, title, XmarkTheme.FS_XS, if (locked) NativeUi.Tone.MUTED else NativeUi.Tone.MAIN),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            if (locked) {
+                val dead = checkControl(ctx, title, false) { }
+                dead.isEnabled = false
+                dead.isChecked = false
+                dead.alpha = 0.35f
+                line.alpha = 0.55f
+                line.addView(dead, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = NativeUi.px(ctx, 12) })
+            } else {
+                // ★ 2026-11-28 用户反馈「点一个项目界面闪一下」：checkbox 点击后整页 render()
+                //   重建（80ms 延迟的 refreshFrame），所有行重画导致闪烁。勾选状态由 CheckBox
+                //   自身维护 + picked 闭包同步即可，无需整页刷新 —— onChanged 不触发。
+                //   （需要 onChanged 的汇总类页面应改用 switchRow，不走大清单。）
+                val box = checkControl(ctx, title, checked) { v ->
+                    if (v) picked.add(title) else picked.remove(title)
+                    node.write(picked.toList())
+                }
+                line.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = NativeUi.px(ctx, 12) })
+                line.setOnClickListener { box.performClick() }
             }
-            line.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = NativeUi.px(ctx, 12) })
-            line.setOnClickListener { box.performClick() }
             wrap.addView(line)
         }
         return wrap

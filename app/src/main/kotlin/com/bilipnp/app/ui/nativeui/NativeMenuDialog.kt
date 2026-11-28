@@ -39,12 +39,30 @@ internal class NativeMenuDialog private constructor(private val activity: Activi
         surface.isClickable = true
         surface.isFocusableInTouchMode = true
         surface.setBackgroundColor(UiTheme.sheet(activity))
+        // 打开动画：模块菜单挂在宿主 Activity 的现有窗口上，用 scale+fade 做一层
+        // 「从宿主页面里长出来」的入场；关闭时反向收回。关闭动画由 dismiss() 负责。
+        val motion = UiPrefs.motionOn()
+        if (motion) {
+            // 只做透明度，不做 scale/translation：ShellView.layoutWindow() 会用
+            // root.getLocationOnScreen() 计算状态栏内边距，父层缩放会让首帧算错，
+            // 表现为「页面整体向上移、点一下按钮才恢复」。
+            surface.alpha = 0f
+        }
         root.addView(surface, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         surface.addOnAttachStateChangeListener(attachment)
         bars.apply()
         val shell = ShellView(activity, cl, onThemeChanged = { bars.apply(); surface.setBackgroundColor(UiTheme.sheet(activity)) }, onCloseRequested = ::dismiss, onRestartRequested = ::confirmRestart)
         menu = shell
         surface.addView(shell.build(), ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        shell.playOpen()
+        if (motion) {
+            surface.animate().cancel()
+            surface.animate()
+                .alpha(1f)
+                .setDuration(180L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+                .start()
+        }
         checkLayout.attach()
         surface.requestFocus()
         // API 33+ gestures; this host also uses compatibility-mode KEYCODE_BACK on Android 16.
@@ -84,7 +102,25 @@ internal class NativeMenuDialog private constructor(private val activity: Activi
     }
     private fun dismiss() {
         if (closed) return
+        // 关闭动画：先让整层淡出+微缩，再真正拆监听/移除 View。
+        if (activity.isFinishing || !UiPrefs.motionOn() || !surface.isAttachedToWindow) {
+            finishDismiss()
+            return
+        }
         closed = true
+        surface.animate().cancel()
+        surface.animate().alpha(0f).setDuration(140L).start()
+        val shell = menu
+        if (shell != null) {
+            shell.playClose { finishDismiss() }
+        } else {
+            finishDismiss()
+        }
+        Logger.i("entry", "native settings closing")
+    }
+
+    private fun finishDismiss() {
+        if (!closed) closed = true
         surface.removeOnAttachStateChangeListener(attachment)
         if (ourCallback != null && window.callback === ourCallback) window.callback = previousCallback
         runCatching { backRegistration?.close() }; backRegistration = null

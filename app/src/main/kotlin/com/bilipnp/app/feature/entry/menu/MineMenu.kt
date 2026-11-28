@@ -23,10 +23,26 @@ import com.bilipnp.app.feature.roam.MineHideAction
 internal object MineMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        // ★ 2026-11-06 用户：「我的页的页面样式卡片的页面样式三档互斥，选一个立刻生效，这个删掉」。
-        //   原来的「页面样式」分组（默认 / 按钮样式 / 列表样式 三档单选，写 roam.drawer_style）
-        //   整组移除，菜单里不再出现。`styleSwitches` 函数保留未删，避免动到其它引用与历史配置读取。
         MenuKit.section(screen, ctx, cl, "我的页") {
+            // Three mutually exclusive choices; selecting one applies to the Mine page holder style.
+            // off = leave the host untouched, list = single-column list, button = icon grid.
+            it(
+                MenuKit.radioSubRow(
+                    ctx, cl,
+                    Prefs.K_ROAM_DRAWER_STYLE,
+                    "页面样式",
+                    arrayOf("默认", "列表", "图标"),
+                    arrayOf("off", "list", "button"),
+                    read = { Prefs.string(Prefs.K_ROAM_DRAWER_STYLE) },
+                    onPick = { value ->
+                        if (!Prefs.putLocal(Prefs.K_ROAM_DRAWER_STYLE, value)) {
+                            MenuKit.toast(ctx, "保存失败")
+                        }
+                    },
+                    // 页面标题已经是「页面样式」，正文分组不再重复同一行字。
+                    bodyTitle = "",
+                ),
+            )
             // ★ 2026-10-21 用户定案：本页条目的说明小字一律去掉（与漫游X 一致），
             //   说明只留在源码 KDoc 里。上游这三个开关本来也没有 android:summary。
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_PURIFY_REDDOT, "净化红点", ""))

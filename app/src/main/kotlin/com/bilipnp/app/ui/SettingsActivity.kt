@@ -26,12 +26,23 @@ class SettingsActivity : Activity() {
     private lateinit var motion:NativePageMotion
     private var lastTab:Tabs.Tab?=null
     private var current=Tabs.Tab.HOME
+    /** 独立 App 没有「日志」页，滑动顺序必须跳过 LOG，否则功能页→设置页要滑两次。 */
+    private val appTabs=listOf(Tabs.Tab.HOME,Tabs.Tab.FEATURE,Tabs.Tab.SETTING)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState);UiPrefs.init(this)
         root=FrameLayout(this);body=SwipePagerFrame(this).apply {
             onSwipe = { direction ->
-                val next = Tabs.Tab.entries.getOrNull(current.ordinal + direction)
+                val idx = appTabs.indexOf(current)
+                val next = appTabs.getOrNull(idx + direction)
                 if (next != null && next != current) { current = next; render() }
+            }
+            // 独立 App 没有 ShellView 的 previewPage；给相邻页一个带页名的占位页，
+            // 松手后 render() 再构建真实页面。顺序用 appTabs（HOME/FEATURE/SETTING），
+            // 不能直接用 Tabs.Tab.entries，否则中间夹着 LOG 会多滑一次。
+            pageProvider = { direction ->
+                val idx = appTabs.indexOf(current)
+                val target = appTabs.getOrNull(idx + direction)
+                if (target == null || target == current) null else previewPlaceholder(target)
             }
         };root.addView(body,FrameLayout.LayoutParams(-1,-1))
         motion=NativePageMotion(body);if(Build.VERSION.SDK_INT>=29)root.isForceDarkAllowed=false
@@ -55,19 +66,56 @@ class SettingsActivity : Activity() {
         root.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> geometry() };root.setOnApplyWindowInsetsListener{v,i->v.post{geometry()};i}
         setContentView(root);active=WeakReference(this);runCatching { bindOnce() };render()
     }
+    private fun previewPlaceholder(target: Tabs.Tab): View = FrameLayout(this).apply {
+        setBackgroundColor(UiTheme.sheet(this@SettingsActivity))
+        addView(
+            NativeUi.text(
+                this@SettingsActivity,
+                when (target) {
+                    Tabs.Tab.HOME -> "首页"
+                    Tabs.Tab.FEATURE -> "功能"
+                    Tabs.Tab.LOG -> "日志"
+                    Tabs.Tab.SETTING -> "设置"
+                },
+                24f,
+                NativeUi.Tone.MUTED,
+                true,
+            ),
+            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER),
+        )
+    }
+
     private fun render() {
         if(isFinishing||isDestroyed)return
         bars.apply();root.setBackgroundColor(UiTheme.sheet(this));dock.select(current);dock.refreshAppearance()
-        val v:View=if(current==Tabs.Tab.SETTING){appearance?.close();AppearanceScreen(this, onVisualChange = {bars.apply();root.setBackgroundColor(UiTheme.sheet(this));dock.refreshAppearance()}).also{appearance=it}.build()}
-        else {val (page,c)=NativeUi.page(this);c.addView(NativeUi.header(this,if(current==Tabs.Tab.HOME)"哔哩NP" else "功能",""))
-            if(current==Tabs.Tab.HOME){val svc=service;val scoped=runCatching{svc?.scope?.contains(HOST_PACKAGE)==true}.getOrDefault(false)
-                val palette=ActivationPalette.forState(scoped,UiTheme.isDark(this));val status=NativeUi.card(this)
-                status.background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=NativeUi.px(this@SettingsActivity,22).toFloat();setColor(palette.surface)}
-                status.addView(NativeUi.text(this,if(scoped)"已激活" else "未激活",19f,bold=true).apply{setTextColor(palette.text)});status.addView(NativeUi.note(this,"模块版本 ${ModuleInfo.VERSION}").apply{setTextColor(palette.text)});c.addView(status)
-                val info=NativeUi.card(this,"设备信息");val host=runCatching{packageManager.getPackageInfo(HOST_PACKAGE,0).versionName}.getOrNull()?:"未安装"
-                val rows=listOf("宿主版本" to host,"加载环境" to SysInfoFields.frameworkVersion(runCatching{svc?.frameworkName}.getOrNull(),runCatching{svc?.frameworkVersion}.getOrNull()),"框架 API" to SysInfoFields.frameworkApi(runCatching{svc?.apiVersion}.getOrNull()),"构建时间" to SysInfoFields.buildTime(this),"设备型号" to SysInfoFields.deviceModel(),"安卓版本" to SysInfoFields.deviceAndroid())
-                rows.forEachIndexed { i,(label,value)->if(i>0)info.addView(NativeUi.divider(this));info.addView(NativeUi.text(this,label,15f));info.addView(NativeUi.note(this,value)) }; c.addView(info)
-            }else{val card=NativeUi.card(this,"宿主功能");card.addView(NativeUi.text(this,"在哔哩哔哩中打开「设置 → 哔哩NP」管理功能。独立应用不会覆盖宿主配置。",15f));c.addView(card)};page}
+        val v:View=when(current){
+            Tabs.Tab.SETTING -> {appearance?.close();AppearanceScreen(this, onVisualChange = {bars.apply();root.setBackgroundColor(UiTheme.sheet(this));dock.refreshAppearance()}).also{appearance=it}.build()}
+            Tabs.Tab.HOME -> {
+                // 独立 App 的首页与宿主内模块菜单首页复用同一套 OverviewScreen，
+                // 字体/卡片/间距完全一致；只把宿主版本、激活状态、框架标签换成
+                // 独立进程能拿到的数据。
+                val svc=service
+                val scoped=runCatching{svc?.scope?.contains(HOST_PACKAGE)==true}.getOrDefault(false)
+                val hostVersion=runCatching{
+                    @Suppress("DEPRECATION")
+                    val p=packageManager.getPackageInfo(HOST_PACKAGE,0)
+                    "${p.versionName} (${p.versionCode})"
+                }.getOrNull() ?: "未安装"
+                val fw=runCatching{svc?.frameworkName}.getOrNull()
+                val env=SysInfoFields.frameworkVersion(fw,runCatching{svc?.frameworkVersion}.getOrNull())+
+                    " · API "+SysInfoFields.frameworkApi(runCatching{svc?.apiVersion}.getOrNull())
+                OverviewScreen.build(
+                    this,
+                    navigate = { current=it; render() },
+                    hostVersion = hostVersion,
+                    activeOverride = scoped,
+                    frameworkLabel = fw,
+                    environment = env,
+                )
+            }
+            else -> {val (page,c)=NativeUi.page(this);c.addView(NativeUi.header(this,"功能",""))
+                val card=NativeUi.card(this,"宿主功能");card.addView(NativeUi.text(this,"在哔哩哔哩中打开「设置 → 哔哩NP」管理功能。独立应用不会覆盖宿主配置。",15f));c.addView(card);page}
+        }
         val previous=lastTab;val kind=if(previous!=null && previous!=current)NativePageMotion.Kind.TAB else NativePageMotion.Kind.NONE
         motion.swap(v,kind,previous==null || current.ordinal>previous.ordinal,UiPrefs.motionOn(),StyleOptions.pageMotion(this).uppercase(java.util.Locale.ROOT));dock.setBackdropSource(v);lastTab=current
     }

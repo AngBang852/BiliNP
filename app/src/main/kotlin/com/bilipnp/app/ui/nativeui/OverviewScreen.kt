@@ -15,7 +15,20 @@ import com.bilipnp.app.core.framework.SysInfoFields
 
 /** Material-style module status banner followed by labelled information groups. All data belongs to BiliNP. */
 internal object OverviewScreen {
-    fun build(ctx: Context, navigate: (Tabs.Tab)->Unit): View {
+    /**
+     * @param hostVersion 独立 App 里 `ctx.packageName` 是模块自己，必须显式传入 B站版本；
+     *                    宿主内菜单传 null 时沿用原来的 `ctx.packageName` 读取。
+     * @param activeOverride 独立 App 用 XposedService 的 scope 判定是否激活，宿主内用 HookRegistry。
+     * @param frameworkLabel 独立 App 里 FrameworkInfo 未必有宿主内的绑定状态，允许显式覆盖。
+     */
+    fun build(
+        ctx: Context,
+        navigate: (Tabs.Tab)->Unit,
+        hostVersion: String? = null,
+        activeOverride: Boolean? = null,
+        frameworkLabel: String? = null,
+        environment: String? = null,
+    ): View {
         val mi=UiTheme.isMiuix(ctx)
         val (scroll,column)=NativeUi.page(ctx)
         val root=FadeHeaderScaffold(ctx,scroll,
@@ -25,7 +38,7 @@ internal object OverviewScreen {
         fun gap(v:Int)=column.addView(View(ctx),LinearLayout.LayoutParams(1,dp(v)))
         fun group(label:String){ gap(16);column.addView(NativeUi.text(ctx,label,13f,if(mi) NativeUi.Tone.MUTED else NativeUi.Tone.ACCENT,true).apply { setPadding(dp(4),0,0,dp(7)) }) }
         gap(10)
-        val active=HookRegistry.stats().first>0
+        val active=activeOverride ?: (HookRegistry.stats().first>0)
         val palette=ActivationPalette.forState(active,UiTheme.isDark(ctx))
         val banner=NativeUi.row(ctx).apply { minimumHeight=dp(if(mi) 92 else 82);setPadding(dp(18),dp(10),dp(16),dp(10));background=GradientDrawable().apply{cornerRadius=dp(if(mi) 24 else 22).toFloat();setColor(palette.surface)} }
         banner.addView(object: View(ctx){val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND};val check=Path()
@@ -35,12 +48,13 @@ internal object OverviewScreen {
         banner.addView(LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(15),0,dp(8),0)
             addView(NativeUi.text(ctx,if(active) "已激活" else "未激活",18f,bold=true).apply {setTextColor(palette.text)}); addView(NativeUi.text(ctx,"模块版本 ${ModuleInfo.VERSION}",13f,NativeUi.Tone.MUTED).apply {setTextColor(palette.text)})
         },LinearLayout.LayoutParams(0,-2,1f))
-        banner.addView(NativeUi.text(ctx,if(FrameworkInfo.bound) FrameworkInfo.frameworkName else "未连接",11f,bold=true).apply{
+        banner.addView(NativeUi.text(ctx,frameworkLabel ?: if(FrameworkInfo.bound) FrameworkInfo.frameworkName else "未连接",11f,bold=true).apply{
             background=GradientDrawable().apply{cornerRadius=dp(6).toFloat();setColor(palette.chip)};setTextColor(palette.onChip);setPadding(dp(8),dp(4),dp(8),dp(4))})
         column.addView(banner,LinearLayout.LayoutParams(-1,-2));group("设备信息")
-        @Suppress("DEPRECATION") val host=runCatching {val p=ctx.packageManager.getPackageInfo(ctx.packageName,0);"${p.versionName} (${p.versionCode})"}.getOrDefault("未读取")
+        @Suppress("DEPRECATION") val host=hostVersion ?: runCatching {val p=ctx.packageManager.getPackageInfo(ctx.packageName,0);"${p.versionName} (${p.versionCode})"}.getOrDefault("未读取")
+        val env = environment ?: "${SysInfoFields.frameworkVersion(FrameworkInfo.frameworkName,FrameworkInfo.frameworkVersion)} · API ${FrameworkInfo.apiLevel}"
         val fields=listOf("宿主版本" to host,"模块版本" to ModuleInfo.VERSION,"构建时间" to SysInfoFields.buildTime(ctx),"设备型号" to SysInfoFields.deviceModel(),
-            "安卓版本" to SysInfoFields.deviceAndroid(),"加载环境" to "${SysInfoFields.frameworkVersion(FrameworkInfo.frameworkName,FrameworkInfo.frameworkVersion)} · API ${FrameworkInfo.apiLevel}","系统架构" to SysInfoFields.deviceAbi())
+            "安卓版本" to SysInfoFields.deviceAndroid(),"加载环境" to env,"系统架构" to SysInfoFields.deviceAbi())
         fields.forEachIndexed { i,(title,value)-> val row=LinearLayout(ctx).apply{
             orientation=if(mi) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL
             minimumHeight=dp(if(mi) 58 else 63);setPadding(dp(18),dp(8),dp(16),dp(8))
