@@ -19,8 +19,13 @@ internal object PlayerAdBlockFeature {
     private const val SITE_PAUSE = 171
 
     private const val VIEW_REPLY = "com.bapis.bilibili.app.view.v1.ViewReply"
+    private const val VIEWUNITE_CM = "com.bapis.bilibili.app.viewunite.v1.CM"
     private const val PAUSED_PAGE_SERVICE =
         "com.bilibili.ship.theseus.united.page.pausedpage.PausedPageService"
+    private const val VD_PAUSED_PAGE =
+        "com.bilibili.ad.adview.videodetail.pausedpage.VDPausedPage"
+    private const val PAUSED_BANNER_ORCHESTRATOR =
+        "kntr.app.adoverseas.biz.videodetail.pausedbanner.PausedBannerOrchestrator"
 
     fun install(xp: XposedInterface, cl: ClassLoader) {
         installUnderPlayer(xp, cl)
@@ -29,29 +34,31 @@ internal object PlayerAdBlockFeature {
 
     private fun installUnderPlayer(xp: XposedInterface, cl: ClassLoader) {
         var armed = 0
-        runCatching {
-            val cls = Class.forName(VIEW_REPLY, false, cl)
-            for ((name, value) in listOf<Pair<String, Any?>>(
-                "getCmUnderPlayer" to null,
-                "hasCmUnderPlayer" to false,
-            )) {
-                val m = cls.declaredMethods.firstOrNull {
-                    it.name == name && it.parameterCount == 0
-                } ?: continue
-                m.isAccessible = true
-                xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#$name"))
-                    .intercept { chain ->
-                        if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
-                            value
-                        } else {
-                            chain.proceed()
+        for (className in listOf(VIEW_REPLY, VIEWUNITE_CM)) {
+            runCatching {
+                val cls = Class.forName(className, false, cl)
+                for ((name, value) in listOf<Pair<String, Any?>>(
+                    "getCmUnderPlayer" to null,
+                    "hasCmUnderPlayer" to false,
+                )) {
+                    val m = cls.declaredMethods.firstOrNull {
+                        it.name == name && it.parameterCount == 0
+                    } ?: continue
+                    m.isAccessible = true
+                    xp.hook(m)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#$className#$name"))
+                        .intercept { chain ->
+                            if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
+                                value
+                            } else {
+                                chain.proceed()
+                            }
                         }
-                    }
-                armed++
-            }
-        }.onFailure { Logger.w("adblock", "under_player hook failed: ${it.javaClass.simpleName}") }
+                    armed++
+                }
+            }.onFailure { Logger.w("adblock", "under_player hook failed($className): ${it.javaClass.simpleName}") }
+        }
         HookRegistry.register(
             F, SITE_UNDER, "adblock.block_under_player_banner", true, armed > 0,
             reason = if (armed > 0) "ViewReply.cmUnderPlayer hidden" else "ViewReply.cmUnderPlayer not found",
@@ -61,10 +68,9 @@ internal object PlayerAdBlockFeature {
 
     private fun installPauseAd(xp: XposedInterface, cl: ClassLoader) {
         var armed = 0
+        // 1) 视频详情页 Theseus 暂停页服务
         runCatching {
             val cls = Class.forName(PAUSED_PAGE_SERVICE, false, cl)
-            // C/D/E/G/H 是暂停页的多个触发入口（不同来源：播放暂停、手势、返回等）；
-            // e0 是“当前是否允许展示暂停页”的判定。全部返回空/ false 即不展示。
             for (m in cls.declaredMethods) {
                 val skip = when {
                     m.name in setOf("C", "D", "E", "G", "H") && m.parameterCount == 1 -> true
@@ -86,7 +92,35 @@ internal object PlayerAdBlockFeature {
                     }
                 armed++
             }
-        }.onFailure { Logger.w("adblock", "pause_ad hook failed: ${it.javaClass.simpleName}") }
+        }.onFailure { Logger.w("adblock", "pause_ad service hook failed: ${it.javaClass.simpleName}") }
+
+        // 2) 暂停页数据请求：直接返回空，宿主拿不到广告数据
+        runCatching {
+            val cls = Class.forName(VD_PAUSED_PAGE, false, cl)
+            val m = cls.declaredMethods.firstOrNull { it.name == "requestPausedPage" } ?: return@runCatching
+            m.isAccessible = true
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE_PAUSE, "pause_ad#requestPausedPage"))
+                .intercept { chain ->
+                    if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_PAUSE_AD, false)) null else chain.proceed()
+                }
+            armed++
+        }.onFailure { Logger.w("adblock", "pause_ad request hook failed: ${it.javaClass.simpleName}") }
+
+        // 3) 海外暂停 banner 编排器
+        runCatching {
+            val cls = Class.forName(PAUSED_BANNER_ORCHESTRATOR, false, cl)
+            val m = cls.declaredMethods.firstOrNull { it.name == "b" && it.parameterCount == 1 } ?: return@runCatching
+            m.isAccessible = true
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE_PAUSE, "pause_ad#orchestrator.b"))
+                .intercept { chain ->
+                    if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_PAUSE_AD, false)) null else chain.proceed()
+                }
+            armed++
+        }.onFailure { Logger.w("adblock", "pause_ad orchestrator hook failed: ${it.javaClass.simpleName}") }
         HookRegistry.register(
             F, SITE_PAUSE, "adblock.block_pause_ad", true, armed > 0,
             reason = if (armed > 0) "PausedPageService triggers suppressed" else "PausedPageService anchors missed",
