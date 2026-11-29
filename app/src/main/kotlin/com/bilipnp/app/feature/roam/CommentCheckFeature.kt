@@ -129,6 +129,25 @@ internal object CommentCheckFeature {
             }
         }.onFailure { Logger.w("roam", "comment_check KReplyMoss hook failed: ${it.javaClass.simpleName}") }
 
+        // suspend 版 proceed 返回 COROUTINE_SUSPENDED，不能从返回值取响应；
+        // 直接观察 KAddReplyResp 的实例构造（反序列化回包必然经过这里）。
+        runCatching {
+            val respCls = Class.forName("com.bapis.bilibili.main.community.reply.v1.KAddReplyResp", false, cl)
+            for (ctor in respCls.declaredConstructors) {
+                ctor.isAccessible = true
+                xp.hook(ctor)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#KAddReplyResp.ctor${ctor.parameterCount}"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        runCatching { handleKAddResp(cl, null, chain.thisObject) }
+                        r
+                    }
+                armed++
+            }
+            Logger.i("roam", "comment_check: KAddReplyResp constructors hooked")
+        }.onFailure { Logger.w("roam", "comment_check KAddReplyResp hook failed: ${it.javaClass.simpleName}") }
+
         // 旧版 Kotlin suspend 扩展兜底。
         runCatching {
             val ktx = Class.forName("com.bapis.bilibili.main.community.reply.v1.ReplyMossKtxKt", false, cl)
@@ -179,8 +198,8 @@ internal object CommentCheckFeature {
         val reply = CompatReflect.callMethod(resp, "getReply") ?: return
         val rpid = (CompatReflect.callMethod(reply, "getId") as? Number)?.toLong() ?: return
         if (rpid <= 0L) return
-        val oid = (CompatReflect.callMethod(req ?: return, "getOid") as? Number)?.toLong()?.takeIf { it > 0L }
-        val pictures = CompatReflect.callMethod(req, "getPictures") as? List<*>
+        val oid = (CompatReflect.callMethod(req ?: reply, "getOid") as? Number)?.toLong()?.takeIf { it > 0L }
+        val pictures = req?.let { CompatReflect.callMethod(it, "getPictures") as? List<*> }
         val picture = pictures?.isNotEmpty() == true
         Logger.i("roam", "$TAG: K published rpid=$rpid oid=$oid picture=$picture")
         main.postDelayed(
