@@ -70,6 +70,8 @@ internal object HomeRecommendTypeAction {
             Logger.w("roam", "home_types: Prefs.putLocal rejected")
             return MSG_SAVE_FAILED
         }
+        // 勾选即启用：顺手把旧隐藏开关写 true，避免历史 false 残留再次阻断。
+        Prefs.putLocal(HomeFilterConfig.KEY_TYPES_ENABLED, chosen.isNotEmpty())
         Logger.i("roam", HomeRecommendTypePolicy.describe(raw))
         return "已保存：重启或下拉刷新首页后生效"
     }

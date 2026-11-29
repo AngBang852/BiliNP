@@ -267,9 +267,21 @@ internal object CommentCheckFeature {
     private fun report(verdict: CommentCheckPolicy.Verdict, checked: Boolean) {
         val msg = CommentCheckPolicy.message(verdict, checked)
         Logger.i("roam", "$TAG: verdict=${verdict.name} checked=$checked -> $msg")
-        // Application context 在部分 9.21 场景不会显示 Toast；优先用当前前台 Activity。
-        val ctx = HostActivity.resolve(appCtx) ?: appCtx ?: return
-        Logger.i("roam", "$TAG: toast context=${ctx.javaClass.simpleName}")
+        // 9.21 在播放页上 Toast 会被系统/宿主吞掉；有前台 Activity 时改用 AlertDialog，
+        // 确保「审查结果」一定能看到。
+        val act = HostActivity.resolve(appCtx)
+        Logger.i("roam", "$TAG: report context=${act?.javaClass?.simpleName ?: "app"}")
+        if (act != null) {
+            val shown = runCatching {
+                android.app.AlertDialog.Builder(act)
+                    .setTitle("评论审查结果")
+                    .setMessage(msg)
+                    .setPositiveButton("知道了", null)
+                    .show()
+            }.isSuccess
+            if (shown) return
+        }
+        val ctx = appCtx ?: return
         runCatching { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show() }
     }
 

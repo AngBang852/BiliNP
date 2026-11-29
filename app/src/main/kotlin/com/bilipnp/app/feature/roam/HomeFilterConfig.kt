@@ -76,14 +76,12 @@ object HomeFilterConfig {
         return Config(
             // 存储的是上游 16 个 value（勾选=隐藏）；这里展开成宿主卡 token（`ad`/`pgc`…），
             // 老配置里直接写的 token 原样保留 —— 展开表见 [HomeRecommendTypePolicy.TOKENS]。
-            // 类型过滤有独立开关（默认开）；关掉时保留用户勾选，只是不参与判定。
-            filterTypes = if (sp.getBoolean(KEY_TYPES_ENABLED, true)) {
-                HomeRecommendTypePolicy.expand(
-                    HomeRecommendTypePolicy.parse(sp.getString(KEY_TYPES, null)),
-                )
-            } else {
-                emptySet()
-            },
+            // ★ 2026-11-29 用户：菜单里勾选类型就该过滤，不能再被隐藏的
+            //   `types_enabled` 旧键拦住（该键没有 UI 入口，之前测试残留 false 导致
+            //   用户明明勾了「广告」却完全不过滤）。勾选即启用；旧键只保留兼容，不参与判定。
+            filterTypes = HomeRecommendTypePolicy.expand(
+                HomeRecommendTypePolicy.parse(sp.getString(KEY_TYPES, null)),
+            ),
             // 三道区间过滤：开关关 = null = 不过滤（开关在菜单里，紧挨着就是上限/下限输入行）。
             durationRange = if (sp.getBoolean(KEY_DUR_FILTER, false)) {
                 HomeRangeFilter.parse(sp.getString(KEY_DUR_RANGE, null))
