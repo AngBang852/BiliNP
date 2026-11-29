@@ -129,15 +129,17 @@ internal object HomeFeedFilterFeature {
                 .intercept { chain ->
                     val r = chain.proceed()
                     val list = r as? List<*> ?: return@intercept r
-                    val filtered = runCatching { filter(list, appContext) }.getOrNull()
+                    // PegasusResponse.getItems 就是首页推荐卡出口；不要再做调用栈标记过滤，
+                    // 9.21 的 T1.D0/l2 调用链会被误判成非首页，导致广告整页放行。
+                    val filtered = runCatching { filter(list, appContext, checkCaller = false) }.getOrNull()
                     filtered ?: r
                 }
             Logger.i("roam", "home_filter pegasus getItems armed")
         }.onFailure { Logger.w("roam", "home_filter pegasus hook failed: ${it.javaClass.simpleName}") }
     }
 
-    private fun filter(src: List<*>, appContext: Context): List<*>? {
-        if (isNonHomeCaller()) return null
+    private fun filter(src: List<*>, appContext: Context, checkCaller: Boolean = true): List<*>? {
+        if (checkCaller && isNonHomeCaller()) return null
         // 没有「过滤推荐内容」总开关：只看有没有配置（用户 2026-10-19 定案）。
         val config = HomeFilterConfig.read(appContext)
         if (!HomeFilterConfig.isConfigured(config)) return null

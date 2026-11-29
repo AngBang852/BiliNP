@@ -248,15 +248,18 @@ internal object CommentCheckFeature {
             val verdict = runCatching { probe(cl, rpid, oid) }.getOrDefault(CommentCheckPolicy.Verdict.UNKNOWN)
             main.post {
                 if (quick) {
-                    if (verdict == CommentCheckPolicy.Verdict.VALID) {
-                        // 快查有效先是静默的（上游同）：排复查
-                        main.postDelayed(
-                            { checkAsync(cl, rpid, oid, picture, quick = false) },
-                            CommentCheckPolicy.normalDelayMs(picture),
-                        )
+                    // 快查只用于判断是否需要复查，绝不直接弹「可能被折叠」：
+                    // 刚发出的评论在 replyInfo 里常暂时返回默认实例，秒判会全部误报。
+                    Logger.i("roam", "$TAG: quick verdict=${verdict.name}, schedule recheck")
+                    val delay = if (verdict == CommentCheckPolicy.Verdict.VALID) {
+                        CommentCheckPolicy.normalDelayMs(picture)
                     } else {
-                        report(verdict, checked = false)
+                        2000L
                     }
+                    main.postDelayed(
+                        { checkAsync(cl, rpid, oid, picture, quick = false) },
+                        delay,
+                    )
                 } else {
                     report(verdict, checked = true)
                 }
