@@ -37,6 +37,18 @@ internal object CommentCheckFeature {
         statuses.clear()
         appCtx = runCatching { appContext.applicationContext }.getOrNull()
 
+        // 9.21 的 moss okhttp interceptor 类已消失；优先走 ReplyMoss.addReply /
+        // executeAddReply 的 protobuf 响应。装不上再退回旧 okhttp 面。
+        if (installMossAddReply(xp, cl)) {
+            Logger.i(
+                "roam",
+                "comment_check batch20: " + statuses.entries.joinToString(" ") { "${it.key}=${it.value}" } +
+                    "  [site110 ReplyMoss.addReply/executeAddReply -> ReplyMoss.replyInfo]",
+            )
+            Logger.i("roam", HookRegistry.report())
+            return
+        }
+
         val outcome = OkHttpJsonRewrite.armObserve(
             xp, cl,
             F, CommentCheckPolicy.SITE, CommentCheckPolicy.SIG,
@@ -54,6 +66,77 @@ internal object CommentCheckFeature {
                 "  [site110 POST ${CommentCheckPolicy.PATH_ADD} -> ReplyMoss.replyInfo]",
         )
         Logger.i("roam", HookRegistry.report())
+    }
+
+    /** 9.21：挂 ReplyMoss.addReply 的异步 handler + executeAddReply 同步返回。 */
+    private fun installMossAddReply(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val mossCls = Class.forName(CommentCheckPolicy.MOSS_CLASS, false, cl)
+        val reqCls = Class.forName("com.bapis.bilibili.main.community.reply.v1.AddReplyReq", false, cl)
+        val handlerCls = Class.forName("com.bilibili.lib.moss.api.MossResponseHandler", false, cl)
+        var armed = 0
+
+        val add = mossCls.declaredMethods.firstOrNull {
+            it.name == "addReply" && it.parameterCount == 2 && it.parameterTypes[0] == reqCls
+        }
+        if (add != null) {
+            add.isAccessible = true
+            xp.hook(add)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#ReplyMoss.addReply"))
+                .intercept { chain ->
+                    val req = chain.args.getOrNull(0)
+                    val origin = chain.args.getOrNull(1)
+                    if (origin == null || !handlerCls.isInstance(origin)) return@intercept chain.proceed()
+                    val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                        handlerCls.classLoader, arrayOf(handlerCls),
+                    ) { _, method, args ->
+                        if (method.name == "onNext") {
+                            runCatching { handleAddResp(cl, req, args?.firstOrNull()) }
+                        }
+                        try {
+                            method.invoke(origin, *(args ?: emptyArray()))
+                        } catch (e: java.lang.reflect.InvocationTargetException) {
+                            throw e.cause ?: e
+                        }
+                    }
+                    chain.proceed(arrayOf<Any?>(req, proxy))
+                }
+            armed++
+        }
+
+        val exec = mossCls.declaredMethods.firstOrNull {
+            it.name == "executeAddReply" && it.parameterCount == 1 && it.parameterTypes[0] == reqCls
+        }
+        if (exec != null) {
+            exec.isAccessible = true
+            xp.hook(exec)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#ReplyMoss.executeAddReply"))
+                .intercept { chain ->
+                    val r = chain.proceed()
+                    runCatching { handleAddResp(cl, chain.args.getOrNull(0), r) }
+                    r
+                }
+            armed++
+        }
+
+        register(true, armed > 0, if (armed > 0) "ReplyMoss.addReply/executeAddReply armed" else "ReplyMoss.addReply not found")
+        armed > 0
+    }.getOrDefault(false)
+
+    /** 从 AddReplyResp 取 ReplyInfo.id（rpid），从 AddReplyReq 取 oid / 图片数。 */
+    private fun handleAddResp(cl: ClassLoader, req: Any?, resp: Any?) {
+        if (!enabled() || resp == null) return
+        val reply = CompatReflect.callMethod(resp, "getReply")
+        val rpid = (CompatReflect.callMethod(reply ?: return, "getId") as? Number)?.toLong() ?: return
+        if (rpid <= 0L) return
+        val oid = (CompatReflect.callMethod(req ?: return, "getOid") as? Number)?.toLong()?.takeIf { it > 0L }
+        val picture = ((CompatReflect.callMethod(req, "getPicturesCount") as? Number)?.toInt() ?: 0) > 0
+        Logger.i("roam", "$TAG: published rpid=$rpid oid=$oid picture=$picture")
+        main.postDelayed(
+            { checkAsync(cl, rpid, oid, picture, quick = true) },
+            CommentCheckPolicy.QUICK_DELAY_MS,
+        )
     }
 
     /** 观察点：只在 `code == 0` 且拿得到 `rpid` 时才排检查，其他情况一律不动。 */
