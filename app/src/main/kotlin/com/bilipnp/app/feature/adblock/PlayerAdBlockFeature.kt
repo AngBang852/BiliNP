@@ -32,7 +32,10 @@ internal object PlayerAdBlockFeature {
 
     private fun installUnderPlayer(xp: XposedInterface, cl: ClassLoader) {
         var armed = 0
-        for (className in listOf(VIEW_REPLY, VIEWUNITE_CM)) {
+        for (className in listOf(
+            VIEW_REPLY, "$VIEW_REPLY\$b",
+            VIEWUNITE_CM, "$VIEWUNITE_CM\$b",
+        )) {
             runCatching {
                 val cls = Class.forName(className, false, cl)
                 for ((name, value) in listOf<Pair<String, Any?>>(
@@ -73,6 +76,25 @@ internal object PlayerAdBlockFeature {
                 }
             armed++
         }.onFailure { Logger.w("adblock", "under_player show hook failed: ${it.javaClass.simpleName}") }
+        // 9.21 的广告数据模型：部分渲染路径直接看 AdUnderPlayer.isAd/isAdLoc。
+        runCatching {
+            val cls = Class.forName("com.bilibili.adcommon.data.model.AdUnderPlayer", false, cl)
+            for (name in listOf("isAd", "isAdLoc")) {
+                val m = cls.declaredMethods.firstOrNull {
+                    it.name == name && it.parameterCount == 0 &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                } ?: continue
+                m.isAccessible = true
+                xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#AdUnderPlayer.$name"))
+                    .intercept { chain ->
+                        if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) false
+                        else chain.proceed()
+                    }
+                armed++
+            }
+        }.onFailure { Logger.w("adblock", "under_player model hook failed: ${it.javaClass.simpleName}") }
         HookRegistry.register(
             F, SITE_UNDER, "adblock.block_under_player_banner", true, armed > 0,
             reason = if (armed > 0) "ViewReply.cmUnderPlayer hidden" else "ViewReply.cmUnderPlayer not found",
