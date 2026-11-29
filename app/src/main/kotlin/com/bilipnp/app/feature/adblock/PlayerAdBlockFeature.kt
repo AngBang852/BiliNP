@@ -111,7 +111,7 @@ internal object PlayerAdBlockFeature {
                     .intercept { chain ->
                         val r = chain.proceed()
                         if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
-                            runCatching { (chain.thisObject as? View)?.visibility = View.GONE }
+                            runCatching { hideUnderPlayerView(chain.thisObject as? View) }
                         }
                         r
                     }
@@ -128,7 +128,7 @@ internal object PlayerAdBlockFeature {
                     .intercept { chain ->
                         val r = chain.proceed()
                         if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
-                            runCatching { (chain.thisObject as? View)?.visibility = View.GONE }
+                            runCatching { hideUnderPlayerView(chain.thisObject as? View) }
                         }
                         r
                     }
@@ -140,6 +140,16 @@ internal object PlayerAdBlockFeature {
             reason = if (armed > 0) "ViewReply.cmUnderPlayer hidden" else "ViewReply.cmUnderPlayer not found",
         )
         if (armed > 0) Logger.i("adblock", "under_player banner hook armed=$armed")
+    }
+
+    /** 隐藏广告 View 本身，并把它的直接包装层（n26）高度压成 0，避免留下 245px 空白。 */
+    private fun hideUnderPlayerView(v: View?) {
+        if (v == null) return
+        v.visibility = View.GONE
+        val parent = v.parent as? View ?: return
+        parent.visibility = View.GONE
+        parent.layoutParams?.height = 0
+        parent.requestLayout()
     }
 
     private fun installPauseAd(xp: XposedInterface, cl: ClassLoader) {
