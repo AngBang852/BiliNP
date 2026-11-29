@@ -37,11 +37,17 @@ internal object PlayerAdBlockFeature {
     /** 移除视频提及广告：视频提及接口的 mentions 列表直接返回空。 */
     private fun installMentionAd(xp: XposedInterface, cl: ClassLoader) {
         var armed = 0
-        for (className in listOf(MENTIONS_REPLY, VIDEO_MENTIONS)) {
+        for (className in listOf(
+            MENTIONS_REPLY, VIDEO_MENTIONS,
+            // 9.21 实际反序列化/渲染走 Java protobuf 版，K 版只是 kotlinx 包装。
+            "com.bapis.bilibili.app.viewunite.v1.VideoMentionsReply",
+            "com.bapis.bilibili.app.viewunite.common.VideoMentions",
+        )) {
             runCatching {
                 val cls = Class.forName(className, false, cl)
                 val getter = cls.declaredMethods.firstOrNull {
-                    it.name == "getMentions" && it.parameterCount == 0 &&
+                    (it.name == "getMentions" || it.name == "getMentionsList") &&
+                        it.parameterCount == 0 &&
                         java.util.List::class.java.isAssignableFrom(it.returnType)
                 } ?: return@runCatching
                 getter.isAccessible = true
