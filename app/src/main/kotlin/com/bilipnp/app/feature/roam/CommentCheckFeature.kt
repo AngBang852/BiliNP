@@ -79,6 +79,7 @@ internal object CommentCheckFeature {
             it.name == "addReply" && it.parameterCount == 2 && it.parameterTypes[0] == reqCls
         }
         if (add != null) {
+            Logger.i("roam", "comment_check: ReplyMoss.addReply found, installing")
             add.isAccessible = true
             xp.hook(add)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -104,10 +105,33 @@ internal object CommentCheckFeature {
             armed++
         }
 
+        // 9.21 的实际 UI 路径是 Kotlin suspend 扩展：ReplyMossKtxKt.suspendAddReply。
+        runCatching {
+            val ktx = Class.forName("com.bapis.bilibili.main.community.reply.v1.ReplyMossKtxKt", false, cl)
+            val suspend = ktx.declaredMethods.firstOrNull {
+                it.name == "suspendAddReply" && it.parameterCount == 3 &&
+                    it.parameterTypes[1] == reqCls
+            }
+            if (suspend != null) {
+                suspend.isAccessible = true
+                xp.hook(suspend)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#suspendAddReply"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        runCatching { handleAddResp(cl, chain.args.getOrNull(1), r) }
+                        r
+                    }
+                armed++
+                Logger.i("roam", "comment_check: ReplyMossKtxKt.suspendAddReply hooked")
+            }
+        }.onFailure { Logger.w("roam", "comment_check suspend hook failed: ${it.javaClass.simpleName}") }
+
         val exec = mossCls.declaredMethods.firstOrNull {
             it.name == "executeAddReply" && it.parameterCount == 1 && it.parameterTypes[0] == reqCls
         }
         if (exec != null) {
+            Logger.i("roam", "comment_check: executeAddReply found, installing")
             exec.isAccessible = true
             xp.hook(exec)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -126,8 +150,11 @@ internal object CommentCheckFeature {
 
     /** 从 AddReplyResp 取 ReplyInfo.id（rpid），从 AddReplyReq 取 oid / 图片数。 */
     private fun handleAddResp(cl: ClassLoader, req: Any?, resp: Any?) {
-        if (!enabled() || resp == null) return
+        if (!enabled()) return
+        Logger.i("roam", "$TAG: add response cls=${resp?.javaClass?.name}")
+        if (resp == null) return
         val reply = CompatReflect.callMethod(resp, "getReply")
+        Logger.i("roam", "$TAG: reply cls=${reply?.javaClass?.name}")
         val rpid = (CompatReflect.callMethod(reply ?: return, "getId") as? Number)?.toLong() ?: return
         if (rpid <= 0L) return
         val oid = (CompatReflect.callMethod(req ?: return, "getOid") as? Number)?.toLong()?.takeIf { it > 0L }
