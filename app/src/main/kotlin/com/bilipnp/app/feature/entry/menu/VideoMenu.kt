@@ -49,18 +49,6 @@ internal object VideoMenu {
                 MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SAVE_IMAGE, "笔记图片长按预览保存", ""),
             )
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_CMD_DMS, "移除视频浮窗", ""))
-            it(
-                MenuKit.switchRow(
-                    ctx, cl, Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER,
-                    "屏蔽播放器下方广告横幅", "",
-                ),
-            )
-            it(
-                MenuKit.switchRow(
-                    ctx, cl, Prefs.K_ADBLOCK_BLOCK_PAUSE_AD,
-                    "屏蔽暂停弹出广告", "",
-                ),
-            )
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_DM_FEEDBACK, "屏蔽弹幕氛围反馈", ""))
             it(
                 MenuKit.switchRow(ctx, cl, Prefs.K_VIDEO_BLOCK_FAN_GUIDE, "屏蔽关注UP主引导", ""),
@@ -78,6 +66,9 @@ internal object VideoMenu {
             // 2026-10-29 用户要求删除：「恢复旧版弹幕设置面板」——菜单行下线。
             // 底层键 K_ROAM_DM_OLD_PANEL 与消费点保留（默认关 = 零行为），需要时可经配置导入打开。
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RELATE_PROMO, "移除推广", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_VIP_TIP, "屏蔽开通大会员提示", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_UP_VIP_LABEL, "移除UP主大会员标识", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_HONOR, "移除UP主荣誉/认证标识", ""))
             // 2026-10-29 用户要求删除：「外部视频下载器」与「外部下载器包名」两行下线。
             // 底层键仍然有效（K_ROAM_EXTERNAL_DOWNLOADER / _PKG），需要时可经配置导入打开。
         }
@@ -96,11 +87,8 @@ internal object VideoMenu {
 
         MenuKit.section(screen, ctx, cl, "广告") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_BANGUMI_ADS, "屏蔽番剧页面广告", ""))
-            // 2026-11-06 用户：「视频详情页加上屏蔽开通大会员提示的项目和开关」（无上游对应项，
-            // hook 点取证与降级见 VipTipFeature 文件头：ViewReply#getVipActive 置空）。
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_VIP_TIP, "屏蔽开通大会员提示", ""))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_UP_VIP_LABEL, "移除UP主大会员标识", ""))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_HONOR, "移除UP主荣誉/认证标识", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, "屏蔽播放器下方广告横幅", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_PAUSE_AD, "屏蔽暂停弹出广告", ""))
         }
 
         MenuKit.section(screen, ctx, cl, "其它") {
