@@ -1,5 +1,6 @@
 package com.bilipnp.app.feature.adblock
 
+import android.view.View
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
@@ -95,6 +96,45 @@ internal object PlayerAdBlockFeature {
                 armed++
             }
         }.onFailure { Logger.w("adblock", "under_player model hook failed: ${it.javaClass.simpleName}") }
+        // 实际渲染容器：com.bilibili.ad.adview.videodetail.upper.AdUpperRootFrameLayout
+        // （真机 view hierarchy 的 underplayer_container -> ad_tint_frame）。
+        // 数据层/服务层都清掉后它仍可能作为空容器存在，直接对实例置 GONE 最稳。
+        runCatching {
+            val cls = Class.forName(
+                "com.bilibili.ad.adview.videodetail.upper.AdUpperRootFrameLayout", false, cl,
+            )
+            for (ctor in cls.declaredConstructors) {
+                ctor.isAccessible = true
+                xp.hook(ctor)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#viewCtor${ctor.parameterCount}"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
+                            runCatching { (chain.thisObject as? View)?.visibility = View.GONE }
+                        }
+                        r
+                    }
+                armed++
+            }
+            val attach = cls.declaredMethods.firstOrNull {
+                it.name == "onAttachedToWindow" && it.parameterCount == 0
+            }
+            if (attach != null) {
+                attach.isAccessible = true
+                xp.hook(attach)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#onAttached"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
+                            runCatching { (chain.thisObject as? View)?.visibility = View.GONE }
+                        }
+                        r
+                    }
+                armed++
+            }
+        }.onFailure { Logger.w("adblock", "under_player view hook failed: ${it.javaClass.simpleName}") }
         HookRegistry.register(
             F, SITE_UNDER, "adblock.block_under_player_banner", true, armed > 0,
             reason = if (armed > 0) "ViewReply.cmUnderPlayer hidden" else "ViewReply.cmUnderPlayer not found",
