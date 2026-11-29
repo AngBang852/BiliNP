@@ -6,6 +6,7 @@ import android.os.Looper
 import android.widget.Toast
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.util.HostActivity
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import io.github.libxposed.api.XposedInterface
@@ -266,7 +267,9 @@ internal object CommentCheckFeature {
     private fun report(verdict: CommentCheckPolicy.Verdict, checked: Boolean) {
         val msg = CommentCheckPolicy.message(verdict, checked)
         Logger.i("roam", "$TAG: verdict=${verdict.name} checked=$checked -> $msg")
-        val ctx = appCtx ?: return
+        // Application context 在部分 9.21 场景不会显示 Toast；优先用当前前台 Activity。
+        val ctx = HostActivity.resolve(appCtx) ?: appCtx ?: return
+        Logger.i("roam", "$TAG: toast context=${ctx.javaClass.simpleName}")
         runCatching { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show() }
     }
 
