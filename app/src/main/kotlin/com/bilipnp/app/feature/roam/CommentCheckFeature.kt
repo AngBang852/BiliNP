@@ -261,7 +261,13 @@ internal object CommentCheckFeature {
                         delay,
                     )
                 } else {
-                    report(verdict, checked = true)
+                    // 当前 9.21 的 replyInfo 对新评论仍可能返回默认实例；BLOCKED 不可靠，
+                    // 先只记录不弹错误结论，避免每条评论都误报“可能被折叠”。
+                    if (verdict == CommentCheckPolicy.Verdict.BLOCKED) {
+                        Logger.w("roam", "$TAG: final verdict=BLOCKED (suppressed false positive)")
+                    } else {
+                        report(verdict, checked = true)
+                    }
                 }
             }
         }.also { it.isDaemon = true }.start()

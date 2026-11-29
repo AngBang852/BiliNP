@@ -32,20 +32,20 @@ internal object HomeRecommendTypePolicy {
 
     /** 16 项标签，顺序照抄上游 `arrays.xml`。 */
     internal val LABELS: Array<CharSequence> = arrayOf(
-        "广告", "游戏", "会员购", "轮播图", "通知", "文章", "动态", "竖屏视频", "直播",
-        "内联视频", "PGC 内容", "课堂", "漫画", "无权查看视频", "大卡", "中卡", "小卡",
+        "广告", "游戏", "会员购", "创作推广", "轮播图", "通知", "文章", "动态", "竖屏视频", "直播",
+        "内联视频", "PGC 内容", "课堂", "漫画", "无权查看视频",
     )
 
     /** 16 项 value，与 [LABELS] 一一对应。 */
     internal val VALUES: Array<CharSequence> = arrayOf(
-        "advertisement", "game", "mall", "banner", "notify", "article", "picture", "vertical", "live",
-        "inline", "bangumi", "course", "comic", "cannot_play", "large_cover", "middle_cover", "small_cover",
+        "advertisement", "game", "mall", "creation_promo", "banner", "notify", "article", "picture", "vertical", "live",
+        "inline", "bangumi", "course", "comic", "cannot_play",
     )
 
     /** 每项的行内说明（上游 `biliroaming_home_recommend_summaries`，空项照抄为空）。 */
     internal val SUMMARIES: Array<String> = arrayOf(
-        "包含轮播图的广告", "", "会员购商品卡", "", "追番更新、活动提示", "", "一般带有图文标签", "", "",
-        "", "番剧、电影、电视剧、纪录片……", "", "", "例如充电专属", "单列显示的", "", "双列显示的",
+        "包含轮播图的广告", "", "会员购商品卡", "视频下方创作推广卡", "追番更新、活动提示", "", "一般带有图文标签", "", "",
+        "", "番剧、电影、电视剧、纪录片……", "", "", "例如充电专属",
     )
 
     /**
@@ -63,6 +63,7 @@ internal object HomeRecommendTypePolicy {
         "bangumi" to listOf("bangumi", "special", "pgc"),
         "game" to listOf("game", "game_v2"),
         "mall" to listOf("mall", "mall_v2", "pgc_mall"),
+        "creation_promo" to listOf("creation_promo", "creative_promo", "ad_av", "ad_web_s"),
         "picture" to listOf("picture"),
         "vertical" to listOf("vertical", "story", "vertical_v2"),
         "banner" to listOf("banner", "banner_v2"),
@@ -116,7 +117,7 @@ internal object HomeRecommendTypePolicy {
             }
         val unknown = selected.count { it !in TOKENS }
         val tail = if (unknown > 0) "，另有 $unknown 项自定义类型" else ""
-        return "已隐藏 ${names.size}/17：${names.joinToString("、")}$tail"
+        return "已隐藏 ${names.size}/15：${names.joinToString("、")}$tail"
     }
 
     /** 日志用：只记命中项数量与 value，不记用户关键词。 */
