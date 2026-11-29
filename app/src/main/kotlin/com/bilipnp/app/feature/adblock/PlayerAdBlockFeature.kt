@@ -146,10 +146,17 @@ internal object PlayerAdBlockFeature {
     private fun hideUnderPlayerView(v: View?) {
         if (v == null) return
         v.visibility = View.GONE
-        val parent = v.parent as? View ?: return
-        parent.visibility = View.GONE
-        parent.layoutParams?.height = 0
-        parent.requestLayout()
+        var p = v.parent as? View
+        var depth = 0
+        while (p != null && depth++ < 6) {
+            // n26 是 AdUpperRootFrameLayout 的直接包装；再往上
+            // CollapsableChildFrameLayout 是 underplayer_container（固定 245px 的空白来源）。
+            p.visibility = View.GONE
+            p.layoutParams?.height = 0
+            p.requestLayout()
+            if (p.javaClass.name.contains("CollapsableChildFrameLayout")) break
+            p = p.parent as? View
+        }
     }
 
     private fun installPauseAd(xp: XposedInterface, cl: ClassLoader) {
