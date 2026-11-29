@@ -89,6 +89,7 @@ internal object VideoMenu {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_BANGUMI_ADS, "屏蔽番剧页面广告", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, "屏蔽播放器下方广告横幅", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_PAUSE_AD, "屏蔽暂停弹出广告", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_VIDEO_MENTIONS, "移除视频提及广告", ""))
         }
 
         MenuKit.section(screen, ctx, cl, "其它") {

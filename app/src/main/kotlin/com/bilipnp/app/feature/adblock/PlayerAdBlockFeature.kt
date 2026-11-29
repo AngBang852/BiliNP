@@ -25,10 +25,44 @@ internal object PlayerAdBlockFeature {
         "com.bilibili.ship.theseus.united.page.pausedpage.PausedPageService"
     private const val UNDER_PLAYER_SERVICE =
         "com.bilibili.ship.theseus2.ugc.ad.AndroidUnderPlayerAdService"
+    private const val MENTIONS_REPLY = "com.bapis.bilibili.app.viewunite.v1.KVideoMentionsReply"
+    private const val VIDEO_MENTIONS = "com.bapis.bilibili.app.viewunite.common.KVideoMentions"
 
     fun install(xp: XposedInterface, cl: ClassLoader) {
         installUnderPlayer(xp, cl)
         installPauseAd(xp, cl)
+        installMentionAd(xp, cl)
+    }
+
+    /** 移除视频提及广告：视频提及接口的 mentions 列表直接返回空。 */
+    private fun installMentionAd(xp: XposedInterface, cl: ClassLoader) {
+        var armed = 0
+        for (className in listOf(MENTIONS_REPLY, VIDEO_MENTIONS)) {
+            runCatching {
+                val cls = Class.forName(className, false, cl)
+                val getter = cls.declaredMethods.firstOrNull {
+                    it.name == "getMentions" && it.parameterCount == 0 &&
+                        java.util.List::class.java.isAssignableFrom(it.returnType)
+                } ?: return@runCatching
+                getter.isAccessible = true
+                xp.hook(getter)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 172, "video_mentions#$className"))
+                    .intercept { chain ->
+                        if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_VIDEO_MENTIONS, false)) {
+                            emptyList<Any?>()
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+                armed++
+            }.onFailure { Logger.w("adblock", "video_mentions hook failed($className): ${it.javaClass.simpleName}") }
+        }
+        HookRegistry.register(
+            F, 172, "adblock.block_video_mentions", true, armed > 0,
+            reason = if (armed > 0) "video mentions list emptied" else "video mentions class not found",
+        )
+        if (armed > 0) Logger.i("adblock", "video_mentions hook armed=$armed")
     }
 
     private fun installUnderPlayer(xp: XposedInterface, cl: ClassLoader) {
@@ -111,7 +145,7 @@ internal object PlayerAdBlockFeature {
                     .intercept { chain ->
                         val r = chain.proceed()
                         if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
-                            runCatching { hideUnderPlayerView(chain.thisObject as? View) }
+                            runCatching { scheduleHideUnderPlayerView(chain.thisObject as? View) }
                         }
                         r
                     }
@@ -128,7 +162,7 @@ internal object PlayerAdBlockFeature {
                     .intercept { chain ->
                         val r = chain.proceed()
                         if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
-                            runCatching { hideUnderPlayerView(chain.thisObject as? View) }
+                            runCatching { scheduleHideUnderPlayerView(chain.thisObject as? View) }
                         }
                         r
                     }
@@ -140,6 +174,15 @@ internal object PlayerAdBlockFeature {
             reason = if (armed > 0) "ViewReply.cmUnderPlayer hidden" else "ViewReply.cmUnderPlayer not found",
         )
         if (armed > 0) Logger.i("adblock", "under_player banner hook armed=$armed")
+    }
+
+    /** 宿主布局会在 attach 后把父容器高度写回来，必须延迟重放几次。 */
+    private fun scheduleHideUnderPlayerView(v: View?) {
+        if (v == null) return
+        hideUnderPlayerView(v)
+        v.post { hideUnderPlayerView(v) }
+        v.postDelayed({ hideUnderPlayerView(v) }, 350L)
+        v.postDelayed({ hideUnderPlayerView(v) }, 1200L)
     }
 
     /** 隐藏广告 View 本身，并把它的直接包装层（n26）高度压成 0，避免留下 245px 空白。 */

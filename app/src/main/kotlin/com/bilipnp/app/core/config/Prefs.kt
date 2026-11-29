@@ -388,6 +388,7 @@ object Prefs {
     const val K_ADBLOCK_RM_CMD_DMS = "adblock.rm_cmd_dms"             // 移除视频浮窗（ViewMoss.viewProgress clearDm+契约卡）
     const val K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER = "adblock.block_under_player_banner"
     const val K_ADBLOCK_BLOCK_PAUSE_AD = "adblock.block_pause_ad"
+    const val K_ADBLOCK_BLOCK_VIDEO_MENTIONS = "adblock.block_video_mentions"
     const val K_ADBLOCK_RM_UGC_SEASON = "adblock.rm_ugc_season"       // 移除视频下方的分集列表（ViewReply clearUgcSeason）
     const val K_ADBLOCK_RM_UP_VIP_LABEL = "adblock.rm_up_vip_label"   // 移除UP大会员标识（OwnerExt.Vip.clearLabel）
     const val K_ADBLOCK_RM_MY_VIP_BANNER = "adblock.rm_my_vip_banner" // 移除我的大会员横幅（JSON钩 AccountMine vipSectionRight）
@@ -1549,7 +1550,7 @@ object Prefs {
                 K_ADBLOCK_BLOCK_COMMENT, K_ADBLOCK_COMMENT_GUIDE, K_ADBLOCK_WORD_SEARCH,
         K_ADBLOCK_PURIFY_SPACE, K_ADBLOCK_PURIFY_GAME, K_ADBLOCK_PURIFY_REDDOT,
         K_ADBLOCK_NO_LIVE_MASK, K_ADBLOCK_RM_CMD_DMS, K_ADBLOCK_RM_UGC_SEASON,
-    K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, K_ADBLOCK_BLOCK_PAUSE_AD,
+    K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, K_ADBLOCK_BLOCK_PAUSE_AD, K_ADBLOCK_BLOCK_VIDEO_MENTIONS,
         K_ADBLOCK_HOME_TABS,
         K_ADBLOCK_RM_UP_VIP_LABEL, K_ADBLOCK_RM_MY_VIP_BANNER, K_ADBLOCK_BLOCK_UPDATE,
         K_ADBLOCK_SPACE_KEYS,
@@ -1803,6 +1804,7 @@ object Prefs {
         K_ADBLOCK_RM_CMD_DMS to false,
     K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER to false,
     K_ADBLOCK_BLOCK_PAUSE_AD to false,
+    K_ADBLOCK_BLOCK_VIDEO_MENTIONS to false,
         K_ADBLOCK_RM_UGC_SEASON to false,
         K_ADBLOCK_RM_UP_VIP_LABEL to false,
         K_ADBLOCK_RM_MY_VIP_BANNER to false,
