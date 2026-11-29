@@ -116,26 +116,32 @@ internal object HomeFeedFilterFeature {
      * `BrpcRespConverterKt` 在 9.21 已不存在；只靠旧 brpc 钩点会 `armed=false`。
      */
     private fun armPegasusResponse(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
-        runCatching {
-            val cls = Class.forName(PEGASUS_RESPONSE, false, cl)
-            val getter = cls.declaredMethods.firstOrNull {
-                it.name == "getItems" && it.parameterCount == 0 &&
-                    java.util.List::class.java.isAssignableFrom(it.returnType)
-            } ?: return@runCatching
-            getter.isAccessible = true
-            xp.hook(getter)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId(HookRegistry.makeId(F, 134, "roam.home_filter(PegasusResponse.getItems)"))
-                .intercept { chain ->
-                    val r = chain.proceed()
-                    val list = r as? List<*> ?: return@intercept r
-                    // PegasusResponse.getItems 就是首页推荐卡出口；不要再做调用栈标记过滤，
-                    // 9.21 的 T1.D0/l2 调用链会被误判成非首页，导致广告整页放行。
-                    val filtered = runCatching { filter(list, appContext, checkCaller = false) }.getOrNull()
-                    filtered ?: r
-                }
-            Logger.i("roam", "home_filter pegasus getItems armed")
-        }.onFailure { Logger.w("roam", "home_filter pegasus hook failed: ${it.javaClass.simpleName}") }
+        // 9.21 首页实际可能走 PegasusResponseWrapper（及 PegasusResponse），两个都接。
+        for (className in listOf(
+            PEGASUS_RESPONSE,
+            "com.bilibili.pegasus.data.request.PegasusResponseWrapper",
+        )) {
+            runCatching {
+                val cls = Class.forName(className, false, cl)
+                val getter = cls.declaredMethods.firstOrNull {
+                    it.name == "getItems" && it.parameterCount == 0 &&
+                        java.util.List::class.java.isAssignableFrom(it.returnType)
+                } ?: return@runCatching
+                getter.isAccessible = true
+                xp.hook(getter)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 134, "roam.home_filter($className.getItems)"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        val list = r as? List<*> ?: return@intercept r
+                        // 首页推荐卡出口不要再做调用栈标记过滤；9.21 的 T1.D0/l2
+                        // 调用链会被误判成非首页，导致广告整页放行。
+                        val filtered = runCatching { filter(list, appContext, checkCaller = false) }.getOrNull()
+                        filtered ?: r
+                    }
+                Logger.i("roam", "home_filter pegasus getItems armed: $className")
+            }.onFailure { Logger.w("roam", "home_filter pegasus hook failed($className): ${it.javaClass.simpleName}") }
+        }
     }
 
     private fun filter(src: List<*>, appContext: Context, checkCaller: Boolean = true): List<*>? {

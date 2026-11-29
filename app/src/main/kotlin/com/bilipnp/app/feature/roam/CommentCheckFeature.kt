@@ -336,6 +336,9 @@ internal object CommentCheckFeature {
             ?: return CommentCheckPolicy.verdict(true, false, false, oidKnown = false)
 
         val (_, detailError) = invokeOrError(moss, CommentCheckPolicy.MOSS_DETAIL_LIST, detailReq)
+        // detailList 正常返回（无异常）说明评论在详情里可见，不能算折叠；
+        // 只有明确返回“删除码”或其它异常才按异常处理。
+        if (detailError == null) return CommentCheckPolicy.Verdict.VALID
         val deleted = errorCode(detailError) == CommentCheckPolicy.CODE_DELETED
         return CommentCheckPolicy.verdict(true, false, deleted, oidKnown = true)
     }
