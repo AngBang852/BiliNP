@@ -105,7 +105,31 @@ internal object CommentCheckFeature {
             armed++
         }
 
-        // 9.21 的实际 UI 路径是 Kotlin suspend 扩展：ReplyMossKtxKt.suspendAddReply。
+        // 9.21 UI 实际走 Kotlin 版 KReplyMoss.addReply；优先挂这个。
+        runCatching {
+            val kMoss = Class.forName("com.bapis.bilibili.main.community.reply.v1.KReplyMoss", false, cl)
+            val kReq = Class.forName("com.bapis.bilibili.main.community.reply.v1.KAddReplyReq", false, cl)
+            val kAdd = kMoss.declaredMethods.firstOrNull {
+                it.name == "addReply" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == kReq &&
+                    it.parameterTypes[1].name.endsWith("Continuation")
+            }
+            if (kAdd != null) {
+                kAdd.isAccessible = true
+                xp.hook(kAdd)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#KReplyMoss.addReply"))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        runCatching { handleKAddResp(cl, chain.args.getOrNull(0), r) }
+                        r
+                    }
+                armed++
+                Logger.i("roam", "comment_check: KReplyMoss.addReply hooked")
+            }
+        }.onFailure { Logger.w("roam", "comment_check KReplyMoss hook failed: ${it.javaClass.simpleName}") }
+
+        // 旧版 Kotlin suspend 扩展兜底。
         runCatching {
             val ktx = Class.forName("com.bapis.bilibili.main.community.reply.v1.ReplyMossKtxKt", false, cl)
             val suspend = ktx.declaredMethods.firstOrNull {
@@ -147,6 +171,23 @@ internal object CommentCheckFeature {
         register(true, armed > 0, if (armed > 0) "ReplyMoss.addReply/executeAddReply armed" else "ReplyMoss.addReply not found")
         armed > 0
     }.getOrDefault(false)
+
+    /** Kotlin 版 KAddReplyResp：getReply().getId()。 */
+    private fun handleKAddResp(cl: ClassLoader, req: Any?, resp: Any?) {
+        if (!enabled() || resp == null) return
+        Logger.i("roam", "$TAG: K add response cls=${resp.javaClass.name}")
+        val reply = CompatReflect.callMethod(resp, "getReply") ?: return
+        val rpid = (CompatReflect.callMethod(reply, "getId") as? Number)?.toLong() ?: return
+        if (rpid <= 0L) return
+        val oid = (CompatReflect.callMethod(req ?: return, "getOid") as? Number)?.toLong()?.takeIf { it > 0L }
+        val pictures = CompatReflect.callMethod(req, "getPictures") as? List<*>
+        val picture = pictures?.isNotEmpty() == true
+        Logger.i("roam", "$TAG: K published rpid=$rpid oid=$oid picture=$picture")
+        main.postDelayed(
+            { checkAsync(cl, rpid, oid, picture, quick = true) },
+            CommentCheckPolicy.QUICK_DELAY_MS,
+        )
+    }
 
     /** 从 AddReplyResp 取 ReplyInfo.id（rpid），从 AddReplyReq 取 oid / 图片数。 */
     private fun handleAddResp(cl: ClassLoader, req: Any?, resp: Any?) {
