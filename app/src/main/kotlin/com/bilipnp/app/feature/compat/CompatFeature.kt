@@ -45,8 +45,7 @@ object CompatFeature {
                 // site 1：新式动态详情页评论修复（锚点 classes18 全量实测，2026-10-14）。
                 DynamicCommentFix.install(xp, cl)
                 // 修复图文评论已按用户要求删除，不再安装 CommentImageFix。
-                // site 4：小站图文/Opus 帖子恢复（resume 驱动，i2 锚 c18:728742 实测）。
-                SmallStationPostFix.install(xp, cl)
+                // 小站图文修复已按用户要求删除（2026-11-30），不再安装 SmallStationPostFix。
                 // 修复合集分P播放已按用户要求删除，不再安装 UgcSeasonMultipartFix。
                 // 修复稍后再看已按用户要求删除，不再安装 WatchLaterFix。
                 // site 7：普通/充电 UGC 升级错误兜底（PlayURLMoss 锚 dex12_dump:25397，

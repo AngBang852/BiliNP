@@ -1,6 +1,7 @@
 package com.bilipnp.app.feature.entry.menu
 
 import android.content.Context
+import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.feature.roam.BottomBarAction
 import com.bilipnp.app.feature.roam.BottomBarFeature
 import com.bilipnp.app.feature.roam.BottomBarPolicy
@@ -15,6 +16,9 @@ internal object BottomBarMenu {
                 MenuKit.PAGE_PICK_BOTTOM,
             ) { BottomBarAction.promptHide(ctx) { msg -> MenuKit.toast(ctx, msg) } },
         )
+        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT, "净化红点"))
+        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_LIQUID_DOCK, "液态玻璃底栏"))
+        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR, "隐藏直播头像"))
     }
 
     /** Small text under the row: only the currently hidden item names. */

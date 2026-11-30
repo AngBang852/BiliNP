@@ -6,34 +6,18 @@ import java.net.URLDecoder
 /**
  * 「报告评论审查结果」的纯判定层（批次20）。
  *
- * 上游落点：`utils/CommentChecker.kt`（123 行，被 `patches/okhttp/hooks/ReplyAdd.kt` 调用）：
- * ```kotlin
- * fun checkComment(oid: Long, id: Long, message: String, hasPicture: Boolean) {
- *     if (Settings.CheckComment()) Utils.async(500) {
- *         if (checkCommentInternal(oid, id, message, quick = true) == CheckResult.Valid) {
- *             val delay = if (hasPicture) 15_000L else 8_000L
- *             Utils.async(delay) { checkCommentInternal(oid, id, message, quick = false) }
- *         }
- *     }
- * }
- * // internal：replyInfo(rpid) 抛 BusinessException(code=-404) ⇒ notFound
- * //           !notFound && reply == ReplyInfoReply.getDefaultInstance() ⇒ 再用 detailList 区分
- * //           detailList 抛 BusinessException(code=12006) ⇒ Deleted，否则 Blocked
- * ```
+ * 判定依据改为**游客视角**（[GuestCommentChecker]）：
+ * - 游客能通过 `/x/v2/reply/detail` 精确查到该 rpid ⇒ 评论通过（所有人可见）；
+ * - 连续三次游客明确查不到（code 0 无 root / -404 / 12006）⇒ 评论被屏蔽；
+ * - 网络错误、风控 -352/-403 等只算 RETRY，不计入任何一侧的证据，继续复查。
  *
- * 7.4.0 锚点实测（`_scratch/dxq.py`，classes13.dex，2026-10-17）：
- * - `ReplyMoss#<init>()V` 存在（0x10001）+ `replyInfo(ReplyInfoReq)ReplyInfoReply`（0x11）+ `detailList(DetailListReq)DetailListReply`（0x11）；
- * - `ReplyInfoReq$Builder#setRpid(J)`、`ReplyInfoReply#getDefaultInstance()`（static）；
- * - `DetailListReq$Builder#setOid(J)/setRoot(J)/setType(J)` —— 注意 `setType` 收 **J**（上游 `type = 1` 会被 Kotlin 推成 Int，
- *   只因上游同包内联才编译得过；本模块反射必须传 Long，否则 findMethod 按参数类型匹配会落空）；
- * - `com/bilibili/lib/moss/api/BusinessException#getCode()I`（classes3.dex）可用来判 -404 / 12006；
- * - 发布请求是 okhttp `POST /x/v2/reply/add`（classes5.dex、classes15.dex 各 1 条字符串命中）。
+ * 为什么不再用宿主的 `ReplyMoss.replyInfo`：9.21 上它对新评论长期返回默认实例，
+ * 无法区分「索引延迟」与「被折叠」，旧实现据此秒报「可能被折叠」属于误报。
  *
- * 与上游的刻意差异（如实「半装」）：
- * 1. 不搬上游的模块关键词自律提醒（`StringDecoder.decode("2yuDZbZG3")` 那三条是作者维护者自用的提示，与功能无关）；
- * 2. 结果用 Toast 而不是 AlertDialog —— 不在别人的 Activity 上弹模态窗打断播放；
- * 3. oid / message 从 `/x/v2/reply/add` 的表单请求体里取；取不到就只能按 rpid 判「有效 / 无效」，
- *    不再细分「被折叠」与「被删除」（`verdict(..., oidKnown = false)`）。
+ * 7.4.0/9.21 锚点（`_scratch/dxq.py` + 真机日志）：
+ * - `KReplyMoss#addReply(KAddReplyReq, Continuation)` 存在；`KAddReplyResp` 构造器可观察回包；
+ * - `ReplyInfoReply.getDefaultInstance()` 在 9.21 对新评论不可靠（默认实例 ≠ 被屏蔽）；
+ * - 发布路径 `POST /x/v2/reply/add`（classes5/classes15 命中，旧宿主兜底）。
  */
 internal object CommentCheckPolicy {
 
@@ -41,9 +25,9 @@ internal object CommentCheckPolicy {
     const val SITE = 110
 
     /** HookRegistry 用的签名串。 */
-    const val SIG = "roam.comment_check(okhttp reply/add + ReplyMoss.replyInfo)"
+    const val SIG = "roam.comment_check(reply/add + anonymous guest detail)"
 
-    /** 发布评论的 okhttp 路径（宿主 classes5/classes15 命中）。 */
+    /** 发布评论的 okhttp 路径（旧宿主兜底）。 */
     const val PATH_ADD = "/x/v2/reply/add"
 
     const val MOSS_CLASS = "com.bapis.bilibili.main.community.reply.v1.ReplyMoss"
@@ -56,16 +40,16 @@ internal object CommentCheckPolicy {
     const val MOSS_DETAIL_LIST = "detailList"
     const val REPLY_INFO_DEFAULT = "getDefaultInstance"
 
-    /** 评论不存在（上游 `it.code == -404`）。 */
+    /** 评论不存在（接口 code=-404）。 */
     const val CODE_NOT_FOUND = -404
 
-    /** 评论已被删除（上游 `it.code == 12006`）。 */
+    /** 评论已被删除（业务码 12006）。 */
     const val CODE_DELETED = 12006
 
-    /** 上游第一次检查的延迟。 */
+    /** 第一次检查的延迟（只确认入库，不展示结论）。 */
     const val QUICK_DELAY_MS = 500L
 
-    /** 复查延迟：普通 8s、带图 15s。 */
+    /** 首次复查延迟：普通 8s、带图 15s（给服务端索引留时间）。 */
     const val NORMAL_DELAY_MS = 8_000L
     const val NORMAL_DELAY_PICTURE_MS = 15_000L
 
@@ -75,8 +59,8 @@ internal object CommentCheckPolicy {
     /** 本项只用一个键（供结构性测试遍历）。 */
     val KEYS: List<String> = listOf(KEY)
 
-    /** 单次检查的结论。`UNKNOWN` 用于反射链路断掉（拿不到 Moss 实例/请求构造失败）时如实降级。 */
-    enum class Verdict { VALID, BLOCKED, DELETED, UNKNOWN }
+    /** 最终结论只有两种；RETRY 不产生结论。 */
+    enum class Verdict { VALID, BLOCKED }
 
     /** 路径级判定：`encodedPath` 含 `/x/v2/reply/add` 才算发布请求。 */
     fun isAddReply(path: String?): Boolean = path != null && path.contains(PATH_ADD)
@@ -106,47 +90,42 @@ internal object CommentCheckPolicy {
         return null
     }
 
-    /** 是否带图（上游把带图评论的复查延迟拉长到 15s）。 */
+    /** 是否带图（带图评论的首次复查延迟拉长到 15s）。 */
     fun hasPicture(body: String?): Boolean {
         val pictures = formField(body, "pictures") ?: return false
         return pictures.isNotBlank() && pictures != "[]"
     }
 
-    /**
-     * 折叠/删除判定（照抄上游的三分支）：
-     * `!notFound && replyIsDefault` 才算「异常」，异常里 `deleted` 才是删除，否则折叠；其余为有效。
-     *
-     * @param oidKnown 如果连 oid 都没取到，`detailList` 无从调用 ⇒ 只能把异常一律记作 [Verdict.BLOCKED]。
-     */
-    fun verdict(replyIsDefault: Boolean, notFound: Boolean, deleted: Boolean, oidKnown: Boolean = true): Verdict {
-        if (notFound) return Verdict.VALID
-        if (!replyIsDefault) return Verdict.VALID
-        if (!oidKnown) return Verdict.BLOCKED
-        return if (deleted) Verdict.DELETED else Verdict.BLOCKED
-    }
+    /** 复查间隔：第 0 次（500ms 之后）8s/15s，其后每 10s。 */
+    fun recheckDelayMs(attempt: Int, picture: Boolean): Long =
+        if (attempt == 0) {
+            if (picture) NORMAL_DELAY_PICTURE_MS else NORMAL_DELAY_MS
+        } else {
+            10_000L
+        }
 
-    /** 复查延迟。 */
-    fun normalDelayMs(hasPicture: Boolean): Long =
-        if (hasPicture) NORMAL_DELAY_PICTURE_MS else NORMAL_DELAY_MS
+    /** 第 0 次快查的「不可见」不计入屏蔽证据（新评论索引延迟）。 */
+    fun nextMisses(attempt: Int, misses: Int): Int = if (attempt == 0) 0 else misses + 1
 
-    /** Toast 文案（不含上游的资源字符串，本模块自带中文）。 */
-    fun message(verdict: Verdict, checked: Boolean): String = when (verdict) {
-        Verdict.VALID -> if (checked) "评论已正常公开" else "评论已发出（稍后复查）"
-        Verdict.BLOCKED -> "评论可能被折叠，其他用户看不到"
-        Verdict.DELETED -> "评论已被删除"
-        Verdict.UNKNOWN -> "评论审查结果未知（宿主接口不可用）"
+    /** 连续三次明确游客不可见才判屏蔽。 */
+    fun shouldBlock(misses: Int): Boolean = misses >= 3
+
+    /** 结果文案：只有「通过」与「被屏蔽」两种确定结论。 */
+    fun message(verdict: Verdict): String = when (verdict) {
+        Verdict.VALID -> "评论通过：游客可见"
+        Verdict.BLOCKED -> "评论被屏蔽：仅自己可见"
     }
 
     fun describe(enabled: Boolean): String =
-        if (!enabled) "off" else "check after POST $PATH_ADD (quick ${QUICK_DELAY_MS}ms + recheck ${NORMAL_DELAY_MS}ms/图片 ${NORMAL_DELAY_PICTURE_MS}ms)"
+        if (!enabled) "off" else "guard after POST $PATH_ADD -> anonymous guest detail " +
+            "(quick ${QUICK_DELAY_MS}ms + recheck ${NORMAL_DELAY_MS}ms/图片 ${NORMAL_DELAY_PICTURE_MS}ms, 3 misses => blocked)"
 
-    /** 与上游的差异说明（单测逐字守护）。 */
+    /** 判定链路说明（单测逐字守护）。 */
     fun versionNote(): String =
-        "上游 utils/CommentChecker.kt 在评论发出后 replyInfo(rpid) 快查一次，" +
-            "拿到 ReplyInfoReply.getDefaultInstance() 且异常码不是 -404 时，再 detailList(oid, root=rpid, type=1)" +
-            " 用异常码 12006 区分「已被删除」，8s（带图 15s）后复查一次，结果用 AlertDialog 弹出。" +
-            "本模块只搬这条判定链（detailList 的 setType 收 J 而不是 I），" +
-            "去掉上游的模块关键词自律提醒，结果改用 Toast（半装：oid 取不到时只判有效/无效，不再细分折叠与删除）。"
+        "游客视角判定：匿名 buvid3/buvid4 → GET /x/v2/reply/detail?type&oid&root=rpid&next=0，" +
+            "code==0 且 data.root.rpid==目标 rpid ⇒ 通过；连续三次明确查不到 ⇒ 屏蔽；" +
+            "网络/风控只算 RETRY 不计证据。不再使用 ReplyMoss.replyInfo（9.21 对新评论长期默认实例，" +
+            "会把索引延迟误判成折叠）。"
 
     private val CODE_RE = Regex("\"code\"\\s*:\\s*(-?\\d+)")
     private val RPID_RE = Regex("\"rpid\"\\s*:\\s*(\\d+)")

@@ -117,12 +117,41 @@ internal object OkHttpJsonRewrite {
         rebuilt
     }.getOrNull()
 
+    /** 供 9.20+ `MossOkHttpBridge` 复用：传入 okhttp Response，命中路径则重建 body。 */
+    internal fun rewriteResponse(
+        original: Any,
+        cl: ClassLoader,
+        isTarget: (String?) -> Boolean,
+        rewrite: (String?) -> String?,
+        tag: String,
+    ): Any? {
+        val bodyCls = runCatching { Class.forName(OKHTTP_RESPONSE_BODY, false, cl) }.getOrNull()
+        return doRewrite(original, bodyCls, isTarget, rewrite, tag)
+    }
+
+    /** 供 9.20+ `MossOkHttpBridge` 复用：按完整 URL 判定后重建响应。 */
+    internal fun rewriteResponseWithUrl(
+        original: Any,
+        cl: ClassLoader,
+        isTargetUrl: (String?) -> Boolean,
+        rewrite: (String?, String?) -> String?,
+        tag: String,
+    ): Any? {
+        val request = CompatReflect.callMethod(original, "request") ?: return null
+        val url = CompatReflect.callMethod(request, "url")?.toString() ?: return null
+        if (!isTargetUrl(url)) return null
+        val bodyCls = runCatching { Class.forName(OKHTTP_RESPONSE_BODY, false, cl) }.getOrNull()
+        return doTransformRewrite(original, bodyCls, url, rewrite, tag)
+    }
+
     /** `newBuilder().body(ResponseBody.create(mediaType, text)).removeHeader("Content-Length").build()`。 */
     private fun rebuild(original: Any, bodyClass: Class<*>, mediaType: Any?, text: String): Any? {
         val replacement = CompatReflect.callStatic(bodyClass, "create", mediaType, text) ?: return null
         val builder = CompatReflect.callMethod(original, "newBuilder") ?: return null
         CompatReflect.callMethod(builder, "body", replacement)
         CompatReflect.callMethod(builder, "removeHeader", "Content-Length")
+        // body.string() 已解压；保留 Content-Encoding: gzip 会让宿主对明文再解压一次。
+        CompatReflect.callMethod(builder, "removeHeader", "Content-Encoding")
         return CompatReflect.callMethod(builder, "build")
     }
 

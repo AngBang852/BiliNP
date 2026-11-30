@@ -36,15 +36,15 @@ class SpaceJsonPolicyTest {
     }
 
     @Test
-    fun `path matching is path-level and tolerant of query`() {
+    fun `path matching is exact and tolerant of query`() {
         assertTrue(SpaceJsonPolicy.isSpace("/x/v2/space"))
-        assertTrue(SpaceJsonPolicy.isSpace("/x/v2/space?mid=1&platform=android"))
-        assertTrue(SpaceJsonPolicy.isSpace("/x/v2/space/detail"))
-        // 子串语义：更长的同前缀路径也算命中（与上游整条 contains 一致）
-        assertTrue(SpaceJsonPolicy.isSpace("/x/v2/spacex"))
+        // 入参约定是 encodedPath（不含 query）；带 query 的整串不是路径，不能命中。
+        assertFalse(SpaceJsonPolicy.isSpace("/x/v2/space?mid=1&platform=android"))
+        assertFalse(SpaceJsonPolicy.isSpace("/x/v2/space/detail"))
+        // 子路径（archive/cursor 等）不能按主空间接口改写。
+        assertFalse(SpaceJsonPolicy.isSpace("/x/v2/spacex"))
         assertFalse(SpaceJsonPolicy.isSpace("/x/v2/account"))
-        // 注意：判定是纯子串，`/x/v2/space_no` 这类更长的路径**仍然命中**（与上游一致）
-        assertTrue(SpaceJsonPolicy.isSpace("/x/v2/space_no"))
+        assertFalse(SpaceJsonPolicy.isSpace("/x/v2/space_no"))
         assertFalse(SpaceJsonPolicy.isSpace("/x/v2/spac"))
         assertFalse(SpaceJsonPolicy.isSpace("/x/v2/account/space"))
         assertFalse(SpaceJsonPolicy.isSpace(null))
@@ -70,6 +70,7 @@ class SpaceJsonPolicyTest {
     fun `hidden attribute is removed and the rest of data survives`() {
         val out = SpaceJsonPolicy.rewrite(
             """{"code":0,"message":"0","data":{"mid":42,"name":"up","hidden_attribute":1,"follower":7}}""",
+            ignoreBlacklist = true,
         )
         assertNotNull(out)
         requireNotNull(out)
@@ -83,12 +84,12 @@ class SpaceJsonPolicyTest {
     @Test
     fun `hidden attribute removal works for object and array shapes`() {
         // 上游不关心该字段的值形态：只要在 data 里就去掉
-        val obj = SpaceJsonPolicy.rewrite("""{"data":{"hidden_attribute":{"why":"黑名单"}}}""")
+        val obj = SpaceJsonPolicy.rewrite("""{"data":{"hidden_attribute":{"why":"黑名单"}}}""", ignoreBlacklist = true)
         assertNotNull(obj)
         requireNotNull(obj)
         assertFalse(obj, obj.contains(SpaceJsonPolicy.FIELD_HIDDEN))
 
-        val arr = SpaceJsonPolicy.rewrite("""{"data":{"hidden_attribute":[1,2,3]}}""")
+        val arr = SpaceJsonPolicy.rewrite("""{"data":{"hidden_attribute":[1,2,3]}}""", ignoreBlacklist = true)
         assertNotNull(arr)
         requireNotNull(arr)
         assertFalse(arr, arr.contains(SpaceJsonPolicy.FIELD_HIDDEN))

@@ -96,13 +96,26 @@ object HomeCardFilter {
         return keywords.any { it.isNotEmpty() && text.contains(it, ignoreCase = false) }
     }
 
+    /**
+     * 类型 token 的边界匹配：`ad` 命中 `ad_web_s`，但 `mall` **不命中** `small_cover_v2`。
+     * 先整体相等，再按分隔符分词逐段相等；不做任意子串匹配。
+     */
+    fun typeTokenMatch(field: String?, token: String): Boolean {
+        if (field.isNullOrEmpty() || token.isEmpty()) return false
+        if (field == token) return true
+        val parts = field.split('_', '-', '/', ':', '.', ' ')
+        return parts.any { it == token }
+    }
+
     /** 主判定：true = 该卡片应被过滤。 */
     fun shouldFilter(facts: CardFacts, config: Config, regexes: CompiledRegexes): Boolean {
-        // 类型匹配（cardGoto / cardType / goTo 任一包含配置串）
+        // 类型匹配（cardGoto / cardType / goTo 任一命中配置串）。
+        // 2026-11-30 修正：不能裸 contains —— `mall` 会命中 `small_cover_v2`（sMALL），
+        // 导致整页普通视频被误删。改为按 `_ / - : .` 分词后的整段相等。
         val typeMatched = config.filterTypes.any { type ->
-            (!facts.cardGoto.isNullOrEmpty() && facts.cardGoto.contains(type)) ||
-                (!facts.cardType.isNullOrEmpty() && facts.cardType.contains(type)) ||
-                (!facts.goTo.isNullOrEmpty() && facts.goTo.contains(type))
+            typeTokenMatch(facts.cardGoto, type) ||
+                typeTokenMatch(facts.cardType, type) ||
+                typeTokenMatch(facts.goTo, type)
         }
         if (typeMatched) return true
 

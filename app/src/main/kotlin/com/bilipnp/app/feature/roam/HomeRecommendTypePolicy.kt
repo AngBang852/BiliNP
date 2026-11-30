@@ -32,20 +32,21 @@ internal object HomeRecommendTypePolicy {
 
     /** 16 项标签，顺序照抄上游 `arrays.xml`。 */
     internal val LABELS: Array<CharSequence> = arrayOf(
-        "广告", "游戏", "会员购", "创作推广", "轮播图", "通知", "文章", "动态", "竖屏视频", "直播",
-        "内联视频", "PGC 内容", "课堂", "漫画", "无权查看视频",
+        "广告", "游戏", "会员购", "创作推广", "推广", "轮播图", "图文", "竖屏视频", "直播",
+        "番剧", "电影", "电视剧", "纪录片", "综艺", "课堂", "漫画", "无权查看视频",
     )
 
     /** 16 项 value，与 [LABELS] 一一对应。 */
     internal val VALUES: Array<CharSequence> = arrayOf(
-        "advertisement", "game", "mall", "creation_promo", "banner", "notify", "article", "picture", "vertical", "live",
-        "inline", "bangumi", "course", "comic", "cannot_play",
+        "advertisement", "game", "mall", "creation_promo", "promo", "banner", "article", "vertical", "live",
+        "bangumi", "movie", "tv", "documentary", "variety", "course", "comic", "cannot_play",
     )
 
     /** 每项的行内说明（上游 `biliroaming_home_recommend_summaries`，空项照抄为空）。 */
     internal val SUMMARIES: Array<String> = arrayOf(
-        "包含轮播图的广告", "", "会员购商品卡", "视频下方创作推广卡", "追番更新、活动提示", "", "一般带有图文标签", "", "",
-        "", "番剧、电影、电视剧、纪录片……", "", "", "例如充电专属",
+        "包含轮播图的广告", "", "会员购商品卡", "视频下方创作推广卡", "推广内容", "追番更新、活动提示",
+        "图文动态与专栏（文章类卡片）", "", "番剧内容", "电影内容", "电视剧内容", "纪录片内容", "综艺内容",
+        "", "", "例如充电专属",
     )
 
     /**
@@ -60,15 +61,20 @@ internal object HomeRecommendTypePolicy {
         // `cm_v3` / `small_cover_v10` 时菜单项“看着有、实际不中”。
         "advertisement" to listOf("ad", "cm", "special_s", "cm_v2", "cm_v3"),
         "article" to listOf("article"),
-        "bangumi" to listOf("bangumi", "special", "pgc"),
+        "bangumi" to listOf("bangumi", "special", "pgc", "anime"),
+        "movie" to listOf("movie", "cinema", "film"),
+        "tv" to listOf("tv", "teleplay", "series"),
+        "documentary" to listOf("documentary", "doc"),
+        "variety" to listOf("variety", "show", "ent"),
         "game" to listOf("game", "game_v2"),
         "mall" to listOf("mall", "mall_v2", "pgc_mall"),
         "creation_promo" to listOf("creation_promo", "creative_promo", "ad_av", "ad_web_s"),
+        // 9.21 实测推广卡：cardGoto=ad_web_s / ad_av / ad_live_v2，cardType=cm_v2。
+        "promo" to listOf("promo", "promotion", "promo_card", "ad_web_s", "ad_av", "ad_live_v2"),
         "picture" to listOf("picture"),
         "vertical" to listOf("vertical", "story", "vertical_v2"),
         "banner" to listOf("banner", "banner_v2"),
         "live" to listOf("live", "live_v2"),
-        "inline" to listOf("inline", "inline_av", "inline_v2"),
         "notify" to listOf("notify_tunnel"),
         "course" to listOf("ketang"),
         "comic" to listOf("comic"),
@@ -117,7 +123,7 @@ internal object HomeRecommendTypePolicy {
             }
         val unknown = selected.count { it !in TOKENS }
         val tail = if (unknown > 0) "，另有 $unknown 项自定义类型" else ""
-        return "已隐藏 ${names.size}/15：${names.joinToString("、")}$tail"
+        return "已隐藏 ${names.size}/17：${names.joinToString("、")}$tail"
     }
 
     /** 日志用：只记命中项数量与 value，不记用户关键词。 */

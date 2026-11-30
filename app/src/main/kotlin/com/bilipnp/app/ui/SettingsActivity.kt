@@ -30,6 +30,33 @@ class SettingsActivity : Activity() {
     private val appTabs=listOf(Tabs.Tab.HOME,Tabs.Tab.FEATURE,Tabs.Tab.SETTING)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState);UiPrefs.init(this)
+        // DEBUG 自检：adb … --ez bilipnp.selftest true --el bilipnp.rpid <rpid>
+        // 在模块进程内跑一遍游客复查链路（TLS + detail 精确匹配），结果只进 logcat。
+        if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.selftest", false) == true) {
+            val rpid = intent.getLongExtra("bilipnp.rpid", 0L)
+            Thread {
+                val result = com.bilipnp.app.feature.roam.GuestCommentChecker.check(
+                    com.bilipnp.app.feature.roam.GuestCommentChecker.Target(170001, 1, rpid),
+                )
+                android.util.Log.i("BiliNP-SelfTest", "guest check rpid=$rpid -> $result")
+            }.also { it.isDaemon = true }.start()
+        }
+        // DEBUG 调试桥：向宿主进程的 ConfigReceiver 推一个布尔配置。
+        // adb shell am start -n com.bilipnp.app/.ui.SettingsActivity \
+        //   --ez bilipnp.setpref true --es bilipnp.key <key> --ez bilipnp.value true
+        if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.setpref", false) == true) {
+            val key = intent.getStringExtra("bilipnp.key")
+            val value = intent.getBooleanExtra("bilipnp.value", false)
+            if (!key.isNullOrEmpty()) {
+                val update = android.content.Intent(com.bilipnp.app.core.config.Prefs.ACTION_PREFS_UPDATE)
+                    .setPackage(com.bilipnp.app.core.framework.HOST_PACKAGE)
+                    .putExtra("key", key)
+                    .putExtra("type", "bool")
+                    .putExtra("value", value)
+                sendBroadcast(update, com.bilipnp.app.core.config.Prefs.PERM_SYNC)
+                android.util.Log.i("BiliNP-SelfTest", "setpref sent $key=$value")
+            }
+        }
         root=FrameLayout(this);body=SwipePagerFrame(this).apply {
             onSwipe = { direction ->
                 val idx = appTabs.indexOf(current)

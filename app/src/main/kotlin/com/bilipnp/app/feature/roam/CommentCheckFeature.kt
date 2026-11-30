@@ -12,16 +12,17 @@ import com.bilipnp.app.feature.compat.CompatReflect
 import io.github.libxposed.api.XposedInterface
 
 /**
- * 「报告评论审查结果」的装钩层（批次20，site 110）。
+ * 「报告评论审查结果」的装钩层（site 110）。
  *
- * 链路：`com.bilibili.lib.moss.util.a#intercept` 命中 `POST /x/v2/reply/add` 且响应 `code == 0` →
- * 取 `data.rpid`（附带从表单请求体取 `oid` / `pictures`）→ 500ms 后 `ReplyMoss#replyInfo(rpid)` 快查 →
- * 结果「有效」则 8s（带图 15s）后复查一次；异常时按时序用 Toast 报告。
+ * 链路：观察 `KReplyMoss.addReply` / `KAddReplyResp` 的成功回包 → 取 rpid + oid/type/root →
+ * [GuestCommentChecker] 用**匿名设备标识**（无登录态）复查 `/x/v2/reply/detail` →
+ * 游客能精确查到该 rpid ⇒ 评论通过；连续三次游客明确查不到 ⇒ 评论被屏蔽。
  *
- * 为什么走 okhttp 而不是 Moss 钩子：7.4.0 的 `ReplyMoss` **没有**「发评论」方法
- * （实测只有 atSearch/detailList/dialogList/mainList/previewList/replyInfo/searchItem/
- * searchItemPreHook/shareRepliesInfo/suggestEmotes/userCallback），发布动作在 okhttp 的
- * `/x/v2/reply/add` 上，且该路径在 classes5/classes15 各 1 条字符串命中 —— 只能从这一层观察。
+ * 不再使用宿主的 `ReplyMoss.replyInfo` 判定：9.21 上它对新评论长期返回默认实例，
+ * 无法区分「索引延迟」与「被折叠」，旧实现因此误报。游客视角才是「其他用户能否看到」的
+ * 直接证据。
+ *
+ * 网络错误、风控（-352/-403）等一律不计入证据，继续复查；绝不猜测结论。
  */
 internal object CommentCheckFeature {
 
@@ -30,12 +31,20 @@ internal object CommentCheckFeature {
 
     private val main = Handler(Looper.getMainLooper())
     private val statuses = linkedMapOf<Int, String>()
+    private val pendingChecks = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    /** 最近一次发布请求（coroutine 与响应构造器两个观察点的配对用），15 秒内有效。 */
+    @Volatile private var lastAddReq: Any? = null
+    @Volatile private var lastAddReqAt: Long = 0L
+
     private var appCtx: Context? = null
 
     internal fun enabled(): Boolean = RoamFeature.enabled() && Prefs.bool(CommentCheckPolicy.KEY)
 
     internal fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
         statuses.clear()
+        pendingChecks.clear()
+        lastAddReq = null
         appCtx = runCatching { appContext.applicationContext }.getOrNull()
 
         // 9.21 的 moss okhttp interceptor 类已消失；优先走 ReplyMoss.addReply /
@@ -44,7 +53,7 @@ internal object CommentCheckFeature {
             Logger.i(
                 "roam",
                 "comment_check batch20: " + statuses.entries.joinToString(" ") { "${it.key}=${it.value}" } +
-                    "  [site110 ReplyMoss.addReply/executeAddReply -> ReplyMoss.replyInfo]",
+                    "  [site110 ReplyMoss.addReply/executeAddReply -> anonymous guest detail]",
             )
             Logger.i("roam", HookRegistry.report())
             return
@@ -64,7 +73,7 @@ internal object CommentCheckFeature {
         Logger.i(
             "roam",
             "comment_check batch20: " + statuses.entries.joinToString(" ") { "${it.key}=${it.value}" } +
-                "  [site110 POST ${CommentCheckPolicy.PATH_ADD} -> ReplyMoss.replyInfo]",
+                "  [site110 POST ${CommentCheckPolicy.PATH_ADD} -> anonymous guest detail]",
         )
         Logger.i("roam", HookRegistry.report())
     }
@@ -93,7 +102,7 @@ internal object CommentCheckFeature {
                         handlerCls.classLoader, arrayOf(handlerCls),
                     ) { _, method, args ->
                         if (method.name == "onNext") {
-                            runCatching { handleAddResp(cl, req, args?.firstOrNull()) }
+                            runCatching { handleAddResp(chain.args.getOrNull(0), args?.firstOrNull()) }
                         }
                         try {
                             method.invoke(origin, *(args ?: emptyArray()))
@@ -106,7 +115,8 @@ internal object CommentCheckFeature {
             armed++
         }
 
-        // 9.21 UI 实际走 Kotlin 版 KReplyMoss.addReply；优先挂这个。
+        // 9.21 UI 实际走 Kotlin 版 KReplyMoss.addReply；这里只负责把请求暂存下来，
+        // 真正的响应由 KAddReplyResp 构造器观察点拿到（suspend 的返回值是 COROUTINE_SUSPENDED）。
         runCatching {
             val kMoss = Class.forName("com.bapis.bilibili.main.community.reply.v1.KReplyMoss", false, cl)
             val kReq = Class.forName("com.bapis.bilibili.main.community.reply.v1.KAddReplyReq", false, cl)
@@ -121,9 +131,11 @@ internal object CommentCheckFeature {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#KReplyMoss.addReply"))
                     .intercept { chain ->
-                        val r = chain.proceed()
-                        runCatching { handleKAddResp(cl, chain.args.getOrNull(0), r) }
-                        r
+                        chain.args.getOrNull(0)?.let {
+                            lastAddReq = it
+                            lastAddReqAt = android.os.SystemClock.elapsedRealtime()
+                        }
+                        chain.proceed()
                     }
                 armed++
                 Logger.i("roam", "comment_check: KReplyMoss.addReply hooked")
@@ -141,7 +153,7 @@ internal object CommentCheckFeature {
                     .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#KAddReplyResp.ctor${ctor.parameterCount}"))
                     .intercept { chain ->
                         val r = chain.proceed()
-                        runCatching { handleKAddResp(cl, null, chain.thisObject) }
+                        runCatching { handleKAddResp(chain.thisObject) }
                         r
                     }
                 armed++
@@ -163,7 +175,7 @@ internal object CommentCheckFeature {
                     .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#suspendAddReply"))
                     .intercept { chain ->
                         val r = chain.proceed()
-                        runCatching { handleAddResp(cl, chain.args.getOrNull(1), r) }
+                        runCatching { handleAddResp(chain.args.getOrNull(1), r) }
                         r
                     }
                 armed++
@@ -182,7 +194,7 @@ internal object CommentCheckFeature {
                 .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#ReplyMoss.executeAddReply"))
                 .intercept { chain ->
                     val r = chain.proceed()
-                    runCatching { handleAddResp(cl, chain.args.getOrNull(0), r) }
+                    runCatching { handleAddResp(chain.args.getOrNull(0), r) }
                     r
                 }
             armed++
@@ -192,92 +204,155 @@ internal object CommentCheckFeature {
         armed > 0
     }.getOrDefault(false)
 
-    /** Kotlin 版 KAddReplyResp：getReply().getId()。 */
-    private fun handleKAddResp(cl: ClassLoader, req: Any?, resp: Any?) {
+    private data class PublishedComment(
+        val target: GuestCommentChecker.Target,
+        val picture: Boolean,
+    )
+
+    /** Kotlin 版 KAddReplyResp：getReply().getId()。请求从最近一次 addReply 暂存中配对。 */
+    private fun handleKAddResp(resp: Any?) {
         if (!enabled() || resp == null) return
         Logger.i("roam", "$TAG: K add response cls=${resp.javaClass.name}")
         val reply = CompatReflect.callMethod(resp, "getReply") ?: return
         val rpid = (CompatReflect.callMethod(reply, "getId") as? Number)?.toLong() ?: return
         if (rpid <= 0L) return
-        val oid = (CompatReflect.callMethod(req ?: reply, "getOid") as? Number)?.toLong()?.takeIf { it > 0L }
+        val req = lastAddReq
+            ?.takeIf { android.os.SystemClock.elapsedRealtime() - lastAddReqAt < 15_000L }
         val pictures = req?.let { CompatReflect.callMethod(it, "getPictures") as? List<*> }
-        val picture = pictures?.isNotEmpty() == true
-        Logger.i("roam", "$TAG: K published rpid=$rpid oid=$oid picture=$picture")
-        main.postDelayed(
-            { checkAsync(cl, rpid, oid, picture, quick = true) },
-            CommentCheckPolicy.QUICK_DELAY_MS,
-        )
+        val published = publishedFrom(req, reply, rpid, pictures?.isNotEmpty() == true) ?: return
+        Logger.i("roam", "$TAG: K published target ready picture=${published.picture}")
+        scheduleCheck(published)
     }
 
-    /** 从 AddReplyResp 取 ReplyInfo.id（rpid），从 AddReplyReq 取 oid / 图片数。 */
-    private fun handleAddResp(cl: ClassLoader, req: Any?, resp: Any?) {
-        if (!enabled()) return
-        Logger.i("roam", "$TAG: add response cls=${resp?.javaClass?.name}")
-        if (resp == null) return
-        val reply = CompatReflect.callMethod(resp, "getReply")
-        Logger.i("roam", "$TAG: reply cls=${reply?.javaClass?.name}")
-        val rpid = (CompatReflect.callMethod(reply ?: return, "getId") as? Number)?.toLong() ?: return
+    /** Java 版：从 AddReplyResp 取 rpid，从 AddReplyReq 取 oid/type/root 与图片数。 */
+    private fun handleAddResp(req: Any?, resp: Any?) {
+        if (!enabled() || resp == null) return
+        if (resp.javaClass.name.endsWith("CoroutineSingletons")) return
+        Logger.i("roam", "$TAG: add response cls=${resp.javaClass.name}")
+        val reply = CompatReflect.callMethod(resp, "getReply") ?: return
+        val rpid = (CompatReflect.callMethod(reply, "getId") as? Number)?.toLong() ?: return
         if (rpid <= 0L) return
-        val oid = (CompatReflect.callMethod(req ?: return, "getOid") as? Number)?.toLong()?.takeIf { it > 0L }
         val picture = ((CompatReflect.callMethod(req, "getPicturesCount") as? Number)?.toInt() ?: 0) > 0
-        Logger.i("roam", "$TAG: published rpid=$rpid oid=$oid picture=$picture")
-        main.postDelayed(
-            { checkAsync(cl, rpid, oid, picture, quick = true) },
-            CommentCheckPolicy.QUICK_DELAY_MS,
-        )
+        val published = publishedFrom(req, reply, rpid, picture) ?: return
+        Logger.i("roam", "$TAG: published target ready picture=$picture")
+        scheduleCheck(published)
     }
 
-    /** 观察点：只在 `code == 0` 且拿得到 `rpid` 时才排检查，其他情况一律不动。 */
+    /**
+     * oid/type/root 的位置随宿主版本变化：老版在 AddReplyReq 顶层，9.21 在 `req.replyReq`，
+     * 也可能直接出现在 ReplyInfo 回包里。四层依次尝试，取不到就放弃本次（不猜目标）。
+     */
+    private fun publishedFrom(req: Any?, reply: Any?, rpid: Long, picture: Boolean): PublishedComment? {
+        fun number(name: String): Number? =
+            nestedNumber(req, name) ?: nestedNumber(reply, name)
+
+        val oid = number("getOid")?.toLong()?.takeIf { it > 0L } ?: return null
+        val type = number("getType")?.toInt()?.takeIf { it > 0 } ?: return null
+        val root = number("getRoot")?.toLong()?.coerceAtLeast(0L) ?: 0L
+        return PublishedComment(GuestCommentChecker.Target(oid, type, rpid, root), picture)
+    }
+
+    /** 顶层取不到时再往 `getReplyReq()` 里找一层。 */
+    private fun nestedNumber(obj: Any?, name: String): Number? {
+        obj ?: return null
+        (CompatReflect.callMethod(obj, name) as? Number)?.let { return it }
+        val nested = CompatReflect.callMethod(obj, "getReplyReq")
+        return CompatReflect.callMethod(nested, name) as? Number
+    }
+
+    /** 旧 okhttp 面：只在 `code == 0` 且拿得到完整评论目标时才排检查。 */
     private fun onAddReply(cl: ClassLoader, request: Any?, text: String?) {
         if (!enabled()) return
         if (CommentCheckPolicy.codeOf(text) != 0) return
         val rpid = CommentCheckPolicy.rpidOf(text) ?: return
         val body = requestBodyText(request, cl)
-        val oid = CommentCheckPolicy.formField(body, "oid")?.toLongOrNull()?.takeIf { it > 0L }
+        val oid = CommentCheckPolicy.formField(body, "oid")?.toLongOrNull()?.takeIf { it > 0L } ?: return
+        val type = CommentCheckPolicy.formField(body, "type")?.toIntOrNull()?.takeIf { it > 0 } ?: return
+        val root = CommentCheckPolicy.formField(body, "root")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
         val picture = CommentCheckPolicy.hasPicture(body)
-        Logger.i("roam", "$TAG: published rpid=$rpid oid=$oid picture=$picture")
+        val published = PublishedComment(GuestCommentChecker.Target(oid, type, rpid, root), picture)
+        Logger.i("roam", "$TAG: published target ready picture=$picture")
+        scheduleCheck(published)
+    }
+
+    /** 同一次发布可能被多个观察点重复触发，按 rpid 只排一条检查链。 */
+    private fun scheduleCheck(published: PublishedComment) {
+        val rpid = published.target.rpid
+        if (!pendingChecks.add(rpid)) {
+            Logger.i("roam", "$TAG: duplicate publish ignored rpid=$rpid")
+            return
+        }
         main.postDelayed(
-            { checkAsync(cl, rpid, oid, picture, quick = true) },
+            { checkAsync(published, attempt = 0, misses = 0) },
             CommentCheckPolicy.QUICK_DELAY_MS,
         )
     }
 
-    /** 快查 →（有效则）复查。两次都在工作线程上跑 Moss，结果回主线程。 */
-    private fun checkAsync(cl: ClassLoader, rpid: Long, oid: Long?, picture: Boolean, quick: Boolean) {
+    /**
+     * 第 0 次（500ms）只用于确认评论已入库，不展示结论；
+     * 之后每 10 秒复查一次：游客可见 ⇒ 通过；连续 3 次明确不可见 ⇒ 屏蔽；
+     * 接口异常（RETRY）不计入证据，继续查。
+     */
+    private fun checkAsync(published: PublishedComment, attempt: Int, misses: Int) {
         Thread {
-            val verdict = runCatching { probe(cl, rpid, oid) }.getOrDefault(CommentCheckPolicy.Verdict.UNKNOWN)
+            if (!pendingChecks.contains(published.target.rpid)) return@Thread
+            val result = runCatching { GuestCommentChecker.check(published.target) }
+                .getOrDefault(GuestCommentChecker.Result.RETRY)
             main.post {
-                if (quick) {
-                    // 快查只用于判断是否需要复查，绝不直接弹「可能被折叠」：
-                    // 刚发出的评论在 replyInfo 里常暂时返回默认实例，秒判会全部误报。
-                    Logger.i("roam", "$TAG: quick verdict=${verdict.name}, schedule recheck")
-                    val delay = if (verdict == CommentCheckPolicy.Verdict.VALID) {
-                        CommentCheckPolicy.normalDelayMs(picture)
-                    } else {
-                        2000L
+                if (!enabled() || !pendingChecks.contains(published.target.rpid)) {
+                    pendingChecks.remove(published.target.rpid)
+                    return@post
+                }
+                Logger.i("roam", "$TAG: guest result=$result attempt=$attempt misses=$misses")
+                when (result) {
+                    GuestCommentChecker.Result.VISIBLE -> {
+                        if (attempt == 0) {
+                            scheduleNext(published, attempt, misses = 0)
+                        } else {
+                            pendingChecks.remove(published.target.rpid)
+                            report(CommentCheckPolicy.Verdict.VALID)
+                        }
                     }
-                    main.postDelayed(
-                        { checkAsync(cl, rpid, oid, picture, quick = false) },
-                        delay,
-                    )
-                } else {
-                    // 当前 9.21 的 replyInfo 对新评论仍可能返回默认实例；BLOCKED 不可靠，
-                    // 先只记录不弹错误结论，避免每条评论都误报“可能被折叠”。
-                    if (verdict == CommentCheckPolicy.Verdict.BLOCKED) {
-                        Logger.w("roam", "$TAG: final verdict=BLOCKED (suppressed false positive)")
-                    } else {
-                        report(verdict, checked = true)
+                    GuestCommentChecker.Result.NOT_VISIBLE -> {
+                        val nextMisses = CommentCheckPolicy.nextMisses(attempt, misses)
+                        if (CommentCheckPolicy.shouldBlock(nextMisses)) {
+                            pendingChecks.remove(published.target.rpid)
+                            report(CommentCheckPolicy.Verdict.BLOCKED)
+                        } else {
+                            scheduleNext(published, attempt, nextMisses)
+                        }
+                    }
+                    GuestCommentChecker.Result.RETRY -> {
+                        if (attempt > 0 && attempt % 6 == 0) reportPending()
+                        scheduleNext(published, attempt, misses = 0)
                     }
                 }
             }
         }.also { it.isDaemon = true }.start()
     }
 
-    private fun report(verdict: CommentCheckPolicy.Verdict, checked: Boolean) {
-        val msg = CommentCheckPolicy.message(verdict, checked)
-        Logger.i("roam", "$TAG: verdict=${verdict.name} checked=$checked -> $msg")
-        // 9.21 在播放页上 Toast 会被系统/宿主吞掉；有前台 Activity 时改用 AlertDialog，
-        // 确保「审查结果」一定能看到。
+    private fun scheduleNext(published: PublishedComment, attempt: Int, misses: Int) {
+        main.postDelayed(
+            { checkAsync(published, attempt + 1, misses) },
+            CommentCheckPolicy.recheckDelayMs(attempt, published.picture),
+        )
+    }
+
+    /** 接口持续异常时提示一次（可手动停止），但不产生任何审核结论。 */
+    private fun reportPending() {
+        val act = HostActivity.resolve(appCtx) ?: return
+        runCatching {
+            android.app.AlertDialog.Builder(act)
+                .setTitle("评论复查中")
+                .setMessage("游客复查接口暂时无响应，仍在继续复查，不会猜测审核结果。")
+                .setPositiveButton("继续", null)
+                .show()
+        }
+    }
+
+    private fun report(verdict: CommentCheckPolicy.Verdict) {
+        val msg = CommentCheckPolicy.message(verdict)
+        Logger.i("roam", "$TAG: verdict=${verdict.name} -> $msg")
         val act = HostActivity.resolve(appCtx)
         Logger.i("roam", "$TAG: report context=${act?.javaClass?.simpleName ?: "app"}")
         if (act != null) {
@@ -294,55 +369,6 @@ internal object CommentCheckFeature {
         runCatching { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show() }
     }
 
-    /**
-     * 一次完整判定（照抄上游 `checkCommentInternal`）：
-     * `replyInfo(rpid)` 抛 `BusinessException(code=-404)` ⇒ 有效（还没索引到也是存在）；
-     * 否则「抛了非 -404 异常 / 返回了默认实例」都算异常，再用 `detailList(oid, root=rpid, type=1)`
-     * 里的 `BusinessException(code=12006)` 区分删除。
-     */
-    private fun probe(cl: ClassLoader, rpid: Long, oid: Long?): CommentCheckPolicy.Verdict {
-        val mossCls = Class.forName(CommentCheckPolicy.MOSS_CLASS, false, cl)
-        val moss = CompatReflect.newInstance(mossCls) ?: return CommentCheckPolicy.Verdict.UNKNOWN
-
-        val reqCls = Class.forName(CommentCheckPolicy.REQ_CLASS, false, cl)
-        val reqBuilder = CompatReflect.callStatic(reqCls, "newBuilder")
-            ?: return CommentCheckPolicy.Verdict.UNKNOWN
-        CompatReflect.callMethod(reqBuilder, "setRpid", rpid)
-        val req = CompatReflect.callMethod(reqBuilder, "build")
-            ?: return CommentCheckPolicy.Verdict.UNKNOWN
-
-        val (reply, error) = invokeOrError(moss, CommentCheckPolicy.MOSS_REPLY_INFO, req)
-        val notFound = errorCode(error) == CommentCheckPolicy.CODE_NOT_FOUND
-
-        val replyCls = Class.forName(CommentCheckPolicy.REPLY_CLASS, false, cl)
-        val default = CompatReflect.callStatic(replyCls, CommentCheckPolicy.REPLY_INFO_DEFAULT)
-        val isDefault = reply == null || reply == default
-
-        if (!isDefault && reply != null) return CommentCheckPolicy.Verdict.VALID
-        if (notFound) return CommentCheckPolicy.Verdict.VALID
-
-        // ---- 到这里是「异常」：只有拿到 oid 才能细分折叠 / 删除 -----------------------
-        if (oid == null) {
-            return CommentCheckPolicy.verdict(true, false, false, oidKnown = false)
-        }
-        val detailCls = Class.forName(CommentCheckPolicy.DETAIL_REQ_CLASS, false, cl)
-        val detailBuilder = CompatReflect.callStatic(detailCls, "newBuilder")
-            ?: return CommentCheckPolicy.verdict(true, false, false, oidKnown = false)
-        CompatReflect.callMethod(detailBuilder, "setOid", oid)
-        CompatReflect.callMethod(detailBuilder, "setRoot", rpid)
-        // 上游写的是 `type = 1`（Int），但 7.4.0 的 setType 收的是 J —— 这里必须传 Long
-        CompatReflect.callMethod(detailBuilder, "setType", 1L)
-        val detailReq = CompatReflect.callMethod(detailBuilder, "build")
-            ?: return CommentCheckPolicy.verdict(true, false, false, oidKnown = false)
-
-        val (_, detailError) = invokeOrError(moss, CommentCheckPolicy.MOSS_DETAIL_LIST, detailReq)
-        // detailList 正常返回（无异常）说明评论在详情里可见，不能算折叠；
-        // 只有明确返回“删除码”或其它异常才按异常处理。
-        if (detailError == null) return CommentCheckPolicy.Verdict.VALID
-        val deleted = errorCode(detailError) == CommentCheckPolicy.CODE_DELETED
-        return CommentCheckPolicy.verdict(true, false, deleted, oidKnown = true)
-    }
-
     /** 读表单请求体（`RequestBody.writeTo(okio.Buffer)` → `Buffer.readUtf8()`）。拿不到返 null。 */
     private fun requestBodyText(request: Any?, cl: ClassLoader): String? = runCatching {
         val body = CompatReflect.callMethod(request ?: return null, "body") ?: return null
@@ -351,22 +377,6 @@ internal object CommentCheckFeature {
         if (!CompatReflect.invokeVoid(body, "writeTo", buffer)) return null
         CompatReflect.callMethod(buffer, "readUtf8") as? String
     }.getOrNull()
-
-    /** 直接 `Method.invoke` 一次，把 `InvocationTargetException` 的 cause 交出来（`CompatReflect` 会把它吞掉）。 */
-    private fun invokeOrError(target: Any, name: String, arg: Any?): Pair<Any?, Throwable?> {
-        val method = target.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 1 }
-            ?: return null to null
-        return runCatching {
-            method.isAccessible = true
-            method.invoke(target, arg) to null
-        }.getOrElse { null to (it.cause ?: it) }
-    }
-
-    /** 从 `BusinessException` 取 `code`（不是该类型或取不到返 null）。 */
-    private fun errorCode(error: Throwable?): Int? {
-        if (error == null) return null
-        return runCatching { CompatReflect.callMethod(error, "getCode") as? Int }.getOrNull()
-    }
 
     private fun register(resolved: Boolean, armed: Boolean, reason: String) {
         val ok = HookRegistry.register(F, CommentCheckPolicy.SITE, CommentCheckPolicy.SIG, resolved, armed, reason)

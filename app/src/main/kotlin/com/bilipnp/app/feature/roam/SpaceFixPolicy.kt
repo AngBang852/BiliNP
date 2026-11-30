@@ -39,7 +39,7 @@ internal object SpaceFixPolicy {
 
     internal val KEYS: List<String> = listOf(KEY)
 
-    internal fun isSpace(path: String?): Boolean = path != null && path.contains(PATH_SPACE)
+    internal fun isSpace(path: String?): Boolean = path == PATH_SPACE
 
     /** 从 query 里取 `vmid`（上游用 `Uri.getQueryParameter("vmid")`，这里手写以便单测）。 */
     internal fun vmidOf(rawQuery: String): Long? {

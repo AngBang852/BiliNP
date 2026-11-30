@@ -20,13 +20,34 @@ import kotlin.math.sin
 
 /** A dock-sized optical plane: persistent selected capsule, independently moving shell, uniform tab ink.
  * Inputs are confined to the module page's narrow visible strip and the four tab symbols/labels. */
-internal class NativeDockOptics(ctx: Context) : View(ctx) {
+internal class NativeDockOptics(ctx: Context, private val layerOwner: View? = null) : View(ctx) {
+    // The host ComposeView owns the ink. Use the very same material as its background, not an overlay.
+    private val clock: View get() = layerOwner ?: this
+    private val hostLayer get() = layerOwner != null
+    private var hostTone: Int? = null
+    private val emptyInk by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
+    private fun redraw() = clock.invalidate()
+    fun hostTone(value: Int) { if (hostTone != value) { hostTone = value; redraw() } }
+    fun clearSelection() {
+        stop(); center = Float.NaN; target = Float.NaN; cw = 0f; ch = 0f; redraw()
+    }
+    fun drawMaterial(canvas: Canvas) = onDraw(canvas)
+    fun hostLensActive(canvas: Canvas): Boolean = hostLayer && Build.VERSION.SDK_INT >= 33 &&
+        canvas.isHardwareAccelerated && !failed && !released && ink != null &&
+        page?.let { it.contentWidth == clock.width && it.contentHeight == clock.height } == true &&
+        UiPrefs.values.refractionOn && (pressure > .015f || abs(drop.direction) > .035f || drop.neck > .018f)
+
+    fun drawHostLens(canvas: Canvas) {
+        if (hostLensActive(canvas)) drawOptics(canvas, foreground = true)
+    }
     private var ink: Bitmap? = null
     private var page: DockPageStrip.Frame? = null
     private var material = "glass"
     private val pageDest = RectF()
     private val pageClip = android.graphics.Path()
     private var gpu: Gpu33? = null
+    private var foregroundGpu: Gpu33? = null
+    private var hostInkLogged = false
     private var failed = false
     private var released = false
     private var center = Float.NaN; private var cy = 0f; private var cw = 0f; private var ch = 0f
@@ -43,20 +64,20 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
     private val animateDrop = object : Runnable {
         override fun run() {
             pendingTick=false
-            if(released || material!="glass" || !isAttachedToWindow)return
+            if(released || material!="glass" || !clock.isAttachedToWindow)return
             val now=System.nanoTime()
             val seconds=if(lastTick==0L) 1f/60f else (now-lastTick)*1e-9f
             lastTick=now
             val moving=drop.step(seconds)
-            center=drop.center;invalidate()
+            center=drop.center;redraw()
             if(moving){startDrop()}else{
                 lastTick=0L
                 if(returnPending && !drop.held){markDrop("settled");returnPending=false}
             }
         }
     }
-    private fun startDrop(){if(!pendingTick&&!released&&isAttachedToWindow){pendingTick=true;postOnAnimation(animateDrop)}}
-    private fun stopDrop(){removeCallbacks(animateDrop);pendingTick=false;lastTick=0L}
+    private fun startDrop(){if(!pendingTick&&!released&&clock.isAttachedToWindow){pendingTick=true;clock.postOnAnimation(animateDrop)}}
+    private fun stopDrop(){clock.removeCallbacks(animateDrop);pendingTick=false;lastTick=0L}
     // Non-sensitive distances only; no pointer location, text or image data.
     private fun markDrop(phase: String) {
         if(!drop.valid)return
@@ -71,39 +92,39 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isClickable = false; isFocusable = false
         isLongClickable = false; setWillNotDraw(false)
     }
-    fun atlas(bitmap: Bitmap?) { ink = bitmap; invalidate() }
-    fun backdrop(value: DockPageStrip.Frame?) { page=value;invalidate() }
+    fun atlas(bitmap: Bitmap?) { ink = bitmap; redraw() }
+    fun backdrop(value: DockPageStrip.Frame?) { page=value;redraw() }
     fun mode(value: String) {
         material=when(value){"docked","hidden"->value;else->"glass"}
         stopDrop(); drop.press(false)
-        if(!target.isNaN() && cw>0f){center=target;drop.reset(target,cw,0f,width.coerceAtLeast(1).toFloat())}
-        invalidate()
+        if(!target.isNaN() && cw>0f){center=target;drop.reset(target,cw,0f,clock.width.coerceAtLeast(1).toFloat())}
+        redraw()
     }
-    fun keyboardFocus(x: Float?) { focusX = x ?: Float.NaN; invalidate() }
+    fun keyboardFocus(x: Float?) { focusX = x ?: Float.NaN; redraw() }
     fun place(x: Float, y: Float, w: Float, h: Float, animated: Boolean, tracking: Boolean = false) {
         if (released) return
         cy=y;cw=w;ch=h
         if(material=="glass" && Build.VERSION.SDK_INT>=33 && !failed){
             positionAnim?.cancel();positionAnim=null
-            val cap=width.toFloat().coerceAtLeast(w)
+            val cap=clock.width.toFloat().coerceAtLeast(w)
             if(!drop.valid || (!animated && !tracking) || !UiPrefs.motionOn()){
                 stopDrop();drop.reset(x,w,0f,cap);center=x
             }else{drop.aim(x,w,0f,cap);startDrop()}
-            target=x;invalidate();return
+            target=x;redraw();return
         }
         if (animated && target == x && positionAnim?.isRunning == true) return
         val from=center;target=x;positionAnim?.cancel();positionAnim=null
         // Follow each selected page even at rest; selection does not change button ink or create a ripple.
         if (from.isNaN() || !animated || abs(x-from)<.6f || !UiPrefs.motionOn()) {
-            center=x; invalidate(); return
+            center=x; redraw(); return
         }
         positionAnim=ValueAnimator.ofFloat(from,x).apply {
             duration=190L;interpolator=XmarkTheme.SPRING_SM
-            addUpdateListener{ center=it.animatedValue as Float;invalidate() };start()
+            addUpdateListener{ center=it.animatedValue as Float;redraw() };start()
         }
     }
     fun contact(x: Float, y: Float, dx: Float, vx: Float) {
-        tx=(x/width.coerceAtLeast(1)).coerceIn(0f,1f);ty=(y/height.coerceAtLeast(1)).coerceIn(0f,1f)
+        tx=(x/clock.width.coerceAtLeast(1)).coerceIn(0f,1f);ty=(y/clock.height.coerceAtLeast(1)).coerceIn(0f,1f)
         drag=dx.coerceIn(-1f,1f);speed=vx.coerceIn(-1f,1f)
         if(material=="glass" && UiPrefs.motionOn()){
             drop.velocity(speed)
@@ -114,7 +135,7 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
                 if(!dragLogged && abs(drop.ratio-1f)>.10f){markDrop("stretch");dragLogged=true}
             }
         }
-        invalidate()
+        redraw()
     }
     fun press(down: Boolean) {
         if(released)return
@@ -125,14 +146,14 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
             if(down){dragLogged=false;lastDirection=0;returnPending=false}else{returnPending=true;markDrop("release")}
             if(drop.valid && UiPrefs.motionOn())startDrop()
         }
-        if(!UiPrefs.motionOn()){pressure=if(down).48f else 0f;spring=0f;if(!down){drag=0f;speed=0f};invalidate();return}
+        if(!UiPrefs.motionOn()){pressure=if(down).48f else 0f;spring=0f;if(!down){drag=0f;speed=0f};redraw();return}
         if(down){
             // A quick tap gets an immediate optical response; the short ramp only avoids a hard pop.
             // 135 ms previously made the refraction visibly arrive after the finger.
-            pressure=maxOf(from,.34f);spring=0f;invalidate()
+            pressure=maxOf(from,.34f);spring=0f;redraw()
             pressAnim=ValueAnimator.ofFloat(pressure,1f).apply {
                 duration=62L;interpolator=DecelerateInterpolator()
-                addUpdateListener{pressure=it.animatedValue as Float;invalidate()};start()
+                addUpdateListener{pressure=it.animatedValue as Float;redraw()};start()
             }
         }else{
             val d0=drag;val v0=speed;val initialSpring=spring
@@ -142,12 +163,15 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
                     val t=it.animatedValue as Float;val f=1f-t
                     pressure=from*f*f;drag=d0*f;speed=v0*f
                     spring=initialSpring*f*f + (sin(t*6.283185f).toFloat()*f*from*.65f)
-                    invalidate()
+                    redraw()
                 };start()
             }
         }
     }
-    override fun onDraw(canvas: Canvas) {
+    override fun onDraw(canvas: Canvas) = drawOptics(canvas, foreground = false)
+
+    private fun drawOptics(canvas: Canvas, foreground: Boolean) {
+        val width=clock.width;val height=clock.height
         if(released||width<8||height<8)return
         val d=resources.displayMetrics.density
         // The resting silhouette leaves a few pixels for stretching along its whole length. The rounded
@@ -161,27 +185,32 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
         val thick=(1f-abs(speed)*.6f)*pull*margin*.64f
         shell.set((margin+shift-widening).coerceAtLeast(.5f), (margin+vertical-thick).coerceAtLeast(.5f),
             (width-margin+shift+widening).coerceAtMost(width-.5f), (height-margin+vertical+thick).coerceAtMost(height-.5f))
-        val bm=ink
-        val hasDrop=material=="glass"&&drop.valid&&!failed
+        val bm=if(hostLayer && !foreground) emptyInk else ink
+        val hasDrop=material=="glass"&&drop.valid&&!failed&&cw>0f
         val bodyX=if(hasDrop)drop.center else if(center.isNaN())tx*width else center
         val bodyW=if(hasDrop)drop.right-drop.left else cw
         val skew=if(hasDrop)drop.direction else 0f
         val neck=if(hasDrop)drop.neck else 0f
+        val dark=hostTone?.let { Color.luminance(it)<.45f } ?: UiTheme.isDark(context)
+        val sheetTone=hostTone ?: UiTheme.sheet(context)
+        val baseTone=hostTone?.let { UiTheme.blend(it, if(dark) Color.WHITE else Color.BLACK, if(dark) .06f else .045f) } ?: UiTheme.container(context)
         val ok=if(material=="glass" && Build.VERSION.SDK_INT>=33 && canvas.isHardwareAccelerated && !failed && bm!=null && !bm.isRecycled){
             try{
-                val g=gpu?:Gpu33().also{gpu=it}
-                g.draw(canvas,shell,bm,page,width,height,d,UiTheme.container(context),UiTheme.sheet(context),UiTheme.isDark(context),
+                val g=if(foreground) foregroundGpu?:Gpu33().also{foregroundGpu=it} else gpu?:Gpu33().also{gpu=it}
+                g.draw(canvas,shell,bm,page,width,height,d,baseTone,sheetTone,dark,
                     tx,ty,drag,speed,pressure,spring,bodyX,cy,bodyW,ch,UiPrefs.values,material,skew,neck,
-                    if(hasDrop)drop.ratio else 1f)
-                if(!logged){logged=true;Log.i(TAG,"native dock shell gpu active=1 scope=dock source=page-strip+tab-ink mode=$material atlas=${bm.width}x${bm.height}")}
+                    if(hasDrop)drop.ratio else 1f,hostLayer,foreground)
+                if(!logged){logged=true;Log.i(TAG,"native dock shell gpu active=1 source=${if(hostLayer) "host-backdrop" else "page-strip+tab-ink"} backdrop=${page!=null} mode=$material atlas=${bm.width}x${bm.height}")}
                 if(pressure>.12f && material=="glass" && !pressedLogged){pressedLogged=true;Log.i(TAG,"native dock shell press=1 whole-shell=true backdrop=${page!=null}")}
+                if(foreground && !hostInkLogged){hostInkLogged=true;Log.i(TAG,"native dock lens host ink active=1 backdrop=${page!=null} atlas=${bm.width}x${bm.height}")}
                 true
             }catch(_:RuntimeException){fallback();false}catch(_:OutOfMemoryError){fallback();false}
         }else false
+        if(foreground)return
         if(!ok) {
             // Plain/older devices retain a persistent clear-outline capsule, not a transient click flash.
-            basic.shader=null;basic.style=Paint.Style.FILL;basic.color=UiTheme.container(context)
-            basic.alpha=if(bm!=null&&!bm.isRecycled)255 else 44
+            basic.shader=null;basic.style=Paint.Style.FILL;basic.color=baseTone
+            basic.alpha=if(hostLayer) 224 else if(bm!=null&&!bm.isRecycled)255 else 44
             canvas.drawRoundRect(shell,shell.height()/2,shell.height()/2,basic)
             val f=page
             if (material=="glass" && f!=null && bm!=null) {
@@ -193,15 +222,15 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
             if (!center.isNaN() && cw>0 && ch>0) {
                 val margin=1.2f*d; val r=(ch/2-margin).coerceAtLeast(1f)
                 val l=center-cw/2+margin;val t=cy-ch/2+margin;val right=center+cw/2-margin;val bottom=cy+ch/2-margin
-                basic.style=Paint.Style.FILL;basic.color=UiTheme.withAlpha(if(UiTheme.isDark(context)) Color.WHITE else UiTheme.primary(context),if(UiTheme.isDark(context))28 else 22)
+                basic.style=Paint.Style.FILL;basic.color=UiTheme.withAlpha(if(dark) Color.WHITE else UiTheme.primary(context),if(dark)28 else 22)
                 canvas.drawRoundRect(l,t,right,bottom,r,r,basic)
                 basic.style=Paint.Style.STROKE;basic.strokeWidth=d.coerceAtLeast(1f)
-                basic.color=UiTheme.withAlpha(if(UiTheme.isDark(context)) Color.WHITE else UiTheme.textDim(context),if(UiTheme.isDark(context))94 else 87)
+                basic.color=UiTheme.withAlpha(if(dark) Color.WHITE else UiTheme.textDim(context),if(dark)94 else 87)
                 canvas.drawRoundRect(l,t,right,bottom,r,r,basic)
             }
-            basic.style=Paint.Style.STROKE;basic.strokeWidth=d;basic.color=UiTheme.withAlpha(if(UiTheme.isDark(context))Color.WHITE else Color.GRAY,65)
+            basic.style=Paint.Style.STROKE;basic.strokeWidth=d;basic.color=UiTheme.withAlpha(if(dark)Color.WHITE else Color.GRAY,65)
             canvas.drawRoundRect(shell,shell.height()/2,shell.height()/2,basic)
-            if(bm!=null&&!bm.isRecycled){basic.color=Color.WHITE;basic.alpha=255;basic.style=Paint.Style.FILL;basic.isFilterBitmap=true
+            if(!hostLayer&&bm!=null&&!bm.isRecycled){basic.color=Color.WHITE;basic.alpha=255;basic.style=Paint.Style.FILL;basic.isFilterBitmap=true
                 inkTarget.set(0f,0f,width.toFloat(),height.toFloat());canvas.drawBitmap(bm,null,inkTarget,basic)}
         }
         if(!focusX.isNaN() && !isInTouchMode && cw>0f && ch>0f){
@@ -210,7 +239,7 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
         }
     }
     private fun fallback(){failed=true;gpu=null;if(!failedLogged){failedLogged=true;Log.w(TAG,"native dock shell gpu active=0 fallback=basic")}}
-    fun release(){if(released)return;released=true;stop();ink=null;page=null;gpu=null}
+    fun release(){if(released)return;released=true;stop();ink=null;page=null;gpu=null;foregroundGpu=null}
     private fun stop(){stopDrop();drop.press(false);positionAnim?.cancel();pressAnim?.cancel();positionAnim=null;pressAnim=null;pressure=0f;spring=0f;drag=0f;speed=0f}
     override fun onDetachedFromWindow(){stop();super.onDetachedFromWindow()}
 
@@ -222,7 +251,7 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
         private var sampled:DockPageStrip.Frame?=null
         private var inputsSet=false
         fun draw(canvas:Canvas,box:RectF,bm:Bitmap,frame:DockPageStrip.Frame?,w:Int,h:Int,d:Float,base:Int,page:Int,dark:Boolean,
-                 x:Float,y:Float,drag:Float,speed:Float,press:Float,bounce:Float,cx:Float,cy:Float,cw:Float,ch:Float,v:AppearanceValues,mode:String,skew:Float,neck:Float,stretch:Float){
+                 x:Float,y:Float,drag:Float,speed:Float,press:Float,bounce:Float,cx:Float,cy:Float,cw:Float,ch:Float,v:AppearanceValues,mode:String,skew:Float,neck:Float,stretch:Float,hostLayer:Boolean,foreground:Boolean){
             if(last!==bm){val s=BitmapShader(bm,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}
                 effect.setInputShader("ink",s);last=bm}
             if(!inputsSet || sampled!==frame){
@@ -243,6 +272,8 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
             effect.setFloatUniform("pulse",if(mode=="glass")press else 0f,if(mode=="glass")bounce else 0f,d,if(dark)1f else 0f)
             effect.setFloatUniform("mobileLens",cx,cy,cw,ch)
             effect.setFloatUniform("dropBody",skew,neck,stretch)
+            effect.setFloatUniform("surfaceAlpha",if(hostLayer && liveFrame==null).88f else 1f)
+            effect.setFloatUniform("hostComposite", if(foreground)2f else if(hostLayer)1f else 0f)
             effect.setFloatUniform("baseTone",Color.red(base)/255f,Color.green(base)/255f,Color.blue(base)/255f)
             effect.setFloatUniform("pageTone",Color.red(page)/255f,Color.green(page)/255f,Color.blue(page)/255f)
             effect.setFloatUniform("optics",if(v.refractionOn)(.32f+v.refraction*.024f).coerceAtMost(1.8f) else 0f,
@@ -268,6 +299,8 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
             uniform float3 baseTone;
             uniform float3 pageTone;
             uniform float4 optics;
+            uniform float surfaceAlpha;
+            uniform float hostComposite;
             // Implicit cap with an asymmetric head/tail and a continuous waist. Return distance
             // and its own outward analytic normal; mask, highlight and optical displacement share it.
             float3 liquidShape(float2 p,float2 h,float skew,float neck,float ratio,float press){
@@ -324,11 +357,12 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
                 // plain glass pill; a constant edge term here left a visible double image.
                 float capsuleMotion=clamp(live+abs(dropBody.x)*.45+dropBody.y*1.8,0.0,1.0);
                 float bend=inside*ramp*ramp/(1.0+1.9*(1.0-ramp));
-                float edgeBend=dp*(8.5+4.5*live)*optics.x*isGlass*bend*capsuleMotion;
+                float motionBend=mix(capsuleMotion,max(.34,capsuleMotion),step(.5,hostComposite));
+                float edgeBend=dp*(8.5+4.5*live)*optics.x*isGlass*bend*motionBend;
                 // The capsule is a moving liquid lens for the glyphs/icons it passes over: a small
                 // centre-preserving magnification + directional drag, strongest at its edge but
                 // present across the whole pill. The centre stays crisp because the mapping is smooth.
-                float lensMag=inside*isGlass*(.055*live+.020*capsuleMotion);
+                float lensMag=inside*isGlass*(.055*live+.020*capsuleMotion+.12*step(1.5,hostComposite)*capsuleMotion);
                 float2 lensAt=mobileLens.xy+(xy-mobileLens.xy)/(1.0+lensMag);
                 lensAt.x+=dropBody.x*inside*isGlass*dp*.95;
                 float2 inkAt=mix(at,lensAt,inside)-pn*edgeBend*.72;
@@ -364,7 +398,8 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
                 float light=dot(normal,normalize(float2(-.37+(finger.x-.5)*flow+.22*finger.w*live,-.93)));
                 float dual=pow(max(light,0.0),3.0)+.55*pow(max(-light,0.0),4.0);
                 float crest=.35+.65*(.5+.5*cos(xdist*6.0-finger.z*1.3+rebound*2.4));
-                glass+=float3(glint*optics.w*(.31+.30*dual+.68*crest*live)+.018*flow*wave);
+                float quiet=1.0-step(.5,hostComposite);
+                glass+=float3(glint*optics.w*(.31+.30*dual+.68*crest*live*quiet)+.018*flow*wave*quiet);
                 half4 src=ink.eval(k);float a=float(src.a);
                 float3 glyph=a>.0001?float3(src.rgb)/max(a,.0001):float3(0.0);
                 float3 col=mix(glass,glyph,a);
@@ -373,7 +408,8 @@ internal class NativeDockOptics(ctx: Context) : View(ctx) {
                     float ar=float(ink.eval(k+delta).a);float ab=float(ink.eval(k-delta).a);
                     col+=clamp(float3(ar-a,0.0,ab-a),-.55,.55)*.12;
                 }
-                return half4(half3(clamp(col,float3(0.0),float3(1.0))),1.0);
+                float opacity=surfaceAlpha*mix(1.0,inside,step(1.5,hostComposite));
+                return half4(half3(clamp(col,float3(0.0),float3(1.0))*opacity),half(opacity));
             }
         """
     }

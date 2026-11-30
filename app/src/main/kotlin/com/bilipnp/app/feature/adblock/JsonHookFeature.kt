@@ -199,7 +199,7 @@ object JsonHookFeature {
         val drawerMode = Prefs.string(Prefs.K_ROAM_DRAWER_STYLE)
         val drawerOn = drawerStyleValue(drawerMode) != null
         val hiddenTitles = parseHiddenTitles(Prefs.string(Prefs.K_ROAM_MINE_HIDE))
-        val anyTargetOn = Prefs.bool(Prefs.K_ADBLOCK_PURIFY_SPACE, false) ||
+        val anyTargetOn =
             HiddenGateFeature.gate(Prefs.bool(Prefs.K_ADBLOCK_PURIFY_GAME, false)) ||
             Prefs.bool(Prefs.K_ADBLOCK_PURIFY_REDDOT, false) ||
             Prefs.bool(Prefs.K_ADBLOCK_RM_MY_VIP_BANNER, false) ||
@@ -208,7 +208,6 @@ object JsonHookFeature {
             com.bilipnp.app.feature.roam.LivePurifyPolicy.current().isNotEmpty() ||
             Prefs.bool(Prefs.K_ROAM_REMOVE_LIVE_WATERMARK, false) ||
             Prefs.bool(Prefs.K_ROAM_LIVE_NO_BLOCK, false) ||
-            Prefs.bool(Prefs.K_ROAM_ADD_ARTICLE_TAB, false) ||
             Prefs.bool(Prefs.K_ROAM_BLOCK_TIPS, false) ||
             // 批次14：屏蔽个性化推荐指引（`RecommendModeGuidanceConfig` → null）也挂在这个钩面上
             Prefs.bool(Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE, false) ||
@@ -277,12 +276,7 @@ object JsonHookFeature {
     internal fun dispatch(result: Any?) {
         if (result == null) return
         when (result.javaClass.name) {
-            BILI_SPACE -> {
-                if (Prefs.bool(Prefs.K_ADBLOCK_PURIFY_SPACE, false)) purifySpace(result)
-                // 添加专栏标签：上游写在 customizeSpace 里（因此只有「需要屏蔽的元素」非空才生效），
-                // 本模块独立出来 —— 只要开关开就补，不依赖 adblock.space.keys。
-                if (Prefs.bool(Prefs.K_ROAM_ADD_ARTICLE_TAB, false)) addArticleTab(result)
-            }
+            // 用户空间页净化/添加专栏标签已按用户要求删除（2026-11-30）。
             EVENT_ENTRANCE -> {
                 // 上游 C0012ab.java:119-125：`purify_game && hidden`。
                 if (HiddenGateFeature.gate(Prefs.bool(Prefs.K_ADBLOCK_PURIFY_GAME, false))) purifyGame(result)
@@ -330,7 +324,10 @@ object JsonHookFeature {
         val hideTop = HomeTabPolicy.parse(Prefs.string(HomeTabPolicy.KEY))
         // ★ 2026-10-21：净化红点同时覆盖底栏 tab 角标（MainResourceManager$Tab.redDot，
         //   RedDot{number,type}；用户：「底栏关注按钮有红点」——关注流未读数 9 那个）。
-        val clearTabRedDot = Prefs.bool(Prefs.K_ADBLOCK_PURIFY_REDDOT, false)
+        // ★ 2026-11-30：底栏红点新增独立开关（功能 → 底栏 → 净化红点），
+        //   与「我的页净化红点」互不影响；任一开启即清底栏角标。
+        val clearTabRedDot = Prefs.bool(Prefs.K_ADBLOCK_PURIFY_REDDOT, false) ||
+            Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT, false)
         if (hidden.isEmpty() && !dropGame && hideTop.isEmpty() && !clearTabRedDot) return
         val tabData = getFieldValue(resp, "tabData") ?: return
         if (clearTabRedDot) {
@@ -410,7 +407,13 @@ object JsonHookFeature {
         var cleared = 0
         for (tab in bottom) {
             if (tab == null) continue
-            if (getFieldValue(tab, "redDot") != null && setField(tab, "redDot", null)) cleared++
+            var touched = false
+            if (getFieldValue(tab, "redDot") != null && setField(tab, "redDot", null)) touched = true
+            // 9.21 还有 showRedDotOnTab:boolean 控制「小圆点」显示；数字角标清掉后它也一并关。
+            if (getFieldValue(tab, "showRedDotOnTab") == true && setField(tab, "showRedDotOnTab", false)) {
+                touched = true
+            }
+            if (touched) cleared++
         }
         return cleared
     }

@@ -10,13 +10,8 @@ import org.junit.Test
 /**
  * 「报告评论审查结果」的纯逻辑单测（批次20）。
  *
- * 上游落点：`utils/CommentChecker.kt:21-73`（判定链）+ `patches/okhttp/hooks/ReplyAdd.kt`（调用点）。
- * 宿主锚点（dxq.py，2026-10-17，classes13.dex）：
- * `ReplyMoss#<init>()V`、`replyInfo(ReplyInfoReq)ReplyInfoReply`、`detailList(DetailListReq)DetailListReply`、
- * `ReplyInfoReq$Builder#setRpid(J)`、`ReplyInfoReply#getDefaultInstance()`、
- * `DetailListReq$Builder#setOid(J)/setRoot(J)/setType(J)`（**setType 收 J**）、
- * `com/bilibili/lib/moss/api/BusinessException#getCode()I`（classes3.dex）、
- * 发布路径 `POST /x/v2/reply/add`（classes5/classes15 命中）。
+ * 判定链已改为游客视角：匿名设备标识 → `/x/v2/reply/detail` 精确匹配 rpid。
+ * 只在「游客可见」与「连续三次游客不可见」之间下结论；接口异常只算 RETRY。
  */
 class CommentCheckPolicyTest {
 
@@ -28,25 +23,8 @@ class CommentCheckPolicyTest {
             "com.bapis.bilibili.main.community.reply.v1.ReplyMoss",
             CommentCheckPolicy.MOSS_CLASS,
         )
-        assertEquals(
-            "com.bapis.bilibili.main.community.reply.v1.ReplyInfoReq",
-            CommentCheckPolicy.REQ_CLASS,
-        )
-        assertEquals(
-            "com.bapis.bilibili.main.community.reply.v1.ReplyInfoReply",
-            CommentCheckPolicy.REPLY_CLASS,
-        )
-        assertEquals(
-            "com.bapis.bilibili.main.community.reply.v1.DetailListReq",
-            CommentCheckPolicy.DETAIL_REQ_CLASS,
-        )
-        assertEquals("com.bilibili.lib.moss.api.BusinessException", CommentCheckPolicy.BUSINESS_EXCEPTION)
-        assertEquals("replyInfo", CommentCheckPolicy.MOSS_REPLY_INFO)
-        assertEquals("detailList", CommentCheckPolicy.MOSS_DETAIL_LIST)
-        // 上游写死的两个异常码
         assertEquals(-404, CommentCheckPolicy.CODE_NOT_FOUND)
         assertEquals(12006, CommentCheckPolicy.CODE_DELETED)
-        // 上游的两段延迟
         assertEquals(500L, CommentCheckPolicy.QUICK_DELAY_MS)
         assertEquals(8_000L, CommentCheckPolicy.NORMAL_DELAY_MS)
         assertEquals(15_000L, CommentCheckPolicy.NORMAL_DELAY_PICTURE_MS)
@@ -58,7 +36,6 @@ class CommentCheckPolicyTest {
         assertTrue(CommentCheckPolicy.isAddReply("/x/v2/reply/add"))
         assertTrue(CommentCheckPolicy.isAddReply("/x/v2/reply/add?"))
         assertTrue(CommentCheckPolicy.isAddReply("/x/v2/reply/addV2"))
-        // 子串判定的正例：`contains` 不看边界，`/add/detail` 也算命中（与上游同语义）
         assertTrue(CommentCheckPolicy.isAddReply("/x/v2/reply/add/detail"))
         assertFalse(CommentCheckPolicy.isAddReply("/x/v2/reply"))
         assertFalse(CommentCheckPolicy.isAddReply(null))
@@ -69,10 +46,8 @@ class CommentCheckPolicyTest {
         val ok = """{"code":0,"data":{"rpid":123456789,"rp_id":0},"message":"0"}"""
         assertEquals(0, CommentCheckPolicy.codeOf(ok))
         assertEquals(123456789L, CommentCheckPolicy.rpidOf(ok))
-        // 失败响应不带 rpid
         assertEquals(-404, CommentCheckPolicy.codeOf("""{"code":-404,"message":"啥都木有"}"""))
         assertNull(CommentCheckPolicy.rpidOf("""{"code":-404,"message":"啥都木有"}"""))
-        // rpid 0 / 负数都不算「拿到 id」
         assertNull(CommentCheckPolicy.rpidOf("""{"code":0,"data":{"rpid":0}}"""))
         assertNull(CommentCheckPolicy.codeOf(null))
         assertNull(CommentCheckPolicy.rpidOf(null))
@@ -84,7 +59,6 @@ class CommentCheckPolicyTest {
         val body = "oid=114514&type=1&message=%E4%BD%A0%E5%A5%BD%E4%B8%96%E7%95%8C&pictures=%5B%5D"
         assertEquals("114514", CommentCheckPolicy.formField(body, "oid"))
         assertEquals("1", CommentCheckPolicy.formField(body, "type"))
-        // URL 解码：「你好世界」
         assertEquals("你好世界", CommentCheckPolicy.formField(body, "message"))
         assertNull(CommentCheckPolicy.formField(body, "nope"))
         assertNull(CommentCheckPolicy.formField(null, "oid"))
@@ -100,54 +74,47 @@ class CommentCheckPolicyTest {
     }
 
     @Test
-    fun `verdict follows the upstream three-branch logic`() {
-        // replyInfo 抛 -404：视为有效（还没索引到不代表被吞）
-        assertEquals(
-            CommentCheckPolicy.Verdict.VALID,
-            CommentCheckPolicy.verdict(replyIsDefault = true, notFound = true, deleted = false),
-        )
-        // 拿到真实 reply：有效
-        assertEquals(
-            CommentCheckPolicy.Verdict.VALID,
-            CommentCheckPolicy.verdict(replyIsDefault = false, notFound = false, deleted = false),
-        )
-        // 默认实例 + detailList 抛 12006：删除
-        assertEquals(
-            CommentCheckPolicy.Verdict.DELETED,
-            CommentCheckPolicy.verdict(replyIsDefault = true, notFound = false, deleted = true),
-        )
-        // 默认实例 + detailList 正常：折叠
-        assertEquals(
-            CommentCheckPolicy.Verdict.BLOCKED,
-            CommentCheckPolicy.verdict(replyIsDefault = true, notFound = false, deleted = false),
-        )
-        // 默认实例 + 没有 oid：只能报「无效」，不细分
-        assertEquals(
-            CommentCheckPolicy.Verdict.BLOCKED,
-            CommentCheckPolicy.verdict(replyIsDefault = true, notFound = false, deleted = true, oidKnown = false),
-        )
+    fun `recheck delay depends on pictures and attempt`() {
+        assertEquals(8_000L, CommentCheckPolicy.recheckDelayMs(attempt = 0, picture = false))
+        assertEquals(15_000L, CommentCheckPolicy.recheckDelayMs(attempt = 0, picture = true))
+        assertEquals(10_000L, CommentCheckPolicy.recheckDelayMs(attempt = 1, picture = false))
+        assertEquals(10_000L, CommentCheckPolicy.recheckDelayMs(attempt = 5, picture = true))
     }
 
     @Test
-    fun `recheck delay depends on pictures`() {
-        assertEquals(8_000L, CommentCheckPolicy.normalDelayMs(false))
-        assertEquals(15_000L, CommentCheckPolicy.normalDelayMs(true))
+    fun `three clean misses are required before blocked`() {
+        // 第 0 次快查的不可见不算证据
+        assertEquals(0, CommentCheckPolicy.nextMisses(attempt = 0, misses = 0))
+        assertEquals(1, CommentCheckPolicy.nextMisses(attempt = 1, misses = 0))
+        assertEquals(2, CommentCheckPolicy.nextMisses(attempt = 2, misses = 1))
+        assertEquals(3, CommentCheckPolicy.nextMisses(attempt = 3, misses = 2))
+        assertFalse(CommentCheckPolicy.shouldBlock(0))
+        assertFalse(CommentCheckPolicy.shouldBlock(2))
+        assertTrue(CommentCheckPolicy.shouldBlock(3))
     }
 
     @Test
-    fun `describe and version note keep the degradation on record`() {
+    fun `verdict messages are definite and never guess`() {
+        assertEquals(2, CommentCheckPolicy.Verdict.values().size)
+        assertEquals("评论通过：游客可见", CommentCheckPolicy.message(CommentCheckPolicy.Verdict.VALID))
+        assertEquals("评论被屏蔽：仅自己可见", CommentCheckPolicy.message(CommentCheckPolicy.Verdict.BLOCKED))
+        // 不允许出现「可能 / 未知」这类不可验收的措辞
+        for (verdict in CommentCheckPolicy.Verdict.values()) {
+            val msg = CommentCheckPolicy.message(verdict)
+            assertFalse(msg, msg.contains("可能"))
+            assertFalse(msg, msg.contains("未知"))
+        }
+    }
+
+    @Test
+    fun `describe and version note keep the guest-view chain on record`() {
         assertEquals("off", CommentCheckPolicy.describe(false))
         assertTrue(CommentCheckPolicy.describe(true).contains("/x/v2/reply/add"))
-
         val note = CommentCheckPolicy.versionNote()
-        assertTrue(note, note.contains("CommentChecker"))
-        assertTrue(note, note.contains("replyInfo"))
-        assertTrue(note, note.contains("detailList"))
-        assertTrue(note, note.contains("12006"))
-        // setType 收 J 是本模块反射实现的坑，必须写在差异说明里
-        assertTrue(note, note.contains("setType 收 J"))
-        assertTrue(note, note.contains("Toast"))
-        assertTrue(note, note.contains("半装"))
+        assertTrue(note, note.contains("/x/v2/reply/detail"))
+        assertTrue(note, note.contains("buvid3"))
+        assertTrue(note, note.contains("RETRY"))
+        assertTrue(note, note.contains("ReplyMoss.replyInfo"))
     }
 
     @Test
@@ -160,7 +127,6 @@ class CommentCheckPolicyTest {
             "必须在 Prefs.KEY_WHITELIST 里",
             Prefs.KEY_WHITELIST.contains(Prefs.K_ROAM_COMMENT_CHECK),
         )
-
         val field = Prefs::class.java.getDeclaredField("DEFAULTS")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")

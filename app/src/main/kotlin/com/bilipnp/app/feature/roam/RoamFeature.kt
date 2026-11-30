@@ -252,6 +252,9 @@ object RoamFeature {
         // 不能只依赖运行期捕获（宿主冷启动常走磁盘缓存、不�?a#k），�?BottomBarFeature 类注释�?
         BottomBarFeature.install(xp, cl, appContext)
 
+        // ---- site173：底栏「隐藏关注直播头像」（BottomTabLiveAvatarFeature）----
+        BottomTabLiveAvatarFeature.install(xp, cl)
+
         // ---- 批次8 D �?site44：自定义主题色（ThemeColorFeature，宿主主题取色器�?------
         ThemeColorFeature.install(xp, cl)
 
@@ -305,8 +308,7 @@ object RoamFeature {
         // ---- 批次9 site70..：把宿主零参 boolean getter 恒置为常量的一族（表驱动，�?ProtoGateFeature�?----
         ProtoGateFeature.install(xp, cl)
 
-        // ---- 批次10 site90：复�?UID 去前缀（剪贴板汇聚点后置改写，�?UidCopyFeature�?----
-        UidCopyFeature.install(xp, cl)
+        // ---- 批次10 site90：复制 UID 去前缀已按用户要求删除（2026-11-30），不再安装 UidCopyFeature。 ----
 
         // ---- 批次11 site91..93：文本折叠控制（ReplyControl#getMaxLine /
         //      EllipsizingTextView#setMaxLines / #setLineToAllCount，见 TextFoldFeature�?----
@@ -374,6 +376,7 @@ object RoamFeature {
         LiveRoomQnFeature.install(xp, cl)
         // 批次22：修复UP主空间（site 112 空间接口 code!=0 时用公开账号卡重建，不需要签名）----
         SpaceFixFeature.install(xp, cl)
+        SpaceOkRetroHook.install(xp, cl)
         // 批次23：长按播放速度（site 113 长按手势打时间戳 + r0#b(F) 就近替换 2x/3x�?---
         LongPressSpeedFeature.install(xp, cl)
         // 批次24：调整显示大小（site 114 钩框�?Resources#getDisplayMetrics，按比例�?density�?---

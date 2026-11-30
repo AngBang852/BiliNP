@@ -133,6 +133,9 @@ class Module : XposedModule() {
                 .onFailure { Logger.w("lifecycle", "entry-only bottom early failed: ${it.javaClass.simpleName}") }
             runCatching { HomeSearchTextFeature.installEarly(this, cl) }
                 .onFailure { Logger.w("lifecycle", "entry-only search early failed: ${it.javaClass.simpleName}") }
+            // 首页首屏/缓存数据在 onHostReady 前就可能装配，过滤钩必须早挂。
+            runCatching { HomeFeedFilterFeature.installEarly(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only home filter early failed: ${it.javaClass.simpleName}") }
         }
         val earlyAllowed: Set<String> =
             if (entryOnlyHost) emptySet()
@@ -369,6 +372,13 @@ class Module : XposedModule() {
                     .onFailure { Logger.e("hook", "mine_style install failed", it) }
                 runCatching { MinePurifyFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "mine_purify install failed", it) }
+                // ★ 2026-11-30：用户空间页两项（9.21 入口面补装）。
+                runCatching { com.bilipnp.app.feature.roam.SpaceJsonFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "space json install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.SpaceFixFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "space fix install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.SpaceOkRetroHook.install(this, cl) }
+                    .onFailure { Logger.e("hook", "space okretro install failed", it) }
                 // ★ 2026-11-29 目标：首页顶部标签/游戏中心图标/搜索框文字。
                 //   JsonHookFeature 负责 TabResponse（隐藏顶部标签 + 游戏中心 tab）；
                 //   HomeSearchTextFeature 负责搜索胶囊文字；两者都只按开关生效。
@@ -376,6 +386,15 @@ class Module : XposedModule() {
                     .onFailure { Logger.e("hook", "home json install failed", it) }
                 runCatching { HomeSearchTextFeature.installEarly(this, cl) }
                     .onFailure { Logger.e("hook", "home search text install failed", it) }
+                // ★ 2026-11-30：底栏「隐藏关注直播头像」（HomeFrameViewModel 状态动作）。
+                runCatching { com.bilipnp.app.feature.roam.BottomTabLiveAvatarFeature.install(this, cl) }
+                    .onFailure { Logger.e("hook", "bottom live avatar install failed", it) }
+                if (HookRegistry.FEATURE_ROAM in allowed) {
+                    runCatching { com.bilipnp.app.feature.roam.NativeHostLiquidDock.install(this, cl) }
+                        .onFailure { Logger.e("hook", "native bottom liquid dock install failed", it) }
+                    runCatching { com.bilipnp.app.feature.roam.HostLiquidDockFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "Compose bottom liquid dock install failed", it) }
+                }
                 // ★ 2026-11-29 目标：过滤推荐内容（类型/关键词/时长/播放/评论/点赞）。
                 //   三条链路都接：JSON 面、brpc 转换器、pegasus convert。
                 runCatching { HomeFilterFeature.install(this, cl) }

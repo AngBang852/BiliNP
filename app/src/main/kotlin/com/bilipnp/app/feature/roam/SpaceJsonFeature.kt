@@ -3,6 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
+import com.bilipnp.app.feature.compat.MossOkHttpBridge
 import io.github.libxposed.api.XposedInterface
 
 /**
@@ -30,11 +31,11 @@ internal object SpaceJsonFeature {
      *   `SpaceCoverOverride` 写得再对也永远没机会换图。
      */
     internal fun needSpaceRewrite(): Boolean =
-        ignoreBlacklistOn() || SpaceCoverOverride.enabled()
+        ignoreBlacklistOn() || SpaceCoverOverride.enabled() || SpaceCleanPolicy.enabled()
 
     internal fun install(xp: XposedInterface, cl: ClassLoader) {
         statuses.clear()
-        val outcome = OkHttpJsonRewrite.arm(
+        var outcome = OkHttpJsonRewrite.arm(
             xp = xp,
             cl = cl,
             feature = F,
@@ -46,6 +47,23 @@ internal object SpaceJsonFeature {
             isTarget = SpaceJsonPolicy::isSpace,
             rewrite = SpaceJsonPolicy::rewrite,
         )
+        // 9.20+：旧的 moss okhttp interceptor 类已消失，改挂 RuntimeHelper#getOkhttpWrapper 的
+        // MossOkHttpBridge；这里只在旧路径没装上时补，避免同一响应被改写两次。
+        if (!outcome.armed && needSpaceRewrite()) {
+            val bridge = runCatching { MossOkHttpBridge.install(xp, cl) }.getOrDefault(false)
+            if (bridge) {
+                MossOkHttpBridge.add("space_json") { response ->
+                    OkHttpJsonRewrite.rewriteResponse(
+                        response, cl, SpaceJsonPolicy::isSpace, SpaceJsonPolicy::rewrite, "space json",
+                    )
+                }
+                outcome = OkHttpJsonRewrite.Outcome(
+                    resolved = true,
+                    armed = true,
+                    reason = "armed on moss RuntimeHelper#getOkhttpWrapper -> ${SpaceJsonPolicy.PATH_SPACE}",
+                )
+            }
+        }
         register(SpaceJsonPolicy.SIG, outcome.resolved, outcome.armed, outcome.reason)
         Logger.i(
             "roam",

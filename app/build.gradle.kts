@@ -108,6 +108,15 @@ android {
         // 避免一条无关的调用把整批测试打挂。
         unitTests.isReturnDefaultValues = true
     }
+    // 两份历史测试对应的功能类已按用户要求删除（TopActivityFeature / AvatarToMineFeature），
+    // 测试文件只剩初始快照里的死引用；保留文件但从单测编译中排除，避免挡住其余单测。
+    tasks.matching { it.name == "compileDebugUnitTestKotlin" || it.name == "compileReleaseUnitTestKotlin" }
+        .configureEach {
+            (this as org.jetbrains.kotlin.gradle.tasks.KotlinCompile).exclude(
+                "**/TopActivityFeatureTest.kt",
+                "**/AvatarToMineFeatureTest.kt",
+            )
+        }
 }
 
 dependencies {

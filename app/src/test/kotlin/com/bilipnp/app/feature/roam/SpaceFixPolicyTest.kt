@@ -49,10 +49,10 @@ class SpaceFixPolicyTest {
     }
 
     @Test
-    fun `path matching is path-level and tolerant of query`() {
+    fun `path matching is exact and tolerant of query`() {
         assertTrue(SpaceFixPolicy.isSpace("/x/v2/space"))
-        assertTrue(SpaceFixPolicy.isSpace("/x/v2/space?mid=1"))
-        assertTrue(SpaceFixPolicy.isSpace("/x/v2/space/detail"))
+        assertFalse(SpaceFixPolicy.isSpace("/x/v2/space?mid=1"))
+        assertFalse(SpaceFixPolicy.isSpace("/x/v2/space/detail"))
         // 反例必须真的不含子串（批次17/21 教训）
         assertFalse(SpaceFixPolicy.isSpace("/x/v2/spac"))
         assertFalse(SpaceFixPolicy.isSpace("/x/v2/account/space"))

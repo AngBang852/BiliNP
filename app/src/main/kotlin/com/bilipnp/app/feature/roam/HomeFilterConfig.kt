@@ -64,12 +64,33 @@ object HomeFilterConfig {
     /** 逗号/顿号/换行分隔的字符串集。 */
     private fun split(sp: android.content.SharedPreferences, key: String): Set<String> =
         runCatching {
-            sp.getString(key, null)
+            stringOf(sp, key)
                 ?.split(',', '，', '\n', '、')
                 ?.map { it.trim() }
                 ?.filter { it.isNotEmpty() }
                 ?.toSet()
         }.getOrNull() ?: emptySet()
+
+    /**
+     * 旧配置可能把布尔存成 String（手工导入 / 旧版本 putLocalFromText 的类型推断），
+     * `SharedPreferences.getBoolean` 会抛 ClassCastException 把整条首页过滤打挂。
+     * 这里做容错读取：Boolean 原样，String "true/false" 归一，其它回落默认值。
+     */
+    private fun boolOf(sp: android.content.SharedPreferences, key: String, default: Boolean): Boolean =
+        runCatching { sp.getBoolean(key, default) }.getOrElse {
+            when (val raw = runCatching { sp.all[key] }.getOrNull()) {
+                is Boolean -> raw
+                is String -> raw.equals("true", ignoreCase = true)
+                is Number -> raw.toInt() != 0
+                else -> default
+            }
+        }
+
+    /** 字符串读取容错：非 String 存值转成文本（旧导入可能把数字写成 Int/Long）。 */
+    private fun stringOf(sp: android.content.SharedPreferences, key: String): String? =
+        runCatching { sp.getString(key, null) }.getOrElse {
+            runCatching { sp.all[key]?.toString() }.getOrNull()
+        }
 
     fun read(ctx: Context): Config {
         val sp = ctx.getSharedPreferences("bilipnp", Context.MODE_PRIVATE)
@@ -80,42 +101,42 @@ object HomeFilterConfig {
             //   `types_enabled` 旧键拦住（该键没有 UI 入口，之前测试残留 false 导致
             //   用户明明勾了「广告」却完全不过滤）。勾选即启用；旧键只保留兼容，不参与判定。
             filterTypes = HomeRecommendTypePolicy.expand(
-                HomeRecommendTypePolicy.parse(sp.getString(KEY_TYPES, null)),
+                HomeRecommendTypePolicy.parse(stringOf(sp, KEY_TYPES)),
             ),
             // 三道区间过滤：开关关 = null = 不过滤（开关在菜单里，紧挨着就是上限/下限输入行）。
-            durationRange = if (sp.getBoolean(KEY_DUR_FILTER, false)) {
-                HomeRangeFilter.parse(sp.getString(KEY_DUR_RANGE, null))
+            durationRange = if (boolOf(sp, KEY_DUR_FILTER, false)) {
+                HomeRangeFilter.parse(stringOf(sp, KEY_DUR_RANGE))
             } else {
                 null
             },
-            playRange = if (sp.getBoolean(KEY_PLAY_FILTER, false)) {
-                HomeRangeFilter.parse(sp.getString(KEY_PLAY_RANGE, null))
+            playRange = if (boolOf(sp, KEY_PLAY_FILTER, false)) {
+                HomeRangeFilter.parse(stringOf(sp, KEY_PLAY_RANGE))
             } else {
                 null
             },
-            commentRange = if (sp.getBoolean(KEY_COMMENT_FILTER, false)) {
-                HomeRangeFilter.parse(sp.getString(KEY_COMMENT_RANGE, null))
+            commentRange = if (boolOf(sp, KEY_COMMENT_FILTER, false)) {
+                HomeRangeFilter.parse(stringOf(sp, KEY_COMMENT_RANGE))
             } else {
                 null
             },
-            likeRange = if (sp.getBoolean(KEY_LIKE_FILTER, false)) {
-                HomeRangeFilter.parse(sp.getString(KEY_LIKE_RANGE, null))
+            likeRange = if (boolOf(sp, KEY_LIKE_FILTER, false)) {
+                HomeRangeFilter.parse(stringOf(sp, KEY_LIKE_RANGE))
             } else {
                 null
             },
-            titleKeywords = if (sp.getBoolean(KEY_KW_TITLE_ENABLED, true)) split(sp, KEY_TITLE) else emptySet(),
-            titleRegex = sp.getBoolean(KEY_TITLE_REGEX, false),
+            titleKeywords = if (boolOf(sp, KEY_KW_TITLE_ENABLED, true)) split(sp, KEY_TITLE) else emptySet(),
+            titleRegex = boolOf(sp, KEY_TITLE_REGEX, false),
             reasonKeywords = split(sp, KEY_REASON),
-            reasonRegex = sp.getBoolean(KEY_REASON_REGEX, false),
-            upNames = if (sp.getBoolean(KEY_KW_UP_ENABLED, true)) split(sp, KEY_UP) else emptySet(),
-            upRegex = sp.getBoolean(KEY_UP_REGEX, false),
+            reasonRegex = boolOf(sp, KEY_REASON_REGEX, false),
+            upNames = if (boolOf(sp, KEY_KW_UP_ENABLED, true)) split(sp, KEY_UP) else emptySet(),
+            upRegex = boolOf(sp, KEY_UP_REGEX, false),
             uids = split(sp, KEY_UIDS).mapNotNull { it.toLongOrNull() }.toSet(),
-            categories = if (sp.getBoolean(KEY_KW_CATEGORIES_ENABLED, true)) {
+            categories = if (boolOf(sp, KEY_KW_CATEGORIES_ENABLED, true)) {
                 split(sp, KEY_CATEGORIES)
             } else {
                 emptySet()
             },
-            channels = if (sp.getBoolean(KEY_KW_CHANNELS_ENABLED, true)) split(sp, KEY_CHANNELS) else emptySet(),
+            channels = if (boolOf(sp, KEY_KW_CHANNELS_ENABLED, true)) split(sp, KEY_CHANNELS) else emptySet(),
         )
     }
 

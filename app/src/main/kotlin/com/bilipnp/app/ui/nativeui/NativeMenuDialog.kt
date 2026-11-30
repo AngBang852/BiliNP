@@ -88,17 +88,67 @@ internal class NativeMenuDialog private constructor(private val activity: Activi
     }
     private fun confirmRestart() {
         if (closed || activity.isFinishing) return
-        android.app.AlertDialog.Builder(UiTheme.controlContext(activity)).setMessage("要关闭并重新打开哔哩哔哩应用吗？")
-            .setNegativeButton("取消",null).setPositiveButton("重新打开") { _,_ ->
-                // This is the explicit restart button, never a side effect of navigation or closing.
-                val intent=activity.packageManager.getLaunchIntentForPackage(activity.packageName)
-                val alarm=activity.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
-                if(intent==null || alarm==null)return@setPositiveButton
-                val launch=android.app.PendingIntent.getActivity(activity,0x4E58,intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
-                val ok=runCatching { alarm.set(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,android.os.SystemClock.elapsedRealtime()+900,launch) }.isSuccess
-                if(ok) { dismiss();android.os.Handler(Looper.getMainLooper()).postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) },300) }
-            }.show()
+        android.app.AlertDialog.Builder(UiTheme.controlContext(activity))
+            .setTitle("重启哔哩哔哩")
+            .setMessage("要关闭并重新打开哔哩哔哩吗？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("重新打开") { _, _ -> scheduleRestart() }
+            .show()
+    }
+
+    private fun scheduleRestart() {
+        val intent = activity.packageManager.getLaunchIntentForPackage(activity.packageName)
+        val alarm = activity.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
+        if (intent == null || alarm == null) {
+            Logger.w("entry", "restart unavailable: intent/alarm missing")
+            Toast.makeText(activity, "重启计划创建失败，请手动重新打开", Toast.LENGTH_LONG).show()
+            return
+        }
+        val restartIntent = intent.addFlags(
+            android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK,
+        )
+        // Android 14+ 限制后台启动 Activity；Android 15+ 还要求 PendingIntent 的
+        // 创建者显式授权。宿主 targetSdk=35，少了 creator opt-in 时闹钟即使触发，
+        // MainActivityV2 也会被系统拦下，表现为「B 站关了却没回来」。
+        val options = android.app.ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= 35) {
+            options.setPendingIntentCreatorBackgroundActivityStartMode(
+                android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+            )
+        }
+        val launch = android.app.PendingIntent.getActivity(
+            activity, 0x4E58, restartIntent,
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            options.toBundle(),
+        )
+        val triggerAt = android.os.SystemClock.elapsedRealtime() + 1_200L
+        val scheduled = runCatching {
+            if (Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()) {
+                alarm.setExactAndAllowWhileIdle(
+                    android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, launch,
+                )
+            } else {
+                // 宿主未声明精确闹钟权限时走系统允许的非精确入口；设备处于亮屏
+                // 活跃状态时会立即到点处理，Doze 下由 setAndAllowWhileIdle 放行。
+                alarm.setAndAllowWhileIdle(
+                    android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, launch,
+                )
+            }
+        }.onFailure {
+            Logger.w("entry", "restart schedule failed: ${it.javaClass.simpleName}")
+        }.isSuccess
+        Logger.i("entry", "restart scheduled ok=$scheduled exact=${Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()}")
+        if (!scheduled) {
+            launch.cancel()
+            Toast.makeText(activity, "系统未接受重启计划，请手动重新打开", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(activity, "正在重启哔哩哔哩…", Toast.LENGTH_SHORT).show()
+        dismiss()
+        android.os.Handler(Looper.getMainLooper()).postDelayed({
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, 500L)
     }
     private fun dismiss() {
         if (closed) return

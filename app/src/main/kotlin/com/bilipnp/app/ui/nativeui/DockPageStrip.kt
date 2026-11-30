@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.CompoundButton
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
 import java.lang.ref.WeakReference
@@ -22,8 +23,9 @@ import kotlin.math.roundToInt
 
 /** Low-frequency projection of the active *module menu page* into the optical strip. No root/window
  * draw, screenshots or private text/file lookups. Repaint only visible static labels, own symbols and
- * section colours at their actual coordinates; never call draw on a ViewGroup. Inputs and images are excluded. */
-internal class DockPageStrip(private val dock: View, private val publish: (Frame?) -> Unit) {
+ * section colours at their actual coordinates; never call draw on a ViewGroup. Host mode also
+ * projects visible image leaves, in memory only; editable inputs are always excluded. */
+internal class DockPageStrip(private val dock: View, private val publish: (Frame?) -> Unit, private val hostImages: Boolean = false) {
     data class Frame(val sharp: Bitmap, val low: Bitmap, val pad: Int, val contentWidth: Int, val contentHeight: Int)
     private var source: WeakReference<View>? = null
     private var observer: ViewTreeObserver? = null
@@ -114,7 +116,7 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
             publish(Frame(sharp,low,pad,dw,dh))
             if(!reported||(!reportedInk&&marks>0)){
                 reported=true;if(marks>0)reportedInk=true
-                Log.i("BiliNP-NativeUI","native dock backdrop ready=1 source=module-page region=${strip.width()}x${strip.height()} " +
+                Log.i("BiliNP-NativeUI","native dock backdrop ready=1 source=${if(hostImages) "host-page" else "module-page"} region=${strip.width()}x${strip.height()} " +
                     "sample=${w}x${h} low=${lw}x${lh} labelsOrIcons=$marks")
             }
         } catch (_: RuntimeException) { publish(null) } catch (_: OutOfMemoryError) { publish(null) }
@@ -163,6 +165,12 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
                     val dx=x+v.compoundPaddingLeft-v.scrollX
                     val dy=y+v.baseline-layout.getLineBaseline(0)-v.scrollY
                     c.translate(dx.toFloat(),dy.toFloat());layout.draw(c);marks++
+                }
+                hostImages && v is ImageView && v.drawable != null -> {
+                    // The host opt-in draws only this already visible image leaf. No window capture,
+                    // SurfaceView, fetching, or storage; hardware-only drawables may opt out.
+                    c.translate(x.toFloat(), y.toFloat())
+                    runCatching { v.draw(c) }.onSuccess { marks++ }
                 }
                 v.javaClass.name in localSymbols -> {
                     // Narrow leaf allowlist only: pure module vector glyphs; neither root nor row is ever drawn.

@@ -47,16 +47,40 @@ internal object SpaceCoverOverride {
 
     /** 本地文件存在时返回 `file://` URL，否则 null。 */
     internal fun localUrl(): String? {
+        // 9.21 的 Compose 图片加载器不接受 file:// 头图；继续替换会让空间背景空白。
+        // 现代宿主上回退到服务端背景，至少保证页面正常显示。
+        if (modernHost()) return null
         if (!Prefs.bool(K_ON)) return null
         val path = Prefs.string(K_FILE)
         if (path.isBlank()) return null
         val f = File(path)
         if (!f.isFile || f.length() == 0L) return null
-        return "file://" + f.absolutePath
+        // 9.21 的 Compose 图片加载器按扩展名判断格式；本地选择器把图存成 .img，
+        // 直接喂 file://…img 会加载失败（空间背景空白）。这里生成/复用一个 .jpg 副本。
+        val ext = f.extension.lowercase()
+        if (ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "webp" || ext == "gif") {
+            return "file://" + f.absolutePath
+        }
+        val copy = File(f.parentFile, "space_bg_override.jpg")
+        val needCopy = !copy.isFile || copy.length() == 0L || copy.lastModified() < f.lastModified()
+        if (needCopy) {
+            runCatching { f.copyTo(copy, overwrite = true) }.getOrNull() ?: return null
+        }
+        return "file://" + copy.absolutePath
     }
 
     /** 开关 + 文件都就绪（决定 `/x/v2/space` 改写钩子要不要挂）。 */
     fun enabled(): Boolean = localUrl() != null
+
+    /** 9.20+ 的空间页实现（Compose 图片加载器不接受 file:// 头图）。 */
+    private fun modernHost(): Boolean {
+        val ctx = Prefs.appContext ?: return false
+        val code = runCatching {
+            @Suppress("DEPRECATION")
+            ctx.packageManager.getPackageInfo("tv.danmaku.bili", 0).versionCode
+        }.getOrDefault(0)
+        return code >= 9200000
+    }
 
     /** 递归替换 `data` 里的头图 URL；有改动返回 true。 */
     internal fun apply(data: JSONObject): Boolean {
@@ -83,7 +107,15 @@ internal object SpaceCoverOverride {
                 }
             }
         }
-        runCatching { walk(data, local, 0) { changed = true } }
+        // 只认明确的头图字段，不再对任意嵌套对象/数组做「看起来像图片就换」——
+        // 那会把勋章、挂件、小图标一起换成本地头图，表现为空间页图标全裂。
+        for (k in listOf("top_photo", "cover", "header", "banner", "back")) {
+            val v = data.optString(k)
+            if (v.startsWith("http") && looksLikeImage(v)) {
+                data.put(k, local)
+                changed = true
+            }
+        }
         if (changed) Logger.i(TAG, "space_cover: served local header for this device")
         return changed
     }
@@ -103,14 +135,10 @@ internal object SpaceCoverOverride {
                 }
             }
             is JSONArray -> {
+                // 数组里没有键名，无法判断是不是头图；之前无差别把数组里的图片 URL
+                // 全换成本地文件，导致勋章/小图标一起裂开。这里只递归，不直接替换。
                 for (i in 0 until node.length()) {
-                    val v = node.opt(i)
-                    if (v is String && v.startsWith("http") && looksLikeImage(v)) {
-                        node.put(i, local)
-                        onHit()
-                    } else {
-                        walk(v, local, depth + 1, onHit)
-                    }
+                    walk(node.opt(i), local, depth + 1, onHit)
                 }
             }
         }

@@ -14,26 +14,26 @@ import org.junit.Test
 class HomeRecommendTypePolicyTest {
 
     @Test
-    fun `sixteen upstream entries are pinned`() {
-        assertEquals(16, HomeRecommendTypePolicy.LABELS.size)
-        assertEquals(16, HomeRecommendTypePolicy.VALUES.size)
-        assertEquals(16, HomeRecommendTypePolicy.SUMMARIES.size)
+    fun `seventeen curated entries are pinned`() {
+        assertEquals(17, HomeRecommendTypePolicy.LABELS.size)
+        assertEquals(17, HomeRecommendTypePolicy.VALUES.size)
+        assertEquals(17, HomeRecommendTypePolicy.SUMMARIES.size)
         assertEquals("advertisement", HomeRecommendTypePolicy.VALUES.first().toString())
-        assertEquals("small_cover", HomeRecommendTypePolicy.VALUES.last().toString())
+        assertEquals("cannot_play", HomeRecommendTypePolicy.VALUES.last().toString())
         assertEquals("广告", HomeRecommendTypePolicy.LABELS.first().toString())
-        assertEquals("小卡", HomeRecommendTypePolicy.LABELS.last().toString())
+        assertEquals("无权查看视频", HomeRecommendTypePolicy.LABELS.last().toString())
         assertEquals("customize_home_recommend", HomeRecommendTypePolicy.UPSTREAM_KEY)
         assertEquals("roam.home.types", HomeRecommendTypePolicy.KEY)
     }
 
     @Test
-    fun `token expansion matches upstream filterTypesMap`() {
-        assertEquals(listOf("ad", "cm", "special_s"), HomeRecommendTypePolicy.TOKENS["advertisement"])
-        assertEquals(listOf("bangumi", "special", "pgc"), HomeRecommendTypePolicy.TOKENS["bangumi"])
-        assertEquals(listOf("vertical", "story"), HomeRecommendTypePolicy.TOKENS["vertical"])
+    fun `token expansion matches the curated filterTypesMap`() {
+        assertEquals(listOf("ad", "cm", "special_s", "cm_v2", "cm_v3"), HomeRecommendTypePolicy.TOKENS["advertisement"])
+        assertEquals(listOf("bangumi", "special", "pgc", "anime"), HomeRecommendTypePolicy.TOKENS["bangumi"])
+        assertEquals(listOf("vertical", "story", "vertical_v2"), HomeRecommendTypePolicy.TOKENS["vertical"])
         assertEquals(listOf("notify_tunnel"), HomeRecommendTypePolicy.TOKENS["notify"])
         assertEquals(listOf("ketang"), HomeRecommendTypePolicy.TOKENS["course"])
-        // 16 项每项都有展开表，一项不漏
+        // 17 项每项都有展开表，一项不漏
         for (v in HomeRecommendTypePolicy.VALUES) {
             assertTrue(HomeRecommendTypePolicy.TOKENS.containsKey(v.toString()))
         }
@@ -57,9 +57,12 @@ class HomeRecommendTypePolicyTest {
 
     @Test
     fun `expand turns values into host tokens and passes unknown through`() {
-        assertEquals(setOf("ad", "cm", "special_s"), HomeRecommendTypePolicy.expand(setOf("advertisement")))
         assertEquals(
-            setOf("live", "bangumi", "special", "pgc"),
+            setOf("ad", "cm", "special_s", "cm_v2", "cm_v3"),
+            HomeRecommendTypePolicy.expand(setOf("advertisement")),
+        )
+        assertEquals(
+            setOf("live", "live_v2", "bangumi", "special", "pgc", "anime"),
             HomeRecommendTypePolicy.expand(setOf("live", "bangumi")),
         )
         // 未知项原样当 token（向后兼容）
@@ -85,7 +88,7 @@ class HomeRecommendTypePolicyTest {
         assertTrue(empty.contains("未隐藏任何类型"))
 
         val some = HomeRecommendTypePolicy.summary("advertisement\nlive")
-        assertTrue(some.contains("已隐藏 2/16"))
+        assertTrue(some.contains("已隐藏 2/17"))
         assertTrue(some.contains("广告"))
         assertTrue(some.contains("直播"))
 
@@ -129,7 +132,7 @@ class HomeRecommendTypePolicyTest {
     fun `describe logs counts only`() {
         val d = HomeRecommendTypePolicy.describe("live\nbangumi")
         assertTrue(d.contains("hidden=2"))
-        assertTrue(d.contains("tokens=4")) // live + bangumi/special/pgc
+        assertTrue(d.contains("tokens=6")) // live/live_v2 + bangumi/special/pgc/anime
         assertFalse(d.contains("直播"))
     }
 }

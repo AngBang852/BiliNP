@@ -45,6 +45,18 @@ class HomeCardFilterTest {
         assertFalse(HomeCardFilter.shouldFilter(CardFacts(), cfg, NONE))
     }
 
+    @Test
+    fun `type token uses segment match not raw substring`() {
+        // mall 不能命中 small_cover_v2（sMALL）——这是整页普通视频被误删的根因。
+        assertFalse(HomeCardFilter.typeTokenMatch("small_cover_v2", "mall"))
+        assertTrue(HomeCardFilter.typeTokenMatch("pgc_mall", "mall"))
+        assertTrue(HomeCardFilter.typeTokenMatch("ad_web_s", "ad"))
+        assertTrue(HomeCardFilter.typeTokenMatch("vertical_av", "vertical"))
+        assertFalse(HomeCardFilter.typeTokenMatch("av", "ad"))
+        assertFalse(HomeCardFilter.typeTokenMatch("small_cover_v2", "tv"))
+        assertTrue(HomeCardFilter.typeTokenMatch("cm_v2", "cm"))
+    }
+
     // ---- 低播放 ----
 
     // ---- 播放量区间（用户 2026-10-19 定案：开关 + 上限/下限）----

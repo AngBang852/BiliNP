@@ -1,6 +1,7 @@
 package com.bilipnp.app.feature.roam
 
 import android.content.Context
+import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import io.github.libxposed.api.XposedInterface
@@ -45,13 +46,25 @@ internal object HomeFeedFilterFeature {
     /** 已记过日志的调用点。 */
     private val callerLogged: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val firstCall = AtomicBoolean(false)
+    private val firstSample = AtomicBoolean(false)
+    private val earlyInstalled = AtomicBoolean(false)
+
+    /** 入口先行模式：在 onPackageLoaded 就先挂，避免首屏缓存数据在 onHostReady 前已装配。 */
+    internal fun installEarly(xp: XposedInterface, cl: ClassLoader) {
+        if (!earlyInstalled.compareAndSet(false, true)) return
+        runCatching { armPegasusResponse(xp, cl, null) }
+            .onFailure { Logger.w("roam", "home_filter early arm failed: ${it.javaClass.simpleName}") }
+    }
 
     internal fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+        Logger.i("roam", "home_filter install begin")
+        // 先装实际出口：9.21 的 PegasusFeedResponse.onDataSuccess 必须在回包到达前挂上，
+        // 即使总闸读取异常，也不能让首页过滤完全失效。
+        armPegasusResponse(xp, cl, appContext)
         if (!RoamFeature.enabled()) {
             HookRegistry.register(F, SITE, SIG, resolved = true, armed = false, reason = "roam feature off (gate)")
             return
         }
-        armPegasusResponse(xp, cl, appContext)
         val ok = runCatching blk@{
             val conv = Class.forName(BRPC_CONVERTER, false, cl)
             val m = conv.declaredMethods.firstOrNull {
@@ -115,8 +128,65 @@ internal object HomeFeedFilterFeature {
      * 9.20+ 首页真正的卡列表出口：`PegasusResponse#getItems()`。
      * `BrpcRespConverterKt` 在 9.21 已不存在；只靠旧 brpc 钩点会 `armed=false`。
      */
-    private fun armPegasusResponse(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+    private fun armPegasusResponse(xp: XposedInterface, cl: ClassLoader, appContext: Context?) {
+        Logger.i("roam", "home_filter arm begin")
         // 9.21 首页实际可能走 PegasusResponseWrapper（及 PegasusResponse），两个都接。
+        // 数据对象构造时先过滤一次：比等 UI 调 getItems 更早，适用于缓存/首屏。
+        runCatching {
+            val cls = Class.forName(PEGASUS_RESPONSE, false, cl)
+            for (ctor in cls.declaredConstructors) {
+                if (ctor.parameterCount != 3 ||
+                    !java.util.List::class.java.isAssignableFrom(ctor.parameterTypes[0])
+                ) continue
+                ctor.isAccessible = true
+                xp.hook(ctor)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 135, "roam.home_filter(PegasusResponse.ctor${ctor.parameterCount})"))
+                    .intercept { chain ->
+                        val args = chain.args
+                        val src = args.getOrNull(0) as? List<*>
+                        if (src == null) return@intercept chain.proceed()
+                        val filtered = runCatching {
+                            filter(src, appContext ?: Prefs.appContext, checkCaller = false)
+                        }.getOrNull()
+                        if (filtered == null) chain.proceed()
+                        else chain.proceed(arrayOf(filtered, args.getOrNull(1), args.getOrNull(2)))
+                    }
+                Logger.i("roam", "home_filter PegasusResponse ctor armed")
+            }
+        }.onFailure { Logger.w("roam", "home_filter PegasusResponse ctor failed: ${it.javaClass.simpleName}") }
+        // 9.21 的实际首页回包回调：`dzd0$a.onDataSuccess(PegasusFeedResponse)`。
+        // 这是 PegasusFeedResponse.items 的读取点，比 getItems() 更准确。
+        runCatching {
+            val cls = Class.forName("dzd0\$a", false, cl)
+            val callback = cls.declaredMethods.firstOrNull {
+                it.name == "onDataSuccess" && it.parameterCount == 1
+            } ?: return@runCatching
+            callback.isAccessible = true
+            xp.hook(callback)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, 136, "roam.home_filter(PegasusFeedResponse.onDataSuccess)"))
+                .intercept { chain ->
+                    val response = chain.args.getOrNull(0)
+                    val items = read(response ?: return@intercept chain.proceed(), "items")
+                    if (items is MutableList<*>) {
+                        val filtered = runCatching {
+                            filter(items, appContext ?: Prefs.appContext, checkCaller = false)
+                        }.getOrNull()
+                        if (filtered != null) {
+                            runCatching {
+                                @Suppress("UNCHECKED_CAST")
+                                val mutable = items as MutableList<Any?>
+                                mutable.clear()
+                                mutable.addAll(filtered as Collection<Any?>)
+                            }
+                        }
+                    }
+                    chain.proceed()
+                }
+            Logger.i("roam", "home_filter PegasusFeedResponse.onDataSuccess armed")
+        }.onFailure { Logger.w("roam", "home_filter PegasusFeedResponse hook failed: ${it.javaClass.simpleName}") }
+
         for (className in listOf(
             PEGASUS_RESPONSE,
             "com.bilibili.pegasus.data.request.PegasusResponseWrapper",
@@ -136,7 +206,11 @@ internal object HomeFeedFilterFeature {
                         val list = r as? List<*> ?: return@intercept r
                         // 首页推荐卡出口不要再做调用栈标记过滤；9.21 的 T1.D0/l2
                         // 调用链会被误判成非首页，导致广告整页放行。
-                        val filtered = runCatching { filter(list, appContext, checkCaller = false) }.getOrNull()
+                        val filtered = runCatching {
+                            filter(list, appContext ?: Prefs.appContext, checkCaller = false)
+                        }.onFailure {
+                            Logger.w("roam", "home_filter getItems filter failed: ${it.javaClass.simpleName}: ${it.message}")
+                        }.getOrNull()
                         filtered ?: r
                     }
                 Logger.i("roam", "home_filter pegasus getItems armed: $className")
@@ -144,10 +218,21 @@ internal object HomeFeedFilterFeature {
         }
     }
 
-    private fun filter(src: List<*>, appContext: Context, checkCaller: Boolean = true): List<*>? {
+    private fun filter(src: List<*>, appContext: Context?, checkCaller: Boolean = true): List<*>? {
         if (checkCaller && isNonHomeCaller()) return null
+        val ctx = appContext ?: return null
         // 没有「过滤推荐内容」总开关：只看有没有配置（用户 2026-10-19 定案）。
-        val config = HomeFilterConfig.read(appContext)
+        val config = HomeFilterConfig.read(ctx)
+        if (firstCall.compareAndSet(false, true)) {
+            Logger.i(
+                "roam",
+                "home_filter config configured=${HomeFilterConfig.isConfigured(config)} types=${config.filterTypes.size} " +
+                    "kw=${config.titleKeywords.size + config.reasonKeywords.size + config.upNames.size} " +
+                    "dur=${config.durationRange != null} play=${config.playRange != null} " +
+                    "comment=${config.commentRange != null} like=${config.likeRange != null} " +
+                    "cats=${config.categories.size} chans=${config.channels.size} uids=${config.uids.size}",
+            )
+        }
         if (!HomeFilterConfig.isConfigured(config)) return null
         val regexes = HomeFilterConfig.compileRegexes(config)
         val out = ArrayList<Any?>(src.size)
@@ -156,9 +241,15 @@ internal object HomeFeedFilterFeature {
             if (item == null) continue
             val facts = factsOf(item)
             runCatching { HomeTaxonomy.observeRname(facts.category) }
-            if (HomeCardFilter.shouldFilter(facts, config, regexes)) dropped++ else out.add(item)
+            // 只按宿主官方字段判定：cardGoto / cardType / goTo（以及 holderType 兜底），
+            // 不再用标题/推荐理由做文案匹配。
+            if (HomeCardFilter.shouldFilter(facts, config, regexes)) {
+                dropped++
+            } else {
+                out.add(item)
+            }
         }
-        if (firstCall.compareAndSet(false, true)) {
+        if (src.isNotEmpty() && firstSample.compareAndSet(false, true)) {
             Logger.i(
                 "roam",
                 "home_filter brpc first call n=${src.size} types=${config.filterTypes.size} " +
@@ -168,10 +259,15 @@ internal object HomeFeedFilterFeature {
             for (item in src.take(40)) {
                 if (item == null) continue
                 val f = factsOf(item)
+                val typeMatch = config.filterTypes.any { t ->
+                    HomeCardFilter.typeTokenMatch(f.cardGoto, t) ||
+                        HomeCardFilter.typeTokenMatch(f.cardType, t) ||
+                        HomeCardFilter.typeTokenMatch(f.goTo, t)
+                }
                 Logger.i(
                     "roam",
                     "home_card cardGoto=${f.cardGoto} cardType=${f.cardType} goTo=${f.goTo} " +
-                        "cat=${f.category} ch=${f.channel} dur=${f.durationSec}",
+                        "typeMatch=$typeMatch cat=${f.category} ch=${f.channel} dur=${f.durationSec}",
                 )
             }
         }

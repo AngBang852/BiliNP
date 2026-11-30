@@ -1442,8 +1442,23 @@ internal class MenuBridge(
      * 冷启动钩子也不会重装 —— 用户要的是「重启后钩子重装」，那必须真的换一个进程。
      */
     override fun restartHost() {
-        // Only an explicit menu button followed by an in-app confirmation may request this.
-        onConfirmRestart?.invoke(::restartConfirmed)
+        // 只有显式点击并经过应用内二次确认才执行；旧 WebUI 未接回调时也给出确认框。
+        val confirm = onConfirmRestart
+        if (confirm != null) {
+            confirm(::restartConfirmed)
+            return
+        }
+        val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
+        if (act == null) {
+            android.widget.Toast.makeText(ctx, "当前窗口无法显示重启确认", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        android.app.AlertDialog.Builder(act)
+            .setTitle("重启哔哩哔哩")
+            .setMessage("要关闭并重新打开哔哩哔哩吗？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("重新打开") { _, _ -> restartConfirmed() }
+            .show()
     }
 
     private fun restartConfirmed() {
@@ -1459,32 +1474,42 @@ internal class MenuBridge(
                     android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
             )
+            val options = android.app.ActivityOptions.makeBasic()
+            if (Build.VERSION.SDK_INT >= 35) {
+                options.setPendingIntentCreatorBackgroundActivityStartMode(
+                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                )
+            }
             val pending = android.app.PendingIntent.getActivity(
                 ctx, 0x4E58, launch,
                 android.app.PendingIntent.FLAG_CANCEL_CURRENT or
                     android.app.PendingIntent.FLAG_IMMUTABLE,
+                options.toBundle(),
             )
             val am = ctx.getSystemService(android.content.Context.ALARM_SERVICE)
                 as? android.app.AlarmManager
-            // setExact 在 Android 12+ 需要 SCHEDULE_EXACT_ALARM；拿不到权限就退回 set()，
-            // 差个一两秒用户感知不到，但**必须**排上，否则进程死了就没人拉起来了。
-            val triggerAt = android.os.SystemClock.elapsedRealtime() + 800L
+            val triggerAt = android.os.SystemClock.elapsedRealtime() + 1_200L
             var scheduled = false
             if (am != null) {
-                // Android 12+ 的 setExact 需要 SCHEDULE_EXACT_ALARM；宿主没有这个权限时
-                // 会抛 SecurityException，退回 set()（差一两秒，用户感知不到）。
                 scheduled = runCatching {
-                    am.setExact(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+                    if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                        am.setExactAndAllowWhileIdle(
+                            android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending,
+                        )
+                    } else {
+                        am.setAndAllowWhileIdle(
+                            android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending,
+                        )
+                    }
                     true
                 }.getOrDefault(false)
-                if (!scheduled) {
-                    scheduled = runCatching {
-                        am.set(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
-                        true
-                    }.getOrDefault(false)
-                }
             }
             Logger.i("webui", "restart scheduled=$scheduled -> ${ctx.packageName}")
+            if (!scheduled) {
+                pending.cancel()
+                android.widget.Toast.makeText(ctx, "系统未接受重启计划，请手动重新打开", android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
         }.onFailure {
             Logger.w("webui", "restart schedule failed: ${it.javaClass.simpleName}")
         }

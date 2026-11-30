@@ -94,6 +94,9 @@ internal object BottomBarFeature {
     @Volatile
     private var convertLogged = false
 
+    /** 「净化红点」首次生效时是否已打印 tab 字段表（一次性诊断）。 */
+    private val redDotDump = java.util.concurrent.atomic.AtomicBoolean(false)
+
 
     /** 「移动我的页面到侧边栏」原始开关（上游键 `drawer`）。 */
     internal fun drawerRaw(): Boolean = Prefs.bool(Prefs.K_ROAM_DRAWER)
@@ -160,6 +163,12 @@ internal object BottomBarFeature {
         val text = runCatching { file.readText() }.getOrElse {
             Logger.w("roam", "bottom candidates: cache read failed: ${it.javaClass.simpleName}")
             return emptyList()
+        }
+        // DEBUG：把宿主 tab 缓存复制到外部私有目录，供真机核对 extras/角标字段。
+        if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
+            val out = File(ctx.getExternalFilesDir(null), "bilipnp/tab_cache_debug.json")
+            out.parentFile?.mkdirs()
+            out.writeText(text)
         }
         val list = BottomBarPolicy.parseCandidates(text)
         // ageMin = 该文件多久没被宿主写过（宿主每次 tab 响应都会 delete+write）。用于判断
@@ -573,6 +582,16 @@ internal object BottomBarFeature {
 
     /** 解析出口：先记候选（取见过的最大集合），再按配置过滤底栏与顶部标签。 */
     private fun applyResponse(response: Any) {
+        // DEBUG：把宿主 TabResponse 完整序列化到外部私有目录，核对 9.21 的 extras/直播头像字段。
+        if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
+            val ctx = earlyAppContext() ?: return@runCatching
+            val json = Class.forName("com.alibaba.fastjson.JSON", false, response.javaClass.classLoader)
+                .getMethod("toJSONString", Any::class.java)
+                .invoke(null, response) as? String ?: return@runCatching
+            val out = File(ctx.getExternalFilesDir(null), "bilipnp/tab_response_debug.json")
+            out.parentFile?.mkdirs()
+            out.writeText(json)
+        }
         val tabData = fieldValue(response, BottomBarPolicy.FIELD_TAB_DATA) ?: return
         val bottom = fieldValue(tabData, BottomBarPolicy.FIELD_BOTTOM) ?: return
         capture(bottom)
@@ -653,6 +672,17 @@ internal object BottomBarFeature {
         // 早装（ContentProvider 阶段）触发时 Prefs 可能还没 init：这里按需取 Application Context
         // 并过一次签名闸门；拿不到就**这一次不改对象**（下次触发再试），绝不在未知宿主上乱动数据。
         if (!gateOpen()) return
+        // 「底栏 → 净化红点」：先清每个 tab 的数字角标（关注流未读数等），
+        // 再走下面的隐藏逻辑 —— 否则 hidden 为空时早退会漏掉这一步。
+        if (Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT, false)) {
+            if (redDotDump.compareAndSet(false, true)) {
+                val tab = items.firstOrNull { it != null }
+                Logger.i("roam", "bottom redDot fields=" +
+                    (tab?.javaClass?.fields?.joinToString(",") { it.name } ?: "none"))
+            }
+            val cleared = clearRedDots(items)
+            if (cleared > 0) Logger.i("roam", "hide_bottom redDot cleared=$cleared")
+        }
         val hidden = BottomBarPolicy.parseHidden(hiddenRaw())
         val drawer = drawerOn()
         if (!convertLogged) {
@@ -681,6 +711,31 @@ internal object BottomBarFeature {
         val name = fieldValue(item, nameField) as? String ?: ""
         val uri = fieldValue(item, uriField) as? String ?: ""
         return if (id.isEmpty() && name.isEmpty()) null else BottomBarPolicy.BottomEntry(id, name, uri)
+    }
+
+    /** 底栏 tab 的 `redDot` 置 null + `showRedDotOnTab` 置 false = 宿主按「无角标」渲染。 */
+    internal fun clearRedDots(items: List<*>): Int {
+        var cleared = 0
+        for (item in items) {
+            if (item == null) continue
+            var touched = false
+            if (fieldValue(item, "redDot") != null) {
+                val ok = runCatching {
+                    item.javaClass.getField("redDot").set(item, null)
+                    true
+                }.getOrDefault(false)
+                if (ok) touched = true
+            }
+            if (fieldValue(item, "showRedDotOnTab") == true) {
+                val ok = runCatching {
+                    item.javaClass.getField("showRedDotOnTab").setBoolean(item, false)
+                    true
+                }.getOrDefault(false)
+                if (ok) touched = true
+            }
+            if (touched) cleared++
+        }
+        return cleared
     }
 
     private fun fieldValue(target: Any, name: String): Any? = runCatching {

@@ -4,6 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.HttpText
 import com.bilipnp.app.core.util.Logger
+import com.bilipnp.app.feature.compat.MossOkHttpBridge
 import io.github.libxposed.api.XposedInterface
 
 /**
@@ -39,7 +40,7 @@ internal object SpaceFixFeature {
     internal fun install(xp: XposedInterface, cl: ClassLoader) {
         statuses.clear()
         fixNote = ""
-        val outcome = OkHttpJsonRewrite.armTransform(
+        var outcome = OkHttpJsonRewrite.armTransform(
             xp = xp,
             cl = cl,
             feature = F,
@@ -52,6 +53,25 @@ internal object SpaceFixFeature {
             transformUrl = { null },
             rewrite = { url, text -> rebuildFromHost(url, text) },
         )
+        // 9.20+：旧 interceptor 类消失，补挂 RuntimeHelper#getOkhttpWrapper 的桥。
+        if (!outcome.armed && enabled()) {
+            val bridge = runCatching { MossOkHttpBridge.install(xp, cl) }.getOrDefault(false)
+            if (bridge) {
+                MossOkHttpBridge.add("space_fix") { response ->
+                    OkHttpJsonRewrite.rewriteResponseWithUrl(
+                        response, cl,
+                        { url -> url != null && SpaceFixPolicy.isSpace(LiveRoomQnPolicy.pathOf(url)) },
+                        { url, text -> rebuildFromHost(url, text) },
+                        TAG,
+                    )
+                }
+                outcome = OkHttpJsonRewrite.Outcome(
+                    resolved = true,
+                    armed = true,
+                    reason = "armed on moss RuntimeHelper#getOkhttpWrapper -> ${SpaceFixPolicy.PATH_SPACE}",
+                )
+            }
+        }
         register(SpaceFixPolicy.SIG, outcome.resolved, outcome.armed, outcome.reason)
         Logger.i(
             "roam",
@@ -68,7 +88,7 @@ internal object SpaceFixFeature {
      *
      * 取不到 `vmid` / 卡片接口异常 / 卡片缺字段 ⇒ 返回 null，宿主原响应原样下发（上游同此行为）。
      */
-    private fun rebuildFromHost(url: String?, text: String?): String? {
+    internal fun rebuildFromHost(url: String?, text: String?): String? {
         if (!SpaceFixPolicy.shouldFix(text)) return null
         val mid = SpaceFixPolicy.vmidOf(LiveRoomQnPolicy.queryOf(url ?: ""))
         if (mid == null) {

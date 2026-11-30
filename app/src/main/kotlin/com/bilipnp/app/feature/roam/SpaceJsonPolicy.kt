@@ -55,24 +55,24 @@ internal object SpaceJsonPolicy {
     internal val KEYS = listOf(Prefs.K_ROAM_SPACE_IGNORE_BLACKLIST)
 
     internal fun isSpace(path: String?): Boolean =
-        path != null && SPACE_PATHS.any { path.contains(it) }
+        path != null && SPACE_PATHS.any { path == it }
 
     /**
      * 去掉 `data.hidden_attribute`；不需要改动（body 不是 JSON、没有 `data`、
      * `data` 不是对象、本来没有该键）返回 null，调用方下原文。
      */
-    internal fun rewrite(body: String?): String? = runCatching {
+    internal fun rewrite(body: String?, ignoreBlacklist: Boolean = Prefs.bool(Prefs.K_ROAM_SPACE_IGNORE_BLACKLIST)): String? = runCatching {
         val json = JSONObject(body ?: return null)
         val data = json.optJSONObject(FIELD_DATA) ?: return null
         var changed = false
         // ★ 2026-11-13：本钩子现在也会为「本地空间头图」单独挂上（见 SpaceJsonFeature），
         //   所以「忽略拉黑」必须在这里按它自己的开关判定 —— 否则只为头图装钩的用户
         //   会连带把拉黑内容解锁。
-        val ignoreBlacklist = Prefs.bool(Prefs.K_ROAM_SPACE_IGNORE_BLACKLIST)
         if (ignoreBlacklist && data.has(FIELD_HIDDEN)) {
             data.remove(FIELD_HIDDEN)
             changed = true
         }
+        if (SpaceCleanPolicy.enabled() && SpaceCleanPolicy.apply(data)) changed = true
         // 2026-11-12：**本地空间头图**（只自己可见）。
         //   空间页头图来自这条响应的 URL 字段 —— 把本机渲染用的那些 URL 换成本地文件，
         //   就只影响这台设备；别人拉到的还是原图。服务端字段一个都不动。

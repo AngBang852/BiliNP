@@ -584,6 +584,13 @@ object Prefs {
      */
     const val K_ROAM_SPACE_IGNORE_BLACKLIST = "roam.space.ignore_blacklist"
 
+    /** 2026-11-30：用户空间页 5 个入口移除开关。 */
+    const val K_ROAM_SPACE_HIDE_SHOP_ENTRY = "roam.space.hide_shop_entry"
+    const val K_ROAM_SPACE_HIDE_SHOP_TAB = "roam.space.hide_shop_tab"
+    const val K_ROAM_SPACE_HIDE_CHARGE_QA = "roam.space.hide_charge_qa"
+    const val K_ROAM_SPACE_HIDE_GUARD = "roam.space.hide_guard"
+    const val K_ROAM_SPACE_HIDE_CHARGE_BUTTON = "roam.space.hide_charge_button"
+
     /**
      * 批次18 · 默认清晰度三项 + 数量精确展示（2026-10-17）：
      *
@@ -1281,6 +1288,22 @@ object Prefs {
     const val K_ROAM_HIDE_BOTTOM_ITEMS = "roam.hide_bottom_items"
 
     /**
+     * 「底栏 → 净化红点」（2026-11-30 用户需求）：
+     * 底栏不再显示数字角标，主要影响「关注」按钮。
+     *
+     * 与「我的页净化红点」[K_ADBLOCK_PURIFY_REDDOT] 分开：那个管我的页项目红点，
+     * 本键只清底栏 tab 的 `MainResourceManager$Tab.redDot`（关注流未读数等）。
+     */
+    const val K_ROAM_BOTTOM_PURIFY_REDDOT = "roam.bottom.purify_reddot"
+
+    /**
+     * 「底栏 → 隐藏关注直播头像」（2026-11-30 用户需求）：
+     * 关注按钮不再显示正在直播的 UP 头像。只剥 cover 显示，不影响角标和点击。
+     */
+    const val K_ROAM_BOTTOM_HIDE_LIVE_AVATAR = "roam.bottom.hide_live_avatar"
+    const val K_ROAM_BOTTOM_LIQUID_DOCK = "roam.bottom.liquid_dock"
+
+    /**
      * 「需要隐藏的顶部标签」（2026-10-17）：上游键 `customize_home_tab` / 属性 `HidedHomeTab`。
      *
      * 上游是**固定 7 项多选**（`biliroaming_home_tab_entries`：直播 / 推荐 / 热门 / 番剧 /
@@ -1577,6 +1600,8 @@ object Prefs {
         K_VIDEO_BLOCK_FAN_GUIDE, K_VIDEO_HIDE_ACTIVITY_TAB,
         K_VIDEO_RELATE_ONLY_AV, K_VIDEO_RELATE_NOTHING, K_VIDEO_STORY_TYPES,
         K_ROAM_SPACE_IGNORE_BLACKLIST,
+        K_ROAM_SPACE_HIDE_SHOP_ENTRY, K_ROAM_SPACE_HIDE_SHOP_TAB,
+        K_ROAM_SPACE_HIDE_CHARGE_QA, K_ROAM_SPACE_HIDE_GUARD, K_ROAM_SPACE_HIDE_CHARGE_BUTTON,
         K_ROAM_QN_HALF, K_ROAM_QN_FULL_WIFI,
         K_ROAM_QN_FULL_MOBILE, K_ROAM_QN_MINI, K_ROAM_NUMBER_EXACT,
         K_ROAM_NOLOCK_ORIENTATION,
@@ -1619,6 +1644,9 @@ object Prefs {
         K_ROAM_COVER_RATIO,
         K_ROAM_HIDE_BOTTOM_ENABLED,
         K_ROAM_HIDE_BOTTOM_ITEMS,
+        K_ROAM_BOTTOM_PURIFY_REDDOT,
+        K_ROAM_BOTTOM_HIDE_LIVE_AVATAR,
+        K_ROAM_BOTTOM_LIQUID_DOCK,
         K_ROAM_HIDE_TOP_TABS,
         K_ROAM_DRAWER,
         K_ROAM_HIDDEN,
@@ -1844,6 +1872,11 @@ object Prefs {
         K_VIDEO_RELATE_NOTHING to false,
         K_VIDEO_STORY_TYPES to "",
         K_ROAM_SPACE_IGNORE_BLACKLIST to false,
+        K_ROAM_SPACE_HIDE_SHOP_ENTRY to false,
+        K_ROAM_SPACE_HIDE_SHOP_TAB to false,
+        K_ROAM_SPACE_HIDE_CHARGE_QA to false,
+        K_ROAM_SPACE_HIDE_GUARD to false,
+        K_ROAM_SPACE_HIDE_CHARGE_BUTTON to false,
         K_ROAM_QN_HALF to "0",
         K_ROAM_QN_FULL_WIFI to "0",
         K_ROAM_QN_FULL_MOBILE to "0",
@@ -1960,6 +1993,9 @@ object Prefs {
         K_ROAM_COVER_RATIO to "0",
         K_ROAM_HIDE_BOTTOM_ENABLED to false,
         K_ROAM_HIDE_BOTTOM_ITEMS to "",
+        K_ROAM_BOTTOM_PURIFY_REDDOT to false,
+        K_ROAM_BOTTOM_HIDE_LIVE_AVATAR to false,
+        K_ROAM_BOTTOM_LIQUID_DOCK to false,
         K_ROAM_HIDE_TOP_TABS to "",
         // 移动我的页面到侧边栏：默认关
         K_ROAM_DRAWER to false,
