@@ -81,8 +81,12 @@ internal object CopyGuardFeature {
     internal const val SITE_DESC_COPY = 143
     internal const val SITE_COMMENT_LONG = 144
 
+    /** 9.21 评论长按入口（`CommentMessageWidget` 构造时设置的 listener）。 */
+    internal const val SITE_COMMENT_LONG_921 = 145
+
     internal const val SIG_DESC_COPY = "roam.copy_guard(video.section.info.m#Q2 desc-copy)"
     internal const val SIG_COMMENT_LONG = "roam.copy_guard(comment2 phoenix view.i#onLongClick)"
+    internal const val SIG_COMMENT_LONG_921 = "roam.copy_guard(9.21 CommentMessageWidget long-click listener)"
 
     /** 视频简介 section 的复制动作宿主类（7.4.0 混淆名 `m`，升级后 MISS 如实登记）。 */
     private const val CLS_DESC_SECTION = "tv.danmaku.bili.ui.video.section.info.m"
@@ -92,6 +96,9 @@ internal object CopyGuardFeature {
 
     /** 评论2 长按监听类（`onLongClick` 是接口方法名，跨版本稳定；类名 7.4.0 混淆 `i`）。 */
     private const val CLS_COMMENT_LONG = "com.bilibili.app.comm.comment2.phoenix.view.i"
+
+    /** 9.21 评论长按 listener（dex 实测 `Lxiv; implements View.OnLongClickListener`）。 */
+    private const val CLS_COMMENT_LONG_921 = "xiv"
 
     /** 评论文本 view 的资源 id 名（上游 `onCommentLongClick` 同款）。 */
     private const val COMMENT_TEXT_ID = "comment_message"
@@ -136,6 +143,7 @@ internal object CopyGuardFeature {
         // t3（2026-11-07）：长按入口层——把「长按自由复制」接到真实动作上
         installDescCopyHook(xp, cl)
         installCommentLongClickHook(xp, cl)
+        installCommentLongClick921(xp, cl)
         Logger.i("roam", "copy_guard state free_copy=${enabled()}")
         Logger.i("roam", HookRegistry.report())
     }
@@ -392,6 +400,52 @@ internal object CopyGuardFeature {
             reason = if (armed) "comment2 long-click guarded (menu suppressed / free-copy dialog)"
             else "hook() rejected by framework",
         )
+    }
+
+    /**
+     * 9.21 评论长按入口：`CommentMessageWidget` 构造时 `setOnLongClickListener(new xiv())`。
+     *
+     * 9.21 已没有 7.4.0 的 `comment2.phoenix.view.i`；当前 9.21.0 的 listener 是 `Lxiv;`
+     * （dex 实测：`xiv implements View.OnLongClickListener`，`onLongClick(View)Z`）。
+     * 与 7.4.0 的 `i` 一样，混淆名只对当前版本成立；MISS 时如实登记，不静默。
+     */
+    private fun installCommentLongClick921(xp: XposedInterface, cl: ClassLoader) {
+        val sig = SIG_COMMENT_LONG_921
+        val cls = runCatching { Class.forName(CLS_COMMENT_LONG_921, false, cl) }.getOrNull()
+        if (cls == null) {
+            HookRegistry.register(F, SITE_COMMENT_LONG_921, sig, false, false,
+                "$CLS_COMMENT_LONG_921 not found on host")
+            return
+        }
+        val m = cls.declaredMethods.firstOrNull {
+            it.name == "onLongClick" &&
+                it.parameterCount == 1 &&
+                it.parameterTypes[0] == View::class.java &&
+                it.returnType == Boolean::class.javaPrimitiveType
+        }
+        if (m == null) {
+            HookRegistry.register(F, SITE_COMMENT_LONG_921, sig, false, false,
+                "$CLS_COMMENT_LONG_921#onLongClick(View)Z not found")
+            return
+        }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE_COMMENT_LONG_921, sig))
+                .intercept { chain ->
+                    if (!enabled()) return@intercept chain.proceed()
+                    val view = chain.args.getOrNull(0) as? View
+                    val text = commentTextOf(view)
+                    if (text.isNullOrEmpty()) return@intercept chain.proceed()
+                    Logger.d("roam", "copy_guard comment long-click 9.21 -> free-copy dialog (len=${text.length})")
+                    showFreeCopy(host = view?.context, text = text)
+                    true
+                }
+            true
+        }.getOrElse { false }
+        HookRegistry.register(F, SITE_COMMENT_LONG_921, sig, true, ok,
+            reason = if (ok) "$CLS_COMMENT_LONG_921#onLongClick -> free-copy dialog"
+            else "hook() rejected by framework")
     }
 
     /**
