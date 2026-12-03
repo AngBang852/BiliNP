@@ -55,6 +55,38 @@ class DockDropMotionTest {
         assertTrue("capsule still lags by ${500f - d.center}px", abs(500f - d.center) < 60f)
     }
 
+    @Test fun edgeToInnerAndBackTravelEvenWhenTheHostCellsHaveDifferentWidths() {
+        val tabs = listOf(151.5f to 268f, 454f to 253f, 756f to 253f, 1058.5f to 268f)
+        for ((fromX, fromWidth) in tabs) for ((targetX, targetWidth) in tabs) {
+            if (fromX == targetX) continue
+            val d = DockDropMotion().apply { reset(fromX, fromWidth, 0f, 1210f) }
+            val left = d.left; val right = d.right
+            d.aim(targetX, targetWidth, 0f, 1210f)
+            assertEquals(left, d.left, 0f); assertEquals(right, d.right, 0f)
+            d.step(1f / 60f)
+            assertTrue("$fromX -> $targetX first step should travel, not teleport: ${d.center}",
+                d.center > minOf(fromX, targetX) && d.center < maxOf(fromX, targetX))
+            repeat(120) { d.step(1f / 120f) }
+            assertEquals(targetX, d.center, 0f)
+            assertEquals(targetWidth, d.right - d.left, 0f)
+            assertFalse(d.step(1f / 120f))
+        }
+    }
+
+    @Test fun interruptedTravelSurvivesRailRebaseAndAnotherWidthChange() {
+        val d = DockDropMotion().apply { reset(151.5f, 268f, 0f, 1210f) }
+        d.aim(756f, 253f, 0f, 1210f)
+        repeat(3) { d.step(1f / 120f) }
+        val left = d.left; val right = d.right
+        val leftSpeed = d.leftSpeed; val rightSpeed = d.rightSpeed
+        d.translate(-56f)
+        d.aim(1058.5f, 268f, 0f, 1210f)
+        assertEquals(left, d.left + 56f, .001f); assertEquals(right, d.right + 56f, .001f)
+        assertEquals(leftSpeed, d.leftSpeed, 0f); assertEquals(rightSpeed, d.rightSpeed, 0f)
+        repeat(120) { d.step(1f / 120f) }
+        assertEquals(1058.5f, d.center, 0f)
+    }
+
     @Test fun boundedTerminalPressAndReleaseDoNotKeepAFrameClockRunning() {
         for (x in listOf(80f,720f)) {
             val d=DockDropMotion().apply { reset(x,160f,0f,800f);press(true) }

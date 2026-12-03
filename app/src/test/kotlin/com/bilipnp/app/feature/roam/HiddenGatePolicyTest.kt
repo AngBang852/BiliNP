@@ -61,12 +61,6 @@ class HiddenGatePolicyTest {
     }
 
     @Test
-    fun `运行期未移植的两项就是搜索区`() {
-        val configOnly = HiddenGatePolicy.GATED.filter { !it.runtime }.map { it.upstreamKey }
-        assertEquals(listOf("search_area_bangumi", "search_area_movie"), configOnly)
-    }
-
-    @Test
     fun `未移植清单不带本模块键 避免假装联动`() {
         assertTrue(HiddenGatePolicy.NOT_PORTED.all { it.ourKey.isEmpty() })
         assertTrue(HiddenGatePolicy.NOT_PORTED.all { it.site.isNotEmpty() })
@@ -81,11 +75,8 @@ class HiddenGatePolicyTest {
         assertEquals(0, HiddenGatePolicy.activeCount(true, only()))
         assertEquals(2, HiddenGatePolicy.activeCount(true, only(season, vip)))
         assertEquals(2, HiddenGatePolicy.activeRuntimeCount(true, only(season, vip)))
-        // 搜索区两项只有配置与入口 → 计入 activeCount，不计入运行期计数
-        assertEquals(1, HiddenGatePolicy.activeCount(true, only(Prefs.K_ROAM_SEARCH_AREA_BANGUMI)))
-        assertEquals(0, HiddenGatePolicy.activeRuntimeCount(true, only(Prefs.K_ROAM_SEARCH_AREA_BANGUMI)))
-        assertEquals(4, HiddenGatePolicy.activeCount(true, only(season, vip, game, Prefs.K_ROAM_SEARCH_AREA_MOVIE)))
-        assertEquals(3, HiddenGatePolicy.activeRuntimeCount(true, only(season, vip, game, Prefs.K_ROAM_SEARCH_AREA_MOVIE)))
+        assertEquals(3, HiddenGatePolicy.activeCount(true, only(season, vip, game)))
+        assertEquals(3, HiddenGatePolicy.activeRuntimeCount(true, only(season, vip, game)))
     }
 
     @Test
@@ -115,13 +106,6 @@ class HiddenGatePolicyTest {
     fun `总闸开但没人被门控时明说暂无差异`() {
         val summary = HiddenGatePolicy.summary(true, only())
         assertTrue(summary, summary.contains("暂无差异"))
-    }
-
-    @Test
-    fun `只有配置入口的项在摘要里如实标注运行期未移植`() {
-        val summary = HiddenGatePolicy.summary(true, only(Prefs.K_ROAM_SEARCH_AREA_BANGUMI))
-        assertTrue(summary, summary.contains("运行期未移植"))
-        assertTrue(summary, summary.contains("其它地区番剧搜索"))
     }
 
     @Test

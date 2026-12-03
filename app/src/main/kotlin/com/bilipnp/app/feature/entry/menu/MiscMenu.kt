@@ -2,15 +2,6 @@ package com.bilipnp.app.feature.entry.menu
 
 import android.content.Context
 import com.bilipnp.app.core.config.Prefs
-import com.bilipnp.app.feature.entry.PrefKit
-import com.bilipnp.app.feature.roam.DisplayScalePolicy
-import com.bilipnp.app.feature.roam.SplashAction
-import com.bilipnp.app.feature.roam.SplashFeature
-import com.bilipnp.app.feature.roam.SplashPolicy
-import com.bilipnp.app.feature.roam.TextFoldFeature
-import com.bilipnp.app.feature.roam.TextFoldPolicy
-import com.bilipnp.app.feature.roam.ThemeColorAction
-import com.bilipnp.app.feature.roam.ThemeColorFeature
 
 /**
  * 「杂项」页 —— 对应 BiliRoamingX `biliroaming_setting_misc.xml`。
@@ -34,8 +25,16 @@ import com.bilipnp.app.feature.roam.ThemeColorFeature
  * **键与实现全部保留**（`K_ROAM_HIDE_FOLLOW_BUTTON` / `K_ROAM_DISPLAY_SCALE` 及各自 Feature），
  * 要恢复只需把行加回本文件对应位置。
  *
- * 行序规则（用户 m00068）：主组 13 条照上游声明顺序，之后依次 `[组] 主题` → `[组] 复制` →
- * `[组] 分享` → `[组] 启动图` → `[组] 更新` → `[组] 始终启用功能`，组内同样照上游顺序；
+ * ★ 2026-12-03 用户定案删除 8 项（菜单行、配置键、装钩、实现文件一并移除）：
+ * `按需下载组件库`、`原生音乐通知样式`、`允许三方APP访问私有存储`、`禁止采集隐私信息`、
+ * `禁用打开非官方网页警告`、`自动跳过激励广告`、`净化分享链接`、`去你大爷的小程序`。
+ * 「分享」组随之整组下线；`roam.skip_reward_ad` 在「其他」页的同名入口也一并删除。
+ *
+ * ★ 2026-12-03 第二轮：删除 `自动领取卡券及经验` 与 `显示AV号`（键、实现、单测一并移除）；
+ * 「去除长按复制」与「长按自由复制」合并为一个 `长按自由复制`（`roam.comment_copy_enhance`）。
+ *
+ * 行序规则：2026-12-03 用户定案不再分「杂项 / 复制 / 更新」三张卡，全部合并成一张卡，
+ * 顺序 = 关闭青少年模式弹窗 → 长按自由复制 → 禁止App检查更新 → 净化开屏页面。
  * 本模块独有项（对话框背景模糊、复制三态说明、SplashPolicy 状态行等）挂在同类项正下方或本组末尾。
  *
  * 已归位：「启动图」组改成 替换启动Logo → 启动图图片 → 强制满屏启动图（与上游
@@ -45,10 +44,10 @@ import com.bilipnp.app.feature.roam.ThemeColorFeature
  * 已知缺口（上游有、本模块没有对应实现，不新增键以免出现僵尸开关）：`skin_json_pref`（主题 JSON 直填）、
  * `custom_update`（自定义更新源）、`prefs_themed_icon`（上游「始终启用功能」组的第二条图标项）。
  *
- * 「复制」组：上游只有一个开关（`comment_copy_enhance`），其分组摘要说明「禁用长按评论/动态/
- * 视频简介复制到剪切板」是同一件事的两半。本模块把三个键（`roam.comment_copy` /
- * `roam.comment_copy_enhance` / `roam.copy_comment`）收敛成**一个四态循环行**，避免同一件事
- * 出现三行、彼此状态还能矛盾（评审 3.1 的 P0 项）。
+ * 「复制」组：2026-12-03 用户定案把「去除长按复制」与「长按自由复制」合并成**一个**
+ * 「长按自由复制」开关（`roam.comment_copy_enhance`）：长按文本复制时吞掉原写入并弹出
+ * 「自由复制内容」对话框，可自由选择正文。旧 `roam.comment_copy` / `roam.copy_comment`
+ * 两个键随合并一并删除，不再保留静默拦截或复制后弹框的独立形态。
  */
 internal object MiscMenu {
 
@@ -56,37 +55,13 @@ internal object MiscMenu {
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
         // ★ 2026-11-05 用户：「把杂项里的主题和启动图功能移过来（到美化页）」
         //   两段已整体迁移到 [BeautyMenu]，本页只剩「跨页面的零散开关」。
-        MenuKit.section(screen, ctx, cl, "杂项") {
+        // 2026-12-03 用户：不再分「杂项 / 复制 / 更新」三张卡，合并成一张卡
+        // （空标题 = 原生渲染器不画分组头）。
+        MenuKit.section(screen, ctx, cl, "") {
             // ★ 2026-11-05 用户：「小字删掉，做功能实现」——本页所有行的 summary 一律去掉，
             //   实现依据写在各自 Feature 的 KDoc 里（菜单只留条目名，不再挂解释）。
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_TEENAGERS_DIALOG, "关闭青少年模式弹窗"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_ON_DEMAND_COMPONENTS, "按需下载组件库"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_MUSIC_NOTIFICATION, "原生音乐通知样式"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_AUTO_COUPON, "自动领取卡券及经验"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_ENABLE_AV, "显示AV号"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_ALLOW_PRIVATE_STORAGE, "允许三方APP访问私有存储"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_DISALLOW_PRIVACY, "禁止采集隐私信息"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_DISABLE_WEBVIEW_ALERT, "禁用打开非官方网页警告"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SKIP_REWARD_AD, "自动跳过激励广告"))
-        }
-
-        MenuKit.section(screen, ctx, cl, "复制") {
-            // ★ 2026-11-05 用户：「你看漫游x怎么实现的？这两能是相斥的么？」
-            //   ⇒ 不是互斥，是**依赖**。上游 `biliroaming_setting_misc.xml`：
-            //     `comment_copy`（去除长按复制）= 把宿主的复制弹窗闷掉，目的是减少误触；
-            //     `comment_copy_enhance`（长按自由复制）带 `android:dependency="comment_copy"`，
-            //     表示「闷掉之后改弹一个自定义框让你自由选文本」——只在上一项打开时才成立。
-            //   所以两个键各自独立保存，不做互斥联动。
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_COMMENT_COPY, "去除长按复制"))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_COMMENT_COPY_ENHANCE, "长按自由复制"))
-        }
-
-        MenuKit.section(screen, ctx, cl, "分享") {
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_PURIFY_SHARE, "净化分享链接"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_MINI_PROGRAM, "去你大爷的小程序"))
-        }
-
-        MenuKit.section(screen, ctx, cl, "更新") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_UPDATE, "禁止App检查更新"))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_PURIFY_SPLASH, "净化开屏页面"))
         }

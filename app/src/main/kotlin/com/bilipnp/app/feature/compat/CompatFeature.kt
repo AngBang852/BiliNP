@@ -32,6 +32,9 @@ object CompatFeature {
 
     fun enabled(): Boolean = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_COMPAT)
 
+    /** 仅由 9.21.0 主进程调用，不连带安装其他兼容修复。 */
+    fun installDecoder921(xp: XposedInterface, cl: ClassLoader) = DecodeMode921.install(xp, cl)
+
     fun install(xp: XposedInterface, cl: ClassLoader, proc: ProcessPolicy.Proc) {
         when (proc) {
             ProcessPolicy.Proc.MAIN -> {

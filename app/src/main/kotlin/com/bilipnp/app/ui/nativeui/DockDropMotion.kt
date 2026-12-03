@@ -32,9 +32,16 @@ internal class DockDropMotion {
         valid = true; compressed = false
     }
     fun aim(x: Float, size: Float, minX: Float, maxX: Float) {
-        if (!valid || abs(size-width) > max(1f, width*.035f)) { reset(x,size,minX,maxX); return }
+        if (!valid) { reset(x,size,minX,maxX); return }
+        // End tabs have tighter insets than middle tabs. A new rest width is a new target,
+        // not a new capsule: keep both painted edges and their velocities when retargeting.
         width = size.coerceAtLeast(1f); lo=minX;hi=max(maxX,lo+width)
         destination = x.coerceIn(lo + width*.5f, max(lo + width*.5f, hi - width*.5f))
+    }
+
+    fun translate(delta: Float) {
+        if (!valid || !delta.isFinite() || delta == 0f) return
+        left += delta; right += delta; destination += delta; lo += delta; hi += delta
     }
     fun press(value: Boolean) { held=value; if (!value) inputSpeed=0f }
     fun velocity(value: Float) { inputSpeed=value.coerceIn(-1f,1f) }

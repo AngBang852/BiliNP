@@ -20,13 +20,12 @@ import org.junit.Test
  */
 class AbConfigPolicyTest {
 
-    /** 五个开关的配置键：字面量 / 白名单 / 默认值全部钉住（`add_channel` 2026-10-21 整项下线）。 */
+    /** 三个开关的配置键：字面量 / 白名单 / 默认值全部钉住（`add_channel` 2026-10-21 整项下线，
+     *  `disallow_privacy_info` / `disable_webview_alert` 2026-12-03 删除）。 */
     private val switchKeys = listOf(
         "adblock.disable_avif" to Prefs.K_ADBLOCK_DISABLE_AVIF,
-        "adblock.disallow_privacy_info" to Prefs.K_ADBLOCK_DISALLOW_PRIVACY,
         "roam.force_old_fav" to Prefs.K_ROAM_FORCE_OLD_FAV,
         "roam.disable_p2p_upload" to Prefs.K_ROAM_DISABLE_P2P_UPLOAD,
-        "roam.disable_webview_alert" to Prefs.K_ROAM_DISABLE_WEBVIEW_ALERT,
     )
 
     // ---- 配置面契约（少一个键 ⇒ 真机上静默写不进去）----------------------------
@@ -60,26 +59,8 @@ class AbConfigPolicyTest {
         assertEquals("ijkplayer.p2p_hot_push", AbConfigPolicy.KEY_P2P_HOT_PUSH)
         assertEquals("ijkplayer.p2p_upload", AbConfigPolicy.KEY_P2P_UPLOAD)
         assertEquals("ijkplayer.p2p_download", AbConfigPolicy.KEY_P2P_DOWNLOAD)
-        assertEquals(
-            "ff.webview.controller.switch_tips_whitelist",
-            AbConfigPolicy.KEY_WEBVIEW_TIPS_WHITELIST,
-        )
-        // 不在上游表里、但 7.4.0 真正在用的两个键（证据见各自的 KDoc）
+        // 不在上游表里、但 7.4.0 真正在用的键（证据见 KDoc）
         assertEquals("ff_image_avif_disable", AbConfigPolicy.KEY_IMAGE_AVIF_DISABLE)
-        assertEquals("ff_open_collect_app_list", AbConfigPolicy.KEY_PRIVACY_APP_LIST)
-    }
-
-    @Test
-    fun `privacy keys are the ten upstream literals`() {
-        assertEquals(10, AbConfigPolicy.PRIVACY_KEYS.size)
-        assertEquals(
-            listOf(
-                "ff_open_privacy.applist.info", "ff_open_bssid", "ff_open_imei_all",
-                "ff_open_applist.info_all", "ff_open_applist.pk_all", "ff_open_privacy.pkglist",
-                "ff_open_mac", "ff_open_meid_all", "ff_open_ssid", "ff_open_device_id_all",
-            ),
-            AbConfigPolicy.PRIVACY_KEYS,
-        )
     }
 
     // ---- 覆盖表 -----------------------------------------------------------------
@@ -105,21 +86,6 @@ class AbConfigPolicyTest {
             mapOf(AbConfigPolicy.KEY_FAV_NEW to false),
             AbConfigPolicy.overrides(all.copy(forceOldFav = true)),
         )
-        assertEquals(
-            mapOf(AbConfigPolicy.KEY_WEBVIEW_TIPS_WHITELIST to false),
-            AbConfigPolicy.overrides(all.copy(disableWebviewAlert = true)),
-        )
-    }
-
-    @Test
-    fun `privacy switch writes all ten keys to false`() {
-        val out = AbConfigPolicy.overrides(AbConfigPolicy.Switches.ALL_OFF.copy(disallowPrivacy = true))
-        assertEquals(10, AbConfigPolicy.PRIVACY_KEYS.size)
-        for (k in AbConfigPolicy.PRIVACY_KEYS) assertEquals(k, false, out[k])
-        // 上游那 10 个键在 7.4.0 读不到（dex 0 命中），真正会被读的是这一个
-        // （Lcom/bilibili/privacy/Privacy;->getInstalledApplications / getInstalledPackages）
-        assertEquals(11, out.size)
-        assertEquals(false, out[AbConfigPolicy.KEY_PRIVACY_APP_LIST])
     }
 
     @Test
@@ -158,9 +124,8 @@ class AbConfigPolicyTest {
     fun `all switches on covers exactly the declared key set`() {
         // 完整性守卫：overrides() 里新增了键却忘了加进 ALL_KEYS 时，这条会红。
         val on = AbConfigPolicy.Switches(
-            disableAvif = true, disallowPrivacy = true, forceOldFav = true,
-            disableP2pUpload = true, disableWebviewAlert = true,
-            preferStableCdn = true,
+            disableAvif = true, forceOldFav = true,
+            disableP2pUpload = true, preferStableCdn = true,
         )
         assertEquals(AbConfigPolicy.ALL_KEYS, AbConfigPolicy.overrides(on).keys)
     }

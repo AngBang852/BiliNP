@@ -20,8 +20,8 @@ import com.bilipnp.app.feature.sponsor.CategoryMode
  * - 分组逻辑只剩 [section] 一份；
  * - 行构建只剩 [switchRow] / [cycleRow] 两个包装；
  * - 各页各占一个文件（`RootMenu` / `UnlockMenu` / `PlayerMenu` / `HomeMenu` / `DynamicMenu` /
- *   `MineMenu` / `LiveMenu` / `VideoMenu` / `SpaceMenu` / `SearchMenu` / `MiscMenu` / `ToolMenu` /
- *   `BackupMenu` / `AboutMenu` / `OtherMenu` / `SponsorMenu`），`ModuleMenu.fill` 只留分派。
+ *   `MineMenu` / `LiveMenu` / `VideoMenu` / `SpaceMenu` / `SearchMenu` / `MiscMenu` /
+ *   `BackupMenu` / `AboutMenu` / `SponsorMenu`），`ModuleMenu.fill` 只留分派。
  */
 internal object MenuKit {
 
@@ -30,24 +30,11 @@ internal object MenuKit {
     // ★ 2026-10-16 用户 m00605 定案：菜单结构与条目名**完全照 BiliRoamingX（哔哩漫游X 整合包）**，
     //   所以路由 id 直接采用 BiliRoamingX 那 47 个 Preference XML 里的 `android:key`，
     //   一页对一页、一一可追溯（`_scratch_brx/BiliRoamingX-菜单全清单.txt`）。
-    //   例外只有两个：`PAGE_SPONSOR` 是历史 id（不能改，已存在的 Fragment extras 里写的是它）
-    //   与 `PAGE_OTHER`（本模块专有页，漫游X 没有对应物）。
-
-    /** 解锁番剧限制（漫游X 根菜单第 1 组，`biliroaming_settings.xml` 的 `main_func_category`）。 */
-    const val PAGE_UNLOCK = "main_func_category"
+    //   例外只有一个：`PAGE_SPONSOR` 是历史 id（不能改，已存在的 Fragment extras 里写的是它）。
 
     const val PAGE_PLAYER = "customize_player"
+    const val PAGE_DEFAULT_QUALITY = "player_default_quality"
 
-    /**
-     * 「播放器 → 字幕样式」子页（上游 `customize_subtitle_style`，漫游X 里是一个
-     * `CustomizeSubtitleStyleFragment` 入口行）。
-     *
-     * ★ 2026-10-30 用户 m00001：「字幕样式是一项，点进去才是那些样式项」——
-     *   本模块一开始把八项样式细节平铺成了「字幕」组旁边的一张独立卡片，**形态就错了**。
-     *   现在与上游一致：播放器页只有**一行**「字幕样式」，八项（字号/描边/颜色/加粗/
-     *   去背景/偏移/字体 + 总开关）全在这一页里。
-     */
-    const val PAGE_SUBTITLE_STYLE = "customize_subtitle_style"
     const val PAGE_HOME = "customize_home"
     const val PAGE_DYNAMIC = "customize_dynamic"
 
@@ -59,17 +46,7 @@ internal object MenuKit {
     const val PAGE_SPACE = "space"
     const val PAGE_SEARCH = "search"
 
-    /** 「搜索页 → 按类型净化搜索结果」子页（上游 XML key `search_type`）。 */
-    const val PAGE_SEARCH_TYPE = "search_type"
-
-    /** 「搜索页 → 净化搜索页面」子页（上游 XML key `purify_search_types`）。 */
-    const val PAGE_SEARCH_PURIFY = "purify_search_types"
-
-    /** 本模块专有页：漫游X 里没有对应条目的功能都归到这里（用户 m00605 指定挂在「搜索页」后面）。 */
-    const val PAGE_OTHER = "other"
-
     const val PAGE_MISC = "misc"
-    const val PAGE_TOOL = "tool"
     const val PAGE_BACKUP = "backup_category"
     const val PAGE_ABOUT = "about"
 
@@ -471,27 +448,9 @@ internal object MenuKit {
     /** 直播间「净化直播间浮窗」子页（2026-10-31：上游是多选集合，改成一行入口 + 勾选）。 */
     internal const val PAGE_LIVE_PURIFY = PAGE_CHECKLIST_PREFIX + "live_purify"
 
-    /** 搜索页「净化搜索页面」子页（2026-10-31：从 N 个开关改成勾选）。 */
-    internal const val PAGE_SEARCH_PURIFY_MULTI = PAGE_CHECKLIST_PREFIX + "search_purify"
-
-    /** 搜索页「按类型净化搜索结果」子页（2026-10-31：从 15 个开关改成勾选）。 */
-    internal const val PAGE_SEARCH_TYPES = PAGE_CHECKLIST_PREFIX + "search_types"
-
     /** 用户空间页「需要屏蔽的元素」子页（2026-10-31：从文本输入改成勾选 25 项）。 */
     internal const val PAGE_SPACE_ELEMENTS = PAGE_CHECKLIST_PREFIX + "space_elements"
 
-
-    /** 解锁番剧限制「UPOS 服务器」子页（2026-10-31 用户：一项点进去是线路列表 + 测速）。 */
-    internal const val PAGE_UNLOCK_UPOS = "unlock:upos"
-
-    /**
-     * 解锁番剧限制「解析线路」子页（2026-11-06 用户）。
-     *
-     * 原「源规则」一行是点开一个 JSON 编辑框（用户得自己写 `searchApiConfig`）；
-     * 现在改成子页：一条线路 = 名称 + 接口地址，可增可改可删。
-     * id 沿用兄弟页的 `unlock:` 前缀（`unlock:servers` / `unlock:upos`），不与历史 id 冲突。
-     */
-    internal const val PAGE_UNLOCK_LINES = "unlock:lines"
 
     /**
      * 「我的页 → 需要隐藏的项目」子页。

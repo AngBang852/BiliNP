@@ -58,6 +58,30 @@ class SkipControllerTest {
     }
 
     @Test
+    fun `updated minimum applies without rebuilding the controller`() {
+        autoSkipSponsor()
+        var limit = 5_000L
+        val c = SkipController(modeOf = { modes[it] ?: CategoryMode.DISABLED }, minimumDuration = { limit })
+        val s = seg(10_000, 13_000)
+        c.onSegments(listOf(s))
+        assertEquals(SkipDecision.None, c.decide(10_000))
+        limit = 2_000L
+        assertEquals(SkipDecision.Skip(13_000, s), c.decide(10_200))
+    }
+
+    @Test
+    fun `manual offer follows actual position even when arriving inside a segment`() {
+        modes[SponsorCategory.SPONSOR] = CategoryMode.MANUAL_SKIP
+        val c = controller(skipWhenEnteringMiddle = false)
+        val ad = seg(10_000, 20_000)
+        c.onSegments(listOf(ad))
+        assertEquals(null, c.manualCandidate(16_000))
+        assertEquals(ad, c.manualCandidate(16_000, includeSeekInside = true))
+        assertEquals(null, c.manualCandidate(20_000, includeSeekInside = true))
+        assertEquals(SkipDecision.None, c.decide(16_000))
+    }
+
+    @Test
     fun `non auto skip modes never cause a seek`() {
         modes[SponsorCategory.SPONSOR] = CategoryMode.MANUAL_SKIP
         val manual = controller()

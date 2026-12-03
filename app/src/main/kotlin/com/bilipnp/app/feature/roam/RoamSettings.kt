@@ -7,9 +7,8 @@ package com.bilipnp.app.feature.roam
  * 独立重写、保持 MIT）。本注册表只收录**数据层/体验层**功能，
  * 每一项对应一个未来要装的行为钩（BiliRoamingX 基准文件见括号）：
  *
- * - [COMMENT_COPY] 去除长按复制（上游 `comment_copy`，防误触）
- * - [COMMENT_COPY_ENHANCE] 长按自由复制（上游 `comment_copy_enhance`，依赖 [COMMENT_COPY]）
- * - [COPY_COMMENT] 评论自由复制（上游 `copy_comment`）
+ * - [COMMENT_COPY_ENHANCE] 长按自由复制（2026-12-03 由「去除长按复制 + 长按自由复制」合并，
+ *   长按复制时吞掉原写入并弹可选框）
  * - [PLAYBACK_SPEED] 倍速记忆（RememberPlaybackSpeedPatch / OverridePlaybackSpeedPatch）
  * - [SUBTITLE_SAVE] 字幕导入/保存（SubtitleImportSavePatch）
  * - [HOME_FILTER] 首页推荐关键词过滤（FilterHomeRcmdByKeyword）
@@ -25,9 +24,7 @@ enum class RoamToggle(
     val label: String,
     val default: Boolean,
 ) {
-    COMMENT_COPY("roam.comment_copy", "去除长按复制（防误触）", false),
     COMMENT_COPY_ENHANCE("roam.comment_copy_enhance", "长按自由复制", false),
-    COPY_COMMENT("roam.copy_comment", "评论自由复制", false),
     PLAYBACK_SPEED("roam.playback_speed", "倍速记忆", false),
     SUBTITLE_SAVE("roam.subtitle_save", "字幕导入与保存", false),
     HOME_FILTER("roam.home_filter", "首页推荐关键词过滤", false),

@@ -7,6 +7,20 @@ import kotlin.math.roundToInt
 internal object HostLiquidDockLayout {
     data class Indicator(val x: Float, val y: Float, val width: Float, val height: Float)
     data class Rail(val width: Int, val height: Int, val lift: Int)
+    enum class Placement { KEEP, CLEAR, SNAP, ANIMATE }
+
+    fun placement(previous: Indicator?, next: Indicator?, transient: Boolean = false, motion: Boolean = true): Placement = when {
+        transient || next == previous -> Placement.KEEP
+        next == null -> Placement.CLEAR
+        previous == null || !motion -> Placement.SNAP
+        else -> Placement.ANIMATE
+    }
+
+    // TabHost.getCurrentItem() indexes actual row children, not a filtered list of visible tabs.
+    fun committedChildIndex(currentItem: Int, childCount: Int): Int? = currentItem.takeIf { it in 0 until childCount }
+
+    fun translateX(box: Indicator, formerOrigin: Int, currentOrigin: Int): Indicator =
+        box.copy(x = box.x + (formerOrigin - currentOrigin).toFloat())
 
     fun nativeRail(width: Int, dp: Float, tabCount: Int, originalHeight: Int): Rail? {
         if (width <= 0 || !dp.isFinite() || dp <= 0f || tabCount <= 0 || originalHeight <= 0) return null
@@ -22,8 +36,19 @@ internal object HostLiquidDockLayout {
         val x1 = (left.toFloat() + cellWidth).coerceIn(0f, width.toFloat())
         val y0 = top.toFloat().coerceIn(0f, height.toFloat())
         val y1 = (top.toFloat() + cellHeight).coerceIn(0f, height.toFloat())
-        val w = x1 - x0 - 14f * dp
         val h = min(y1 - y0, 64f * dp) - 10f * dp
+        // Shell and resting lens both have axis-symmetric insets. Use the actual vertical
+        // inset at the two outer ends, including when a taller rail caps the lens height.
+        val cy = (y0 + y1) * .5f
+        val leftInset = if (x0 == 0f) cy - h * .5f else 7f * dp
+        val rightInset = if (x1 == width.toFloat()) height - cy - h * .5f else 7f * dp
+        val symmetric = when {
+            x0 == 0f && x1 == width.toFloat() -> min(leftInset, rightInset)
+            x0 == 0f -> leftInset
+            x1 == width.toFloat() -> rightInset
+            else -> 7f * dp
+        }
+        val w = x1 - x0 - 2f * symmetric.coerceAtLeast(0f)
         if (w < 8f || h < 8f) return null
         return Indicator((x0 + x1) * .5f, (y0 + y1) * .5f, w, h)
     }

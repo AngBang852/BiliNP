@@ -29,7 +29,6 @@ internal object SponsorMenu {
             Prefs.sponsorMode(it.key, it.defaultMode.name) != CategoryMode.DISABLED.name
         }
         val netOn = Prefs.bool(Prefs.K_SPONSOR_NET)
-        val minSeconds = Prefs.int(Prefs.K_SPONSOR_MIN_SECONDS, 1)
 
         MenuKit.section(screen, ctx, cl, "片段来源与联网") {
             it(
@@ -55,12 +54,12 @@ internal object SponsorMenu {
 MenuKit.section(screen, ctx, cl, "跳过行为") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_SPONSOR_SKIP_ON_SEEK, "跳过中途进入的片段", "关闭后，用进度条直接拖进片段不再自动跳过"))
             it(
-                MenuKit.cycleRow(
+                MenuKit.radioSubRow(
                     ctx, cl, Prefs.K_SPONSOR_MIN_SECONDS, "最短跳过时长",
                     arrayOf<CharSequence>("不限", "1 秒", "2 秒", "5 秒", "10 秒"),
                     arrayOf<CharSequence>("0", "1", "2", "5", "10"),
-                    minSeconds.toString(),
-                ) { Prefs.putLocal(Prefs.K_SPONSOR_MIN_SECONDS, it) },
+                    read = { Prefs.int(Prefs.K_SPONSOR_MIN_SECONDS, 1).toString() },
+                ) { choice -> choice.toIntOrNull()?.let { Prefs.putLocal(Prefs.K_SPONSOR_MIN_SECONDS, it) } },
             )
             // ★ 2026-10-31 补：静音片段（上游 `muteSegments`）与跳过上报（上游 `trackViewCount`）。
             it(
@@ -198,7 +197,7 @@ MenuKit.section(screen, ctx, cl, "跳过行为") {
                 ),
             )
             if (cachedPublic.isEmpty()) {
-                SponsorAccountAction.warmPublicId { UposRefresh.hook?.invoke() }
+                SponsorAccountAction.warmPublicId { SponsorServerMenuRefresh.hook?.invoke() }
             }
 
             // ③ 本地统计：**直接铺在页面上**，不再点开对话框。

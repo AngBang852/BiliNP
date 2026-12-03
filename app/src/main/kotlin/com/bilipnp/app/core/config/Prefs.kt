@@ -184,6 +184,8 @@ object Prefs {
     const val K_ADBLOCK_HONOR = "adblock.honor"
     const val K_ADBLOCK_LIVE_ORDER = "adblock.liveorder"
     const val K_ADBLOCK_RELATE_PROMO = "adblock.relatepromo"
+    const val K_ADBLOCK_VIDEO_RELATE_CLEAN = "adblock.video.relate_clean"
+    const val K_ADBLOCK_VIDEO_RESERVATION = "adblock.video.hide_reservation_banner"
 
     /**
      * 评论过滤（哔哩漫游 B 类批1，2026-10-13；锚点 classes13 实测：
@@ -249,18 +251,20 @@ object Prefs {
      */
     const val K_ADBLOCK_SEARCH_TYPES = "adblock.search.types"
 
-    /**
-     * 净化搜索页面的区块集合（上游 `Settings.PurifySearchTypes`，键 `purify_search_types`）。
-     *
-     * 取值 `words`（默认关键词）/ `trending`（热搜）/ `recommend`（发现），见
-     * `feature/adblock/SearchPurifyPage.kt`（okhttp 改写面，site45）与
-     * `feature/adblock/SearchPurifyHost.kt`（7.4.0 宿主数据面，site57-61 ——
-     * 默认关键词走 moss `SearchMoss#defaultWords` + 首页胶囊 `search_default_word`
-     * 路由参数直填路径，热搜/发现走 okretro
-     * `x/v2/search/square` 专用解析器与 `/x/v2/search/recommend` 回调，
-     * site45 的 okhttp 汇聚点对这三条一条都命中不了）。空集 = 不干预（宿主默认）。
-     */
-    const val K_ADBLOCK_SEARCH_PURIFY_TYPES = "adblock.search.purify_types"
+    /** 「移除bilibili热搜榜单」（Boolean，默认 false）：清空搜索页 square 的 trending 区块。 */
+    const val K_ADBLOCK_SEARCH_HIDE_TRENDING = "adblock.search.hide_trending"
+
+    /** 「移除搜索发现」（Boolean，默认 false）：清空 square 的 recommend 区块与 guessRecommend feed。 */
+    const val K_ADBLOCK_SEARCH_HIDE_DISCOVER = "adblock.search.hide_discover"
+
+    /** 「移除搜索框内文字」（Boolean，默认 false）：清空系统预填的热搜文字/胶囊词。 */
+    const val K_ADBLOCK_SEARCH_HIDE_INPUT_TEXT = "adblock.search.hide_input_text"
+
+    /** 「净化搜索结果」（Boolean，默认 false）：一键屏蔽搜索结果里的广告卡。 */
+    const val K_ADBLOCK_SEARCH_CLEAN = "adblock.search.clean"
+
+    /** 「移除反馈按钮」（Boolean，默认 false）：隐藏搜索页底部的「反馈」胶囊按钮。 */
+    const val K_ADBLOCK_SEARCH_HIDE_FEEDBACK = "adblock.search.hide_feedback"
 
     /**
      * 屏蔽番剧页面广告（上游 `Settings.BlockBangumiPageAds`，键 `block_bangumi_page_ads`）。
@@ -330,14 +334,6 @@ object Prefs {
     const val K_ADBLOCK_DISABLE_AVIF = "adblock.disable_avif"
 
     /**
-     * 禁止采集隐私信息（上游 `Settings.DisallowCollectPrivacyInfo`，键 `disallow_collect_privacy_info`）。
-     *
-     * 上游 `AbHook(DisallowCollectPrivacyInfo, false, *privacyInfoKeys)`，共 10 个 AB 键
-     * （已安装应用列表 / BSSID / IMEI / MAC / MEID / SSID / DeviceId / 包列表等）。
-     */
-    const val K_ADBLOCK_DISALLOW_PRIVACY = "adblock.disallow_privacy_info"
-
-    /**
      * 强制旧版收藏逻辑（上游 `Settings.ForceOldFav`，键 `old_fav`）。
      *
      * 上游 `AbHook(ForceOldFav, false, "ff_player_fav_new")`：关掉新版收藏面板，
@@ -353,16 +349,6 @@ object Prefs {
      * —— 注意同一设置对应的目标值在 AB 与 ijk 两族里**相反**，本模块按上游逐键赋值。
      */
     const val K_ROAM_DISABLE_P2P_UPLOAD = "roam.disable_p2p_upload"
-
-    /**
-     * 禁用打开非官方网页警告（上游 `Settings.DisableWebViewNonOfficialAlert`，键 `disable_webview_non_official_alert`）。
-     *
-     * 上游 AB 与 config 两侧都有：
-     * `AbHook(..., false, "ff.webview.controller.switch_tips_whitelist")`
-     * 与 `ConfigHook(..., ".*", "base.h5_alert_whitelist")`。
-     * 本模块只做 AB 侧（config 侧是字符串值，见报告遗留）。
-     */
-    const val K_ROAM_DISABLE_WEBVIEW_ALERT = "roam.disable_webview_alert"
 
     /**
      * ~~添加频道中心（上游 `Settings.AddChannel`，键 `add_channel`）~~：
@@ -384,7 +370,6 @@ object Prefs {
     const val K_ADBLOCK_PURIFY_GAME = "adblock.purify_game"           // 净化游戏中心（JSON钩 EventEntranceModel + 首页标签 top 游戏入口）
     const val K_ADBLOCK_HOME_TABS = "adblock.home.tabs"               // 隐藏首页底部标签（tabId 集，换行分隔；JSON钩 TabResponse.bottom）
     const val K_ADBLOCK_PURIFY_REDDOT = "adblock.purify_reddot"       // 净化我的页面红点（JSON钩 AccountMine redDot）
-    const val K_ADBLOCK_NO_LIVE_MASK = "adblock.no_live_mask"         // 隐藏直播模糊遮罩（JSON钩直播bean areaMaskInfo）
     const val K_ADBLOCK_RM_CMD_DMS = "adblock.rm_cmd_dms"             // 移除视频浮窗（ViewMoss.viewProgress clearDm+契约卡）
     const val K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER = "adblock.block_under_player_banner"
     const val K_ADBLOCK_BLOCK_PAUSE_AD = "adblock.block_pause_ad"
@@ -447,6 +432,8 @@ object Prefs {
      * 已按用户要求**整块删除**（键、实现、单测一并下线）。
      */
     const val K_ROAM_DYN_TYPES = "roam.dyn.types"
+    /** 「移除 up主的推荐」：动态列表里的「推荐 up 主」卡片。 */
+    const val K_ROAM_DYN_HIDE_UP_RECOMMEND = "roam.dyn.hide_up_recommend"
 
     /**
      * 「热门净化」三件套（哔哩漫游 B 类批1，2026-10-13）：
@@ -590,6 +577,7 @@ object Prefs {
     const val K_ROAM_SPACE_HIDE_CHARGE_QA = "roam.space.hide_charge_qa"
     const val K_ROAM_SPACE_HIDE_GUARD = "roam.space.hide_guard"
     const val K_ROAM_SPACE_HIDE_CHARGE_BUTTON = "roam.space.hide_charge_button"
+    const val K_ROAM_SPACE_HIDE_RESERVATION = "roam.space.hide_reservation"
 
     /**
      * 批次18 · 默认清晰度三项 + 数量精确展示（2026-10-17）：
@@ -736,21 +724,6 @@ object Prefs {
     const val K_ROAM_DISPLAY_SCALE = "roam.display.scale"
 
     /**
-     * - K_ROAM_AUTO_COUPON：「自动领取卡券及经验」（批次25）。
-     *
-     * 上游 `patches/main/CouponAutoReceiver.kt` 由 `ApplicationDelegate` 在宿主启动 2s 后调 `check()`，
-     * 逐个调 `api.bilibili.com` 的 `x/vip/privilege/my`、`x/vip/privilege/receive`、`x/vip/experience/add`、
-     * `x/share/finish`。**整条链路没有宿主方法可钩**，纯 HTTP 自建调用 ⇒ 本模块在宿主启动后自行发一次。
-     *
-     * 与上游的差异（如实半装）：
-     * - 上游读宿主自己的 `SESSDATA`/`bili_jct` Cookie；本模块拿不到 Cookie 存储，改用**访问密钥**
-     *   （`roam.access_key`，既有「复制 access_key」功能会从 playurl 请求里抓）走 `access_key=` 参数；
-     * - 因此少了「以 Cookie 身份额外校验」这层，且未登录/未抓过 access_key 时整项静默跳过；
-     * - 分享经验那条要 appkey 签名，签名走宿主 `LibBili#signQuery`（见 `AppSigner`），签名失败则跳过该条。
-     */
-    const val K_ROAM_AUTO_COUPON = "roam.auto_coupon"
-
-    /**
      * - K_ROAM_SUBTITLE_TRANSLATE：「翻译服务提供商」（批次26，String，`"off"` = 关闭，`"google"` = 谷歌免密钥）。
      *
      * 上游 `patches/okhttp/hooks/Subtitle.kt` 在字幕下载响应上分四种转换：`t2cn`（繁转简，带字典）、
@@ -866,18 +839,13 @@ object Prefs {
      * 批次5 · 界面美化（哔哩漫游 D 区首批，2026-10-14）：
      * - K_ROAM_TEENAGERS_DIALOG：关闭青少年模式弹窗（TeenagersModeDialogActivity
      *   onCreate 后 finish，锚点 c2 const-class 实测）；
-     * - K_ROAM_DIALOG_BLUR：全局 Dialog 背景模糊（Dialog.onStart，Android 12+）；
-     * - K_ROAM_MUSIC_NOTIFICATION：原生音乐通知（isHitFF 系统媒体控制串放行；
-     *   DeviceDecision 7.4.0 无该类，仅 Companion.isHitFF 一钩面）；
-     * - K_ROAM_PURIFY_SHARE：净化分享（ShareClickResult.getLink/getContent 短链
-     *   302 解析+BV 转 AV+unique_k 固定）；
-     * - K_ROAM_MINI_PROGRAM：去你大爷的小程序（getShareMode 6/7→0 + 标题互换）。
+     * - K_ROAM_DIALOG_BLUR：全局 Dialog 背景模糊（Dialog.onStart，Android 12+）。
+     *
+     * ★ 2026-12-03：原生音乐通知（music_notification）、净化分享（purify_share）、
+     *   去你大爷的小程序（mini_program）三项已按用户要求整项删除（键一并移除）。
      */
     const val K_ROAM_TEENAGERS_DIALOG = "roam.teenagers_dialog"
     const val K_ROAM_DIALOG_BLUR = "roam.dialog_blur"
-    const val K_ROAM_MUSIC_NOTIFICATION = "roam.music_notification"
-    const val K_ROAM_PURIFY_SHARE = "roam.purify_share"
-    const val K_ROAM_MINI_PROGRAM = "roam.mini_program"
 
     /**
      * 隐藏关注按钮（漫游X `misc/other/patch/HideFollowButtonPatch`，菜单项「隐藏关注按钮」）。
@@ -923,17 +891,6 @@ object Prefs {
     const val K_ROAM_AUTO_LIKE = "roam.auto_like"
 
     /**
-     * 批次5 二轮续（哔哩漫游 D 区，enable_av 语义移植）：
-     * - K_ROAM_ENABLE_AV：视频详情页显示为 AV 号。7.4.0 的开关本体是
-     *   `com.bilibili.droid.BVCompat` 静态字段
-     *   `a = "1".equals(ConfigManager.config().get("bv.enable_bv", "0"))`：
-     *   `a==false` 时 `c()` 为假 → `BVCompat.a(av, bv)` 返回 av，标题即显示 AV 号。
-     *   故本键通过拦 `ConfigManager.config()` / `getConfig` 让 `bv.enable_bv`
-     *   读成 "0"，并顺带把 AV-only 匹配正则放宽为 ANY，避免正文里 BV 号失去识别。
-     */
-    const val K_ROAM_ENABLE_AV = "roam.enable_av"
-
-    /**
      *   上游 `disable_story_full`（C0161h6 case8）把 provider 列表
      *   `playerFullStoryWidget` 里每条 `(类, 方法)` 的返回值替换成 false。
      *   7.4.0 实测该列表 = `PlayerFullStoryWidget.y(PlayerFullStoryWidget)Z`
@@ -968,19 +925,18 @@ object Prefs {
     const val K_ROAM_MINE_HIDE = "roam.mine.hide"
 
     /**
-     * 批次7 · E 区复制治理三键（2026-10-15）。上游语义逐条核对：
-     * - [K_ROAM_COMMENT_COPY] ≡ 上游 `comment_copy`（去除长按复制）：长按复制**被吞掉**，
-     *   目的是减少误触（上游 `K5.b()` 基础段，`I5` case0 直接 `return TRUE`）；
-     * - [K_ROAM_COMMENT_COPY_ENHANCE] ≡ 上游 `comment_copy_enhance`（长按自由复制）：
-     *   吞掉原生复制后弹「自由复制内容」可选中对话框（上游 `K5.d()`，**依赖** comment_copy）；
-     * - [K_ROAM_COPY_COMMENT] ≡ 上游 `copy_comment`（评论自由复制）：复制后弹同一个对话框。
-     * 7.4.0 上三个上游锚点全部不可用（`CommentMoreMenuItemHolder`/`comment3` 全 dex 0 命中、
+     * 批次7 · E 区复制治理（2026-10-15，2026-12-03 合并为单开关）。
+     *
+     * 上游原本是三个键：`comment_copy`（去除长按复制，静默吞掉）、
+     * `comment_copy_enhance`（长按自由复制，吞掉后弹可选框）、`copy_comment`（复制后弹框）。
+     * 用户定案合并为一个「长按自由复制」：长按文本复制时**吞掉原写入并弹「自由复制内容」框**。
+     * 旧 `roam.comment_copy` / `roam.copy_comment` 已删除，只保留本键。
+     *
+     * 7.4.0 上上游三条锚点全部不可用（`CommentMoreMenuItemHolder`/`comment3` 全 dex 0 命中、
      * 槽位表类名不一致）→ 等价重建为**框架级剪贴板汇聚点 + 调用栈分类**，
      * 详见 feature\roam\CopyGuardPolicy.kt 与 CopyGuardFeature.kt。
      */
-    const val K_ROAM_COMMENT_COPY = "roam.comment_copy"
     const val K_ROAM_COMMENT_COPY_ENHANCE = "roam.comment_copy_enhance"
-    const val K_ROAM_COPY_COMMENT = "roam.copy_comment"
 
     /**
      * 批次7 · E 区「在外部浏览器打开链接」（2026-10-15）。上游键 `force_browser`：
@@ -1136,6 +1092,33 @@ object Prefs {
     const val K_ROAM_LIVE_FLOAT = "roam.live_float"
     const val K_ROAM_LIVE_QOE = "roam.live_qoe"
 
+    // ---- 直播间按钮移除（2026-12-02） ----
+    /** 「移除互动指令按钮」：底部互动玩法入口（`ll_interaction` / `rv_interaction`）。 */
+    const val K_ROAM_LIVE_HIDE_INTERACT = "roam.live.hide_interact"
+    /** 「移除人气票按钮」：`rank_count_popularity_entrance` / 底栏快捷送礼位（`fr_speedy_send_gift`）。 */
+    const val K_ROAM_LIVE_HIDE_POPULARITY = "roam.live.hide_popularity"
+    /** 「移除礼物按钮」：底部礼物入口（`live_send_gift` / `gift_icon` / `fr_speedy_send_gift`）。 */
+    const val K_ROAM_LIVE_HIDE_GIFT = "roam.live.hide_gift"
+    /** 「移除粉丝团按钮」：`live_bottom_fans_club_*`。 */
+    const val K_ROAM_LIVE_HIDE_FANS_CLUB = "roam.live.hide_fans_club"
+    /** 「移除购物车按钮」：`container_shop` / 购物活动标签。 */
+    const val K_ROAM_LIVE_HIDE_SHOPPING = "roam.live.hide_shopping"
+    /**
+     * 「移除更多直播按钮」：顶部第二行的 `second-line-more-live-entry`（Lynx 卡片的
+     * contentDescription）；旧候选 `live_more` / `live_more_icon` 保留。
+     *
+     * ⚠️ 不是 `more_entrance_layout` —— 那是底部输入框左侧的「更多」按钮。
+     */
+    const val K_ROAM_LIVE_HIDE_MORE = "roam.live.hide_more"
+    /** 「移除小花花按钮」：`iv_opt_inline_live_flower`。 */
+    const val K_ROAM_LIVE_HIDE_FLOWER = "roam.live.hide_flower"
+    /** 「移除帮我玩按钮」：游戏直播间的「帮我玩」互动入口（`play_together` 系 + 文案兜底）。 */
+    const val K_ROAM_LIVE_HIDE_HELP_PLAY = "roam.live.hide_help_play"
+    /** 「移除连麦按钮」：连麦入口 / 连麦状态栏（`multi_link` / `blink` 系 + 文案兜底）。 */
+    const val K_ROAM_LIVE_HIDE_LINK_MIC = "roam.live.hide_link_mic"
+    /** 「移除排行榜按钮」：顶部第二行 Lynx 榜单入口（`ll_lynx_top_left_second_line`）+ 原生 `hot_rank_view` / `pop_rank_view`。 */
+    const val K_ROAM_LIVE_HIDE_RANK = "roam.live.hide_rank"
+
     /**
      * 直播间 JSON 净化三键（2026-10-16，对齐 BiliRoamingX `json/JSONPatch.java`）。
      *
@@ -1144,7 +1127,6 @@ object Prefs {
      *
      * - [K_ROAM_REMOVE_LIVE_WATERMARK]：上游 `remove_live_watermark`，
      *   `roomInfo.newSwitchInfo["room-player-watermark"] = 0`。
-     * - [K_ROAM_LIVE_NO_BLOCK]：上游 `live_no_block`，`roomInfo.blockInfo = null`（屏蔽实名认证弹窗）。
      * - [K_ROAM_PURIFY_LIVE_POPUPS]：上游 `purify_live_popups`。
      *   ⚠️ 刻意偏离：上游是多选集合（follow / wish / banner / giftStar / plusOne / reserve / gift / task / shoppingCard），
      *   本模块暴露为**一个开关**，一次清空关注引导卡 / 心愿单卡 / 横幅 / 礼星挂件 / 连击信息
@@ -1163,7 +1145,6 @@ object Prefs {
      */
     const val K_ROAM_LIVE_PURIFY_TYPES = "roam.live_purify_types"
     const val K_ROAM_REMOVE_LIVE_WATERMARK = "roam.remove_live_watermark"
-    const val K_ROAM_LIVE_NO_BLOCK = "roam.live_no_block"
 
     /**
      * 批次8 · A 区（解锁/解析类）设置键（2026-10-15，用户指定「A 区都做了」）。
@@ -1203,8 +1184,6 @@ object Prefs {
      * 解析服务器，本模块直接改宿主自己拿回来的那份响应，**不需要任何服务器**。
      */
     const val K_ROAM_UNLOCK_PLAY_LIMIT = "roam.unlock_play_limit"
-    const val K_ROAM_SEARCH_AREA_BANGUMI = "roam.search_area_bangumi"
-    const val K_ROAM_SEARCH_AREA_MOVIE = "roam.search_area_movie"
     const val K_ROAM_ADD_BANGUMI = "roam.add_bangumi"
     const val K_ROAM_ADD_MOVIE = "roam.add_movie"
     const val K_ROAM_ADD_KOREA = "roam.add_korea"
@@ -1213,22 +1192,20 @@ object Prefs {
     /** 漫游 `Settings.BlockTips`：`AccountMine.liveTip` / `gameTips` 置 null（我的页活动条）。 */
     const val K_ROAM_BLOCK_TIPS = "roam.block_tips"
     const val K_ROAM_FORCE_TH_COMMENT = "roam.force_th_comment"
-    const val K_ROAM_DISABLE_TRY_WATCH_VIP = "roam.disable_try_watch_vip_quality"
+
+    /** 「移除关注UP主按钮」（Boolean，默认 false）：隐藏全屏播放器左上角的关注按钮与头像。 */
+    const val K_ROAM_HIDE_PLAYER_FOLLOW = "roam.hide_player_follow"
+
+    /** 「移除播放器内视频推荐列表」（Boolean，默认 false）：隐藏全屏播放器右下角滑出的推荐列表。 */
+    const val K_ROAM_HIDE_PLAYER_RECOMMEND = "roam.hide_player_recommend"
 
     /**
      * 批次36 · 「无限试用会员画质」（Boolean，默认 false）= 上游 `trial_vip_quality`。
      *
      * ★ 2026-10-30 用户：「虽然没有大会员，但是开了无限试用会员画质也应该生效啊」。
-     *   查证：菜单里那行**绑错了键** —— 它写的是 [K_ROAM_DISABLE_TRY_WATCH_VIP]
-     *   （「禁用免费试看」= [com.bilipnp.app.feature.roam.TryWatchFeature]），
-     *   而上游 `trial_vip_quality` 从未实现 ⇒ 开关打开对会员画质毫无作用。
-     *
-     * 上游语义（`TrialQualityPatch.makeVipFree`）：在 **playurl 响应**上把 `needVip` 的 DASH 流
-     * 标成 `vipFree=true`、`needVip=false`，并 `clearAb()`。本模块按同一语义实现，见
-     * [com.bilipnp.app.feature.roam.TrialVipPolicy]/`TrialVipFeature`（site 59/60/61）。
-     *
-     * ⚠ 与 [K_ROAM_DISABLE_TRY_WATCH_VIP] 是**两件事**，别再混用：
-     * 本键 = 放开会员流的 playable 标记；后者 = 让播放器不再把某档当「可试看」。
+     *   上游语义（`TrialQualityPatch.makeVipFree`）：在 **playurl 响应**上把 `needVip` 的 DASH 流
+     *   标成 `vipFree=true`、`needVip=false`，并 `clearAb()`。本模块按同一语义实现，见
+     *   [com.bilipnp.app.feature.roam.TrialVipPolicy]/`TrialVipFeature`（site 59/60/61）。
      */
     const val K_ROAM_TRIAL_VIP_QUALITY = "roam.trial_vip_quality"
 
@@ -1356,38 +1333,6 @@ object Prefs {
 
 
     /** 启用自制主题（上游 `skin` 开关）。 */
-    // ---- 换源播放（2026-11-05 重做「解锁番剧」） ----
-
-    /** 总开关：允许换源播放。 */
-    const val K_UNLOCK_ON = "unlock.on"
-
-    /** 真正启用换源（关掉只搜不换，用于调试）。 */
-    const val K_UNLOCK_SWAP = "unlock.swap_play"
-
-    /** 用户自定义源规则（AnimeFlow 同格式 JSON 数组）。 */
-    const val K_UNLOCK_SOURCES = "unlock.sources_json"
-
-    /** 上一次解析结果诊断（菜单回显）。 */
-    const val K_UNLOCK_LAST = "unlock.last_result"
-
-    /**
-     * 最近一次命中的源，格式 `url<TAB>referer<TAB>title`。
-     *
-     * 用途：内置播放器（WebView + hls.js）直接读它播放，不必再搜索一遍。
-     */
-    const val K_UNLOCK_LAST_HIT = "unlock.last_hit"
-
-    /**
-     * 双击左/右半边快退、快进的秒数（2026-11-08 用户要求可选 10~60 整数秒）。
-     *
-     * 覆盖层手势（`UnlockOverlay`）读它；菜单「播放器 → 双击快退/快进秒数」写入。
-     */
-    const val K_UNLOCK_SEEK_STEP = "unlock.seek_step"
-
-    /** 双击快退/快进的默认秒数。 */
-    const val UNLOCK_SEEK_STEP_DEFAULT = 10
-
-
     const val K_ROAM_SKIN = "roam.skin"
 
     /** 收藏集列表排序档位（[com.bilipnp.app.feature.roam.CatalogSort]）。 */
@@ -1401,23 +1346,6 @@ object Prefs {
 
     /** 禁用节日主题（2026-11-05）：把宿主的节日主题判定全部压成 false。 */
     const val K_ROAM_DISABLE_FESTIVAL_THEME = "roam.disable_festival_theme"
-
-    /**
-     * 批次8 · B 区「跳过视频激励广告」（2026-10-15）：上游键 `skip_reward_ad`。
-     *
-     * 7.4.0 实测：激励视频宿主类**不在随包 dex**（18 dex 0 命中），由运行时装配的广告 SDK 提供
-     * （`com.bilibili.adcommon.AdBootstrap`，classes14.dex），manifest 里仍声明
-     * `com.bilibili.adcommon.sdk.rewardvideo.view.GameAdVideoActivity`。
-     * 故本模块只能用「框架锚 + 类名匹配」，且**默认关**（会放弃该次奖励，见
-     * [com.bilipnp.app.feature.roam.RewardAdPolicy] 的风险段）。
-     */
-    const val K_ROAM_SKIP_REWARD_AD = "roam.skip_reward_ad"
-
-    /** 按需下载组件库（2026-11-05）：同一组件的重复下载请求合并，避免启动时批量拉一遍。 */
-    const val K_ROAM_ON_DEMAND_COMPONENTS = "roam.on_demand_components"
-
-    /** 允许三方 APP 访问私有存储（2026-11-05）：运行期把宿主 data 目录改为全局可读。 */
-    const val K_ROAM_ALLOW_PRIVATE_STORAGE = "roam.allow_private_storage"
 
     /** 净化开屏页面（2026-11-05）：单独控制启动开屏推广的去除，不再从属于去广告总闸。 */
     const val K_ROAM_PURIFY_SPLASH = "roam.purify_splash"
@@ -1553,6 +1481,7 @@ object Prefs {
         K_SPONSOR_SERVER_CUSTOM, K_SPONSOR_SERVER_OFF, K_SPONSOR_SERVER_ACTIVE,
         K_SPONSOR_SERVER_ON_CUSTOM,
         K_ADBLOCK_HONOR, K_ADBLOCK_LIVE_ORDER, K_ADBLOCK_RELATE_PROMO,
+        K_ADBLOCK_VIDEO_RELATE_CLEAN, K_ADBLOCK_VIDEO_RESERVATION,
         K_ADBLOCK_COMMENT_KEYWORDS, K_ADBLOCK_COMMENT_REGEX,
         K_ADBLOCK_COMMENT_ONLYAT, K_ADBLOCK_COMMENT_LEVEL, K_ADBLOCK_COMMENT_GOODS,
         K_ADBLOCK_COMMENT_FEEDBACK,
@@ -1560,26 +1489,26 @@ object Prefs {
         K_ROAM_BLOCK_TOP_ACTIVITY,
         K_ADBLOCK_SEARCH_KEYWORDS, K_ADBLOCK_SEARCH_KEYWORDS_ON, K_ADBLOCK_SEARCH_REGEX,
         K_ADBLOCK_SEARCH_TYPES,
-        K_ADBLOCK_SEARCH_PURIFY_TYPES,
+        K_ADBLOCK_SEARCH_HIDE_TRENDING, K_ADBLOCK_SEARCH_HIDE_DISCOVER,
+        K_ADBLOCK_SEARCH_HIDE_INPUT_TEXT, K_ADBLOCK_SEARCH_CLEAN,
+        K_ADBLOCK_SEARCH_HIDE_FEEDBACK,
         K_ADBLOCK_BLOCK_BANGUMI_ADS,
         K_ADBLOCK_RM_VIP_TIP,
         K_HOME_RM_SEARCH_TEXT,
         K_ROAM_UNLOCK_GIF,
         K_ADBLOCK_DISABLE_AVIF,
-        K_ADBLOCK_DISALLOW_PRIVACY,
         K_ROAM_FORCE_OLD_FAV,
         K_ROAM_DISABLE_P2P_UPLOAD,
-        K_ROAM_DISABLE_WEBVIEW_ALERT,
                 K_ADBLOCK_BLOCK_COMMENT, K_ADBLOCK_COMMENT_GUIDE, K_ADBLOCK_WORD_SEARCH,
         K_ADBLOCK_PURIFY_SPACE, K_ADBLOCK_PURIFY_GAME, K_ADBLOCK_PURIFY_REDDOT,
-        K_ADBLOCK_NO_LIVE_MASK, K_ADBLOCK_RM_CMD_DMS, K_ADBLOCK_RM_UGC_SEASON,
+        K_ADBLOCK_RM_CMD_DMS, K_ADBLOCK_RM_UGC_SEASON,
     K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, K_ADBLOCK_BLOCK_PAUSE_AD, K_ADBLOCK_BLOCK_VIDEO_MENTIONS,
         K_ADBLOCK_HOME_TABS,
         K_ADBLOCK_RM_UP_VIP_LABEL, K_ADBLOCK_RM_MY_VIP_BANNER, K_ADBLOCK_BLOCK_UPDATE,
         K_ADBLOCK_SPACE_KEYS,
         K_COMPAT_COMMENT_IMAGE, K_COMPAT_SMALL_STATION, K_COMPAT_UGC_SEASON_MULTIPART,
         K_COMPAT_WATCH_LATER, K_COMPAT_PLAYER_UNITE, K_COMPAT_CHARGE_ENTRY,
-        K_ROAM_RELATE_MODE, K_ROAM_DYN_TYPES, K_ROAM_DYN_KEYWORDS, K_ROAM_DYN_REGEX,
+        K_ROAM_RELATE_MODE, K_ROAM_DYN_TYPES, K_ROAM_DYN_HIDE_UP_RECOMMEND, K_ROAM_DYN_KEYWORDS, K_ROAM_DYN_REGEX,
         K_ROAM_DYN_TYPES_ENABLED, K_ROAM_DYN_UP, K_ROAM_DYN_UID, K_ROAM_DYN_TOPIC,
         K_ROAM_DYN_KW_CONTENT_ENABLED, K_ROAM_DYN_KW_UP_ENABLED,
         K_ROAM_DYN_KW_UID_ENABLED, K_ROAM_DYN_KW_TOPIC_ENABLED,
@@ -1587,10 +1516,6 @@ object Prefs {
         K_ROAM_DYN_PLAY_FILTER, K_ROAM_DYN_PLAY_RANGE,
         K_ROAM_DYN_COMMENT_FILTER, K_ROAM_DYN_COMMENT_RANGE,
         K_ROAM_DYN_LIKE_FILTER, K_ROAM_DYN_LIKE_RANGE,
-
- K_ROAM_ENABLE_AV,
-
-
 
         K_ROAM_HOME_BLOCK_POPULAR_TOP, K_ROAM_HOME_BLOCK_POPULAR_TOPIC,
         K_ROAM_HOME_BLOCK_POPULAR_UP, K_ROAM_HOME_BLOCK_POPULAR_LIVE,
@@ -1601,14 +1526,13 @@ object Prefs {
         K_VIDEO_RELATE_ONLY_AV, K_VIDEO_RELATE_NOTHING, K_VIDEO_STORY_TYPES,
         K_ROAM_SPACE_IGNORE_BLACKLIST,
         K_ROAM_SPACE_HIDE_SHOP_ENTRY, K_ROAM_SPACE_HIDE_SHOP_TAB,
-        K_ROAM_SPACE_HIDE_CHARGE_QA, K_ROAM_SPACE_HIDE_GUARD, K_ROAM_SPACE_HIDE_CHARGE_BUTTON,
+        K_ROAM_SPACE_HIDE_CHARGE_QA, K_ROAM_SPACE_HIDE_GUARD, K_ROAM_SPACE_HIDE_CHARGE_BUTTON, K_ROAM_SPACE_HIDE_RESERVATION,
         K_ROAM_QN_HALF, K_ROAM_QN_FULL_WIFI,
         K_ROAM_QN_FULL_MOBILE, K_ROAM_QN_MINI, K_ROAM_NUMBER_EXACT,
         K_ROAM_NOLOCK_ORIENTATION,
         K_ROAM_COMMENT_CHECK, K_ROAM_LIVE_MAX_QN, K_ROAM_FIX_SPACE,
         K_ROAM_LONG_PRESS_SPEED,
         K_ROAM_DISPLAY_SCALE,
-        K_ROAM_AUTO_COUPON,
         K_ROAM_SUBTITLE_TRANSLATE,
         K_ROAM_SUBTITLE_GENERATE,
         K_ROAM_THAI_HISTORY,
@@ -1620,7 +1544,7 @@ object Prefs {
         K_ROAM_TEXT_FOLD_COMMENT_MAX_LINES, K_ROAM_TEXT_FOLD_DYN_MAX_LINES, K_ROAM_TEXT_FOLD_DYN_LINES_TO_ALL,
         K_ROAM_UID_COPY_NO_PREFIX,
         K_ROAM_AVATAR_TO_MINE, K_ROAM_DRAWER_STYLE, K_ROAM_MINE_HIDE,
-        K_ROAM_COMMENT_COPY, K_ROAM_COMMENT_COPY_ENHANCE, K_ROAM_COPY_COMMENT,
+        K_ROAM_COMMENT_COPY_ENHANCE,
         K_ROAM_FORCE_BROWSER, K_ROAM_CUSTOM_LINK, K_ROAM_SAVE_IMAGE,
         K_ROAM_CUSTOM_DOWNLOAD_THREAD, K_ROAM_DOWNLOAD_THREAD_COUNT,
         K_ROAM_PLAYBACK_SPEED, K_ROAM_PLAYBACK_SPEED_VALUE, K_ROAM_PLAYBACK_SPEED_DEFAULT,
@@ -1631,15 +1555,18 @@ object Prefs {
         K_ROAM_SUBTITLE_SAVE, K_ROAM_HOME_FILTER,
         K_ROAM_FIX_REGION, K_ROAM_FIX_REGION_HOST, K_ROAM_FIX_REGION_ROUTE,
         K_ROAM_LIVE_FLOAT, K_ROAM_LIVE_QOE,
+        K_ROAM_LIVE_HIDE_INTERACT, K_ROAM_LIVE_HIDE_POPULARITY,
+        K_ROAM_LIVE_HIDE_GIFT, K_ROAM_LIVE_HIDE_FANS_CLUB,
+        K_ROAM_LIVE_HIDE_SHOPPING, K_ROAM_LIVE_HIDE_MORE, K_ROAM_LIVE_HIDE_FLOWER, K_ROAM_LIVE_HIDE_HELP_PLAY, K_ROAM_LIVE_HIDE_LINK_MIC, K_ROAM_LIVE_HIDE_RANK,
         K_ROAM_PURIFY_LIVE_POPUPS, K_ROAM_LIVE_PURIFY_TYPES,
-        K_ROAM_REMOVE_LIVE_WATERMARK, K_ROAM_LIVE_NO_BLOCK,
+        K_ROAM_REMOVE_LIVE_WATERMARK,
         K_ROAM_MAIN_FUNC, K_ROAM_HK_SERVER, K_ROAM_TH_SERVER, K_ROAM_TW_SERVER, K_ROAM_CN_SERVER,
         K_ROAM_ACCESS_KEY, K_ROAM_ALLOW_DOWNLOAD, K_ROAM_FIX_DOWNLOAD, K_ROAM_ALLOW_MINI_PLAY,
         K_ROAM_UNLOCK_PLAY_LIMIT,
-        K_ROAM_SEARCH_AREA_BANGUMI, K_ROAM_SEARCH_AREA_MOVIE,
         K_ROAM_ADD_BANGUMI, K_ROAM_ADD_MOVIE, K_ROAM_ADD_KOREA,
         K_ROAM_ADD_ARTICLE_TAB, K_ROAM_BLOCK_TIPS,
-        K_ROAM_FORCE_TH_COMMENT, K_ROAM_DISABLE_TRY_WATCH_VIP, K_ROAM_TRIAL_VIP_QUALITY, K_ROAM_TRIAL_VIP_DESIRED,
+        K_ROAM_FORCE_TH_COMMENT, K_ROAM_TRIAL_VIP_QUALITY, K_ROAM_TRIAL_VIP_DESIRED,
+        K_ROAM_HIDE_PLAYER_FOLLOW, K_ROAM_HIDE_PLAYER_RECOMMEND,
         K_ROAM_MEMBER_AUDIO,
         K_ROAM_COVER_RATIO,
         K_ROAM_HIDE_BOTTOM_ENABLED,
@@ -1654,17 +1581,7 @@ object Prefs {
         K_ROAM_CUSTOM_THEME,
         K_ROAM_THEME_JSON,
         K_ROAM_SKIN,
-    K_UNLOCK_ON,
-    K_UNLOCK_SWAP,
-    K_UNLOCK_SOURCES,
-    K_UNLOCK_LAST,
-        K_UNLOCK_LAST_HIT,
-        // 2026-11-08：这两个键漏加白名单 ⇒ 设置页点了立刻弹回（写入被 drop unknown key 拦掉）。
-        K_UNLOCK_SEEK_STEP,
         K_ROAM_DISABLE_FESTIVAL_THEME,
-        K_ROAM_SKIP_REWARD_AD,
-    K_ROAM_ON_DEMAND_COMPONENTS,
-    K_ROAM_ALLOW_PRIVATE_STORAGE,
     K_ROAM_PURIFY_SPLASH,
         K_ROAM_SUBTITLE_FORCE_HANS,
         K_ROAM_SUBTITLE_FORCE_MULTI,
@@ -1756,6 +1673,8 @@ object Prefs {
         K_ADBLOCK_HONOR to true,
         K_ADBLOCK_LIVE_ORDER to true,
         K_ADBLOCK_RELATE_PROMO to true,
+        K_ADBLOCK_VIDEO_RELATE_CLEAN to false,
+        K_ADBLOCK_VIDEO_RESERVATION to false,
         // 评论过滤：默认全关（装上即无行为变化，BLOCKER-3）
         K_ADBLOCK_COMMENT_KEYWORDS to "",
         K_ADBLOCK_COMMENT_REGEX to false,
@@ -1794,6 +1713,7 @@ object Prefs {
         "roam.home.seen_rnames" to "",
         // 动态类型过滤：默认空 = 关（装上即无行为变化，BLOCKER-3）
         K_ROAM_DYN_TYPES to "",
+        K_ROAM_DYN_HIDE_UP_RECOMMEND to false,
         K_ROAM_DYN_TYPES_ENABLED to true,
         K_ROAM_DYN_UP to "", K_ROAM_DYN_UID to "", K_ROAM_DYN_TOPIC to "",
         K_ROAM_DYN_KW_CONTENT_ENABLED to true, K_ROAM_DYN_KW_UP_ENABLED to true,
@@ -1809,17 +1729,19 @@ object Prefs {
         K_ADBLOCK_SEARCH_KEYWORDS_ON to true,
         K_ADBLOCK_SEARCH_REGEX to false,
         K_ADBLOCK_SEARCH_TYPES to "",
-        K_ADBLOCK_SEARCH_PURIFY_TYPES to "",
+        K_ADBLOCK_SEARCH_HIDE_TRENDING to false,
+        K_ADBLOCK_SEARCH_HIDE_DISCOVER to false,
+        K_ADBLOCK_SEARCH_HIDE_INPUT_TEXT to false,
+        K_ADBLOCK_SEARCH_CLEAN to false,
+        K_ADBLOCK_SEARCH_HIDE_FEEDBACK to false,
         // 番剧页面广告 / 视频详情页大会员提示 / GIF 上传：默认关（装上即无行为变化，BLOCKER-3）
         K_ADBLOCK_BLOCK_BANGUMI_ADS to false,
         K_ADBLOCK_RM_VIP_TIP to false,
         K_HOME_RM_SEARCH_TEXT to false,
         K_ROAM_UNLOCK_GIF to false,
         K_ADBLOCK_DISABLE_AVIF to false,
-        K_ADBLOCK_DISALLOW_PRIVACY to false,
         K_ROAM_FORCE_OLD_FAV to false,
         K_ROAM_DISABLE_P2P_UPLOAD to false,
-        K_ROAM_DISABLE_WEBVIEW_ALERT to false,
         // 批1净化补全：默认全关（BLOCKER-3）
         K_ADBLOCK_BLOCK_COMMENT to false,
         K_ADBLOCK_COMMENT_GUIDE to false,
@@ -1827,7 +1749,6 @@ object Prefs {
         K_ADBLOCK_PURIFY_SPACE to false,
         K_ADBLOCK_PURIFY_GAME to false,
         K_ADBLOCK_PURIFY_REDDOT to false,
-        K_ADBLOCK_NO_LIVE_MASK to false,
         K_ADBLOCK_HOME_TABS to "",
         K_ADBLOCK_RM_CMD_DMS to false,
     K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER to false,
@@ -1877,6 +1798,7 @@ object Prefs {
         K_ROAM_SPACE_HIDE_CHARGE_QA to false,
         K_ROAM_SPACE_HIDE_GUARD to false,
         K_ROAM_SPACE_HIDE_CHARGE_BUTTON to false,
+        K_ROAM_SPACE_HIDE_RESERVATION to false,
         K_ROAM_QN_HALF to "0",
         K_ROAM_QN_FULL_WIFI to "0",
         K_ROAM_QN_FULL_MOBILE to "0",
@@ -1888,7 +1810,6 @@ object Prefs {
         K_ROAM_FIX_SPACE to false,
         K_ROAM_LONG_PRESS_SPEED to "0",
         K_ROAM_DISPLAY_SCALE to "1.0",
-        K_ROAM_AUTO_COUPON to false,
         K_ROAM_SUBTITLE_TRANSLATE to "off",
         // 生成字幕：默认关（BLOCKER-3 —— 装上即无行为变化；原本这一行是灰字占位，没有键）
         K_ROAM_SUBTITLE_GENERATE to false,
@@ -1906,11 +1827,7 @@ object Prefs {
         K_ROAM_LIVE_NO_SWITCH to false,
         K_ROAM_TEENAGERS_DIALOG to false,
         K_ROAM_DIALOG_BLUR to false,
-        K_ROAM_MUSIC_NOTIFICATION to false,
-        K_ROAM_PURIFY_SHARE to false,
-        K_ROAM_MINI_PROGRAM to false,
         K_ROAM_AUTO_LIKE to false,
-        K_ROAM_ENABLE_AV to false,
 
         K_ROAM_HIDE_FOLLOW_BUTTON to false,
         K_ROAM_TEXT_FOLD_COMMENT_MAX_LINES to 6,
@@ -1920,10 +1837,8 @@ object Prefs {
         K_ROAM_AVATAR_TO_MINE to false,
         K_ROAM_DRAWER_STYLE to "off",
         K_ROAM_MINE_HIDE to "",
-        // 批次7 复制治理：默认全关（BLOCKER-3 —— 装上即无任何行为变化）
-        K_ROAM_COMMENT_COPY to false,
+        // 批次7 复制治理：单开关「长按自由复制」，默认关（BLOCKER-3 —— 装上即无任何行为变化）
         K_ROAM_COMMENT_COPY_ENHANCE to false,
-        K_ROAM_COPY_COMMENT to false,
         K_ROAM_FORCE_BROWSER to false,
         // 批次7 · 自定义链接：动作行，存"上次输入的深链"，空 = 未设置
         K_ROAM_CUSTOM_LINK to "",
@@ -1958,11 +1873,20 @@ object Prefs {
         K_ROAM_FIX_REGION_ROUTE to "",
         K_ROAM_LIVE_FLOAT to false,
         K_ROAM_LIVE_QOE to false,
+        K_ROAM_LIVE_HIDE_INTERACT to false,
+        K_ROAM_LIVE_HIDE_POPULARITY to false,
+        K_ROAM_LIVE_HIDE_GIFT to false,
+        K_ROAM_LIVE_HIDE_FANS_CLUB to false,
+        K_ROAM_LIVE_HIDE_SHOPPING to false,
+        K_ROAM_LIVE_HIDE_MORE to false,
+        K_ROAM_LIVE_HIDE_FLOWER to false,
+        K_ROAM_LIVE_HIDE_HELP_PLAY to false,
+        K_ROAM_LIVE_HIDE_LINK_MIC to false,
+        K_ROAM_LIVE_HIDE_RANK to false,
         // 直播间 JSON 净化三键（上游 JSONPatch：watermark / blockInfo / 卡片类浮窗），默认关
         K_ROAM_PURIFY_LIVE_POPUPS to false,
         K_ROAM_LIVE_PURIFY_TYPES to "",
         K_ROAM_REMOVE_LIVE_WATERMARK to false,
-        K_ROAM_LIVE_NO_BLOCK to false,
         // 批次8 · A 区（解锁/解析类）：开关一律默认关，服务器/密钥一律默认空（不内置任何第三方服务器）
         K_ROAM_MAIN_FUNC to false,
         K_ROAM_HK_SERVER to "",
@@ -1974,15 +1898,15 @@ object Prefs {
         K_ROAM_FIX_DOWNLOAD to false,
         K_ROAM_ALLOW_MINI_PLAY to false,
         K_ROAM_UNLOCK_PLAY_LIMIT to false,
-        K_ROAM_SEARCH_AREA_BANGUMI to false,
-        K_ROAM_SEARCH_AREA_MOVIE to false,
         K_ROAM_ADD_BANGUMI to false,
         K_ROAM_ADD_MOVIE to false,
         K_ROAM_ADD_KOREA to false,
         K_ROAM_ADD_ARTICLE_TAB to false,
         K_ROAM_BLOCK_TIPS to false,
         K_ROAM_FORCE_TH_COMMENT to false,
-        K_ROAM_DISABLE_TRY_WATCH_VIP to false,
+        K_ROAM_HIDE_PLAYER_FOLLOW to false,
+        K_ROAM_HIDE_PLAYER_RECOMMEND to false,
+        K_DECODER_MODE to "auto",
         // 无限试用会员画质（上游 trial_vip_quality）：默认关（BLOCKER-3）
         K_ROAM_TRIAL_VIP_QUALITY to false,
         // 当前记住的会员档（0 = 没选；只在面板选档时写入，见 QualityFeature.remember）
@@ -2059,15 +1983,7 @@ object Prefs {
     "roam.emoji_pack_url" to "",
         K_ROAM_THEME_JSON to "",
         K_ROAM_SKIN to false,
-    K_UNLOCK_ON to false,
-    K_UNLOCK_SWAP to false,
-    K_UNLOCK_SOURCES to "",
-    K_UNLOCK_LAST to "",
-        K_UNLOCK_LAST_HIT to "",
         K_ROAM_DISABLE_FESTIVAL_THEME to false,
-        K_ROAM_SKIP_REWARD_AD to false,
-    K_ROAM_ON_DEMAND_COMPONENTS to false,
-    K_ROAM_ALLOW_PRIVATE_STORAGE to false,
     K_ROAM_PURIFY_SPLASH to false,
         K_ROAM_SUBTITLE_FORCE_HANS to false,
         K_ROAM_SUBTITLE_FORCE_MULTI to false,
@@ -2183,7 +2099,7 @@ object Prefs {
     }
 
     /**
-     * 「多选集合」键读取 —— 如 [K_ADBLOCK_SEARCH_TYPES]、[K_ADBLOCK_SEARCH_PURIFY_TYPES]。
+     * 「多选集合」键读取 —— 如 [K_ADBLOCK_SEARCH_TYPES]。
      *
      * ★ 为什么不是 `SharedPreferences.getStringSet`：本模块的**存储约定**是
      * 「上游 StringSet 键一律存成换行/逗号分隔的 String」（见 [K_ROAM_HIDE_BOTTOM_ITEMS]、

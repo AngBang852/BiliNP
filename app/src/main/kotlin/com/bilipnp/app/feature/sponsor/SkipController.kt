@@ -36,7 +36,9 @@ class SkipController(
     private val modeOf: (SponsorCategory) -> CategoryMode,
     private val minSegmentMs: Long = DEFAULT_MIN_SEGMENT_MS,
     private val skipWhenEnteringMiddle: Boolean = true,
+    private val minimumDuration: (() -> Long)? = null,
 ) {
+    private fun minDuration() = (minimumDuration?.invoke() ?: minSegmentMs).coerceAtLeast(0L)
 
     private var segments: List<SkipSegment> = emptyList()
     private val consumed = HashSet<String>()
@@ -100,7 +102,7 @@ class SkipController(
 
     /** `activeBy` 过滤语义：非 DISABLED 且时长 ≥ 最短阈值。 */
     fun isActive(segment: SkipSegment): Boolean =
-        modeOf(segment) != CategoryMode.DISABLED && segment.durationMs >= minSegmentMs
+        modeOf(segment) != CategoryMode.DISABLED && segment.durationMs >= minDuration()
 
     /**
      * 判定当前位置是否需要跳转 / 静音。
@@ -127,7 +129,7 @@ class SkipController(
         var decision: SkipDecision = SkipDecision.None
         for (s in segments) {
             if (s.action != ActionType.SKIP) continue
-            if (s.durationMs < minSegmentMs) continue
+            if (s.durationMs < minDuration()) continue
             if (modeOf(s) != CategoryMode.AUTO_SKIP) continue
             if (s.uuid.isNotEmpty() && s.uuid in consumed) continue
 
@@ -169,7 +171,7 @@ class SkipController(
         val hit = segments.firstOrNull { s ->
             s.action == ActionType.MUTE &&
                 modeOf(s) == CategoryMode.AUTO_SKIP &&
-                s.durationMs >= minSegmentMs &&
+                s.durationMs >= minDuration() &&
                 positionMs >= s.startMs && positionMs < s.endMs
         }
         val shouldMute = hit != null
@@ -183,15 +185,15 @@ class SkipController(
      * 连续播放进入；深处 seek 落入不提示，上游 shouldPresentManualNotice 同语义）。
      * 调用方负责同一片段的展示去重与离开后的 dismiss。
      */
-    fun manualCandidate(positionMs: Long, nowMs: Long = System.currentTimeMillis()): SkipSegment? {
+    fun manualCandidate(positionMs: Long, nowMs: Long = System.currentTimeMillis(), includeSeekInside: Boolean = false): SkipSegment? {
         if (positionMs < 0L) return null
         val elapsed = if (prevAtMs > 0L) (nowMs - prevAtMs).coerceAtLeast(0L) else null
         for (s in segments) {
-            if (s.durationMs < minSegmentMs) continue
+            if (s.durationMs < minDuration()) continue
             if (modeOf(s) != CategoryMode.MANUAL_SKIP) continue
             val inside = positionMs >= s.startMs && positionMs < s.endMs
             if (!inside) continue
-            if (positionMs > s.startMs + SkipGate.SEGMENT_START_WINDOW_MS) {
+            if (!includeSeekInside && positionMs > s.startMs + SkipGate.SEGMENT_START_WINDOW_MS) {
                 val entered = SkipGate.enteredContinuously(
                     prevPositionMs.takeIf { it >= 0 }, positionMs, s.startMs, elapsed,
                 )

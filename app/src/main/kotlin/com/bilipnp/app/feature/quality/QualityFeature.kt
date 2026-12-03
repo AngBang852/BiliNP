@@ -250,9 +250,7 @@ object QualityFeature {
 
         }  // end if (svc != null)
 
-        // ---- site 4/5：VIP 谓词（窗口化，绝不全局伪造） --------------------------
-        installVipPredicate(xp, cl, VIP_USER, site = 4, sig = "$VIP_USER#isEffectiveVip")
-        installVipPredicate(xp, cl, VIP_EXTRA, site = 5, sig = "$VIP_EXTRA#isEffectiveVip")
+        // 账号会员状态由宿主保留；旧版本的默认清晰度和拨档观察不依赖替换会员判定。
 
         // ---- site 6/7/10：请求改写（qn / fourk / fnval） --------------------------
         rewriteRequests(xp, cl)

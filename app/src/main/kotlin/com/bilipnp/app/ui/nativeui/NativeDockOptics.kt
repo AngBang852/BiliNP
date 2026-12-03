@@ -55,6 +55,7 @@ internal class NativeDockOptics(ctx: Context, private val layerOwner: View? = nu
     private var tx = .5f; private var ty = .5f; private var drag = 0f; private var speed = 0f
     private var pressure = 0f; private var spring = 0f
     private var positionAnim: ValueAnimator? = null; private var pressAnim: ValueAnimator? = null
+    private var positionShift = 0f
     private val drop = DockDropMotion()
     private var lastTick = 0L
     private var pendingTick = false
@@ -101,6 +102,16 @@ internal class NativeDockOptics(ctx: Context, private val layerOwner: View? = nu
         redraw()
     }
     fun keyboardFocus(x: Float?) { focusX = x ?: Float.NaN; redraw() }
+
+    // Called immediately before place() when a host rail moves within the same window. Rebase
+    // the painted center/edges (and any in-flight fallback animation), not just the prior target.
+    fun rebaseHostX(delta: Float) {
+        if (!hostLayer || !delta.isFinite() || delta == 0f || center.isNaN()) return
+        center += delta; target += delta
+        positionShift += delta
+        drop.translate(delta)
+    }
+
     fun place(x: Float, y: Float, w: Float, h: Float, animated: Boolean, tracking: Boolean = false) {
         if (released) return
         cy=y;cw=w;ch=h
@@ -112,15 +123,16 @@ internal class NativeDockOptics(ctx: Context, private val layerOwner: View? = nu
             }else{drop.aim(x,w,0f,cap);startDrop()}
             target=x;redraw();return
         }
-        if (animated && target == x && positionAnim?.isRunning == true) return
-        val from=center;target=x;positionAnim?.cancel();positionAnim=null
+        val animate = animated && UiPrefs.motionOn()
+        if (animate && target == x && positionAnim?.isRunning == true) { redraw(); return }
+        val from=center;target=x;positionAnim?.cancel();positionAnim=null;positionShift=0f
         // Follow each selected page even at rest; selection does not change button ink or create a ripple.
-        if (from.isNaN() || !animated || abs(x-from)<.6f || !UiPrefs.motionOn()) {
+        if (from.isNaN() || !animate || abs(x-from)<.6f) {
             center=x; redraw(); return
         }
         positionAnim=ValueAnimator.ofFloat(from,x).apply {
             duration=190L;interpolator=XmarkTheme.SPRING_SM
-            addUpdateListener{ center=it.animatedValue as Float;redraw() };start()
+            addUpdateListener{ center=(it.animatedValue as Float)+positionShift;redraw() };start()
         }
     }
     fun contact(x: Float, y: Float, dx: Float, vx: Float) {

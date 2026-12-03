@@ -51,7 +51,6 @@ internal object HiddenGatePolicy {
         "实验组总闸：上游把一组功能写成「总闸 && 该项开关」才生效；关时本模块对应开关同样不生效（与上游一致）"
 
     internal const val SITE_PURIFY_GAME = "C0012ab.java:119-125"
-    internal const val SITE_SEARCH_AREA = "R0.java:461/2492/2706"
     internal const val SITE_VIDEO_FLAGS = "He.java:379-384"
 
     /** 一项被总闸门控的功能：本模块开关键 + 上游键 + 上游站点 + 人话说明。 */
@@ -81,14 +80,6 @@ internal object HiddenGatePolicy {
         Gated(
             Prefs.K_ADBLOCK_PURIFY_GAME, "purify_game", SITE_PURIFY_GAME,
             "首页标签里的游戏入口（净化游戏的门控部分）",
-        ),
-        Gated(
-            Prefs.K_ROAM_SEARCH_AREA_BANGUMI, "search_area_bangumi", SITE_SEARCH_AREA,
-            "其它地区番剧搜索", runtime = false,
-        ),
-        Gated(
-            Prefs.K_ROAM_SEARCH_AREA_MOVIE, "search_area_movie", SITE_SEARCH_AREA,
-            "其它地区影剧搜索", runtime = false,
         ),
     )
 

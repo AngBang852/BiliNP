@@ -16,15 +16,15 @@ import org.junit.Test
 class SplashAdPathsTest {
 
     @Test
-    fun `class names match 7_4_0 dex`() {
-        assertEquals("tv.danmaku.bili.ui.splash.ad.model.Splash", SplashAdPaths.SPLASH_CLASS)
+    fun `class names match 9_21 dex`() {
+        assertEquals("tv.danmaku.bili.ui.splash.brand.model.BrandShowInfo", SplashAdPaths.SPLASH_CLASS)
         assertEquals(
-            "tv.danmaku.bili.ui.splash.ad.model.SplashData\$ShowStrategy",
+            "tv.danmaku.bili.splash.ad.model.SplashShowStrategy",
             SplashAdPaths.SHOW_STRATEGY_CLASS,
         )
         assertEquals("tv.danmaku.bili.ui.splash.ad.z", SplashAdPaths.HELPER_CLASS)
         assertEquals(
-            "tv.danmaku.bili.ui.splash.ad.page.HotSplashActivity",
+            "tv.danmaku.bili.splash.ad.page.HotSplashActivity",
             SplashAdPaths.HOT_SPLASH_ACTIVITY,
         )
         assertEquals(
@@ -36,8 +36,9 @@ class SplashAdPathsTest {
     @Test
     fun `method names match dex`() {
         assertEquals("isValid", SplashAdPaths.METHOD_IS_VALID)
+        assertEquals("isEmptyAd", SplashAdPaths.METHOD_STRATEGY_VALID)
         assertEquals("k", SplashAdPaths.METHOD_HOT_LAUNCH)
-        assertEquals("r", SplashAdPaths.METHOD_EVENT_ATTACH)
+        assertEquals("g", SplashAdPaths.METHOD_EVENT_ATTACH)
     }
 
     @Test
@@ -68,7 +69,11 @@ class SplashAdPathsTest {
         assertTrue(SplashAdPaths.ALL_SIGS.contains(SplashAdPaths.SIG_HOT_LAUNCH))
         assertTrue(SplashAdPaths.ALL_SIGS.contains(SplashAdPaths.SIG_EVENT_SPLASH))
         for (sig in SplashAdPaths.ALL_SIGS) {
-            assertTrue(sig, sig.endsWith("#isValid") || sig.contains("#k(") || sig.contains("#r("))
+            assertTrue(
+                sig,
+                sig.endsWith("#isValid") || sig.endsWith("#isEmptyAd") ||
+                    sig.contains("#onCreate(") || sig.contains("#g("),
+            )
         }
     }
 

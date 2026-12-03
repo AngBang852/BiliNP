@@ -33,7 +33,7 @@ import java.lang.reflect.Modifier
  *   `drawer_style` 两键合一，见 [drawerStyleValue]）；
  * - [K_ROAM_MINE_HIDE]         → AccountMine：按标题集隐藏分区/项目/按钮/提示条
  *   （漫游 `customize_drawer` + `hided_drawer_items`，见 [applyMineHide]）；
- * - [K_ADBLOCK_NO_LIVE_MASK]  → 直播间 bean：`areaMaskInfo`=null（漫游 no_live_mask）。
+ * - [K_ADBLOCK_PURIFY_REDDOT]  → 我的页红点（AccountMine.redDot）。
  *
  * 红线：
  * 1. 类不存在 / 字段反射失败 = 该维度跳过并如实登记，绝不抛出（PROTECTIVE）；
@@ -52,7 +52,6 @@ object JsonHookFeature {
     private const val ACCOUNT_MINE = "tv.danmaku.bili.ui.main2.api.AccountMine"
     private const val LIVE_ROOM_INFO =
         "com.bilibili.bililive.videoliveplayer.net.beans.gateway.roominfo.BiliLiveRoomInfo"
-    private const val MASK_FIELD = "areaMaskInfo"
 
     /** 首页标签响应（7.4.0 classes9 实证；8.99 在 classes13/27 同名）。 */
     internal const val TAB_RESPONSE = "tv.danmaku.bili.ui.main2.resource.MainResourceManager\$TabResponse"
@@ -203,11 +202,9 @@ object JsonHookFeature {
             HiddenGateFeature.gate(Prefs.bool(Prefs.K_ADBLOCK_PURIFY_GAME, false)) ||
             Prefs.bool(Prefs.K_ADBLOCK_PURIFY_REDDOT, false) ||
             Prefs.bool(Prefs.K_ADBLOCK_RM_MY_VIP_BANNER, false) ||
-            Prefs.bool(Prefs.K_ADBLOCK_NO_LIVE_MASK, false) ||
             // ★ 2026-10-31：净化直播间浮窗改成多选集合（旧 Bool 键仍参与门控，见 LivePurifyPolicy.current）
             com.bilipnp.app.feature.roam.LivePurifyPolicy.current().isNotEmpty() ||
             Prefs.bool(Prefs.K_ROAM_REMOVE_LIVE_WATERMARK, false) ||
-            Prefs.bool(Prefs.K_ROAM_LIVE_NO_BLOCK, false) ||
             Prefs.bool(Prefs.K_ROAM_BLOCK_TIPS, false) ||
             // 批次14：屏蔽个性化推荐指引（`RecommendModeGuidanceConfig` → null）也挂在这个钩面上
             Prefs.bool(Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE, false) ||
@@ -215,10 +212,8 @@ object JsonHookFeature {
             //   之前漏在总门控外，菜单勾了但 JsonHookFeature 根本不装。
             HomeTabPolicy.parse(Prefs.string(HomeTabPolicy.KEY)).isNotEmpty() ||
             drawerOn || hiddenTitles.isNotEmpty()
-        if (!anyTargetOn) {
-            HookRegistry.register(F, 22, sig, resolved = true, armed = false, reason = "disabled by config")
-            return
-        }
+        // 2026-12-02：常装 fastjson 钩面 —— 各维度在 dispatch 里现查开关，
+        // 用户改菜单后不需要重启宿主（直播浮窗/水印等尤其明显）。
         val ok = runCatching {
             val json = Class.forName(FASTJSON, false, cl)
             val entries = json.declaredMethods.filter { isJsonParseEntry(it) }
@@ -297,12 +292,9 @@ object JsonHookFeature {
                     .onFailure { Logger.d("roam", "mine_entry inject failed: ${it.javaClass.simpleName}") }
             }
             LIVE_ROOM_INFO -> {
-                if (Prefs.bool(Prefs.K_ADBLOCK_NO_LIVE_MASK, false)) clearLiveMask(result)
                 // ★ 2026-10-31：多选集合（内部兼容旧 Bool 键）
                 purifyLivePopups(result)
                 if (Prefs.bool(Prefs.K_ROAM_REMOVE_LIVE_WATERMARK, false)) removeLiveWatermark(result)
-                // 屏蔽实名认证弹窗：上游 `live_no_block` → `roomInfo.blockInfo = null`
-                if (Prefs.bool(Prefs.K_ROAM_LIVE_NO_BLOCK, false)) setField(result, "blockInfo", null)
             }
             TAB_RESPONSE -> purifyHomeTabs(result)
         }
@@ -687,11 +679,6 @@ object JsonHookFeature {
     /** AccountMine：vipSectionRight=null（漫游 C0012ab L250-253）。 */
     private fun clearVipBanner(mine: Any) {
         setField(mine, "vipSectionRight", null)
-    }
-
-    /** 直播间 bean：areaMaskInfo=null（漫游 no_live_mask；字段缺失=老版本形态，跳过）。 */
-    private fun clearLiveMask(info: Any) {
-        setField(info, MASK_FIELD, null)
     }
 
     /**

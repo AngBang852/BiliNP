@@ -22,15 +22,48 @@ internal object UniteSponsorPlayer {
     @Volatile private var source: ActiveSource? = null
     private val progressPending = AtomicBoolean()
     private var lastCheckAt = 0L // main thread only
+    private class PendingSource(player: Any, media: Any) {
+        val player = WeakReference(player)
+        val media = WeakReference(media)
+    }
+    @Volatile private var pendingSource: PendingSource? = null
+    private var readActiveResource: ((Any, Any?) -> Boolean)? = null
+
+    /** Used only by the foreground details page. The verified source and seek stay on the same player. */
+    fun sampleForeground(checkPosition: Boolean) {
+        val pending = pendingSource
+        if (pending != null) {
+            val player = pending.player.get()
+            val media = pending.media.get()
+            if (player == null || media == null) {
+                if (pendingSource === pending) pendingSource = null
+            } else if (readActiveResource?.invoke(player, media) == true) {
+                if (pendingSource === pending) pendingSource = null
+            } else return
+        } else {
+            source?.takeIf { it.duration <= 0 }?.player?.get()?.let { readActiveResource?.invoke(it, null) }
+        }
+        val current = source ?: return
+        val player = current.player.get() ?: return
+        if (!checkPosition) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastCheckAt < 150L) return
+        lastCheckAt = now
+        val ms = runCatching { (PlayerHook.positionGetter?.invoke(player) as? Number)?.toLong() }.getOrNull() ?: return
+        if (ms >= 0L) {
+            current.position = ms
+            SponsorFeature.onUnitePosition(player, ms)
+        }
+    }
 
     private class ActiveSource(player: Any, val bvid: String, val cid: Long, val duration: Long) {
         val player = WeakReference(player)
         @Volatile var position = -1L
     }
 
-    fun install(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    fun install(xp: XposedInterface, cl: ClassLoader, currentHost: Boolean = false): Boolean = runCatching {
         fun host(name: String) = Class.forName(name, false, cl)
-        val player = host(PLAYER)
+        val player = host(if (currentHost) "cc02" else PLAYER)
         val resource = host(RESOURCE)
         val params = host(PARAMS)
         val fromResource = resource.getMethod("getExtraInfo")
@@ -51,37 +84,49 @@ internal object UniteSponsorPlayer {
         fun state(name: String) = player.methods.firstOrNull { it.name == name && it.parameterCount == 0 }
         PlayerHook.bindVerifiedPlayer(seek, position, player.getMethod("getDuration"), state("getVolume"),
             player.methods.firstOrNull { it.name == "setVolume" && it.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType)) })
+        fun accept(self: Any, media: Any): Boolean {
+            val extra = fromResource.invoke(media) ?: return false
+            val info = fromExtra.invoke(extra) ?: return false
+            val cid = cidField.getLong(info)
+            val bvid = BvConverter.toBvid(aidField.getLong(info))
+            if ((kindField.get(info) as? Enum<*>)?.name != "UGC" || cid <= 0L || bvid == null) return false
+            val length = (duration.invoke(media) as? Number)?.toLong()?.takeIf { it > 0L }
+                ?: (PlayerHook.durationGetter?.invoke(self) as? Number)?.toLong() ?: 0L
+            val previous = source
+            if (previous?.player?.get() === self && previous.bvid == bvid && previous.cid == cid && length <= previous.duration) return true
+            val next = ActiveSource(self, bvid, cid, length)
+            source = next
+            SponsorFeature.runOnPlaybackMain {
+                if (source === next) {
+                    PlayerHook.lastPlayer = self
+                    SponsorFeature.acceptUniteSource(bvid, cid, length)
+                    Logger.i("sponsor", "unite media identity cid=$cid duration=$length")
+                }
+            }
+            return true
+        }
+        readActiveResource = { self, expected ->
+            runCatching {
+                val media = currentResource.invoke(self)
+                media != null && (expected == null || expected === media) && accept(self, media)
+            }.getOrDefault(false)
+        }
         for ((index, method) in resourceMethods.withIndex()) {
             hook(xp, method, "unite.source/$index").intercept { chain ->
                 val result = chain.proceed()
                 if (armed && SponsorFeature.enabled()) runCatching {
                     val self = chain.thisObject ?: return@runCatching
                     val media = chain.getArg(index) ?: return@runCatching
-                    if (currentResource.invoke(self) !== media) return@runCatching
-                    val extra = fromResource.invoke(media) ?: return@runCatching
-                    val info = fromExtra.invoke(extra) ?: return@runCatching
-                    val cid = cidField.getLong(info)
-                    val bvid = BvConverter.toBvid(aidField.getLong(info))
-                    if ((kindField.get(info) as? Enum<*>)?.name != "UGC" || cid <= 0L || bvid == null) return@runCatching
-                    val length = (duration.invoke(media) as? Number)?.toLong() ?: 0L
-                    val previous = source
-                    if (previous?.player?.get() === self && previous.bvid == bvid && previous.cid == cid &&
-                        (length <= 0 || previous.duration == length)) return@runCatching
-                    val next = ActiveSource(self, bvid, cid, length)
-                    source = next
-                    SponsorFeature.runOnPlaybackMain {
-                        if (source === next) {
-                            PlayerHook.lastPlayer = self
-                            SponsorFeature.acceptUniteSource(bvid, cid, length)
-                            Logger.i("sponsor", "unite media identity bvid=$bvid cid=$cid duration=$length")
-                        }
-                    }
+                    val pending = if (currentHost) PendingSource(self, media).also { pendingSource = it } else null
+                    if (currentResource.invoke(self) === media && accept(self, media) && pendingSource === pending) pendingSource = null
                 }.onFailure { Logger.d("sponsor", "unite source: ${it.javaClass.simpleName}") }
                 result
             }
         }
         hook(xp, remove, "unite.source/remove").intercept { chain ->
             val result = chain.proceed()
+            val pending = pendingSource
+            if (pending?.player?.get() === chain.thisObject && pendingSource === pending) pendingSource = null
             val active = source
             if (armed && active != null && active.player.get() === chain.thisObject) {
                 source = null

@@ -72,7 +72,6 @@ class PrefsTokenSetTest {
         // 这条同时钉住「默认值必须是 String」——若 DEFAULTS 里是 Set，string() 拿不到它，
         // 行为会与真机上不一致。
         assertEquals(emptySet<String>(), Prefs.tokenSet(Prefs.K_ADBLOCK_SEARCH_TYPES))
-        assertEquals(emptySet<String>(), Prefs.tokenSet(Prefs.K_ADBLOCK_SEARCH_PURIFY_TYPES))
     }
 
     @Test
@@ -102,7 +101,7 @@ class PrefsTokenSetTest {
         )
 
         // 本次 bug 的现场：两个搜索净化键的默认值必须是 String（空串 = 全不勾）
-        listOf(Prefs.K_ADBLOCK_SEARCH_TYPES, Prefs.K_ADBLOCK_SEARCH_PURIFY_TYPES).forEach { key ->
+        listOf(Prefs.K_ADBLOCK_SEARCH_TYPES).forEach { key ->
             val v = defaults[key]
             assertTrue("$key 应是 String 默认值，实际 ${v?.javaClass?.name}", v is String)
             assertEquals("$key 默认应为空串（= 不勾任何项）", "", v)

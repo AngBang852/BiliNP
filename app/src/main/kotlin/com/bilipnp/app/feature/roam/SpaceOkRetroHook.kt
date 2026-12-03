@@ -38,6 +38,7 @@ internal object SpaceOkRetroHook {
             .intercept { chain ->
                 val original = chain.args.getOrNull(0)
                 if (original == null) return@intercept chain.proceed()
+                com.bilipnp.app.feature.sponsor.SponsorFeature.observe921SpaceResponse(original)
                 var out = original
                 if (SpaceFixFeature.enabled()) {
                     val fixed = runCatching {

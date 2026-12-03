@@ -16,8 +16,6 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.entry.ModuleMenu
 import com.bilipnp.app.feature.entry.menu.BeautySubMenus
 import com.bilipnp.app.feature.entry.menu.SponsorServerMenuRefresh
-import com.bilipnp.app.feature.entry.menu.UnlockLinesRefresh
-import com.bilipnp.app.feature.entry.menu.UposRefresh
 
 /** Framework-only, wallpaper-backed reproduction of the four web pages. All callbacks belong to this opening. */
 internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
@@ -162,7 +160,6 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         root.setOnApplyWindowInsetsListener { v, insets -> v.post { if (!closed) layoutWindow() }; insets }
         root.post { if (!closed) { root.requestApplyInsets(); layoutWindow() } }
         root.onFrameReady = { if (!closed && tab == Tabs.Tab.SETTING) appearance?.updateStatus() }
-        UposRefresh.hook = refreshHook; UnlockLinesRefresh.hook = refreshHook
         SponsorServerMenuRefresh.hook = refreshHook; BeautySubMenus.hook = refreshHook
         if (com.bilipnp.app.BuildConfig.DEBUG) android.util.Log.i("BiliNP-NativeUI", "native menu palette=${UiPrefs.themeMode()} dark=${UiTheme.isDark(ctx)} scale=${UiTheme.fontScale()} uiStyle=${StyleOptions.uiStyle(ctx)}")
         Logger.i("entry", "native theme ready: imageBackground=false")
@@ -342,8 +339,6 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         if (closed) return
         closed = true; handler.removeCallbacksAndMessages(null)
         com.bilipnp.app.core.util.HostActivity.unwrap(ctx)?.let(MenuBackupActions::cancel)
-        if (UposRefresh.hook === refreshHook) UposRefresh.hook = null
-        if (UnlockLinesRefresh.hook === refreshHook) UnlockLinesRefresh.hook = null
         if (SponsorServerMenuRefresh.hook === refreshHook) SponsorServerMenuRefresh.hook = null
         if (BeautySubMenus.hook === refreshHook) BeautySubMenus.hook = null
         if (::root.isInitialized) { root.onFrameReady = null; root.setOnApplyWindowInsetsListener(null) }

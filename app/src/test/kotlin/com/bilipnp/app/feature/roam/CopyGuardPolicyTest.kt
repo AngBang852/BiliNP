@@ -48,12 +48,12 @@ class CopyGuardPolicyTest {
         // F1 修正用例②：自噬信号命中时（origin = SELF）→ decide 必须 PASS。
         // 真机自噬信号由 CopyGuardFeature.isSelfClip（label 判定）产生，此处验证 policy 层契约。
         assertTrue(
-            "SELF origin must pass even with all options on",
-            CopyGuardPolicy.decide(true, true, true, CopyOrigin.SELF, "正文").isPass,
+            "SELF origin must pass even with switch on",
+            CopyGuardPolicy.decide(true, CopyOrigin.SELF, "正文").isPass,
         )
         assertFalse(
             "SELF origin must not swallow",
-            CopyGuardPolicy.decide(true, true, true, CopyOrigin.SELF, "正文").swallow,
+            CopyGuardPolicy.decide(true, CopyOrigin.SELF, "正文").swallow,
         )
     }
 
@@ -107,7 +107,7 @@ class CopyGuardPolicyTest {
         assertEquals(CopyOrigin.UNKNOWN, CopyGuardPolicy.classify(emptyList()))
         // UNKNOWN 必须放行（宁可少管不可误伤）
         assertTrue(
-            CopyGuardPolicy.decide(true, true, true, CopyOrigin.UNKNOWN, "正文").isPass,
+            CopyGuardPolicy.decide(true, CopyOrigin.UNKNOWN, "正文").isPass,
         )
     }
 
@@ -119,7 +119,7 @@ class CopyGuardPolicyTest {
             assertTrue("$t should be link-like", CopyGuardPolicy.isLinkLike(t))
             assertTrue(
                 "link $t must pass",
-                CopyGuardPolicy.decide(true, true, true, CopyOrigin.LONG_PRESS_TEXT, t).isPass,
+                CopyGuardPolicy.decide(true, CopyOrigin.LONG_PRESS_TEXT, t).isPass,
             )
         }
     }
@@ -144,52 +144,28 @@ class CopyGuardPolicyTest {
         assertEquals(CopyGuardPolicy.MAX_DIALOG_TEXT, CopyGuardPolicy.normalize(long)!!.length)
     }
 
-    // ------------------------------------------------------------------ 处置真值表
+    // ------------------------------------------------------------------ 处置（单开关）
 
     @Test
-    fun `all three off means pass`() {
-        assertTrue(CopyGuardPolicy.decide(false, false, false, CopyOrigin.LONG_PRESS_TEXT, "正文").isPass)
-        // 只开子开关（enhance）而父开关关 → 不生效（对齐上游 dependency="comment_copy"）
-        assertTrue(CopyGuardPolicy.decide(false, true, false, CopyOrigin.LONG_PRESS_TEXT, "正文").isPass)
+    fun `switch off means pass`() {
+        assertTrue(CopyGuardPolicy.decide(false, CopyOrigin.LONG_PRESS_TEXT, "正文").isPass)
     }
 
     @Test
-    fun `copy only swallows silently`() {
-        val d = CopyGuardPolicy.decide(true, false, false, CopyOrigin.LONG_PRESS_TEXT, "正文")
-        assertTrue("应吞掉写入", d.swallow)
-        assertFalse("不应弹框（上游 comment_copy 是静默拦截）", d.showDialog)
-    }
-
-    @Test
-    fun `copy plus enhance swallows and shows dialog`() {
-        val d = CopyGuardPolicy.decide(true, true, false, CopyOrigin.LONG_PRESS_TEXT, "正文")
-        assertTrue(d.swallow)
-        assertTrue(d.showDialog)
-    }
-
-    @Test
-    fun `comment copy alone keeps the copy and shows dialog`() {
-        val d = CopyGuardPolicy.decide(false, false, true, CopyOrigin.LONG_PRESS_TEXT, "正文")
-        assertFalse("复制应照常发生", d.swallow)
-        assertTrue(d.showDialog)
-    }
-
-    @Test
-    fun `comment copy with copy-only promotes to dialog`() {
-        // 两者都要时弹框优先：否则用户永久失去复制能力（最坏组合）
-        val d = CopyGuardPolicy.decide(true, false, true, CopyOrigin.LONG_PRESS_TEXT, "正文")
-        assertTrue(d.swallow)
-        assertTrue(d.showDialog)
+    fun `switch on swallows and shows free-copy dialog`() {
+        val d = CopyGuardPolicy.decide(true, CopyOrigin.LONG_PRESS_TEXT, "正文")
+        assertTrue("应吞掉原写入", d.swallow)
+        assertTrue("应弹自由复制框", d.showDialog)
     }
 
     @Test
     fun `empty text and non-long-press origins always pass`() {
-        assertTrue(CopyGuardPolicy.decide(true, true, true, CopyOrigin.LONG_PRESS_TEXT, null).isPass)
-        assertTrue(CopyGuardPolicy.decide(true, true, true, CopyOrigin.LONG_PRESS_TEXT, "   ").isPass)
+        assertTrue(CopyGuardPolicy.decide(true, CopyOrigin.LONG_PRESS_TEXT, null).isPass)
+        assertTrue(CopyGuardPolicy.decide(true, CopyOrigin.LONG_PRESS_TEXT, "   ").isPass)
         for (o in listOf(CopyOrigin.OTHER, CopyOrigin.SELF, CopyOrigin.UNKNOWN)) {
             assertTrue(
                 "origin $o must pass",
-                CopyGuardPolicy.decide(true, true, true, o, "正文").isPass,
+                CopyGuardPolicy.decide(true, o, "正文").isPass,
             )
         }
     }

@@ -207,7 +207,7 @@ internal object ThumbnailLabel {
     @Volatile
     private var modeCacheMap: Map<String, Boolean> = emptyMap()
 
-    private fun categoryEnabledNow(category: String): Boolean {
+    internal fun categoryEnabledNow(category: String): Boolean {
         val now = System.currentTimeMillis()
         var m = modeCacheMap
         if (now - modeCacheAt > 1000L) {

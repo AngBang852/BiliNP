@@ -19,18 +19,18 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 复制治理（批次7 E 区三项：**去除长按复制 / 长按自由复制 / 评论自由复制**）。
+ * 复制治理（2026-12-03 合并为单开关「长按自由复制」）。
+ *
+ * ## 语义
+ * 开关开：长按文本复制时**吞掉原剪贴板写入**，并弹「自由复制内容」对话框
+ * （`setTextIsSelectable(true)`，用户想复制哪段就选哪段）。
+ * 开关关：零动作，宿主行为原样。
  *
  * ## 上游语义（逐条核对哔哩漫游源码）
- * - `comment_copy`（去除长按复制）＝ `K5.b()` 基础段：对 7 组槽位类挂 `onLongClick` /
- *   `ClickableSpan` 方法，`I5` case0 在 enhance 关闭时**直接 `return TRUE`** —— 即
- *   "把长按复制吞掉"，用途是**减少误触**；
- * - `comment_copy_enhance`（长按自由复制）＝ 同一段的 enhance 分支：改为调 `K5.d()`，
- *   弹一个 **可自由选择文本** 的 `AlertDialog`（标题「自由复制内容」，
- *   `setTextIsSelectable(true)`）—— 用户想复制哪段就选哪段；
- * - `copy_comment`（评论自由复制）＝ `C0161h6.java:1103` 钩
- *   `com.bilibili.app.comment3.ui.widget.menu.CommentMoreMenuItemHolder#y3`，
- *   `C0308o0` case5 在 `COPY` 菜单项后读剪贴板正文，弹同一个「自由复制内容」框。
+ * - `comment_copy`（去除长按复制）＝ 静默吞掉，减少误触；
+ * - `comment_copy_enhance`（长按自由复制）＝ 吞掉后弹自由复制框；
+ * - `copy_comment`（评论自由复制）＝ 复制后弹框。
+ * 用户把前两项合并成「长按自由复制」：只保留「吞掉 + 弹框」，不再提供静默拦截形态。
  *
  * ## 7.4.0 现实与等价重建（本文件的核心决策）
  * | 上游锚 | 7.4.0 状况 | 本模块锚 |
@@ -115,15 +115,8 @@ internal object CopyGuardFeature {
 
     // ------------------------------------------------------------------ 开关读取
 
-    /** 三个开关任一开启才装钩（默认全关，BLOCKER-3：装上即无行为变化）。 */
-    internal fun anyOptionOn(copyOn: Boolean, enhanceOn: Boolean, commentCopyOn: Boolean): Boolean =
-        copyOn || enhanceOn || commentCopyOn
-
-    private fun copyOn(): Boolean = Prefs.bool(Prefs.K_ROAM_COMMENT_COPY)
-
-    private fun enhanceOn(): Boolean = Prefs.bool(Prefs.K_ROAM_COMMENT_COPY_ENHANCE)
-
-    private fun commentCopyOn(): Boolean = Prefs.bool(Prefs.K_ROAM_COPY_COMMENT)
+    /** 单开关：长按自由复制（默认关，BLOCKER-3：装上即无行为变化）。 */
+    private fun enabled(): Boolean = Prefs.bool(Prefs.K_ROAM_COMMENT_COPY_ENHANCE)
 
     // ------------------------------------------------------------------ 安装
 
@@ -134,25 +127,16 @@ internal object CopyGuardFeature {
             registerAll(resolved = true, armed = false, reason = "roam master/feature off (gate)")
             return
         }
-        val c = copyOn()
-        val e = enhanceOn()
-        val cc = commentCopyOn()
-        if (!anyOptionOn(c, e, cc)) {
-            registerAll(
-                resolved = true,
-                armed = false,
-                reason = "all three copy-guard options off (roam.comment_copy / .comment_copy_enhance / .copy_comment)",
-            )
-            return
-        }
 
+        // 不在装钩阶段按开关短路：钩子内部每次调用现查 enabled()，
+        // 用户菜单里打开/关闭都免重启（入口先行 9.21 默认关，尤其需要这一点）。
         installActivityTracking(xp)
         installClipboardHook(xp)
         installTextMenuHook(xp)
-        // t3（2026-11-07）：长按入口层——把「去除长按复制/长按自由复制」接到真实动作上
+        // t3（2026-11-07）：长按入口层——把「长按自由复制」接到真实动作上
         installDescCopyHook(xp, cl)
         installCommentLongClickHook(xp, cl)
-        Logger.i("roam", "copy_guard state copy=$c enhance=$e comment=$cc")
+        Logger.i("roam", "copy_guard state free_copy=${enabled()}")
         Logger.i("roam", HookRegistry.report())
     }
 
@@ -223,8 +207,9 @@ internal object CopyGuardFeature {
                     val text = clipboardText(clip)
                     val origin = CopyGuardPolicy.classify(frames())
                     val decision = CopyGuardPolicy.decide(
-                        copyOn = copyOn(), enhanceOn = enhanceOn(), commentCopyOn = commentCopyOn(),
-                        origin = origin, text = text,
+                        enabled = enabled(),
+                        origin = origin,
+                        text = text,
                     )
                     when {
                         decision.swallow -> {
@@ -248,7 +233,7 @@ internal object CopyGuardFeature {
         }
         HookRegistry.register(
             F, SITE_CLIPBOARD, SIG_CLIPBOARD, resolved = true, armed = armed,
-            reason = if (armed) "clipboard sink guarded (upstream comment_copy/comment_copy_enhance/copy_comment equivalent)"
+            reason = if (armed) "clipboard sink guarded (single free-copy switch)"
             else "hook() rejected by framework",
         )
     }
@@ -282,7 +267,7 @@ internal object CopyGuardFeature {
                     val text = selectedText(view)
                     val origin = CopyGuardPolicy.classify(frames())
                     val decision = CopyGuardPolicy.decide(
-                        copyOn = copyOn(), enhanceOn = enhanceOn(), commentCopyOn = commentCopyOn(),
+                        enabled = enabled(),
                         origin = origin,
                         text = text,
                     )
@@ -320,9 +305,8 @@ internal object CopyGuardFeature {
      * 视频简介复制动作（dex 13843）：宿主简介区「复制」菜单项的处理器，
      * 方法体 = `ClipData.newPlainText("text", desc)` → `setPrimaryClip` + toast。
      * 上游 `DescCopyFingerprint` 的运行期等价（方法头插桩 → before 判定）：
-     * - `comment_copy` 开 + `comment_copy_enhance` 关 → **不 proceed**（复制不发生、
-     *   toast 也不弹 —— 比只吞剪贴板更接近上游「减少误触」的体验）；
-     * - 两个都开 → **不 proceed** + 弹「自由复制内容」框（正文 = 参数 desc）。
+     * 开关开 → **不 proceed**（复制不发生、toast 也不弹）+ 弹「自由复制内容」框
+     * （正文 = 参数 desc）；开关关 → 原样放行。
      */
     private fun installDescCopyHook(xp: XposedInterface, cl: ClassLoader) {
         val cls = runCatching { Class.forName(CLS_DESC_SECTION, false, cl) }.getOrNull()
@@ -348,16 +332,11 @@ internal object CopyGuardFeature {
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_DESC_COPY, SIG_DESC_COPY))
                 .intercept { chain ->
-                    if (!copyOn()) return@intercept chain.proceed()
+                    if (!enabled()) return@intercept chain.proceed()
                     val desc = chain.args.getOrNull(1) as? String
-                    if (!enhanceOn()) {
-                        Logger.d("roam", "copy_guard desc-copy swallowed")
-                        null // 不 proceed：简介复制整体跳过（含 toast）
-                    } else {
-                        Logger.d("roam", "copy_guard desc-copy -> free-copy dialog")
-                        showFreeCopy(host = null, text = desc.orEmpty())
-                        null
-                    }
+                    Logger.d("roam", "copy_guard desc-copy -> free-copy dialog")
+                    showFreeCopy(host = null, text = desc.orEmpty())
+                    null
                 }
             true
         }.getOrElse {
@@ -374,11 +353,9 @@ internal object CopyGuardFeature {
     /**
      * 评论2 长按监听（dex 6543，`onLongClick` 名字跨版本稳定）：
      * 宿主长按评论 = 这里的返回值；返回 true 即消费事件。
-     * - `comment_copy` 开 + enhance 关 → **不 proceed，返回 true** —— 长按菜单根本不弹
-     *   （上游 case0 `return TRUE` 的运行期等价，「减少误触」的本体）；
-     * - 两个都开 → 从 view 里取评论文本（`comment_message` id → TextView，取不到退
-     *     view 树最长 TextView），弹「自由复制内容」框，返回 true；
-     * - 开关关 → proceed 原样（BLOCKER-3）。
+     * 开关开 → 从 view 里取评论文本（`comment_message` id → TextView，取不到退
+     * view 树最长 TextView），弹「自由复制内容」框，返回 true（长按菜单不弹）；
+     * 开关关 → proceed 原样（BLOCKER-3）。
      */
     private fun installCommentLongClickHook(xp: XposedInterface, cl: ClassLoader) {
         val cls = runCatching { Class.forName(CLS_COMMENT_LONG, false, cl) }.getOrNull()
@@ -398,17 +375,12 @@ internal object CopyGuardFeature {
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_COMMENT_LONG, SIG_COMMENT_LONG))
                 .intercept { chain ->
-                    if (!copyOn()) return@intercept chain.proceed()
+                    if (!enabled()) return@intercept chain.proceed()
                     val view = chain.args.getOrNull(0) as? View
-                    if (!enhanceOn()) {
-                        Logger.d("roam", "copy_guard comment long-click consumed (menu suppressed)")
-                        true // 消费长按：宿主菜单不弹
-                    } else {
-                        val text = commentTextOf(view)
-                        Logger.d("roam", "copy_guard comment long-click -> free-copy dialog (len=${text?.length})")
-                        showFreeCopy(host = view?.context, text = text.orEmpty())
-                        true
-                    }
+                    val text = commentTextOf(view)
+                    Logger.d("roam", "copy_guard comment long-click -> free-copy dialog (len=${text?.length})")
+                    showFreeCopy(host = view?.context, text = text.orEmpty())
+                    true
                 }
             true
         }.getOrElse {

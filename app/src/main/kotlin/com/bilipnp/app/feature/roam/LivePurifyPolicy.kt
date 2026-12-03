@@ -28,13 +28,23 @@ internal object LivePurifyPolicy {
     internal const val TOKEN_GIFT_STAR = "gift_star"
     internal const val TOKEN_COMBO = "combo"
 
+    // 2026-12-02 新版浮窗（9.21 实证）：礼物星球 / 活动卡片（右上角+右下角合并）/ 红包
+    internal const val TOKEN_GIFT_PLANET = "gift_planet"
+    internal const val TOKEN_ACTIVITY_CARD = "activity_card"
+    internal const val TOKEN_RED_PACKET = "red_packet"
+    /** 商品卡片（直播间浮窗里的带货卡片）。 */
+    internal const val TOKEN_GOODS_CARD = "goods_card"
+
     /** 中文名 → token（顺序即子页显示顺序）。 */
     internal val TYPES: List<Pair<String, String>> = listOf(
         "关注引导卡" to TOKEN_FOLLOW,
         "心愿单卡" to TOKEN_WISHLIST,
         "横幅" to TOKEN_BANNER,
-        "礼星挂件" to TOKEN_GIFT_STAR,
         "连击信息" to TOKEN_COMBO,
+        "礼物星球" to TOKEN_GIFT_PLANET,
+        "活动卡片" to TOKEN_ACTIVITY_CARD,
+        "红包" to TOKEN_RED_PACKET,
+        "商品卡片" to TOKEN_GOODS_CARD,
     )
 
     /** 全部 token（「全选」用）。 */

@@ -16,11 +16,11 @@ import org.junit.Test
 class RoamSettingsTest {
 
     @Test
-    fun `registry has eight toggles with stable keys`() {
-        assertEquals(8, RoamSettings.REGISTRY.size)
+    fun `registry has six toggles with stable keys`() {
+        assertEquals(6, RoamSettings.REGISTRY.size)
         assertEquals(
             listOf(
-                "roam.comment_copy", "roam.comment_copy_enhance", "roam.copy_comment",
+                "roam.comment_copy_enhance",
                 "roam.playback_speed", "roam.subtitle_save",
                 "roam.home_filter", "roam.live_float", "roam.live_qoe",
             ),
@@ -59,7 +59,7 @@ class RoamSettingsTest {
 
     @Test
     fun `effective requires master and feature switches`() {
-        val t = RoamToggle.COMMENT_COPY
+        val t = RoamToggle.COMMENT_COPY_ENHANCE
         // 全开 + 用户覆盖开 → 生效
         assertTrue(RoamSettings.effective(t, master = true, featureOn = true, stored = true))
         // 总开关关 → 一律关
@@ -82,7 +82,7 @@ class RoamSettingsTest {
     fun `summary lists every toggle`() {
         val s = RoamSettings.summary(RoamToggle.entries.associateWith { false })
         assertEquals(
-            "roam.comment_copy=false,roam.comment_copy_enhance=false,roam.copy_comment=false," +
+            "roam.comment_copy_enhance=false," +
                 "roam.playback_speed=false,roam.subtitle_save=false," +
                 "roam.home_filter=false,roam.live_float=false,roam.live_qoe=false",
             s,

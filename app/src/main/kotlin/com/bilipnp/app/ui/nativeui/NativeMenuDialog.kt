@@ -185,6 +185,8 @@ internal class NativeMenuDialog private constructor(private val activity: Activi
 
     companion object {
         private var active: NativeMenuDialog? = null
+        internal fun isShowing(activity: Activity): Boolean =
+            active?.let { it.activity === activity && it.surface.isAttachedToWindow } == true
         @androidx.annotation.RequiresApi(33)
         private fun registerGestureBack(act: Activity, handler: () -> Unit): AutoCloseable {
             val dispatcher = act.onBackInvokedDispatcher

@@ -34,7 +34,7 @@ import com.bilipnp.app.core.util.Logger
 internal object HomeFeedLabels {
 
     /** 一条首页卡记录：bvid + 标题（标题只用于交叉校验，不做展示）。 */
-    data class FeedCard(val bvid: String, val title: String)
+    data class FeedCard(val bvid: String, val title: String, val coverKey: String = "")
 
     /** 当前首页 feed 的顺序表（每次 brpc 转换器返回时整体替换）。 */
     @Volatile
@@ -209,21 +209,21 @@ internal object HomeFeedLabels {
      * 翻页必须**追加**：`updateSpace` 是整体替换，第二页到达时会把第一页顶掉，
      * 于是已显示的卡片全部查不到 bvid。
      */
-    fun appendSpace(cards: List<FeedCard>) {
+    @Synchronized fun appendSpace(cards: List<FeedCard>) {
         if (cards.isEmpty()) return
-        val seen = java.util.HashSet<String>()
-        val merged = ArrayList<FeedCard>(spaceOrder.size + cards.size)
-        for (c in spaceOrder) {
-            if (seen.add(c.bvid + "|" + c.title)) merged.add(c)
-        }
+        val byIdentity = LinkedHashMap<Pair<String, String>, FeedCard>()
+        for (card in spaceOrder) byIdentity[card.bvid to card.title] = card
         var added = 0
-        for (c in cards) {
-            if (c.bvid.isEmpty()) continue
-            if (seen.add(c.bvid + "|" + c.title)) {
-                merged.add(c)
+        for (card in cards) {
+            if (card.bvid.isEmpty()) continue
+            val key = card.bvid to card.title
+            val previous = byIdentity[key]
+            if (previous == null || (previous.coverKey.isEmpty() && card.coverKey.isNotEmpty())) {
+                byIdentity[key] = card
                 added++
             }
         }
+        val merged = byIdentity.values.toList().takeLast(800)
         if (added == 0) return
         // 只新记标题（不动已有索引）
         for (c in cards) if (c.bvid.isNotEmpty() && c.title.isNotEmpty()) {
@@ -533,7 +533,7 @@ internal object HomeFeedLabels {
         if (AB_TEST_DISABLE) return false   // 【A/B 对照临时】
         val now = System.currentTimeMillis()
         if (now - enabledCachedAt < 1000L) return enabledCached
-        val v = Prefs.bool(Prefs.K_FEAT_SPONSOR) && Prefs.bool(Prefs.K_SPONSOR_NET) &&
+        val v = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_SPONSOR) && Prefs.bool(Prefs.K_SPONSOR_NET) &&
             Prefs.bool(Prefs.K_SPONSOR_THUMB_LABEL)
         enabledCached = v
         enabledCachedAt = now

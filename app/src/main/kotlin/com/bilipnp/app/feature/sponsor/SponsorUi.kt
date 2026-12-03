@@ -98,6 +98,10 @@ internal object SponsorUi {
     private var layoutPending = false
     private var groupPending = true
     private var playbackActivityName = VIDEO_ACTIVITY
+    private var enablePlayback = true
+    private var currentHost = false
+    private var controls921: ViewGroup? = null
+    private var restoreControls921: (() -> Unit)? = null
     private val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
         if (!layoutPending) {
             layoutPending = true
@@ -110,6 +114,15 @@ internal object SponsorUi {
 
     private val currentActivity get() = activityRef?.get()
     private val currentDecor get() = playerRoot?.get()
+    fun hasForegroundPlayer(): Boolean = currentActivity != null && currentDecor?.isAttachedToWindow == true
+
+    private val sample921 = object : Runnable {
+        override fun run() {
+            if (currentDecor == null || currentActivity == null) return
+            if (hasForegroundPlayer()) SponsorFeature.sample921Playback()
+            main.postDelayed(this, 450L)
+        }
+    }
 
     fun install(
         context: Context,
@@ -118,7 +131,11 @@ internal object SponsorUi {
         submitClickListener: (Activity) -> Unit,
         markersEnabled: () -> Boolean = { true },
         activityClassName: String = VIDEO_ACTIVITY,
+        enablePlayback: Boolean = true,
+        currentHost: Boolean = false,
     ) {
+        this.enablePlayback = enablePlayback
+        this.currentHost = currentHost
         this.snapshotProvider = snapshotProvider
         this.labelProvider = labelProvider
         this.submitClickListener = submitClickListener
@@ -128,6 +145,9 @@ internal object SponsorUi {
         app?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) = resumed(activity)
             override fun onActivityPaused(activity: Activity) {
+                if (currentHost && activity.javaClass.name == "com.bilibili.app.authorspace.local.LocalAuthorSpaceActivity") {
+                    Sponsor921SpaceView.detach(activity.window.peekDecorView())
+                }
                 if (activity === currentActivity) activityRef = null
                 if (activity.window.peekDecorView() === currentDecor) detachPlayerRoot()
             }
@@ -146,8 +166,11 @@ internal object SponsorUi {
 
     private fun resumed(activity: Activity) {
         activityRef = WeakReference(activity)
-        val isPlayback = activity.javaClass.name == playbackActivityName ||
-            activity.javaClass.name == "com.bilibili.video.videodetail.VideoDetailsActivity"
+        if (currentHost && activity.javaClass.name == "com.bilibili.app.authorspace.local.LocalAuthorSpaceActivity") {
+            main.post { if (currentActivity === activity) Sponsor921SpaceView.refresh(activity.window.peekDecorView()) }
+        }
+        val isPlayback = enablePlayback && (activity.javaClass.name == playbackActivityName ||
+            activity.javaClass.name == "com.bilibili.video.videodetail.VideoDetailsActivity")
         val root = if (isPlayback) activity.window.decorView as? ViewGroup else null
         if (root === currentDecor) return
         detachPlayerRoot()
@@ -156,10 +179,18 @@ internal object SponsorUi {
         groupPending = true
         root.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
         discoverAndRender()
+        if (currentHost) main.post(sample921)
     }
 
     private fun detachPlayerRoot() {
-        currentDecor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        main.removeCallbacks(sample921)
+        currentDecor?.let { root ->
+            root.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+            root.findViewWithTag<View>(MANUAL_BTN_TAG)?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        }
+        manualClick = null
+        if (currentHost) SponsorFeature.clear921Manual()
+        clear921Controls()
         playerRoot = null
         lastSeekHosts = emptyList()
         markers.forEach { (view, mark) -> view.overlay.remove(mark) }
@@ -173,8 +204,9 @@ internal object SponsorUi {
     }
 
     fun invalidatePlayback() {
-        if (android.os.Looper.myLooper() == main.looper) renderMarkers()
-        else main.post { renderMarkers() }
+        fun refresh() { if (currentHost) discoverAndRender() else renderMarkers() }
+        if (android.os.Looper.myLooper() == main.looper) refresh()
+        else main.post { refresh() }
     }
 
     fun currentActivityOrNull(): Activity? = currentActivity ?: currentActivityViaReflection()
@@ -220,6 +252,16 @@ internal object SponsorUi {
         val root = currentDecor ?: return
         val activity = currentActivity ?: return
         runCatching {
+            if (currentHost) {
+                val controls = root.findViewById<ViewGroup>(0x7f090c86) ?: return@runCatching
+                val views = ArrayList<View>(100)
+                collect(controls, views)
+                lastSeekHosts = views.filter { isSeekView(it) && it.isShown && it.width > 0 }.map { WeakReference(it) }
+                renderMarkers()
+                reposition921Manual(root)
+                place921Controls(activity, controls, views)
+                return@runCatching
+            }
             val tracked = lastSeekHosts.isNotEmpty() && lastSeekHosts.all { it.get()?.isAttachedToWindow == true }
             if (!tracked || groupPending) {
                 val views = ArrayList<View>(128)
@@ -852,11 +894,29 @@ internal object SponsorUi {
     fun showManualButton(visible: Boolean, label: String = "", onClick: (() -> Unit)? = null) {
         // ★ 必须切主线程：`showManualButton` 由 500ms 轮询线程调用，
         //   直接 addView 会抛 `CalledFromWrongThreadException`（真机已踩）。
-        val act = currentActivity ?: currentActivityViaReflection() ?: return
-        mainHandler.post { showManualButtonOnMain(act, visible, label, onClick) }
+        val act = if (currentHost) currentActivity ?: return else currentActivity ?: currentActivityViaReflection() ?: return
+        val show = Runnable {
+            if (!currentHost || (currentActivity === act && hasForegroundPlayer())) showManualButtonOnMain(act, visible, label, onClick)
+        }
+        if (android.os.Looper.myLooper() == main.looper) show.run() else main.post(show)
     }
 
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val mainHandler get() = main
+
+    private fun reposition921Manual(decor: ViewGroup) {
+        val container = decor.findViewWithTag<FrameLayout>(MANUAL_BTN_TAG) ?: return
+        val button = container.findViewWithTag<View>(MANUAL_BTN_TAG + ".btn") ?: return
+        val player = decor.findViewById<View>(0x7f090c86) ?: return
+        if (player.width == 0 || player.height == 0) return
+        val origin = IntArray(2); val location = IntArray(2)
+        decor.getLocationOnScreen(origin); player.getLocationOnScreen(location)
+        val lp = button.layoutParams as? FrameLayout.LayoutParams ?: return
+        val bottom = (decor.height - (location[1] - origin[1] + player.height) + dp(decor, CONTROL_BAR_CLEARANCE_DP)).coerceAtLeast(dp(decor, 8))
+        val right = (decor.width - (location[0] - origin[0] + player.width) + dp(decor, 36)).coerceAtLeast(dp(decor, 8))
+        if (lp.bottomMargin != bottom || lp.rightMargin != right) {
+            lp.bottomMargin = bottom; lp.rightMargin = right; button.layoutParams = lp
+        }
+    }
 
     /**
      * 「跳过」按钮离播放器底边的高度（dp）。
@@ -1029,6 +1089,7 @@ internal object SponsorUi {
         )
         runCatching {
             decor.addView(container)
+            if (currentHost) reposition921Manual(decor)
             Logger.i("sponsor", "manual button overlaid via full-screen container")
         }.onFailure { Logger.w("sponsor", "manual button add failed: ${it.javaClass.simpleName}") }
     }
@@ -1036,6 +1097,93 @@ internal object SponsorUi {
     /** 当前手动跳过按钮的点击回调。 */
     @Volatile
     private var manualClick: (() -> Unit)? = null
+
+    private fun clear921Controls() {
+        val old = controls921
+        controls921 = null
+        restoreControls921?.invoke()
+        restoreControls921 = null
+        (old?.parent as? ViewGroup)?.removeView(old)
+    }
+
+    /** Install once into the currently displayed Gemini layout; never pin a group to the player edge. */
+    private fun place921Controls(activity: Activity, root: ViewGroup, views: List<View>) {
+        if (!SponsorFeature.submissionAllowed()) { clear921Controls(); return }
+        val full = views.firstOrNull { it.resourceName() == "bottom_end_widget_group" && it.isShown && it is LinearLayout } as? LinearLayout
+        val subtitle = full?.let { row -> (0 until row.childCount).map(row::getChildAt).firstOrNull {
+            it.javaClass.simpleName == "SubtitleAndAiWidget" || it.resourceName() == "bbplayer_fullscreen_edit_subtitle"
+        } }
+        val time = views.firstOrNull { it.resourceName() == "gemini_halfscreen_progress_text" && it.isShown && it.width > 0 }
+        val expand = views.firstOrNull { it.resourceName() == "gemini_halfscreen_expand" && it.isShown && it.width > 0 }
+        val half = time?.parent as? ViewGroup
+        val design = if (full != null) full else half?.takeIf { expand?.parent === it && it !== root }
+        if (design == null) {
+            if (controls921?.isAttachedToWindow == false) clear921Controls()
+            return
+        }
+        if (controls921?.parent === design) { refreshGroupButtons(); return }
+        clear921Controls()
+        val group = LinearLayout(activity).apply {
+            id = View.generateViewId()
+            tag = GROUP_TAG
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnSize = dp(group, if (full == null) 40 else 44)
+        for (key in BUTTON_ORDER) group.addView(createIconButton(activity, key, if (full == null) 20 else 22).apply {
+            isFocusable = true
+        }, LinearLayout.LayoutParams(btnSize, btnSize))
+        wireButtons(activity, group)
+        if (full != null) {
+            val anchor = subtitle ?: (0 until full.childCount).map(full::getChildAt).firstOrNull {
+                it.javaClass.simpleName.contains("Speed") || it.javaClass.simpleName == "saq2"
+            }
+            full.addView(group, anchor?.let(full::indexOfChild)?.coerceAtLeast(0) ?: 0, rowParams(full))
+        } else {
+            val clock = time ?: return
+            val edge = views.firstOrNull { it.resourceName() == "bbplayer_halfscreen_story" && it.parent === design && it.isShown && it.width > 0 }
+                ?: expand ?: return
+            val original = clock.layoutParams ?: return
+            val type = original.javaClass
+            if (!type.name.contains("ConstraintLayout")) return
+            val rightToLeft = type.getField("rightToLeft")
+            val endToStart = type.getField("endToStart")
+            val right = rightToLeft.getInt(original)
+            val end = endToStart.getInt(original)
+            val originalTarget = when {
+                right > 0 -> right
+                end > 0 -> end
+                else -> edge.id
+            }
+            val layout = type.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .newInstance(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) as ViewGroup.LayoutParams
+            fun link(name: String, value: Int) = type.getField(name).setInt(layout, value)
+            link("topToTop", clock.id)
+            link("bottomToBottom", clock.id)
+            if (right > 0) link("rightToLeft", originalTarget)
+            else if (end > 0) link("endToStart", originalTarget)
+            else {
+                // This variant lays out clock from the left. Only use the measured free slot.
+                if (edge.left - clock.right < btnSize * 3) return
+                link("leftToRight", clock.id)
+            }
+            design.addView(group, layout)
+            if (right > 0 || end > 0) {
+                if (right > 0) rightToLeft.setInt(original, group.id) else endToStart.setInt(original, group.id)
+                clock.layoutParams = original
+                restoreControls921 = {
+                    if (clock.layoutParams === original) {
+                        if (rightToLeft.getInt(original) == group.id) rightToLeft.setInt(original, right)
+                        if (endToStart.getInt(original) == group.id) endToStart.setInt(original, end)
+                        clock.layoutParams = original
+                    }
+                }
+            }
+        }
+        controls921 = group
+        refreshGroupButtons()
+        Logger.i("sponsor", "9.21 segment tools mounted mode=${if (full == null) "half" else "full"}")
+    }
 
     private fun ensureSubmitButton(activity: Activity, views: List<View>) {
         val decor = activity.window?.decorView as? ViewGroup ?: return
@@ -1543,7 +1691,7 @@ internal object SponsorUi {
      * 按钮在、能点、但看不见（用户：「有了不过是透明的，我点字幕旁边空白点出菜单了」）。
      * 现在改成 [SponsorIconView] 自绘，不依赖 aapt 的矢量解析。
      */
-    private fun createIconButton(activity: Activity, id: String): View {
+    private fun createIconButton(activity: Activity, id: String, glyphSizeDp: Int? = null): View {
         val role = when (id) {
             BTN_INFO -> SponsorIconView.ROLE_INFO
             BTN_UPLOAD -> SponsorIconView.ROLE_UPLOAD
@@ -1551,7 +1699,7 @@ internal object SponsorUi {
             BTN_CANCEL -> SponsorIconView.ROLE_CANCEL
             else -> SponsorIconView.ROLE_START
         }
-        return SponsorIconView(activity, role).apply {
+        return SponsorIconView(activity, role, glyphSizeDp).apply {
             tag = "$GROUP_TAG:$id"
             contentDescription = when (id) {
                 BTN_INFO -> "空降助手"
@@ -1573,7 +1721,8 @@ internal object SponsorUi {
             submitClickListener?.invoke(activity)
         }
         group.findViewWithTag<View>("$GROUP_TAG:$BTN_START")?.setOnClickListener {
-            val pos = SponsorFeature.currentPositionMs()
+            val pos = if (currentHost) SponsorFeature.currentDraftPositionMs() ?: return@setOnClickListener
+                else SponsorFeature.currentPositionMs()
             val cat = Prefs.string(Prefs.K_SPONSOR_DEFAULT_CATEGORY, "sponsor")
             val msg = SegmentDraft.toggle(pos, cat)
             SponsorNotice.toast(msg)
@@ -1608,7 +1757,7 @@ internal object SponsorUi {
      */
     private fun refreshGroupButtons() {
         val decor = currentDecor ?: return
-        val group = decor.findViewWithTag<ViewGroup>(GROUP_TAG) ?: return
+        val group = if (currentHost) controls921 ?: return else decor.findViewWithTag<ViewGroup>(GROUP_TAG) ?: return
         group.findViewWithTag<View>("$GROUP_TAG:$BTN_UPLOAD")?.visibility =
             if (SegmentDraft.showUpload()) View.VISIBLE else View.GONE
         group.findViewWithTag<View>("$GROUP_TAG:$BTN_DELETE")?.visibility =
@@ -1651,6 +1800,7 @@ internal object SponsorUi {
      */
     fun openSubmitMenu(activity: Activity) {
         val draft = SegmentDraft.get() ?: return
+        val video = if (currentHost) SponsorFeature.currentSubmissionVideo() ?: return else null
         val end = draft.endMs ?: return
         val density = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density + 0.5f).toInt()
@@ -1725,18 +1875,25 @@ internal object SponsorUi {
             dialogRef[0]?.dismiss()
         })
         actions.addView(miniButton(activity, "提交", primary = true) {
+            if (currentHost && (SponsorFeature.currentSubmissionVideo() != video || SegmentDraft.get() !== draft)) {
+                SponsorNotice.toast("视频已切换，请重新标记")
+                dialogRef[0]?.dismiss()
+                return@miniButton
+            }
             val cat = categories[spinner.selectedItemPosition.coerceIn(0, categories.lastIndex)]
             SponsorNotice.toast("正在提交…")
             SponsorFeature.submitSegment(
                 cat.key, draft.startMs.toInt(), end.toInt(),
                 SponsorFeature.currentDurationMs().toInt(),
             ) { msg ->
-                SponsorNotice.toast(msg)
-                if (msg.startsWith("提交成功")) {
-                    submitted = true
-                    SegmentDraft.clearAfterSubmit()
-                    refreshGroupButtons()
-                    dialogRef[0]?.dismiss()
+                main.post {
+                    SponsorNotice.toast(msg)
+                    if (msg.startsWith("提交成功")) {
+                        submitted = true
+                        if (SegmentDraft.get() === draft) SegmentDraft.clearAfterSubmit()
+                        refreshGroupButtons()
+                        dialogRef[0]?.dismiss()
+                    }
                 }
             }
         })

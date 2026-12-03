@@ -56,10 +56,11 @@ enum class CopyOrigin {
 /**
  * 一次复制的处置结果。两个维度**互相独立**，不要合并成单一枚举：
  *
- * - [swallow]：是否**不执行**原始剪贴板写入（"去除长按复制"的物理动作）；
+ * - [swallow]：是否**不执行**原始剪贴板写入；
  * - [showDialog]：是否弹「自由复制内容」对话框。
  *
- * 上游的三开关映射到这两个维度的组合（见 [CopyGuardPolicy.decide]）。
+ * 2026-12-03 合并为单开关后，两者总是同时为真；保留两个字段是为了诊断日志
+ * 仍能区分「吞掉」与「弹框」两个动作，也方便将来扩展。
  */
 data class CopyDecision(val swallow: Boolean, val showDialog: Boolean) {
     val isPass: Boolean get() = !swallow && !showDialog
@@ -161,36 +162,24 @@ object CopyGuardPolicy {
     }
 
     /**
-     * 最终处置。三开关 → 两个独立维度：
+     * 最终处置（2026-12-03 合并为单开关「长按自由复制」）。
      *
-     * | comment_copy | enhance | copy_comment | swallow | dialog |
-     * |---|---|---|---|---|
-     * | off | – | off | ✗ | ✗ |
-     * | off | – | **on** | ✗（复制照常发生） | ✓ |
-     * | **on** | off | off | ✓（静默吞掉 = 减少误触） | ✗ |
-     * | **on** | **on** | – | ✓ | ✓（自由复制框） |
-     * | **on** | off | **on** | ✓ | ✓（两者都要时弹框优先，否则用户永久失去复制能力） |
+     * 开关开 + 来源是长按文本 + 文本非链接 ⇒ **吞掉原写入 + 弹「自由复制内容」框**；
+     * 其余一律 [CopyDecision.PASS]。
      *
-     * 前置否决（任一命中即 [CopyDecision.PASS]）：文本空 / 链接类 / 来源非 [CopyOrigin.LONG_PRESS_TEXT]。
-     *
-     * `enhance` 是 `comment_copy` 的子开关（对齐上游 `android:dependency="comment_copy"`）：
-     * 父关时子开关不单独生效 —— 避免"只开子开关就静默吞掉复制"这种最坏组合。
+     * 前置否决：文本空 / 链接类 / 来源非 [CopyOrigin.LONG_PRESS_TEXT]。
+     * 链接类永不拦截 —— 复制分享链接是刚需。
      */
     fun decide(
-        copyOn: Boolean,
-        enhanceOn: Boolean,
-        commentCopyOn: Boolean,
+        enabled: Boolean,
         origin: CopyOrigin,
         text: CharSequence?,
     ): CopyDecision {
+        if (!enabled) return CopyDecision.PASS
         val body = normalize(text) ?: return CopyDecision.PASS
         if (isLinkLike(body)) return CopyDecision.PASS
         if (origin != CopyOrigin.LONG_PRESS_TEXT) return CopyDecision.PASS
-
-        val swallow = copyOn
-        val showDialog = commentCopyOn || (copyOn && enhanceOn)
-        if (!swallow && !showDialog) return CopyDecision.PASS
-        return CopyDecision(swallow = swallow, showDialog = showDialog)
+        return CopyDecision(swallow = true, showDialog = true)
     }
 
     /** 对话框标题（对齐上游 `K5.d()`：标题「自由复制内容」）。 */

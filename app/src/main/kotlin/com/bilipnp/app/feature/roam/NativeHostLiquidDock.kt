@@ -29,6 +29,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.ui.nativeui.DockPageStrip
 import com.bilipnp.app.ui.nativeui.NativeDockOptics
+import com.bilipnp.app.ui.nativeui.NativeMenuDialog
 import com.bilipnp.app.ui.nativeui.UiPrefs
 import io.github.libxposed.api.XposedInterface
 
@@ -41,6 +42,7 @@ internal object NativeHostLiquidDock {
     private const val DIVIDER_ID = 0x7f090722
     private const val CUSTOM_BG_ID = 0x7f0941e3
     private const val PUBLISH_ID = 0x7f091aa9
+    private const val NUMBER_BADGE_ID = 0x7f090513 // bili_badge_view on the native bottom cell
     private const val CONTENT_ID = 0x7f090965 // direct sibling content hosts all five pages
     private const val MALL_ROOT_ID = 0x7f0928d7 // mall_fragment_root_view
     private const val MALL_FEED_ID = 0x7f091bad // id_feeds_list_view
@@ -50,6 +52,7 @@ internal object NativeHostLiquidDock {
     fun install(xp: XposedInterface, cl: ClassLoader) {
         val type = Class.forName("com.bilibili.lib.homepage.widget.TabHost", false, cl)
         val attached = type.getDeclaredMethod("onAttachedToWindow")
+        val currentItem = type.getMethod("getCurrentItem").also { check(it.returnType == Integer.TYPE) }
         xp.hook(attached)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(HookRegistry.FEATURE_ROAM, SITE, SIG))
@@ -61,7 +64,7 @@ internal object NativeHostLiquidDock {
                     val divider = host.findViewById<View>(DIVIDER_ID) ?: return@runCatching
                     val custom = host.findViewById<View>(CUSTOM_BG_ID) ?: return@runCatching
                     check(row.parent === divider.parent)
-                    if (bindings[host]?.get() == null) bindings[host] = WeakReference(Binding(host, row, divider, custom))
+                    if (bindings[host]?.get() == null) bindings[host] = WeakReference(Binding(host, row, divider, custom, { currentItem.invoke(host) as Int }))
                 }.onFailure { Logger.w("roam", "native liquid dock bind failed: ${it.javaClass.simpleName}") }
                 result
             }
@@ -76,6 +79,10 @@ internal object NativeHostLiquidDock {
                     val host = activity.window?.peekDecorView()?.findViewById<View>(HOST_ID)
                     val binding = bindings[host]?.get() ?: return@intercept chain.proceed()
                     val event = chain.getArg(0) as? MotionEvent ?: return@intercept chain.proceed()
+                    if (NativeMenuDialog.isShowing(activity)) {
+                        binding.cancelHostGesture()
+                        return@intercept chain.proceed()
+                    }
                     when (binding.gesture(event)) {
                         Gesture.START -> {
                             val cancel = MotionEvent.obtain(event)
@@ -156,24 +163,27 @@ internal object NativeHostLiquidDock {
         private val row: ViewGroup,
         private val divider: View,
         private val custom: View,
+        private val currentItem: () -> Int,
     ) : View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
         private val store = Prefs.checkedBackupStore()
         private val preference = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == Prefs.K_MASTER || key == Prefs.K_FEAT_ROAM || key == Prefs.K_ROAM_BOTTOM_LIQUID_DOCK) {
+            if (key == null || key == Prefs.K_MASTER || key == Prefs.K_FEAT_ROAM || key == Prefs.K_ROAM_BOTTOM_LIQUID_DOCK || key == Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT) {
                 refreshPreference()
             }
         }
         private val coords = IntArray(2)
         private val tabCoords = IntArray(2)
         private var observer: ViewTreeObserver? = null
+        private var glassEnabled = false
+        private var cleanBadges = false
+        private val hiddenBadges = IdentityHashMap<View, Float>()
         private var material: NativeDockOptics? = null
         private var glass: Drawable? = null
         private var originalBg: Drawable? = null
         private var lens: Drawable? = null
-        private var originalForeground: Drawable? = null
         private var dividerAlpha: Float? = null
         private var lastPill: HostLiquidDockLayout.Indicator? = null
-        private var lastSelected: View? = null
+        private var lastRailOrigin: Int? = null
         private var railLayout: RailLayout? = null
         private var mallFeed: ViewGroup? = null
         private var mallClipToPadding = true
@@ -199,20 +209,26 @@ internal object NativeHostLiquidDock {
         }
 
         private fun refreshPreference() {
-            val on = RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_BOTTOM_LIQUID_DOCK)
-            if (on) {
+            val roam = RoamFeature.enabled()
+            glassEnabled = roam && Prefs.bool(Prefs.K_ROAM_BOTTOM_LIQUID_DOCK)
+            cleanBadges = roam && Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT)
+            if (!glassEnabled) restore()
+            if (!cleanBadges) restoreBadges()
+            if (glassEnabled || cleanBadges) {
                 if (observer?.isAlive != true) {
                     observer = host.viewTreeObserver.also { it.addOnPreDrawListener(this) }
                 }
                 host.invalidate()
             } else {
                 stopObserving()
-                restore()
             }
         }
 
         override fun onPreDraw(): Boolean {
-            if (host.isShown && row.width > 0 && row.height > 0 && custom.visibility != View.VISIBLE) {
+            if (cleanBadges && host.isShown) updateBadges()
+            if (!glassEnabled || custom.visibility == View.VISIBLE) {
+                restore()
+            } else if (host.isShown) {
                 val holder = row.parent as? View
                 if (holder != null && holder.layoutParams is FrameLayout.LayoutParams && row.layoutParams is LinearLayout.LayoutParams) {
                     val layout = railLayout ?: RailLayout(host, row, holder).also { railLayout = it }
@@ -221,9 +237,31 @@ internal object NativeHostLiquidDock {
                 updateMaterial()
                 updateMallFeedEdge()
                 quietPressFeedback()
-                updateSelection()
-            } else restore()
+                if (!row.isLayoutRequested && !host.isLayoutRequested && row.width > 0 && row.height > 0) updateSelection()
+            }
             return true
+        }
+
+        private fun updateBadges() {
+            val iterator = hiddenBadges.entries.iterator()
+            while (iterator.hasNext()) {
+                val (badge, original) = iterator.next()
+                if (!badge.isAttachedToWindow) {
+                    if (badge.alpha == 0f) badge.alpha = original
+                    iterator.remove()
+                }
+            }
+            for (i in 0 until row.childCount) {
+                val badge = row.getChildAt(i).findViewById<View>(NUMBER_BADGE_ID) ?: continue
+                if (badge.javaClass.name != "com.bilibili.lib.homepage.widget.badge.NumberBadgeView" || badge.alpha == 0f) continue
+                hiddenBadges[badge] = badge.alpha
+                badge.alpha = 0f
+            }
+        }
+
+        private fun restoreBadges() {
+            for ((badge, alpha) in hiddenBadges) if (badge.alpha == 0f) badge.alpha = alpha
+            hiddenBadges.clear()
         }
 
         private fun updateMallFeedEdge() {
@@ -286,11 +324,21 @@ internal object NativeHostLiquidDock {
         }
 
         private fun updateMaterial() {
-            if (material != null && row.background === glass) return
+            val live = material
+            if (live != null) {
+                // 9.21 TabHost.r() reapplies the default theme color, including on page/garb changes.
+                // A host repaint is not a new rail; keep the optics, sampling and spring state.
+                if (row.background !== glass) {
+                    originalBg = row.background
+                    (originalBg as? ColorDrawable)?.color?.takeIf { Color.alpha(it) == 255 }?.let(live::hostTone)
+                    row.background = glass
+                }
+                updateLens(live)
+                if (divider.alpha != 0f) { dividerAlpha = divider.alpha; divider.alpha = 0f }
+                return
+            }
             val tone = (row.background as? ColorDrawable)?.color?.takeIf { Color.alpha(it) == 255 }
             originalBg = row.background
-            sampling?.close()
-            material?.release()
             val optics = NativeDockOptics(row.context, row)
             tone?.let(optics::hostTone)
             sampling = DockPageStrip(row, optics::backdrop, hostImages = true).also { it.source(page) }
@@ -303,55 +351,69 @@ internal object NativeHostLiquidDock {
             material = optics
             glass = drawable
             row.background = drawable
-            if (row.foreground === lens && lens != null) row.foreground = originalForeground
-            originalForeground = row.foreground
-            if (originalForeground == null) {
-                lens = object : Drawable() {
-                    override fun draw(canvas: Canvas) = optics.drawHostLens(canvas)
-                    override fun setAlpha(alpha: Int) = Unit
-                    override fun setColorFilter(colorFilter: ColorFilter?) = Unit
-                    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
-                }.also { row.foreground = it }
-            } else lens = null
+            updateLens(optics)
             if (dividerAlpha == null) dividerAlpha = divider.alpha
             divider.alpha = 0f
-            lastPill = null
-            lastSelected = null
             Logger.i("roam", "bottom liquid dock applied: native TabHost, items=${row.childCount}, size=${row.width}x${row.height}")
+        }
+
+        private fun updateLens(optics: NativeDockOptics) {
+            // A host foreground always wins. If the host clears it later, reuse our layer
+            // without rebuilding the material or interrupting the moving capsule.
+            if (row.foreground != null) return
+            val overlay = lens ?: object : Drawable() {
+                override fun draw(canvas: Canvas) = optics.drawHostLens(canvas)
+                override fun setAlpha(alpha: Int) = Unit
+                override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+                @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
+            }.also { lens = it }
+            row.foreground = overlay
         }
 
         private fun updateSelection() {
             val optics = material ?: return
-            var selected: View? = null
-            for (i in 0 until row.childCount) {
-                val tab = row.getChildAt(i)
-                if (tab.isSelected && tab.visibility == View.VISIBLE && tab.findViewById<View>(PUBLISH_ID)?.visibility != View.VISIBLE) {
-                    selected = tab
-                    break
-                }
+            // Both TabHost.a.onClick and TabHost.w commit getCurrentItem(). A reused child may
+            // still have a stale isSelected flag after setTabs; the committed index is authoritative.
+            val current = runCatching(currentItem).getOrNull() ?: return
+            val index = HostLiquidDockLayout.committedChildIndex(current, row.childCount) ?: return
+            val tab = row.getChildAt(index) ?: return
+            if (tab.isLayoutRequested) return
+            row.getLocationInWindow(coords)
+            val former = lastRailOrigin
+            val origin = coords[0]
+            val delta = if (former == null) 0 else former - origin
+            val previous = if (former == null) lastPill else lastPill?.let {
+                HostLiquidDockLayout.translateX(it, former, origin)
             }
-            val dpi = row.resources.displayMetrics.density
-            val pill = selected?.let { tab ->
-                // offsetDescendantRectToMyCoords is unnecessary here: all tabs are direct children.
-                row.getLocationInWindow(coords)
-                tab.getLocationInWindow(tabCoords)
-                HostLiquidDockLayout.measuredIndicator(row.width, row.height, dpi,
-                    tabCoords[0] - coords[0], tabCoords[1] - coords[1], tab.width, tab.height)
-            }
-            if (pill != lastPill || selected !== lastSelected) {
-                if (pill == null) optics.clearSelection()
-                else {
-                    val animation = lastPill != null && selected !== lastSelected
-                    if (animation && UiPrefs.motionOn()) captureInk(optics)
-                    optics.place(pill.x, pill.y, pill.width, pill.height, animation)
+            val unselectable = tab.visibility != View.VISIBLE || tab.findViewById<View>(PUBLISH_ID)?.visibility == View.VISIBLE
+            if (!unselectable) tab.getLocationInWindow(tabCoords)
+            val pill = if (unselectable) null else HostLiquidDockLayout.measuredIndicator(row.width, row.height,
+                row.resources.displayMetrics.density, tabCoords[0] - origin, tabCoords[1] - coords[1], tab.width, tab.height)
+            if (pill == null && !unselectable) return // Preserve the prior capsule until cells are really measured.
+            val motion = UiPrefs.motionOn()
+            val placement = HostLiquidDockLayout.placement(previous, pill, motion = motion)
+            if (delta != 0 && placement != HostLiquidDockLayout.Placement.CLEAR) optics.rebaseHostX(delta.toFloat())
+            if (!dragging || discardDrag) {
+                when (placement) {
+                    HostLiquidDockLayout.Placement.KEEP -> if (delta != 0 && pill != null) {
+                        optics.place(pill.x, pill.y, pill.width, pill.height, animated = motion)
+                    } else Unit
+                    HostLiquidDockLayout.Placement.CLEAR -> optics.clearSelection()
+                    HostLiquidDockLayout.Placement.SNAP, HostLiquidDockLayout.Placement.ANIMATE -> pill?.let {
+                        val animated = placement == HostLiquidDockLayout.Placement.ANIMATE
+                        if (animated && previous?.x != it.x) captureInk(optics)
+                        optics.place(it.x, it.y, it.width, it.height, animated)
+                    }
                 }
                 lastPill = pill
-                lastSelected = selected
+            } else {
+                // Track the gesture in the painted capsule while keeping the latest resting target.
+                lastPill = pill ?: previous
             }
+            lastRailOrigin = origin
         }
-
         private fun captureInk(optics: NativeDockOptics) {
-            if (lens == null || android.os.Build.VERSION.SDK_INT < 33 || !UiPrefs.values.refractionOn || row.width < 8 || row.height < 8) return
+            if (lens == null || row.foreground !== lens || android.os.Build.VERSION.SDK_INT < 33 || !UiPrefs.values.refractionOn || row.width < 8 || row.height < 8) return
             val scale = minOf(1f, 960f / row.width, 192f / row.height)
             val ink = try {
                 val image = Bitmap.createBitmap((row.width * scale).toInt().coerceAtLeast(1),
@@ -459,6 +521,8 @@ internal object NativeHostLiquidDock {
             lastPill?.let { optics.place(it.x, it.y, it.width, it.height, animated = true) }
         }
 
+        fun cancelHostGesture() = finishDrag()
+
         private fun finishDrag() {
             if (pointer >= 0 && !discardDrag) {
                 if (dragging) settle() else material?.press(false)
@@ -479,9 +543,8 @@ internal object NativeHostLiquidDock {
             foregrounds.clear()
             val ours = glass ?: return
             if (row.background === ours) row.background = originalBg
-            if (lens != null && row.foreground === lens) row.foreground = originalForeground
+            if (lens != null && row.foreground === lens) row.foreground = null
             lens = null
-            originalForeground = null
             material?.release()
             dividerAlpha?.let { if (divider.alpha == 0f) divider.alpha = it }
             glass = null
@@ -489,7 +552,7 @@ internal object NativeHostLiquidDock {
             dividerAlpha = null
             material = null
             lastPill = null
-            lastSelected = null
+            lastRailOrigin = null
         }
 
         private fun stopObserving() {
@@ -499,8 +562,10 @@ internal object NativeHostLiquidDock {
 
         override fun onViewAttachedToWindow(view: View) = Unit
         override fun onViewDetachedFromWindow(view: View) {
+            // A real window detach ends this binding; do not carry pixels across windows or recreated Activities.
             stopObserving()
             restore()
+            restoreBadges()
             store.unregisterOnSharedPreferenceChangeListener(preference)
             host.removeOnAttachStateChangeListener(this)
             if (bindings[host]?.get() === this) bindings.remove(host)

@@ -23,6 +23,7 @@ internal object SpaceMenu {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SPACE_HIDE_CHARGE_QA, "移除充电问答入口", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SPACE_HIDE_GUARD, "移除大航海入口", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SPACE_HIDE_CHARGE_BUTTON, "移除充电按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SPACE_HIDE_RESERVATION, "移除视频预约按钮", ""))
         }
     }
 }

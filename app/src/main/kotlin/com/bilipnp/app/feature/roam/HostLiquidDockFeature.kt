@@ -10,6 +10,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.ui.nativeui.NativeDockOptics
+import com.bilipnp.app.ui.nativeui.UiPrefs
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
@@ -135,7 +136,10 @@ internal object HostLiquidDockFeature {
         private val prefChange = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == Prefs.K_ROAM_BOTTOM_LIQUID_DOCK || key == Prefs.K_MASTER || key == Prefs.K_FEAT_ROAM) refreshSwitch()
         }
-        private val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> position(false) }
+        private val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> position() }
+        private var lastPill: HostLiquidDockLayout.Indicator? = null
+        private val origin = IntArray(2)
+        private var lastOrigin: Int? = null
         private var count = 0
         private var index = -1
         private var compact = true
@@ -161,39 +165,56 @@ internal object HostLiquidDockFeature {
 
         fun update(active: Boolean, count: Int = 0, index: Int = -1, compact: Boolean = true) {
             if (!active) { restore(); return }
-            val selectionOnly = this.count == count && this.compact == compact && this.index >= 0
-            val moved = this.index != index
-            val geometryChanged = this.count != count || this.compact != compact
             this.count = count
             this.index = index
             this.compact = compact
-            if (optics == null || owner.background !== background) {
-                restore()
+            if (optics == null) {
                 val material = NativeDockOptics(owner.context, owner)
-                val drawable = object : Drawable() {
+                background = object : Drawable() {
                     override fun draw(canvas: Canvas) = material.drawMaterial(canvas)
                     override fun setAlpha(alpha: Int) = Unit
                     override fun setColorFilter(colorFilter: ColorFilter?) = Unit
                     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
                 }
-                original = owner.background
-                background = drawable
                 optics = material
-                owner.background = drawable
-                position(false)
                 if (firstApply) {
                     firstApply = false
                     Logger.i("roam", "bottom liquid dock applied; native tabs preserved, entries=$count")
                 }
-            } else if (moved || geometryChanged) position(selectionOnly && moved)
+            }
+            if (owner.background !== background) {
+                original = owner.background
+                owner.background = background
+            }
+            position()
         }
 
-        private fun position(animate: Boolean) {
+        private fun position() {
             val material = optics ?: return
-            val density = owner.resources.displayMetrics.density
-            val box = HostLiquidDockLayout.indicator(owner.width, owner.height, density, count, index,
-                compact, owner.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-            if (box == null) material.clearSelection() else material.place(box.x, box.y, box.width, box.height, animate)
+            if (!owner.isAttachedToWindow || owner.isLayoutRequested || owner.width <= 0 || owner.height <= 0) return
+            owner.getLocationInWindow(origin)
+            val former = lastOrigin
+            val previous = if (former == null) lastPill else lastPill?.let {
+                HostLiquidDockLayout.translateX(it, former, origin[0])
+            }
+            val box = HostLiquidDockLayout.indicator(owner.width, owner.height, owner.resources.displayMetrics.density,
+                count, index, compact, owner.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+            val placement = HostLiquidDockLayout.placement(previous, box, transient = index < 0,
+                motion = UiPrefs.motionOn())
+            if (former != null && placement != HostLiquidDockLayout.Placement.CLEAR) {
+                material.rebaseHostX((former - origin[0]).toFloat())
+            }
+            lastPill = if (placement == HostLiquidDockLayout.Placement.KEEP) previous else box
+            lastOrigin = origin[0]
+            when (placement) {
+                HostLiquidDockLayout.Placement.KEEP -> if (former != null && former != origin[0] && previous != null) {
+                    material.place(previous.x, previous.y, previous.width, previous.height, animated = UiPrefs.motionOn())
+                } else Unit
+                HostLiquidDockLayout.Placement.CLEAR -> material.clearSelection()
+                HostLiquidDockLayout.Placement.SNAP, HostLiquidDockLayout.Placement.ANIMATE -> box?.let {
+                    material.place(it.x, it.y, it.width, it.height, placement == HostLiquidDockLayout.Placement.ANIMATE)
+                }
+            }
         }
 
         fun touch(event: MotionEvent) {
@@ -226,18 +247,22 @@ internal object HostLiquidDockFeature {
             background = null
             original = null
             optics = null
+            lastPill = null
+            lastOrigin = null
             pointer = -1
         }
 
         override fun onViewAttachedToWindow(v: View) {
             store.registerOnSharedPreferenceChangeListener(prefChange)
             refreshSwitch()
-            position(false)
+            position()
         }
         override fun onViewDetachedFromWindow(v: View) {
             store.unregisterOnSharedPreferenceChangeListener(prefChange)
             // Keep composition and drawable in sync across a temporary detach; stop frame callbacks.
             pointer = -1
+            lastPill = null
+            lastOrigin = null
             optics?.clearSelection()
         }
         fun close() {

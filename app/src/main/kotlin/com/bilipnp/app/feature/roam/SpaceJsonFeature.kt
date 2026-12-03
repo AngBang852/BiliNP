@@ -45,7 +45,7 @@ internal object SpaceJsonFeature {
             path = SpaceJsonPolicy.PATH_SPACE,
             tag = "space json",
             isTarget = SpaceJsonPolicy::isSpace,
-            rewrite = SpaceJsonPolicy::rewrite,
+            rewrite = ::rewriteWithSponsorLabels,
         )
         // 9.20+：旧的 moss okhttp interceptor 类已消失，改挂 RuntimeHelper#getOkhttpWrapper 的
         // MossOkHttpBridge；这里只在旧路径没装上时补，避免同一响应被改写两次。
@@ -54,7 +54,7 @@ internal object SpaceJsonFeature {
             if (bridge) {
                 MossOkHttpBridge.add("space_json") { response ->
                     OkHttpJsonRewrite.rewriteResponse(
-                        response, cl, SpaceJsonPolicy::isSpace, SpaceJsonPolicy::rewrite, "space json",
+                        response, cl, SpaceJsonPolicy::isSpace, ::rewriteWithSponsorLabels, "space json",
                     )
                 }
                 outcome = OkHttpJsonRewrite.Outcome(
@@ -72,6 +72,11 @@ internal object SpaceJsonFeature {
                 "  [site${SpaceJsonPolicy.SITE} ${SpaceJsonPolicy.PATH_SPACE} hidden_attribute]",
         )
         Logger.i("roam", HookRegistry.report())
+    }
+
+    private fun rewriteWithSponsorLabels(text: String?): String? {
+        com.bilipnp.app.feature.sponsor.SponsorFeature.observe921SpaceJson(text)
+        return SpaceJsonPolicy.rewrite(text)
     }
 
     private fun register(sig: String, resolved: Boolean, armed: Boolean, reason: String) {

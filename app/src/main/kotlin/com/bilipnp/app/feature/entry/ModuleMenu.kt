@@ -22,20 +22,12 @@ import com.bilipnp.app.feature.entry.menu.MineHideMenu
 import com.bilipnp.app.feature.entry.menu.MenuKit
 import com.bilipnp.app.feature.entry.menu.MineMenu
 import com.bilipnp.app.feature.entry.menu.MiscMenu
-import com.bilipnp.app.feature.entry.menu.OtherMenu
 import com.bilipnp.app.feature.entry.menu.PlayerMenu
 import com.bilipnp.app.feature.entry.menu.RootMenu
 import com.bilipnp.app.feature.entry.menu.SearchMenu
-import com.bilipnp.app.feature.entry.menu.SearchPurifyMenu
-import com.bilipnp.app.feature.entry.menu.SearchTypeMenu
 import com.bilipnp.app.feature.entry.menu.SpaceMenu
 import com.bilipnp.app.feature.entry.menu.SponsorMenu
 import com.bilipnp.app.feature.entry.menu.SponsorServerMenu
-import com.bilipnp.app.feature.entry.menu.SubtitleStyleMenu
-import com.bilipnp.app.feature.entry.menu.ToolMenu
-import com.bilipnp.app.feature.entry.menu.UnlockLinesMenu
-import com.bilipnp.app.feature.entry.menu.UnlockMenu
-import com.bilipnp.app.feature.entry.menu.UposServerMenu
 import com.bilipnp.app.feature.entry.menu.VideoMenu
 
 /**
@@ -63,17 +55,17 @@ import com.bilipnp.app.feature.entry.menu.VideoMenu
  * | 用户空间页 | `space` | [SpaceMenu] |
  * | 搜索页 | `search` | [SearchMenu] |
  * | 杂项 | `misc` | [MiscMenu] |
- * | 工具 | `tool` | [ToolMenu] |
  * | 备份与恢复 | `backup_category` | [BackupMenu] |
  * | 关于 | `about` | [AboutMenu] |
  *
- * 上游没有、而本模块必须有的两类**额外项**（用户 m00605 的「只能多」）：
- * 1. `roam.skip_reward_ad`（跳过激励视频广告）留在 [OtherMenu]；
- *    功能总闸（`feat.*` / `master`）与 `compat.*` 宿主异常兜底**已按用户 m01185 取消 UI 入口**：
- *    总闸组整组从 [OtherMenu] 删除（键仍在 [com.bilipnp.app.core.config.Prefs] 里，
- *    默认一律为开），`compat.*` 四个开关分别搬到视频详情页（[VideoMenu]）与播放器页（[PlayerMenu]）；
- * 2. 与上游某条目同主题的本模块条目（如字幕字号/颜色、弹幕屏蔽等级、线路与 UPOS 细节）
- *    —— 就地紧跟同主题的上游条目，不甩进 [OtherMenu]。
+ * 本模块在漫游X 菜单之外保留的条目：
+ * 1. 与上游某条目同主题的本模块条目（如字幕字号/颜色、弹幕屏蔽等级、线路与 UPOS 细节）
+ *    —— 就地紧跟同主题的上游条目，不甩进独立页。
+ *
+ * 2026-12-03：「其他」页（`PAGE_OTHER`）随最后一项 `roam.skip_reward_ad`
+ * （跳过激励视频广告）一起下线；功能总闸（`feat.*` / `master`）与 `compat.*` 宿主异常兜底
+ * **已按用户 m01185 取消 UI 入口**（键仍在 [Prefs] 里，默认一律为开），
+ * `compat.*` 四个开关分别搬到视频详情页（[VideoMenu]）与播放器页（[PlayerMenu]）。
  *
  * 上游有、本模块未实现的条目一律用 [MenuKit.todo] 占位：灰掉 + 摘要前缀「未实现 ·」，
  * **不做成可点开关** —— 那正是评审 2.2 记录过的「僵尸开关」形态（点完只写一个没人读的键）。
@@ -125,11 +117,7 @@ internal object ModuleMenu {
         }
         when (featureId) {
             null -> block("root") { RootMenu.addRootNav(screen, ctx, cl) }
-            MenuKit.PAGE_UNLOCK -> block(MenuKit.PAGE_UNLOCK) { UnlockMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_PLAYER -> block(MenuKit.PAGE_PLAYER) { PlayerMenu.fill(screen, ctx, cl) }
-            // 「播放器 → 字幕样式」子页（上游 customize_subtitle_style；2026-10-30 用户 m00001）
-            MenuKit.PAGE_SUBTITLE_STYLE ->
-                block(MenuKit.PAGE_SUBTITLE_STYLE) { SubtitleStyleMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_HOME -> block(MenuKit.PAGE_HOME) { HomeMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_BOTTOM_ITEMS -> block(MenuKit.PAGE_BOTTOM_ITEMS) {
                 BottomBarMenu.fill(screen, ctx, cl)
@@ -155,13 +143,9 @@ internal object ModuleMenu {
             MenuKit.PAGE_VIDEO -> block(MenuKit.PAGE_VIDEO) { VideoMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_SPACE -> block(MenuKit.PAGE_SPACE) { SpaceMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_SEARCH -> block(MenuKit.PAGE_SEARCH) { SearchMenu.fill(screen, ctx, cl) }
-            MenuKit.PAGE_SEARCH_TYPE -> block(MenuKit.PAGE_SEARCH_TYPE) { SearchTypeMenu.fill(screen, ctx, cl) }
-            MenuKit.PAGE_SEARCH_PURIFY -> block(MenuKit.PAGE_SEARCH_PURIFY) { SearchPurifyMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_MISC -> block(MenuKit.PAGE_MISC) { MiscMenu.fill(screen, ctx, cl) }
-            MenuKit.PAGE_TOOL -> block(MenuKit.PAGE_TOOL) { ToolMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_BACKUP -> block(MenuKit.PAGE_BACKUP) { BackupMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_ABOUT -> block(MenuKit.PAGE_ABOUT) { AboutMenu.fill(screen, ctx, cl) }
-            MenuKit.PAGE_OTHER -> block(MenuKit.PAGE_OTHER) { OtherMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_SPONSOR -> block(MenuKit.PAGE_SPONSOR) { SponsorMenu.fill(screen, ctx, cl) }
             // 「空降助手 → 服务器连接」子页（2026-11-04：主站/备用/自定义 + 探活）
             MenuKit.PAGE_SPONSOR_SERVER ->
@@ -287,50 +271,6 @@ internal object ModuleMenu {
                     ),
                 )
             }
-            // 搜索页「净化搜索页面」勾选子页（2026-10-31：从 N 个开关改成勾选）
-            MenuKit.PAGE_SEARCH_PURIFY_MULTI -> block(MenuKit.PAGE_SEARCH_PURIFY_MULTI) {
-                MenuKit.add(
-                    screen,
-                    MenuKit.checkListBody(
-                        MenuKit.PAGE_SEARCH_PURIFY_MULTI,
-                        items = {
-                            val picked = Prefs.tokenSet(Prefs.K_ADBLOCK_SEARCH_PURIFY_TYPES)
-                            com.bilipnp.app.feature.adblock.SearchPurifyPage.TYPES
-                                .map { (label, token) -> label to (token in picked) }
-                        },
-                        emptyText = "没有可净化区块",
-                        onSave = { picked ->
-                            val tokens = com.bilipnp.app.feature.adblock.SearchPurifyPage.TYPES
-                                .filter { it.first in picked }
-                                .map { it.second }
-                                .toSet()
-                            Prefs.putTokenSet(Prefs.K_ADBLOCK_SEARCH_PURIFY_TYPES, tokens)
-                        },
-                    ),
-                )
-            }
-            // 搜索页「按类型净化搜索结果」勾选子页（2026-10-31：从 15 个开关改成勾选）
-            MenuKit.PAGE_SEARCH_TYPES -> block(MenuKit.PAGE_SEARCH_TYPES) {
-                MenuKit.add(
-                    screen,
-                    MenuKit.checkListBody(
-                        MenuKit.PAGE_SEARCH_TYPES,
-                        items = {
-                            val picked = Prefs.tokenSet(Prefs.K_ADBLOCK_SEARCH_TYPES)
-                            com.bilipnp.app.feature.adblock.SearchTypeFilter.TYPES
-                                .map { (label, token) -> label to (token in picked) }
-                        },
-                        emptyText = "没有可屏蔽类型",
-                        onSave = { picked ->
-                            val tokens = com.bilipnp.app.feature.adblock.SearchTypeFilter.TYPES
-                                .filter { it.first in picked }
-                                .map { it.second }
-                                .toSet()
-                            Prefs.putTokenSet(Prefs.K_ADBLOCK_SEARCH_TYPES, tokens)
-                        },
-                    ),
-                )
-            }
             // 用户空间页「需要屏蔽的元素」勾选子页（2026-10-31：从文本输入改成勾选 25 项）
             MenuKit.PAGE_SPACE_ELEMENTS -> block(MenuKit.PAGE_SPACE_ELEMENTS) {
                 MenuKit.add(
@@ -352,14 +292,8 @@ internal object ModuleMenu {
                     ),
                 )
             }
-            // 解锁番剧限制「设置解析服务器」子页（2026-10-31：四项合成一行，点进去是四区输入框）
-            MenuKit.PAGE_UNLOCK_UPOS -> block(MenuKit.PAGE_UNLOCK_UPOS) {
-                UposServerMenu.body(ctx).forEach { node -> MenuKit.add(screen, node) }
-            }
-            // 解锁番剧限制「解析线路」子页（2026-11-06：一条线路 = 名称 + 接口地址，可增删改）
-            MenuKit.PAGE_UNLOCK_LINES -> block(MenuKit.PAGE_UNLOCK_LINES) {
-                UnlockLinesMenu.body(ctx).forEach { node -> MenuKit.add(screen, node) }
-            }
+            // 解锁番剧限制「设置解析服务器」子页已随「解析播放」功能删除（2026-12-02）。
+            // 解锁番剧限制「解析线路」子页已随「解析播放」功能删除（2026-12-02）。
             else -> {
                 // 单个美化项子页（2026-11-10）：pageId = 前缀 + 分类
                 if (featureId != null && featureId.startsWith(MenuKit.PAGE_ITEM_PREFIX)) {

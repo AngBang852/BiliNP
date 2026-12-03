@@ -28,12 +28,7 @@ import com.bilipnp.app.feature.roam.HomeFeedFilterFeature
 import com.bilipnp.app.feature.roam.HomeFilterFeature
 import com.bilipnp.app.feature.roam.MinePurifyFeature
 import com.bilipnp.app.feature.roam.MineStyleFeature
-import com.bilipnp.app.feature.entry.unlock.UnlockParseEntry
 import com.bilipnp.app.feature.picker.HostResultBridge
-import com.bilipnp.app.feature.unlock.UnlockOverlayAttach
-import com.bilipnp.app.feature.unlock.UnlockPlayInject
-import com.bilipnp.app.feature.roam.OnDemandComponentsFeature
-import com.bilipnp.app.feature.roam.PrivateStorageFeature
 import com.bilipnp.app.feature.roam.RoamFeature
 import com.bilipnp.app.feature.sponsor.SponsorFeature
 import io.github.libxposed.api.XposedInterface
@@ -361,6 +356,54 @@ class Module : XposedModule() {
             val cl = hostCl
             if (cl != null && HookRegistry.FEATURE_ENTRY in allowed) {
                 val t0 = System.currentTimeMillis()
+                if (proc == ProcessPolicy.Proc.MAIN) {
+                    if (HookRegistry.FEATURE_ROAM in allowed) {
+                        runCatching { com.bilipnp.app.feature.adblock.P2pUpload921.install(this, cl) }
+                            .onFailure { Logger.e("hook", "player p2p upload 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.MiniNext921Feature.install(this, cl, version) }
+                            .onFailure { Logger.e("hook", "player mini next 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.PlayerChrome921.install(this, cl) }
+                            .onFailure { Logger.e("hook", "player chrome 9.21 install failed", it) }
+                        // 直播间：手势（禁滑动/双击）、默认原画、禁止自动小窗。
+                        runCatching { com.bilipnp.app.feature.roam.PlayerExperience.installLiveGestures921(this, cl) }
+                            .onFailure { Logger.e("hook", "live gestures 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveRoomQnFeature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "live qn 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveQn921Feature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "live qn 9.21 (ktor) install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveFloatFeature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "live float 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveJson921Feature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "live json 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveWatermark921Feature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "live watermark 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveChrome921.install(this, cl, ctx) }
+                            .onFailure { Logger.e("hook", "live chrome 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveOperating921Feature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "live operating 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveOuterPanel921Feature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "live outer panel 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.KtorLiveQn921Feature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "ktor live qn 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.LiveQnField921Feature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "live qn field 9.21 install failed", it) }
+                        runCatching { com.bilipnp.app.feature.roam.DynGoodsViewFeature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "dyn goods view install failed", it) }
+                    }
+                    if (HookRegistry.FEATURE_COMPAT in allowed) {
+                        runCatching { CompatFeature.installDecoder921(this, cl) }
+                            .onFailure { Logger.e("hook", "player decoder 9.21 install failed", it) }
+                    }
+                    if (HookRegistry.FEATURE_ADBLOCK in allowed) {
+                        // 搜索页「移除bilibili热搜榜单 / 移除搜索发现」：okhttp 面 + 宿主数据面。
+                        runCatching { com.bilipnp.app.feature.adblock.SearchPurifyPageFeature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "search hide blocks install failed", it) }
+                        runCatching { com.bilipnp.app.feature.adblock.SearchPurifyHost.installEarly(this, cl) }
+                            .onFailure { Logger.e("hook", "search hide blocks host install failed", it) }
+                        runCatching { com.bilipnp.app.feature.adblock.SearchChrome921.install(this, cl, ctx) }
+                            .onFailure { Logger.e("hook", "search chrome install failed", it) }
+                    }
+                }
                 runCatching { HostSettingsEntry.install(this, cl, ctx) }
                     .onFailure { Logger.e("hook", "entry install failed", it) }
                 runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(this, cl, ctx) }
@@ -370,6 +413,8 @@ class Module : XposedModule() {
                 //   MineStyleFeature 负责旧页 MenuGroup.style 的渲染点强制。
                 runCatching { MineStyleFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "mine_style install failed", it) }
+                runCatching { com.bilipnp.app.feature.roam.MineChrome921.install(this, cl, ctx) }
+                    .onFailure { Logger.e("hook", "mine chrome install failed", it) }
                 runCatching { MinePurifyFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "mine_purify install failed", it) }
                 // ★ 2026-11-30：用户空间页两项（9.21 入口面补装）。
@@ -395,6 +440,10 @@ class Module : XposedModule() {
                     runCatching { com.bilipnp.app.feature.roam.HostLiquidDockFeature.install(this, cl) }
                         .onFailure { Logger.e("hook", "Compose bottom liquid dock install failed", it) }
                 }
+                if (HookRegistry.FEATURE_SPONSOR in allowed) {
+                    runCatching { SponsorFeature.install921(this, cl, ctx) }
+                        .onFailure { Logger.e("hook", "sponsor 9.21 install failed", it) }
+                }
                 // ★ 2026-11-29 目标：过滤推荐内容（类型/关键词/时长/播放/评论/点赞）。
                 //   三条链路都接：JSON 面、brpc 转换器、pegasus convert。
                 runCatching { HomeFilterFeature.install(this, cl) }
@@ -407,6 +456,9 @@ class Module : XposedModule() {
                 //   只装 DynFilter（DynamicMoss.dynAll/dynVideo），不放开其它 roam 功能。
                 runCatching { com.bilipnp.app.feature.roam.RoamFeature.installDynFilterOnly(this, cl) }
                     .onFailure { Logger.e("hook", "dyn filter install failed", it) }
+                // ★ 2026-12-03：杂项保留项（青少年弹窗 / 长按自由复制）也要在 9.21 entryOnly 装上。
+                runCatching { com.bilipnp.app.feature.roam.RoamFeature.installMiscOnly(this, cl) }
+                    .onFailure { Logger.e("hook", "misc install failed", it) }
                 // ★ 2026-11-29 目标：视频详情页剩余项。
                 runCatching { AdblockFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "video adblock install failed", it) }
@@ -426,10 +478,10 @@ class Module : XposedModule() {
                     .onFailure { Logger.e("hook", "video image save install failed", it) }
                 runCatching { com.bilipnp.app.feature.roam.VideoJsonFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "video json install failed", it) }
-                runCatching { com.bilipnp.app.feature.roam.DmPlayerFeature.install(this, cl) }
+                runCatching { com.bilipnp.app.feature.roam.DmPlayerFeature.install(this, cl, legacyAutoNext = false) }
                     .onFailure { Logger.e("hook", "video dm player install failed", it) }
-                runCatching { com.bilipnp.app.feature.compat.PreviewNotice.install(this, cl) }
-                    .onFailure { Logger.e("hook", "video charge entry install failed", it) }
+                runCatching { com.bilipnp.app.feature.adblock.VideoSpaceControls921.install(this, cl, ctx) }
+                    .onFailure { Logger.e("hook", "video and space controls install failed", it) }
                 Logger.i(
                     "hook",
                     "install done: entry-only surface in ${System.currentTimeMillis() - t0}ms",
@@ -595,25 +647,10 @@ class Module : XposedModule() {
 
         if (HookRegistry.FEATURE_ROAM in allowed) {
             install("roam") { RoamFeature.install(this, cl, ctx) }
-            // 2026-11-05 新增两项（开关在「杂项」页）
-            install("roam.on_demand") { OnDemandComponentsFeature.install(this, cl) }
+            // 2026-11-05：节日主题
             install("roam.festival") { FestivalThemeFeature.install(this, cl) }
-            // 2026-11-05：重做后的「解锁番剧」——换源播放注入
-            install("unlock.swap") { UnlockPlayInject.install(this, cl) }
-            // 2026-11-06：详情页顶部 tab 条第三页（简介/评论/解析），宿主原生页对
-            //   premiere/c + PremiereFragment，只往宿主根布局 addView 模块 View
-            //   （见 UnlockParseTabEntry）。★ 上一版 hook Fragment#onCreateView 返回自有
-            //   View 的实现真机闪退，已整体删除：任何 hook 都不许向宿主返回非宿主原生
-            //   对象（原因见 UnlockParseTabEntry 文件头 §一）。
-            install("unlock.parse_tab") { UnlockParseEntry.installIfEnabled(this, cl) }
-            // 2026-11-07：把覆盖层接到播放页（番剧 BangumiPlayerFragmentV2 / 普通视频
-            //   UgcPlayerFragment 的 onViewCreated+onResume after）。
-            //   ★ 之前 UnlockOverlayRegistry.attach/attachFromFragmentView **没有任何调用点**，
-            //   于是「解析」页点线路只会记下地址然后静默返回（日志 play: no context）。
-            install("unlock.overlay_attach") { UnlockOverlayAttach.install(this, cl) }
             // 2026-11-06：宿主内菜单的选图/选字体结果回收（B 站进程没有我们的 Activity）
             install("picker.host_result") { HostResultBridge.install(this, cl) }
-            install("roam.storage") { PrivateStorageFeature.apply(ctx) }
         }
 
         // 以下 feature 尚未落地：如实登记"未装"，不得伪装成已装。

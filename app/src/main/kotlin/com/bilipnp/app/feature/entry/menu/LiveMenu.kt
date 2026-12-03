@@ -12,7 +12,7 @@ import com.bilipnp.app.feature.entry.PrefKit
  * 上游条目名与顺序照抄（清单 `_scratch_brx/BiliRoamingX-菜单全清单.txt` 第 80–98 行），
  * **正好 9 条**：
  * ```
- * 禁止滑动切换直播间 / 禁用双击点赞 / 净化直播间浮窗 / 移除马赛克遮罩 / 默认原画 /
+ * 禁止滑动切换直播间 / 禁用双击点赞 / 净化直播间浮窗 / 默认原画 /
  * 禁止向左滑动弹出抽屉 / 禁止自动开启小窗播放 / 移除水印 / 屏蔽实名认证弹窗
  * ```
  * 上游有、而 7.4.0 没有实现点的项，写成 `PrefKit.infoRow` 的**只读说明行**，小字直接写明实测证据（不再留可点的「还没实现」占位）。
@@ -42,13 +42,22 @@ internal object LiveMenu {
                     MenuKit.PAGE_LIVE_PURIFY,
                 ) { LivePurifyAction.prompt(ctx) { msg -> MenuKit.toast(ctx, msg) } },
             )
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_NO_LIVE_MASK, "移除马赛克遮罩", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_MAX_QN, "默认原画", ""))
             // ★ 已删：「禁止向左滑动弹出抽屉」（7.4.0 无实现点）、
             //   「强制旧版直播间样式」（LiveRoomLegacyPolicy）。
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_FLOAT, "禁止自动开启小窗播放", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_REMOVE_LIVE_WATERMARK, "移除水印", ""))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_NO_BLOCK, "屏蔽实名认证弹窗", ""))
+            // 2026-12-02 用户新增：直播间按钮移除
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_INTERACT, "移除互动指令按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_POPULARITY, "移除人气票按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_GIFT, "移除礼物按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_FANS_CLUB, "移除粉丝团按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_SHOPPING, "移除购物车按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_MORE, "移除更多直播按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_FLOWER, "移除小花花按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_HELP_PLAY, "移除帮我玩按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_LINK_MIC, "移除连麦按钮", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LIVE_HIDE_RANK, "移除排行榜按钮", ""))
         }
     }
 }

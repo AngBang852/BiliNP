@@ -66,6 +66,8 @@ internal object VideoMenu {
             // 2026-10-29 用户要求删除：「恢复旧版弹幕设置面板」——菜单行下线。
             // 底层键 K_ROAM_DM_OLD_PANEL 与消费点保留（默认关 = 零行为），需要时可经配置导入打开。
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RELATE_PROMO, "移除推广", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_VIDEO_RELATE_CLEAN, "净化视频推荐列表", ""))
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_VIDEO_RESERVATION, "移除视频预约横幅", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_VIP_TIP, "屏蔽开通大会员提示", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_UP_VIP_LABEL, "移除UP主大会员标识", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_HONOR, "移除UP主荣誉/认证标识", ""))

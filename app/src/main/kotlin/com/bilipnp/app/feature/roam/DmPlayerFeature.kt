@@ -33,14 +33,12 @@ internal object DmPlayerFeature {
     /** 本批六个 site 的**短**结论（真机复验就认这一行）。 */
     private val statuses = linkedMapOf<Int, String>()
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: XposedInterface, cl: ClassLoader, legacyAutoNext: Boolean = true) {
         statuses.clear()
         armTimeAirborne(xp, cl)
-        armAiSubtitle(xp, cl)
         armOldPanel(xp, cl)
         armLossless(xp, cl)
-        armAutoNext(xp, cl)
-        armSegmented(xp, cl)
+        if (legacyAutoNext) armAutoNext(xp, cl)
         Logger.i(
             "roam",
             "dm_player batch15: " +

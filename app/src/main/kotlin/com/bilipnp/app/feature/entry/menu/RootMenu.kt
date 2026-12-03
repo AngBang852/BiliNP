@@ -35,7 +35,6 @@ import com.bilipnp.app.feature.entry.PrefKit
  * 本模块的对应关系：
  * - 上游 14 条**一条不少**，标题与顺序照抄；
  * - 「空降助手」是本模块独有，按用户指令插在「解锁番剧限制」**正下方**；
- * - 「其他（漫游X 无对应项）」是本模块独有，按用户指令挂在「搜索页」**正下方**；
  * - 「重启」在本模块是真动作（结束宿主进程，由用户自己重进），不是跳转。
  *
  * 与 10-13 版「一列平铺」和 10-16 版「6 个动作型一级入口」都不同：这一版**唯一**的
@@ -57,27 +56,17 @@ internal object RootMenu {
      * 「建一个文档记录原有设置项以便后面加回来」→ 已生成 `docs/菜单-设置项总账.md`
      * （185 项 / 42 组 / 20 页，脚本 `tools/_gen_menu_inventory.py` 可重跑）。
      *
-     * 本页按**用户要做的事**分 4 张卡片，而不是照抄上游的「归属页面」平铺：
-     *
-     * | 卡片 | 放什么 | 为什么 |
-     * |---|---|---|
-     * | 播放与番剧 | 解锁番剧限制、空降助手 | 这是装上模块最先要开的两项，放最上面 |
-     * | 页面净化 | 播放器 / 首页 / 动态页 / 我的页 / 直播间 / 视频详情页 / 用户空间页 / 搜索页 | 都是「按页面去掉不要的东西」，同一类动作归一张卡 |
-     * | 通用与工具 | 杂项、工具 | 跨页面的零散项与一次性动作 |
-     * | 数据与关于 | 备份与恢复、重启、关于 | 运维类 |
-     *
-     * 顺序即优先级：越靠上越常用。新增项时按「它属于哪张卡」落位，不再新增一级卡片。
+     * 本页按**用户要做的事**排序，但 2026-12-03 用户定案：不再分「播放与番剧 / 页面净化 /
+     * 通用与工具」三张卡，全部合并成**一张卡**（`MenuKit.section(..., "")`，空标题不画分组头）。
      */
     fun addRootNav(screen: Any, ctx: Context, cl: ClassLoader) {
         setTitle(screen)
 
-        MenuKit.section(screen, ctx, cl, "播放与番剧") {
-            it(navPage(ctx, cl, "bilipnp_nav_unlock", "解析播放", MenuKit.PAGE_UNLOCK))
+        // 2026-12-03 用户：根菜单不再分「播放与番剧 / 页面净化 / 通用与工具」，
+        // 合并成一张卡（空标题 = 原生渲染器不画分组标题，只画一个卡片）。
+        MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.nav(ctx, cl, "bilipnp_nav_sponsor", "空降助手", "", MenuKit.PAGE_SPONSOR))
             it(navPage(ctx, cl, "bilipnp_nav_player", "播放器", MenuKit.PAGE_PLAYER))
-        }
-
-        MenuKit.section(screen, ctx, cl, "页面净化") {
             it(navPage(ctx, cl, "bilipnp_nav_beauty", "美化", MenuKit.PAGE_BEAUTY))
             it(navPage(ctx, cl, "bilipnp_nav_bottom_items", "底栏", MenuKit.PAGE_BOTTOM_ITEMS))
             it(navPage(ctx, cl, "bilipnp_nav_home", "首页", MenuKit.PAGE_HOME))
@@ -87,11 +76,7 @@ internal object RootMenu {
             it(navPage(ctx, cl, "bilipnp_nav_video", "视频详情页", MenuKit.PAGE_VIDEO))
             it(navPage(ctx, cl, "bilipnp_nav_space", "用户空间页", MenuKit.PAGE_SPACE))
             it(navPage(ctx, cl, "bilipnp_nav_search", "搜索页", MenuKit.PAGE_SEARCH))
-        }
-
-        MenuKit.section(screen, ctx, cl, "通用与工具") {
             it(navPage(ctx, cl, "bilipnp_nav_misc", "杂项", MenuKit.PAGE_MISC))
-            it(navPage(ctx, cl, "bilipnp_nav_tool", "工具", MenuKit.PAGE_TOOL))
         }
 
         // ★ 2026-10-29 用户：「功能页关于项目删掉，备份与恢复移到设置页做成可展开的面板」。

@@ -90,8 +90,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * ## 覆盖表覆盖范围
  *
- * 上游 `abHooks` 表逐条落地：六个菜单开关（AVIF / 隐私采集 / 旧版收藏 / P2P 上传 /
- * 非官方网页警告 / 频道中心）+ 复用「优选稳定CDN」开关的那半条 (`ijkplayer.p2p_download`)。
+ * 上游 `abHooks` 表逐条落地：三个菜单开关（AVIF / 旧版收藏 / P2P 上传）
+ * + 复用「优选稳定CDN」开关的那半条 (`ijkplayer.p2p_download`)。
+ * （2026-12-03：隐私采集 / 非官方网页警告两项已按用户要求删除，频道中心早前已下线。）
  * 上游同文件的 `configHooks`（字符串型 `getConfig`：`8760` 自动切清晰度、`5000` 初始化延迟、
  * `bv.enable_bv` 等）**不在本钩子的覆盖范围**：本模块这些设置各自有已落地的实现层
  * （如「显示AV号」走 [com.bilipnp.app.core.util.BvConverter] 链路），
@@ -217,18 +218,16 @@ internal object AbConfigFeature {
      * 从 `Prefs` 读开关。
      *
      * 每个开关都**同时**受自己那一面的 feature 闸（[Prefs.K_FEAT_ADBLOCK] / [Prefs.K_FEAT_ROAM]）
-     * 与总闸 [Prefs.K_MASTER] 约束：本钩子一个挂两个 feature 面（adblock 的 AVIF / 隐私采集，
-     * roam 的收藏 / 频道 / P2P / 网页警告），不能因为「钩子装了」就绕过某一面的总开关。
+     * 与总闸 [Prefs.K_MASTER] 约束：本钩子一个挂两个 feature 面（adblock 的 AVIF，
+     * roam 的收藏 / P2P），不能因为「钩子装了」就绕过某一面的总开关。
      *
      * 最后一项不是新菜单开关：上游把 `ijkplayer.p2p_download` 挂在已有的「优选稳定CDN」上
      * （见 [AbConfigPolicy.KEY_P2P_DOWNLOAD]），本模块同样复用它。
      */
     private fun switches(): AbConfigPolicy.Switches = AbConfigPolicy.Switches(
         disableAvif = gate(Prefs.K_FEAT_ADBLOCK, Prefs.K_ADBLOCK_DISABLE_AVIF),
-        disallowPrivacy = gate(Prefs.K_FEAT_ADBLOCK, Prefs.K_ADBLOCK_DISALLOW_PRIVACY),
         forceOldFav = gate(Prefs.K_FEAT_ROAM, Prefs.K_ROAM_FORCE_OLD_FAV),
         disableP2pUpload = gate(Prefs.K_FEAT_ROAM, Prefs.K_ROAM_DISABLE_P2P_UPLOAD),
-        disableWebviewAlert = gate(Prefs.K_FEAT_ROAM, Prefs.K_ROAM_DISABLE_WEBVIEW_ALERT),
         preferStableCdn = gate(Prefs.K_FEAT_ROAM, Prefs.K_ROAM_UPOS_STABLE_CDN),
     )
 

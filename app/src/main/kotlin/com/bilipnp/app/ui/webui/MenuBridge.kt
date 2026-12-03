@@ -202,18 +202,8 @@ internal class MenuBridge(
                 com.bilipnp.app.feature.roam.LocalGarbAssets.viewFile(ctx, cat)
             }
         }
-        // ★ 2026-10-31：让「异步跑完后要重绘」的行能拉页面重绘。
-        //   目前只有 UPOS 测速用（点一下 → 后台跑 → 结果贴到行尾），
-        //   `UiNode.Action.run` 拿不到 onChanged，所以走这个静态钩子。
-        com.bilipnp.app.feature.entry.menu.UposRefresh.hook = {
-            onRefreshRequested?.invoke()
-        }
         // ★ 2026-11-04：服务器连接页（启停/探活）同样要走重绘
         com.bilipnp.app.feature.entry.menu.SponsorServerMenuRefresh.hook = {
-            onRefreshRequested?.invoke()
-        }
-        // ★ 2026-11-06：解析线路页（增删改线路）保存后要让页面重取节点
-        com.bilipnp.app.feature.entry.menu.UnlockLinesRefresh.hook = {
             onRefreshRequested?.invoke()
         }
         val list = runCatching { nodesFor(page) }.getOrElse {

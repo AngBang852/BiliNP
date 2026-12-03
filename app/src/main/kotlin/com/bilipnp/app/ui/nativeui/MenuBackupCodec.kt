@@ -32,7 +32,7 @@ internal object MenuBackupCodec {
         Prefs.K_ROAM_TEXT_FOLD_COMMENT_MAX_LINES to 0..1000, Prefs.K_ROAM_TEXT_FOLD_DYN_MAX_LINES to 0..1000,
         Prefs.K_ROAM_TEXT_FOLD_DYN_LINES_TO_ALL to 0..1000, Prefs.K_ROAM_DOWNLOAD_THREAD_COUNT to 1..64,
         Prefs.K_ROAM_SUBTITLE_STYLE_FONT_SIZE to 0..96, Prefs.K_ROAM_SUBTITLE_STYLE_FONT_SIZE_LAND to 0..96,
-        Prefs.K_ROAM_SUBTITLE_STYLE_OFFSET_DP to -100..100, Prefs.K_UNLOCK_SEEK_STEP to 0..300)
+        Prefs.K_ROAM_SUBTITLE_STYLE_OFFSET_DP to -100..100)
     private val textNumbers = mapOf(Prefs.K_ROAM_QN_HALF to 0.0..127.0, Prefs.K_ROAM_QN_FULL_WIFI to 0.0..127.0,
         Prefs.K_ROAM_QN_FULL_MOBILE to 0.0..127.0, Prefs.K_ROAM_QN_MINI to 0.0..127.0,
         Prefs.K_ROAM_LONG_PRESS_SPEED to 0.0..10.0, Prefs.K_ROAM_PLAYBACK_SPEED_DEFAULT to 0.0..5.0,
@@ -43,7 +43,6 @@ internal object MenuBackupCodec {
     // encode an account name, secret, custom endpoint, JSON blob or a device-local file.
     private val tokenSets = mapOf(
         Prefs.K_ADBLOCK_SEARCH_TYPES to setOf("hot_banner","video","related_search","game","user","ad","comic","channel","bangumi","subject","collection","article","twitter","live","ketang"),
-        Prefs.K_ADBLOCK_SEARCH_PURIFY_TYPES to setOf("words","trending","recommend"),
         Prefs.K_ROAM_LIVE_PURIFY_TYPES to setOf("follow","wishlist","banner","gift_star","combo"),
         Prefs.K_ROAM_DYN_TYPES to (1..26).map(Int::toString).toSet(),
         Prefs.K_ROAM_HIDE_TOP_TABS to setOf("live","promo","hottopic","bangumi","movie","korea","新征程","other_tabs"),

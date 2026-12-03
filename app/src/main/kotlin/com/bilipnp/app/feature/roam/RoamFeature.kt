@@ -22,10 +22,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   7.4.0 �?classes.dex / classes16 / classes17），命中 `(Z)V` 设定方法后，
  *   开关开启时把入参强制改�?false（等价于上游"跳过调用"）�?
  *
- * 批次7�?026-10-15）：`roam.comment_copy` / `roam.comment_copy_enhance` /
- * `roam.copy_comment`（上�?comment_copy / comment_copy_enhance / copy_comment）落地为
- * [CopyGuardFeature]（site27..29）—�?上游三条锚点�?7.4.0 全不可用，故等价重建�?
- * 框架级剪贴板汇聚�?+ 调用栈分类�?
+ * 批次7（2026-10-15，2026-12-03 合并）：`roam.comment_copy_enhance`（长按自由复制）
+ * 落地为 [CopyGuardFeature]（site27..29）——上游锚点在 7.4.0 全不可用，故等价重建为
+ * 框架级剪贴板汇聚点 + 调用栈分类；开关开启时吞掉原写入并弹自由复制框。
  *
  * 批次8�?026-10-15）：`playback_speed` �?*应用半边**落地�?[PlaybackSpeedFeature]
  * （site7）—�?上游 `DefaultPlaybackSpeedPatch` 的插桩点�?onPrepared 里那�?`(F)V`
@@ -74,6 +73,9 @@ object RoamFeature {
 
     /** 关注页累计过滤掉的条目数（日志用）�?*/
     private val dynDropCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val dynGoodsDiag = AtomicBoolean(false)
+    private val dynGoodsCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val dynModuleDiag = AtomicBoolean(false)
 
     /** home_filter 解析面首次执行是否已留痕（一次性证据日志）�?*/
     private val homeFilterFirstCall = AtomicBoolean(false)
@@ -121,9 +123,7 @@ object RoamFeature {
         installHotFilter(xp, cl)
 
         // ---- site 2：playback_speed「记忆」半边（3 个字符串锚点已核验） ------------
-        resolvePlaybackSpeedAsync(xp, cl)
-        // ---- site 7：playback_speed「应用」半边（onPrepared 一次性窗�?+ 改写倍速入参）
-        PlaybackSpeedFeature.install(xp, cl)
+        // 播放器设置已移除记忆倍速，旧导入值不再触发安装。
 
         // ---- site 3..6 其余开关如�?MISSED（home_filter 已上移为 site5 实装�?------
         // site3 = roam.comment_copy�?*批次7 已落�?*，但上游三条复制类锚点在 7.4.0 全部不可�?
@@ -141,11 +141,8 @@ object RoamFeature {
         // ---- 批次5 site16..19+MISSED：界面美化（RoamUiBeautify，锚�?7.4.0 实测�?--
         RoamUiBeautify.install(xp, cl)
 
-        // ---- 批次5 site22：进入视频页自动点赞（AutoLikeFeature�?.4.0 替代数据面） -
+        // ---- 批次5 site22：进入视频页自动点赞（AutoLikeFeature，7.4.0 替代数据面） -
         // 自动点赞已按用户要求删除，不再安装 AutoLikeFeature。
-
-        // ---- 批次5 site23：详情页显示 AV 号（EnableAvFeature，BVCompat+blconfig�?--
-        EnableAvFeature.install(xp, cl)
 
         // 批次5 site25「点击首页头像跳转我的」已按用户要求删除，不再安装。
 
@@ -154,11 +151,6 @@ object RoamFeature {
 
         // ---- 批次7 site30..31：在外部浏览器打开链接（LinkOpenFeature，框架锚点） -----
         LinkOpenFeature.install(xp, cl)
-
-        // ---- site141/142：禁用打开非官方网页警告（WebviewAlertFeature，Snackbar 弹点 before 跳过�?--
-        // 2026-11-07：AB 半条（ff.webview.controller.switch_tips_whitelist）在 7.4.0 无读取点�?
-        // 真正的横条弹�?= WebFragment#Hs / MWebActivity#ma（dex 42435/19786），见该文件头�?
-        WebviewAlertFeature.install(xp, cl)
 
         // ---- 2026-11-08：装扮相关四�?----
         Logger.i("roam", "roam install: K10 reach garb")
@@ -232,17 +224,12 @@ object RoamFeature {
 
         // 批次8 site40「添加其他地区番剧/影视/韩综」已按用户要求删除，不再安装。
 
-        // ---- 批次8 A �?site41：禁用免费试看大会员清晰度（TryWatchFeature，protobuf getter�?--
-        TryWatchFeature.install(xp, cl)
 
         // ---- 批次36 site59..61：无限试用会员画质（TrialVipFeature，playurl 响应上放开会員流） --
         // 2026-10-30 用户：「开了无限试用会员画质也应该生效」—�?这一项此前压根没实现�?
-        // 菜单那行还绑到了上面�?site41 键上（见 Prefs.K_ROAM_TRIAL_VIP_QUALITY �?KDoc）�?
-        TrialVipFeature.install(xp, cl)
 
         // ---- 批次36 site66..68：开启会员音频（MemberAudioFeature，杜比能力位 + Hi-Res needVip�?--
         // 2026-10-30 用户：「杜比音效启用不了？能不能和会员画质一样加个开关实现会员音频」「还�?Hi-Res�?
-        MemberAudioFeature.install(xp, cl)
 
         // ---- 批次8 D �?site42：推荐封面比例（CoverRatioFeature，宿主比例应用处�?--------
         CoverRatioFeature.install(xp, cl)
@@ -258,20 +245,14 @@ object RoamFeature {
         // ---- 批次8 D �?site44：自定义主题色（ThemeColorFeature，宿主主题取色器�?------
         ThemeColorFeature.install(xp, cl)
 
-        // ---- 批次8 B �?site45：跳过视频激励广告（RewardAdFeature，框�?Activity.onCreate�?--
-        RewardAdFeature.install(xp, cl)
-
         // ---- 批次8 C �?site46：字幕控制（SubtitleConfigFeature，播放器设置读取点） ----
-        SubtitleConfigFeature.install(xp, cl)
 
         // ---- 批次8 D �?site47：启用隐藏功能总闸（HiddenGateFeature，无钩子，只登记状态） ----
         HiddenGateFeature.install(xp, cl)
 
         // ---- 批次8 C �?site48：自定义字幕样式（SubtitleStyleFeature，libbili cron 字幕画布�?--
-        SubtitleStyleFeature.install(xp, cl, appContext)
 
         // ---- 批次8 C �?site49：生成简中字幕（SubtitleInjectFeature，DMMoss.dmView 回包�?----
-        SubtitleInjectFeature.install(xp, cl)
 
         // ---- 批次8 C �?site50：UPOS / CDN 四项（UposFeature，playurl 回包改线路） ----
         UposFeature.install(xp, cl)
@@ -299,11 +280,7 @@ object RoamFeature {
         // ---- 批次8 第九�?site56：强制开启番剧评论弹幕（ForceCommentFeature，分�?rights bean 构造器�?--
         ForceCommentFeature.install(xp, cl)
 
-        // ---- 批次8 第十�?site57：其它地区番�?影剧搜索（SearchAreaFeature，SearchMoss 请求改发用户解析服务器） ----
-        SearchAreaFeature.install(xp, cl)
 
-        // ---- 批次8 第十�?site58：解锁番剧限�?/ 解除下载限速（PlayServerFeature，PGC playurl 改发用户解析服务器） ----
-        PlayServerFeature.install(xp, cl)
 
         // ---- 批次9 site70..：把宿主零参 boolean getter 恒置为常量的一族（表驱动，�?ProtoGateFeature�?----
         ProtoGateFeature.install(xp, cl)
@@ -374,17 +351,14 @@ object RoamFeature {
             .onFailure { Logger.w("roam", "emote send probe failed: ${it.javaClass.simpleName}") }
         // 批次21：默认原画（site 111 直播取流重签 qn=10000 + 只留最�?codec；签名走宿主 LibBili�?---
         LiveRoomQnFeature.install(xp, cl)
+        LiveFloatFeature.install(xp, cl)
         // 批次22：修复UP主空间（site 112 空间接口 code!=0 时用公开账号卡重建，不需要签名）----
         SpaceFixFeature.install(xp, cl)
         SpaceOkRetroHook.install(xp, cl)
         // 批次23：长按播放速度（site 113 长按手势打时间戳 + r0#b(F) 就近替换 2x/3x�?---
-        LongPressSpeedFeature.install(xp, cl)
         // 批次24：调整显示大小（site 114 钩框�?Resources#getDisplayMetrics，按比例�?density�?---
         DisplayScaleFeature.install(xp)
-        // 批次25：自动领取卡券及经验（site 115 无宿主锚点，宿主启动后自�?HTTP 调用链）----
-        CouponFeature.schedule(appContext)
         // 批次26：翻译服务提供商（site 116 �?okhttp �?zh_converter=en2cn 的字幕响应，逐行译中文）----
-        SubtitleTranslateFeature.install(xp, cl)
         // 批次27：本地保存泰区视频播放进度（site 117 只看不改，记录进 roam.th.history.<sid>�?---
         ThaiHistoryFeature.install(xp, cl)
         // 批次28：禁止自动订阅合集（site 118 拦收藏请求体，把 subscribe �?0�?---
@@ -392,7 +366,6 @@ object RoamFeature {
         // 批次29：外部视频下载器（site 119 菜单点击 + 120 播放地址缓存�?---------------
         ExternalDownloaderFeature.install(xp, cl, appContext)
         // 批次30：重定义双指缩放手势（site 121 捕获播放�?+ 122/123/124 手势三方法）------
-        PinchRatioFeature.install(xp, cl)
         // 批次31：导入及保存字幕（site 125 供料 + 126 dmView 注入 + 127 落盘�?-------------
         SubtitleImportFeature.install(xp, cl, appContext)
     }
@@ -501,10 +474,21 @@ object RoamFeature {
         installDynFilter(xp, cl)
     }
 
+    /**
+     * 入口先行模式只装「杂项」保留项：关闭青少年模式弹窗 + 长按自由复制。
+     *
+     * 9.21 entryOnly 分支原先只调 [installDynFilterOnly]，`RoamUiBeautify` /
+     * `CopyGuardFeature` 都没有安装点 —— 菜单里开关能点，但钩子从未装上。
+     */
+    internal fun installMiscOnly(xp: XposedInterface, cl: ClassLoader) {
+        RoamUiBeautify.install(xp, cl)
+        CopyGuardFeature.install(xp, cl)
+    }
+
     private fun installDynFilter(xp: XposedInterface, cl: ClassLoader) {
         val sig = "roam.dyn_filter(dynAll+dynVideo)"
-        val types = DynFilterPolicy.parseTypes(Prefs.string(Prefs.K_ROAM_DYN_TYPES))
-        val typesEnabled = Prefs.bool(DynFilterPolicy.KEY_TYPES_ENABLED, true)
+        val types = emptySet<Int>()
+        val typesEnabled = false
         // 「按关键词过滤」四组（内容 / UP主名 / UID / 话题），�?[DynFilterPolicy.KeywordRules]�?
         // 四组各自有开关（2026-10-22 用户：子�?4 项都要有开关）——关掉的组不参与过滤�?
         fun group(enabledKey: String, dataKey: String): Set<String> =
@@ -514,18 +498,14 @@ object RoamFeature {
                 emptySet()
             }
         val kwRules = DynFilterPolicy.KeywordRules(
-            content = group(Prefs.K_ROAM_DYN_KW_CONTENT_ENABLED, Prefs.K_ROAM_DYN_KEYWORDS),
-            up = group(Prefs.K_ROAM_DYN_KW_UP_ENABLED, Prefs.K_ROAM_DYN_UP),
-            uid = group(Prefs.K_ROAM_DYN_KW_UID_ENABLED, Prefs.K_ROAM_DYN_UID),
-            topic = group(Prefs.K_ROAM_DYN_KW_TOPIC_ENABLED, Prefs.K_ROAM_DYN_TOPIC),
-            contentRegex = Prefs.bool(Prefs.K_ROAM_DYN_REGEX, false),
+            content = emptySet(), up = emptySet(), uid = emptySet(), topic = emptySet(),
+            contentRegex = false,
         )
         // 三道区间（与首页同一套键语义：开关关 = null = 不过滤）
-        val ranges = DynFilterPolicy.RANGE_KEYS.mapIndexed { i, (switchKey, rangeKey, _) ->
-            if (Prefs.bool(switchKey, false)) HomeRangeFilter.parse(Prefs.string(rangeKey)) else null
-        }
-        val anyRange = ranges.any { it != null }
-        if ((!typesEnabled || types.isEmpty()) && kwRules.isEmpty && !anyRange) {
+        val ranges = emptyList<HomeRangeFilter.Range?>()
+        val anyRange = false
+        val hideUpRecommend = Prefs.bool(Prefs.K_ROAM_DYN_HIDE_UP_RECOMMEND, false)
+        if ((!typesEnabled || types.isEmpty()) && kwRules.isEmpty && !anyRange && !hideUpRecommend) {
             HookRegistry.register(F, 8, sig, true, false, reason = "no dyn filter configured")
             return
         }
@@ -539,20 +519,24 @@ object RoamFeature {
             )) {
                 val reqCls = Class.forName("$DYN_PKG.${reqSimple}", false, cl)
                 val replyCls = Class.forName("$DYN_PKG.${replySimple}", false, cl)
-                val m = runCatching { moss.getDeclaredMethod(method, reqCls) }.getOrNull() ?: continue
+                // 9.21 只有异步版 `dynAll(Req, MossResponseHandler)`（同步版已消失）：
+                // 同步版存在才装，不再因为找不到它整块 continue（2026-12-03 真机 MISSED 根因）。
+                val m = runCatching { moss.getDeclaredMethod(method, reqCls) }.getOrNull()
                 val getDynamicList = runCatching { replyCls.getDeclaredMethod("getDynamicList") }
-                    .getOrNull() ?: continue
-                val id = HookRegistry.makeId(F, 8, "$sig#$method")
-                xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
-                    .intercept { chain ->
-                        if (dynAsyncDiag.compareAndSet(false, true)) {
-                            Logger.i("roam", "dyn sync enter: $method")
+                    .getOrNull()
+                if (m != null && getDynamicList != null) {
+                    val id = HookRegistry.makeId(F, 8, "$sig#$method")
+                    xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                        .intercept { chain ->
+                            if (dynAsyncDiag.compareAndSet(false, true)) {
+                                Logger.i("roam", "dyn sync enter: $method")
+                            }
+                            val r = chain.proceed() ?: return@intercept null
+                            runCatching { filterDynReply(r) { item -> shouldDropDyn(item, types, typesEnabled, kwRules, ranges, anyRange, hideUpRecommend) } }
+                                .getOrElse { r }
                         }
-                        val r = chain.proceed() ?: return@intercept null
-                        runCatching { filterDynReply(r) { item -> shouldDropDyn(item, types, typesEnabled, kwRules, ranges, anyRange) } }
-                            .getOrElse { r }
-                    }
-                hooked++
+                    hooked++
+                }
                 // �?2026-10-22：`dynAll` / `dynVideo` 还有**异步重载** `(Req, MossResponseHandler) -> void`�?
                 //   关注页实际走的就是它（真机取证：同步入口没有日志、过滤不生效）�?
                 //   做法：把 handler 换成动态代理，�?`onNext` 里过滤回包再转交给原 handler�?
@@ -576,7 +560,7 @@ object RoamFeature {
                                         filterDynReply(a0) { item ->
                                             shouldDropDyn(
                                                 item, types, typesEnabled,
-                                                kwRules, ranges, anyRange,
+                                                kwRules, ranges, anyRange, hideUpRecommend,
                                             )
                                         }
                                     }
@@ -626,7 +610,7 @@ object RoamFeature {
                                                 filterDynReply(a0) { item ->
                                                     shouldDropDyn(
                                                         item, types, typesEnabled,
-                                                        kwRules, ranges, anyRange,
+                                                        kwRules, ranges, anyRange, hideUpRecommend,
                                                     )
                                                 }
                                             }
@@ -676,6 +660,49 @@ object RoamFeature {
      * �?`DynamicItem.cardTypeValue`（protobuf 枚举 `card_type` 的数字）�?
      * 取不到按 0 处理 —�?0 不在类型表里，等于不过滤（宁漏勿误杀）�?
      */
+    /**
+     * 动态卡片里是否含「UP主的推荐」商品模块（2026-12-03）。
+     *
+     * 商品不是独立 cardType，而是卡片 modules 里的一个 protobuf 模块；服务端字段名不稳定，
+     * 这里按字段名关键词（recommend / goods / shop / commerce）+ 非空值探测。命中即整卡移除。
+     */
+    private fun hasGoodsModule(item: Any): Boolean = runCatching {
+        val modules = item.javaClass.getMethod("getModulesList").invoke(item) as? List<*> ?: return@runCatching false
+        if (dynModuleDiag.compareAndSet(false, true)) {
+            val info = modules.take(3).mapNotNull { m ->
+                m?.let {
+                    it.javaClass.name + ":" + it.javaClass.methods
+                        .filter { mm -> mm.parameterCount == 0 && mm.name.startsWith("get") }
+                        .filter { mm -> runCatching { mm.invoke(it) != null }.getOrDefault(false) }
+                        .map { mm -> mm.name }
+                        .take(10)
+                }
+            }
+            Logger.i("roam", "dyn modules=$info")
+        }
+        // 「UP主的推荐」= `ModuleAdditional` 的 oneof 分支 `goods`（AdditionGoods）或 `up`（AdditionUP）。
+        // 2026-12-03 04:35：`getType()` 在真机是 0(none)，不能靠它；改判 oneof 分支是否被设置。
+        modules.any { m ->
+            m != null && runCatching {
+                val add = m.javaClass.methods.firstOrNull {
+                    it.parameterCount == 0 && it.name.startsWith("get") &&
+                        it.returnType.name.contains("ModuleAdditional", true)
+                }?.invoke(m) ?: return@runCatching false
+                val hasGoods = add.javaClass.methods.firstOrNull { it.name == "hasGoods" }
+                    ?.invoke(add) as? Boolean ?: false
+                val hasUp = add.javaClass.methods.firstOrNull { it.name == "hasUp" }
+                    ?.invoke(add) as? Boolean ?: false
+                val case = runCatching {
+                    add.javaClass.methods.firstOrNull { it.name == "getItemCase" }?.invoke(add)?.toString()
+                }.getOrNull()
+                if (dynGoodsCount.getAndIncrement() < 12) {
+                    Logger.i("roam", "dyn additional case=$case goods=$hasGoods up=$hasUp")
+                }
+                hasGoods || hasUp
+            }.getOrDefault(false)
+        }
+    }.getOrDefault(false)
+
     private fun dynCardType(item: Any): Int = runCatching {
         (item.javaClass.getMethod("getCardTypeValue").invoke(item) as? Number)?.toInt() ?: 0
     }.getOrDefault(0)
@@ -736,9 +763,20 @@ object RoamFeature {
 
         anyRange: Boolean,
 
+        hideUpRecommend: Boolean,
+
     ): Boolean {
 
         if (item == null) return false
+
+        // 2026-12-03：移除 up 主的推荐（动态里的「UP主的推荐」商品区块）。
+        // 商品是**卡片内的模块**（不是 cardType），所以按模块字段探测，命中就整卡移除。
+        if (hideUpRecommend && (dynCardType(item) == 15 || hasGoodsModule(item))) {
+            if (dynGoodsDiag.compareAndSet(false, true)) {
+                Logger.i("roam", "dyn goods drop: cardType=${dynCardType(item)}")
+            }
+            return true
+        }
 
         if (dynDiag.compareAndSet(false, true)) {
 

@@ -39,9 +39,52 @@ class HostLiquidDockLayoutTest {
         val box = requireNotNull(HostLiquidDockLayout.measuredIndicator(1440, 168, 3.5f, 1152, 0, 288, 168))
         assertEquals(1296f, box.x, .01f)
         assertEquals(84f, box.y, .01f)
-        assertEquals(239f, box.width, .01f)
+        assertEquals(253f, box.width, .01f)
         assertEquals(133f, box.height, .01f)
         assertNull(HostLiquidDockLayout.measuredIndicator(1440, 168, 3.5f, 1440, 0, 288, 168))
+    }
+
+    @Test fun outerPillsHaveTheSameHorizontalAndVerticalInset() {
+        val left = requireNotNull(HostLiquidDockLayout.measuredIndicator(1210, 224, 3.5f, 0, 0, 242, 224))
+        val right = requireNotNull(HostLiquidDockLayout.measuredIndicator(1210, 224, 3.5f, 968, 0, 242, 224))
+        assertEquals(left.y - left.height / 2f, left.x - left.width / 2f, .01f)
+        assertEquals(224 - right.y - right.height / 2f, 1210 - right.x - right.width / 2f, .01f)
+    }
+
+    @Test fun allUnequalTabPairsAnimateButDuplicateLayoutKeepsTheInFlightCapsule() {
+        val width = 1210
+        val cells = listOf(0 to 303, 303 to 302, 605 to 302, 907 to 303)
+        val pills = cells.map { (left, cellWidth) ->
+            requireNotNull(HostLiquidDockLayout.measuredIndicator(width, 224, 3.5f, left, 0, cellWidth, 224))
+        }
+        assertTrue(pills.first().width - pills[1].width > pills.first().width * .035f)
+        for (from in pills) for (to in pills) {
+            assertEquals(if (from == to) HostLiquidDockLayout.Placement.KEEP else HostLiquidDockLayout.Placement.ANIMATE,
+                HostLiquidDockLayout.placement(from, to))
+        }
+        assertEquals(HostLiquidDockLayout.Placement.KEEP, HostLiquidDockLayout.placement(pills.first(), null, transient = true))
+        assertEquals(HostLiquidDockLayout.Placement.CLEAR, HostLiquidDockLayout.placement(pills.first(), null))
+        assertEquals(HostLiquidDockLayout.Placement.SNAP, HostLiquidDockLayout.placement(null, pills.last()))
+        assertEquals(HostLiquidDockLayout.Placement.SNAP, HostLiquidDockLayout.placement(pills.first(), pills.last(), motion = false))
+    }
+
+    @Test fun committedIndexUsesTheActualRowNotVisibleOrSelectableOrdinal() {
+        // The host counts the publish cell and any GONE children; filtering first would shift index 3.
+        val row = listOf("home", "hidden", "publish", "mine")
+        assertEquals("mine", row[requireNotNull(HostLiquidDockLayout.committedChildIndex(3, row.size))])
+        assertEquals(2, HostLiquidDockLayout.committedChildIndex(2, row.size))
+        assertNull(HostLiquidDockLayout.committedChildIndex(3, 3))
+        assertNull(HostLiquidDockLayout.committedChildIndex(0, 0))
+        assertNull(HostLiquidDockLayout.committedChildIndex(-1, row.size))
+    }
+
+    @Test fun railOriginChangePreservesWindowSpaceAndDoesNotRestartAnUnchangedTarget() {
+        val old = HostLiquidDockLayout.Indicator(180f, 55f, 120f, 50f)
+        val rebased = HostLiquidDockLayout.translateX(old, formerOrigin = 24, currentOrigin = 80)
+        assertEquals(old.x + 24f, rebased.x + 80f, 0f)
+        assertEquals(old.copy(x = 124f), rebased)
+        assertEquals(HostLiquidDockLayout.Placement.KEEP, HostLiquidDockLayout.placement(rebased, old.copy(x = 124f)))
+        assertEquals(HostLiquidDockLayout.Placement.ANIMATE, HostLiquidDockLayout.placement(rebased, old.copy(x = 140f)))
     }
 
     @Test fun nativeRailNarrowsRaisesAndGrowsWithOriginalHeightAsFloor() {

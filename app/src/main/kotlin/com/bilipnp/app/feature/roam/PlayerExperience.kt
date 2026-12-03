@@ -47,15 +47,179 @@ internal object PlayerExperience {
     internal const val ON_LONG_PRESS = "onLongPress"
     internal const val LIVE_CONTAINER = "com.bilibili.bililive.room.ui.roomv3.player.container.LiveRoomPlayerContainerView"
     internal const val LIVE_PAGER = "com.bilibili.bililive.room.ui.roomv3.base.view.LiveRoomBaseViewPager"
+    internal const val LIVE_VERTICAL_PAGER =
+        "com.bilibili.bililive.room.ui.roomv3.vertical.widget.LiveVerticalPagerView"
+    internal const val LIVE_CHRONOS_DOUBLE =
+        "com.bilibili.bililive.room.ui.danmaku.chronos.handler.LiveChronosRemoteServiceHandler\$b"
+    internal const val LIVE_GESTURE_DOUBLE =
+        "com.bilibili.bililive.blps.xplayer.view.GestureView\$b\$a"
+    internal const val LIVE_LIKE_SERVICE =
+        "com.bilibili.live.doubleclicklike.service.LiveDoubleClickLikeServiceImpl"
+    internal const val LIVE_LIKE_UI =
+        "com.bilibili.bililive.room.ui.doubleclicklike.a"
     internal const val BRIDGE_GETTER = "getPlayerCommonBridge"
 
     fun install(xp: XposedInterface, cl: ClassLoader) {
         installDanmakuFilter(xp, cl)   // site10
         registerStoryMissed()          // site11（7.4.0 无 PlayConfig，如实登记）
         installFakeMultiWindow(xp)     // site12
-        installNoLongPressSpeed(xp, cl) // site13
         installLiveDoublePause(xp, cl) // site14
         installLiveNoSwitch(xp, cl)    // site15
+        installLiveNoSwitch921(xp, cl) // site208
+    }
+
+    /** 9.21 entryOnly 主进程单独安装直播手势两项（不装整套 PlayerExperience）。 */
+    internal fun installLiveGestures921(xp: XposedInterface, cl: ClassLoader) {
+        installLiveDoublePause(xp, cl)
+        installLiveDoubleTapExtra(xp, cl)
+        installLiveNoSwitch(xp, cl)
+        installLiveNoSwitch921(xp, cl)
+    }
+
+    /**
+     * 9.21 双击点赞还有两个实际手势入口：chronos 远程服务 handler 与 blps GestureView。
+     * 与容器钩子一起，命中哪个都返回 true 消费双击。
+     */
+    private fun installLiveDoubleTapExtra(xp: XposedInterface, cl: ClassLoader) {
+        val sig = "roam.live.double_pause(chronos/gesture)"
+        var armed = 0
+        for (name in listOf(LIVE_CHRONOS_DOUBLE, LIVE_GESTURE_DOUBLE)) {
+            runCatching {
+                val cls = Class.forName(name, false, cl)
+                val method = cls.getDeclaredMethod("onDoubleTap", MotionEvent::class.java)
+                xp.hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 211, "$sig#$name"))
+                    .intercept { chain ->
+                        if (Prefs.bool(Prefs.K_MASTER) &&
+                            Prefs.bool(Prefs.K_ROAM_LIVE_DOUBLE_PAUSE, false)
+                        ) {
+                            true
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+                armed++
+            }
+        }
+        HookRegistry.register(
+            F, 211, sig, resolved = true, armed = armed > 0,
+            reason = if (armed > 0) "extra double-tap handlers consumed ($armed); toggle checked at intercept"
+            else "chronos/gesture double-tap handlers not found",
+        )
+        Logger.i("roam", "live_double_extra armed=$armed")
+
+        // 9.21 真正发点赞的入口：LiveDoubleClickLikeServiceImpl#Fd 与 UI 双击处理器 a#W(FF)。
+        var likeArmed = 0
+        val likeSig = "roam.live.double_pause(like sender)"
+        runCatching {
+            val cls = Class.forName(LIVE_LIKE_SERVICE, false, cl)
+            val fd = cls.declaredMethods.firstOrNull { it.name == "Fd" && it.parameterCount == 2 }
+            if (fd != null) {
+                xp.hook(fd)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 214, "$likeSig#Fd"))
+                    .intercept { chain ->
+                        if (Prefs.bool(Prefs.K_MASTER) &&
+                            Prefs.bool(Prefs.K_ROAM_LIVE_DOUBLE_PAUSE, false)
+                        ) Unit else chain.proceed()
+                    }
+                likeArmed++
+            }
+        }
+        runCatching {
+            val cls = Class.forName(LIVE_LIKE_UI, false, cl)
+            for (name in listOf("W", "T0")) {
+                val method = cls.declaredMethods.firstOrNull {
+                    it.name == name && it.parameterCount >= 2 &&
+                        it.parameterTypes[0] == java.lang.Float.TYPE &&
+                        it.parameterTypes[1] == java.lang.Float.TYPE
+                } ?: continue
+                xp.hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 214, "$likeSig#$name"))
+                    .intercept { chain ->
+                        if (Prefs.bool(Prefs.K_MASTER) &&
+                            Prefs.bool(Prefs.K_ROAM_LIVE_DOUBLE_PAUSE, false)
+                        ) Unit else chain.proceed()
+                    }
+                likeArmed++
+            }
+        }
+        HookRegistry.register(
+            F, 214, likeSig, resolved = true, armed = likeArmed > 0,
+            reason = if (likeArmed > 0) "like send/UI handler suppressed ($likeArmed); toggle checked at intercept"
+            else "like service/UI handler not found",
+        )
+        Logger.i("roam", "live_double_like armed=$likeArmed")
+    }
+
+    /**
+     * 9.21 真正的「滑动切换直播间」容器是 `LiveVerticalPagerView`（id `rv_room_list`），
+     * 不是 9.20 的 `LiveRoomBaseViewPager`。它暴露 `setUserInputEnabled` / `setRoomCanScroll`
+     * 两个布尔开关；开关打开时把它们钉成 false，并在构造后主动补一次。
+     */
+    private fun installLiveNoSwitch921(xp: XposedInterface, cl: ClassLoader) {
+        val sig = "roam.live.no_switch(9.21 LiveVerticalPagerView)"
+        val cls = runCatching { Class.forName(LIVE_VERTICAL_PAGER, false, cl) }.getOrNull()
+        if (cls == null) {
+            HookRegistry.register(F, 208, sig, false, false, "$LIVE_VERTICAL_PAGER not found")
+            return
+        }
+        var armed = 0
+        for (method in cls.declaredMethods) {
+            val setter = method.name.startsWith("setUserInputEnabled") ||
+                method.name.startsWith("setRoomCanScroll")
+            if (!setter || method.parameterCount != 1 ||
+                method.parameterTypes[0] != java.lang.Boolean.TYPE
+            ) continue
+            val ok = runCatching {
+                xp.hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 208, "$sig#${method.name}"))
+                    .intercept { chain ->
+                        if (Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_ROAM_LIVE_NO_SWITCH, false)) {
+                            chain.proceed(arrayOf(false))
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+                true
+            }.getOrElse { false }
+            if (ok) armed++
+        }
+        for (ctor in cls.declaredConstructors) {
+            val ok = runCatching {
+                xp.hook(ctor)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 208, "$sig#ctor${ctor.parameterCount}"))
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_ROAM_LIVE_NO_SWITCH, false)) {
+                            val view = chain.thisObject
+                            if (view != null) {
+                                for (name in arrayOf("setUserInputEnabled", "setRoomCanScroll")) {
+                                    runCatching {
+                                        view.javaClass.declaredMethods
+                                            .firstOrNull { it.name.startsWith(name) && it.parameterCount == 1 }
+                                            ?.apply { isAccessible = true }
+                                            ?.invoke(view, false)
+                                    }
+                                }
+                            }
+                        }
+                        result
+                    }
+                true
+            }.getOrElse { false }
+            if (ok) armed++
+        }
+        HookRegistry.register(
+            F, 208, sig, resolved = true, armed = armed > 0,
+            reason = if (armed > 0) "vertical room pager input disabled ($armed hook(s)); toggle checked at intercept"
+            else "LiveVerticalPagerView setters/constructors not resolvable",
+        )
+        Logger.i("roam", "live_no_switch921 armed=$armed")
     }
 
     // ---------------------------------------------------------------- site10
@@ -290,11 +454,6 @@ internal object PlayerExperience {
      */
     private fun installLiveDoublePause(xp: XposedInterface, cl: ClassLoader) {
         val sig = "roam.live.double_pause(LiveRoomPlayerContainerView)"
-        val on = Prefs.bool(Prefs.K_ROAM_LIVE_DOUBLE_PAUSE, false)
-        if (!on) {
-            HookRegistry.register(F, 14, sig, true, false, reason = "toggle off (zero action)")
-            return
-        }
         val ok = runCatching {
             val c = Class.forName(LIVE_CONTAINER, false, cl)
             val m = c.declaredMethods.firstOrNull {
@@ -308,28 +467,20 @@ internal object PlayerExperience {
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 14, sig))
                 .intercept { chain ->
-                    if (!RoamFeature.enabled()) return@intercept chain.proceed()
-                    val bridge = runCatching {
-                        chain.thisObject?.javaClass
-                            ?.getMethod(BRIDGE_GETTER)?.invoke(chain.thisObject)
-                    }.getOrNull()
-                    if (bridge == null) return@intercept chain.proceed()
-                    val playing = runCatching {
-                        bridge.javaClass.getMethod("isPlaying").invoke(bridge) as? Boolean
-                    }.getOrNull()
-                    if (playing == null) return@intercept chain.proceed()
-                    runCatching {
-                        bridge.javaClass
-                            .getMethod(if (playing) "pause" else "resume")
-                            .invoke(bridge)
+                    if (Prefs.bool(Prefs.K_MASTER) &&
+                        Prefs.bool(Prefs.K_ROAM_LIVE_DOUBLE_PAUSE, false)
+                    ) {
+                        // 9.21 的 onDoubleTap 返回 Z；消费掉双击，点赞不再触发。
+                        true
+                    } else {
+                        chain.proceed()
                     }
-                    Unit // 替换原行为（不 proceed；原方法 void）
                 }
             true
         }.getOrElse { false }
         HookRegistry.register(
             F, 14, sig, true, ok,
-            reason = if (ok) "double-tap toggles pause/resume; falls back to like on bridge miss"
+            reason = if (ok) "double-tap consumed (no like); toggle checked at intercept"
             else "container/method reflection failed",
         )
     }
@@ -338,11 +489,6 @@ internal object PlayerExperience {
 
     private fun installLiveNoSwitch(xp: XposedInterface, cl: ClassLoader) {
         val sig = "roam.live.no_switch(LiveRoomBaseViewPager)"
-        val on = Prefs.bool(Prefs.K_ROAM_LIVE_NO_SWITCH, false)
-        if (!on) {
-            HookRegistry.register(F, 15, sig, true, false, reason = "toggle off (zero action)")
-            return
-        }
         val ok = runCatching {
             val c = Class.forName(LIVE_PAGER, false, cl)
             val m = c.declaredMethods.firstOrNull {
@@ -356,13 +502,19 @@ internal object PlayerExperience {
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 15, sig))
                 .intercept { chain ->
-                    if (RoamFeature.enabled()) false else chain.proceed()
+                    if (Prefs.bool(Prefs.K_MASTER) &&
+                        Prefs.bool(Prefs.K_ROAM_LIVE_NO_SWITCH, false)
+                    ) {
+                        false
+                    } else {
+                        chain.proceed()
+                    }
                 }
             true
         }.getOrElse { false }
         HookRegistry.register(
             F, 15, sig, true, ok,
-            reason = if (ok) "room swipe switching intercepted (always false)"
+            reason = if (ok) "room swipe switching intercepted; toggle checked at intercept"
             else "pager/method reflection failed",
         )
     }

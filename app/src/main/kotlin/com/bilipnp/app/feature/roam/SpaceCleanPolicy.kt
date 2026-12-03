@@ -24,7 +24,7 @@ internal object SpaceCleanPolicy {
     const val K_GUARD = Prefs.K_ROAM_SPACE_HIDE_GUARD
     const val K_CHARGE_BUTTON = Prefs.K_ROAM_SPACE_HIDE_CHARGE_BUTTON
 
-    val KEYS = listOf(K_SHOP_ENTRY, K_SHOP_TAB, K_CHARGE_QA, K_GUARD, K_CHARGE_BUTTON)
+    val KEYS = listOf(K_SHOP_ENTRY, K_SHOP_TAB, K_CHARGE_QA, K_GUARD, K_CHARGE_BUTTON, Prefs.K_ROAM_SPACE_HIDE_RESERVATION)
 
     fun enabled(): Boolean = KEYS.any { Prefs.bool(it) }
 
@@ -36,8 +36,15 @@ internal object SpaceCleanPolicy {
         hideQa: Boolean = Prefs.bool(K_CHARGE_QA),
         hideGuard: Boolean = Prefs.bool(K_GUARD),
         hideCharge: Boolean = Prefs.bool(K_CHARGE_BUTTON),
+        hideReservation: Boolean = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_ROAM) &&
+            Prefs.bool(Prefs.K_ROAM_SPACE_HIDE_RESERVATION),
     ): Boolean {
         var changed = false
+        // The space H5 initializes its floating reservation store from this exact array.
+        if (hideReservation && data.has("reservation_card_list")) {
+            data.remove("reservation_card_list")
+            changed = true
+        }
 
         // 1) 小店入口：广告容器路径 + 其内容 + 按钮列表里的「小店」项
         if (hideShopEntry) {

@@ -108,11 +108,9 @@ object AdblockFeature {
         site13LiveOrder(xp, cl)
         siteComments(xp, cl)
         site18ViewReplyExtras(xp, cl)
-        site19CommentWordSearch(xp, cl)
         site20RemoveCmdDms(xp, cl)
         site21BlockUpdate(xp, cl)
         site41DmFeedback(xp, cl)
-        site43SearchPurify(xp, cl)
         site45SearchPurifyPage(xp, cl)
         site46BangumiAds(xp, cl)
         // site57-61：净化搜索页面的宿主数据面（默认关键词 moss 钩 / stardust extra 置空 /
@@ -140,6 +138,14 @@ object AdblockFeature {
     // site42「隐藏右上角热门活动图标」已按用户要求删除，TopActivityFeature 不再安装。
 
     /** site43/44：按类型净化搜索结果（同步改返回值 + 异步代理 handler，见 [SearchPurifyFeature]）。 */
+    /**
+     * 9.21 entryOnly 主进程单独安装「净化搜索结果」的 site11（CM 广告过滤）。
+     * 不装整套 AdblockFeature，避免重复 site45/57 钩子。
+     */
+    fun installSearchResultClean(xp: XposedInterface, cl: ClassLoader) {
+        site11Search(xp, cl)
+    }
+
     private fun site43SearchPurify(xp: XposedInterface, cl: ClassLoader) {
         SearchPurifyFeature.install(xp, cl)
     }
@@ -267,12 +273,14 @@ object AdblockFeature {
         var armed = 0
         runCatching {
             val c = Class.forName(SplashAdPaths.EVENT_SPLASH_STORAGE, false, cl)
-            val activity = Class.forName("androidx.appcompat.app.AppCompatActivity", false, cl)
-            // 同名重载只取参数类型完全匹配的那个（dex 里还有一个 synthetic 桥接方法）；
-            // id 里带序号，遇到「同签名多声明」也不会撞 HookRegistry 的唯一性守卫。
+            // 9.21 实测：`g(Landroidx/appcompat/app/AppCompatActivity;)V`。
+            // 不比较 Class 对象身份 —— 宿主的 AppCompatActivity 可能由另一层 ClassLoader 加载，
+            // 同名但 `!=`；按参数类型名匹配即可。
             for (m in c.declaredMethods) {
                 if (m.name != SplashAdPaths.METHOD_EVENT_ATTACH) continue
-                if (m.parameterTypes.size != 1 || m.parameterTypes[0] != activity) continue
+                if (m.parameterTypes.size != 1 ||
+                    m.parameterTypes[0].name != "androidx.appcompat.app.AppCompatActivity"
+                ) continue
                 val id = HookRegistry.makeId(F, SplashAdPaths.SITE_EVENT_SPLASH, "$sig#$armed")
                 xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
                     .intercept { chain ->
@@ -283,7 +291,7 @@ object AdblockFeature {
         }
         HookRegistry.register(F, SplashAdPaths.SITE_EVENT_SPLASH, sig, resolved = true, armed = armed > 0,
             reason = if (armed > 0) "event-splash attach swallowed ($armed method(s))"
-            else "EventSplashStorage#r(AppCompatActivity) not found")
+            else "EventSplashStorage#${SplashAdPaths.METHOD_EVENT_ATTACH}(AppCompatActivity) not found")
     }
 
     // ---- site 1：ViewReply.getRelatesList 过滤 hasCm + 相关推广条目 ---------------
@@ -668,12 +676,7 @@ object AdblockFeature {
 
     private fun site11Search(xp: XposedInterface, cl: ClassLoader) {
         val sig = "$SEARCH_CONV#a(List,SearchResultAll)"
-        val keywords = if (Prefs.bool(Prefs.K_ADBLOCK_SEARCH_KEYWORDS_ON, true)) {
-            Prefs.string(Prefs.K_ADBLOCK_SEARCH_KEYWORDS)
-                .split(',', '，', '\n', '、').map { it.trim() }.filter { it.isNotEmpty() }.take(64).toSet()
-        } else {
-            emptySet()
-        }
+        val keywords = emptySet<String>()
         val regexMode = Prefs.bool(Prefs.K_ADBLOCK_SEARCH_REGEX, false)
         val kwConfigured = keywords.isNotEmpty()
         val ok = runCatching blk@{
@@ -695,11 +698,12 @@ object AdblockFeature {
             val id = HookRegistry.makeId(F, 11, sig)
             xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
+                    val clean = Prefs.bool(Prefs.K_ADBLOCK_SEARCH_CLEAN, false)
                     val src = chain.getArg(0) as? List<*>
                     val filtered = src?.let {
                         filterList(it) { item ->
                             item != null && (
-                                isSearchAd(item, getCase) || runCatching {
+                                (clean && isSearchAd(item, getCase)) || runCatching {
                                     if (getCardItem == null || avCls == null || getAvTitle == null) {
                                         return@runCatching false
                                     }
@@ -1185,33 +1189,59 @@ object AdblockFeature {
             reason = if (ok) "video floating cmd-dm/contract card cleared" else "ViewMoss.viewProgress anchor not found")
     }
 
-    // ---- site 21：禁止App检查更新（批1，2026-10-14） --------------------------------
-    // 锚点实测（c10 dump L127964/L128054 附近）：
-    // tv.danmaku.bili.update.utils.RuntimeHelper.addInstallCheckDialog/addUpdateDialog(Context,Runnable)
-    // ——漫游 C0308o0(4) 同路径（钩 UpdateDialogManager 消费端），这里钩更上游的分发端。
+    // ---- site 21：禁止App检查更新（批1，2026-10-14；2026-12-03 补 9.21 锚点） --------
+    // 9.21 实测（_scratch/host921/dex/classes30.dex）：
+    // `tv.danmaku.bili.update.utils.RuntimeHelper` 仍有
+    //   addInstallCheckDialog(Context,Runnable): Unit
+    //   addUpdateDialog(Context,Runnable): Unit
+    //   showInstallCheckNextDialog(Z,Context): Unit
+    //   showUpdateNextDialog(Z,Context): Unit
+    // 前两个是入口，后两个是真正弹窗的下一层；四条都 before 跳过，返回 Unit（不是 null，
+    // 因为 9.21 的返回类型是 kotlin.Unit，而不是 void）。开关每次调用现查，改完免重启。
 
     private fun site21BlockUpdate(xp: XposedInterface, cl: ClassLoader) {
         val helper = "tv.danmaku.bili.update.utils.RuntimeHelper"
-        val sig = "$helper#add{InstallCheck,Update}Dialog"
-        if (!Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UPDATE, false)) {
-            HookRegistry.register(F, 21, sig, resolved = true, armed = false, reason = "disabled by config")
-            return
-        }
+        val sig = "$helper#add{InstallCheck,Update}Dialog+show*NextDialog"
+        val context = android.content.Context::class.java
+        val targets: List<Pair<String, Array<Class<*>>>> = listOf(
+            "addInstallCheckDialog" to arrayOf(context, Runnable::class.java),
+            "addUpdateDialog" to arrayOf(context, Runnable::class.java),
+            "showInstallCheckNextDialog" to arrayOf(java.lang.Boolean.TYPE, context),
+            "showUpdateNextDialog" to arrayOf(java.lang.Boolean.TYPE, context),
+        )
         var armed = 0
         val errors = mutableListOf<String>()
-        for (name in listOf("addInstallCheckDialog", "addUpdateDialog")) {
+        for ((name, params) in targets) {
             val ok = runCatching {
                 val cls = Class.forName(helper, false, cl)
-                val m = cls.getDeclaredMethod(name, android.content.Context::class.java, Runnable::class.java)
-                replace(xp, F, 21, "$helper#$name", m) { null }
+                val m = cls.getDeclaredMethod(name, *params)
+                m.isAccessible = true
+                xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, 21, "$helper#$name"))
+                    .intercept { chain ->
+                        if (!Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UPDATE, false)) {
+                            chain.proceed()
+                        } else if (m.returnType == Void.TYPE) {
+                            null
+                        } else {
+                            Unit // 9.21 的 Kotlin Unit 返回类型
+                        }
+                    }
                 true
             }.getOrElse { false }
             if (ok) armed++ else errors += name
         }
-        HookRegistry.register(F, 21, sig, resolved = armed > 0, armed = armed > 0,
-            reason = if (armed == 2) "update dialogs suppressed (both entry points)" else
-                (if (armed > 0) "suppressed $armed/2, missing=${errors.joinToString(",")}"
-                 else "RuntimeHelper not found"))
+        HookRegistry.register(
+            F, 21, sig, resolved = armed > 0, armed = armed > 0,
+            reason = if (armed == targets.size) {
+                "update dialogs suppressed (all ${targets.size} entry points; switch read per call)"
+            } else if (armed > 0) {
+                "suppressed $armed/${targets.size}, missing=${errors.joinToString(",")}"
+            } else {
+                "RuntimeHelper update-dialog anchors not found"
+            },
+        )
     }
 
     // ---- 工具 -----------------------------------------------------------------

@@ -33,6 +33,7 @@ import android.view.View
 internal class SponsorIconView(
     context: Context,
     role: Int,
+    private val glyphSizeDp: Int? = null,
 ) : View(context) {
 
     /** 当前角色（可变：start ↔ stop 要在原 View 上切换，不重建）。 */
@@ -73,7 +74,7 @@ internal class SponsorIconView(
         if (w <= 0f || h <= 0f) return
 
         // 统一按「正方形内 2dp 内边距」画，盾牌留 6% 视觉留白
-        val size = minOf(w, h)
+        val size = minOf(w, h, glyphSizeDp?.let { it * resources.displayMetrics.density } ?: Float.MAX_VALUE)
         val inset = size * 0.06f
         val left = (w - size) / 2f + inset
         val top = (h - size) / 2f + inset

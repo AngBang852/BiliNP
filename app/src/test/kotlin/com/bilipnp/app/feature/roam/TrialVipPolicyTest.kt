@@ -19,24 +19,18 @@ import org.junit.Test
 class TrialVipPolicyTest {
 
     @Test
-    fun `key is whitelisted with default off and distinct from disable try watch`() {
+    fun `key is whitelisted with default off`() {
         assertEquals("roam.trial_vip_quality", TrialVipPolicy.KEY)
         assertEquals("roam.trial_vip_quality", Prefs.K_ROAM_TRIAL_VIP_QUALITY)
         assertTrue(
             "新键必须在白名单里，否则菜单写不进去",
             Prefs.KEY_WHITELIST.contains(Prefs.K_ROAM_TRIAL_VIP_QUALITY),
         )
-        assertNotEquals(
-            "不能与「禁用免费试看」同键 —— 事故根因就是这两项被混成了一个",
-            Prefs.K_ROAM_DISABLE_TRY_WATCH_VIP,
-            Prefs.K_ROAM_TRIAL_VIP_QUALITY,
-        )
         val field = Prefs::class.java.getDeclaredField("DEFAULTS")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
         val defaults = field.get(Prefs) as Map<String, Any>
         assertEquals(false, defaults[Prefs.K_ROAM_TRIAL_VIP_QUALITY])
-        assertEquals(false, defaults[Prefs.K_ROAM_DISABLE_TRY_WATCH_VIP])
     }
 
     @Test
@@ -128,8 +122,6 @@ class TrialVipPolicyTest {
         assertEquals("com.bapis.bilibili.pgc.gateway.player.v2.PlayViewReq", TrialVipPolicy.PGC_REQ)
         assertEquals("playView", TrialVipPolicy.METHOD_PLAY)
         assertEquals("playViewComic", TrialVipPolicy.METHOD_COMIC)
-        // site 41 已被「禁用免费试看」占用；本功能用 59..64 号段
-        assertTrue(TryWatchFeature.SITE < 59)
         assertTrue(TrialVipPolicy.SIG_REMEMBER.contains("trial_vip"))
         assertTrue(TrialVipPolicy.SIG_QN.contains("trial_vip"))
         assertTrue(TrialVipPolicy.SIG_TOAST.contains("trial_vip"))

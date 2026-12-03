@@ -3,6 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
+import com.bilipnp.app.feature.compat.MossOkHttpBridge
 import io.github.libxposed.api.XposedInterface
 import org.json.JSONObject
 import kotlin.math.abs
@@ -27,11 +28,14 @@ internal object LiveRoomQnFeature {
     @Volatile
     private var signNote: String = ""
 
+    /** 诊断用：记录见过的 /xlive/ 请求路径（一次性打日志，确认 9.21 的实际接口）。 */
+    private val qnSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     internal fun enabled(): Boolean = RoamFeature.enabled() && Prefs.bool(LiveRoomQnPolicy.KEY)
 
     internal fun install(xp: XposedInterface, cl: ClassLoader) {
-        val on = enabled()
-        val outcome = OkHttpJsonRewrite.armTransform(
+        val on = true // 常装钩；开关在 transformUrl/rewrite 里现查，改菜单免重启
+        var outcome = OkHttpJsonRewrite.armTransform(
             xp = xp,
             cl = cl,
             feature = F,
@@ -44,6 +48,39 @@ internal object LiveRoomQnFeature {
             transformUrl = { url -> resign(cl, url) },
             rewrite = { url, text -> filterBestCodec(url, text) },
         )
+        // 9.21：旧 moss interceptor 消失（site111 MISSED），改走 RuntimeHelper#getOkhttpWrapper 的桥，
+        // 在请求侧把 `getRoomPlayInfo` 的 qn 重签成 10000（2026-12-03 默认原画未生效的根因）。
+        if (!outcome.armed && enabled()) {
+            val bridge = runCatching { MossOkHttpBridge.install(xp, cl) }.getOrDefault(false)
+            if (bridge) {
+                MossOkHttpBridge.addRequest("live_qn") { request ->
+                    val url = com.bilipnp.app.feature.compat.CompatReflect
+                        .callMethod(request, "url")?.toString()
+                    if (url != null && url.contains("/xlive/") && qnSeen.add(url.substringBefore('?'))) {
+                        Logger.i("roam", "$TAG: xlive url=${url.substringBefore('?').takeLast(90)}")
+                    }
+                    if (url == null || !LiveRoomQnPolicy.isRoomPlayInfo(url)) return@addRequest null
+                    val newUrl = resign(cl, url) ?: return@addRequest null
+                    Logger.i("roam", "$TAG: request qn raised via moss bridge")
+                    val builder = com.bilipnp.app.feature.compat.CompatReflect.callMethod(request, "newBuilder")
+                    val withUrl = com.bilipnp.app.feature.compat.CompatReflect.callMethod(builder, "url", newUrl)
+                    com.bilipnp.app.feature.compat.CompatReflect.callMethod(withUrl, "build")
+                }
+                MossOkHttpBridge.add("live_qn_codec") { response ->
+                    OkHttpJsonRewrite.rewriteResponseWithUrl(
+                        response, cl,
+                        { url -> LiveRoomQnPolicy.isRoomPlayInfo(url) },
+                        { url, text -> filterBestCodec(url, text) },
+                        TAG,
+                    )
+                }
+                outcome = OkHttpJsonRewrite.Outcome(
+                    resolved = true,
+                    armed = true,
+                    reason = "armed on moss RuntimeHelper#getOkhttpWrapper -> ${LiveRoomQnPolicy.API_PATH} resign qn=10000",
+                )
+            }
+        }
         val ok = HookRegistry.register(
             F,
             LiveRoomQnPolicy.SITE,
@@ -72,6 +109,7 @@ internal object LiveRoomQnFeature {
 
     /** 重新签名：只在 `qn` 缺失/为 0 时动手；返回 null 表示「不动这条请求」。 */
     private fun resign(cl: ClassLoader, url: String): String? {
+        if (!enabled()) return null
         val rawQuery = LiveRoomQnPolicy.queryOf(url)
         val currentQn = LiveRoomQnPolicy.paramOrNull(rawQuery, LiveRoomQnPolicy.PARAM_QN)
         if (!LiveRoomQnPolicy.needsRaise(currentQn)) return null
@@ -94,6 +132,7 @@ internal object LiveRoomQnFeature {
      * 任何一层缺失 ⇒ 返回 null（不改写），绝不把宿主 JSON 写坏。
      */
     private fun filterBestCodec(url: String?, text: String?): String? {
+        if (!enabled()) return null
         val raw = text ?: return null
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         if (root.optInt("code") != 0) return null

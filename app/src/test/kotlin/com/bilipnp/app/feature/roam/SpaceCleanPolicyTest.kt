@@ -76,6 +76,15 @@ class SpaceCleanPolicyTest {
     }
 
     @Test
+    fun `reservation removes only its own payload`() {
+        val d = data().put("reservation_card_list", org.json.JSONArray().put(JSONObject().put("sid", 1)))
+        assertFalse(SpaceCleanPolicy.apply(d, hideReservation = false))
+        assertTrue(SpaceCleanPolicy.apply(d, hideReservation = true))
+        assertFalse(d.has("reservation_card_list"))
+        assertEquals(5, d.getJSONArray("space_button_list").length())
+    }
+
+    @Test
     fun `nothing changes when all switches are off`() {
         val d = data()
         assertFalse(SpaceCleanPolicy.apply(d))

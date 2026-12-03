@@ -13,7 +13,6 @@ internal object HiloSpaceCards {
     private const val F = HookRegistry.FEATURE_SPONSOR
     private const val SITE = 7
     private const val MAX_BODY_BYTES = 512L * 1024
-    private val bvidPattern = Regex("BV[1-9A-HJ-NP-Za-km-z]{10}")
     private val responseProbe = AtomicInteger()
 
     fun install(xp: XposedInterface, cl: ClassLoader) {
@@ -41,9 +40,9 @@ internal object HiloSpaceCards {
         val raw = CompatReflect.callMethod(response, "raw") ?: return
         val request = CompatReflect.callMethod(raw, "request") ?: return
         val url = CompatReflect.callMethod(request, "url") ?: return
-        if (CompatReflect.callMethod(url, "host") != "api.bilibili.com") return
+        if (!Sponsor921CoverPolicy.isSpaceHost(CompatReflect.callMethod(url, "host") as? String)) return
         val path = CompatReflect.callMethod(url, "encodedPath") as? String ?: return
-        if (path != "/x/space/wbi/arc/search" && path != "/x/space/arc/search") return
+        if (!Sponsor921CoverPolicy.isSpacePath(path)) return
         if (CompatReflect.callMethod(request, "method") != "GET") return
         if (CompatReflect.callMethod(raw, "code") != 200) return
 
@@ -60,20 +59,13 @@ internal object HiloSpaceCards {
         } finally {
             runCatching { CompatReflect.callMethod(peek, "close") }
         }
-        val videos = JSONObject(text).optJSONObject("data")?.optJSONObject("list")
-            ?.optJSONArray("vlist") ?: return
-        var matched = 0
-        for (i in 0 until videos.length()) {
-            val item = videos.optJSONObject(i) ?: continue
-            val bvid = item.optString("bvid")
-            if (!bvidPattern.matches(bvid)) continue
-            val title = item.optString("title")
-            if (title.isNotBlank()) HomeFeedLabels.rememberTitle(title, bvid)
-            VideoLabelCache.labelOf(bvid) {}
-            matched++
-        }
+        val root = JSONObject(text)
+        val cards = Sponsor921CoverPolicy.spaceCards(root.optJSONObject("data") ?: root)
+        if (cards.isEmpty()) return
+        HomeFeedLabels.appendSpace(cards)
+        for (card in cards.take(16)) VideoLabelCache.labelOf(card.bvid)
         if (responseProbe.getAndIncrement() < 6) {
-            Logger.i("sponsor", "hilo space cards path=$path cards=$matched")
+            Logger.i("sponsor", "hilo space cards path=$path cards=${cards.size}")
         }
     }
 }

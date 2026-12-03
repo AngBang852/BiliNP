@@ -43,7 +43,7 @@ object SponsorFeature {
                 CategoryMode.fromName(stored, cat.defaultMode)
             },
             // sponsor.min_seconds（秒，上游 activeBy 过滤语义）
-            minSegmentMs = Prefs.int(Prefs.K_SPONSOR_MIN_SECONDS, 1).coerceAtLeast(0) * 1000L,
+            minimumDuration = { Prefs.int(Prefs.K_SPONSOR_MIN_SECONDS, 1) * 1000L },
             skipWhenEnteringMiddle = Prefs.bool(Prefs.K_SPONSOR_SKIP_ON_SEEK, true),
         ).apply {
             // ★ 2026-10-31：静音总开关注入（`SkipController` 是纯逻辑类，不直接读 Prefs）。
@@ -54,6 +54,9 @@ object SponsorFeature {
     private val requests = PlaybackRequestGate()
     private val playbackMain by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     @Volatile private var unitePlayer = false
+    private var currentHost921 = false
+    private var manualSegment921: SkipSegment? = null
+    private var manualDisplayVersion = 0
     @Volatile private var playbackWork = false
     private val segmentWorker by lazy {
         java.util.concurrent.Executors.newSingleThreadExecutor { task ->
@@ -80,6 +83,7 @@ object SponsorFeature {
 
     internal fun onUnitePosition(player: Any, position: Long) {
         if (!UniteSponsorPlayer.isCurrent(player, lastBvid, lastCid)) return
+        if (currentHost921 && !SponsorUi.hasForegroundPlayer()) return
         if (!enabled() || whitelisted() || !Prefs.bool(Prefs.K_SPONSOR_NET)) {
             if (mutedActive) applyMute(player, false)
             if (!enabled() || whitelisted()) return
@@ -98,7 +102,7 @@ object SponsorFeature {
             }
         }
         if (!playbackWork || !Prefs.bool(Prefs.K_SPONSOR_NET)) return
-        handleManualNotice(player, position)
+        if (currentHost921) update921Manual(player, position) else handleManualNotice(player, position)
         when (val decision = controller.decide(position)) {
             is SkipDecision.Skip -> {
                 val seek = PlayerHook.seekMethod
@@ -156,6 +160,55 @@ object SponsorFeature {
     private const val MANUAL_MIN_VISIBLE_MS = 5_000L
 
     fun enabled(): Boolean = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_SPONSOR)
+
+    internal fun install921(xp: XposedInterface, cl: ClassLoader, context: android.content.Context) {
+        currentHost921 = true
+        hookApi = xp
+        hostClassLoader = cl
+        runCatching { installThumbnailLabels(xp, cl, currentHost = true) }
+            .onFailure { Logger.w("sponsor", "9.21 covers: ${it.javaClass.simpleName}") }
+        unitePlayer = UniteSponsorPlayer.install(xp, cl, currentHost = true)
+        HookRegistry.register(HookRegistry.FEATURE_SPONSOR, 7, "unite.media.921", unitePlayer, unitePlayer,
+            if (unitePlayer) "9.21 player media source, progress and seek" else "verified 9.21 bridge unavailable")
+        if (unitePlayer) runCatching { SponsorNotice.install(xp, cl) }
+        SponsorUi.install(context, { playbackSnapshot() }, { "" }, { },
+            { Prefs.bool(Prefs.K_SPONSOR_PROGRESS_MARKERS) }, enablePlayback = unitePlayer, currentHost = true)
+    }
+
+    private fun playbackSnapshot(): UiSnapshot? =
+        if (enabled() && Prefs.bool(Prefs.K_SPONSOR_NET) && !whitelisted()) uiSnapshot() else null
+
+    internal fun hasCurrentVideo(): Boolean = enabled() && lastBvid.isNotEmpty() && lastCid > 0L && controller.durationMs > 0L
+
+    internal fun submissionAllowed(): Boolean = hasCurrentVideo() && Prefs.bool(Prefs.K_SPONSOR_NET) && !whitelisted()
+
+    internal fun currentSubmissionVideo(): Pair<String, Long>? = if (submissionAllowed()) lastBvid to lastCid else null
+
+    internal fun currentDraftPositionMs(): Long? {
+        val player = PlayerHook.lastPlayer ?: return null
+        if (!submissionAllowed() || (unitePlayer && !UniteSponsorPlayer.isCurrent(player, lastBvid, lastCid))) return null
+        return currentPosition(player)?.coerceIn(0L, controller.durationMs)
+    }
+
+    internal fun observe921SpaceResponse(response: Any) {
+        if (!HomeFeedLabels.enabled()) return
+        runCatching {
+            val request = CompatReflect.callMethod(response, "request") ?: return
+            val url = CompatReflect.callMethod(request, "url") ?: return
+            if (!Sponsor921CoverPolicy.isSpaceHost(CompatReflect.callMethod(url, "host") as? String)) return
+            val path = CompatReflect.callMethod(url, "encodedPath") as? String ?: return
+            if (!Sponsor921CoverPolicy.isSpacePath(path)) return
+            if (CompatReflect.callMethod(response, "code") != 200) return
+            val limit = 512L * 1024
+            val peek = CompatReflect.callMethod(response, "peekBody", limit + 1) ?: return
+            val text = try {
+                val size = (CompatReflect.callMethod(peek, "contentLength") as? Number)?.toLong() ?: return
+                if (size !in 1L..limit) return
+                CompatReflect.callMethod(peek, "string") as? String
+            } finally { runCatching { CompatReflect.callMethod(peek, "close") } }
+            onSpaceSearchJson(text)
+        }.onFailure { Logger.d("sponsor", "9.21 space response: ${it.javaClass.simpleName}") }
+    }
 
     fun install(xp: XposedInterface, cl: ClassLoader, context: android.content.Context) {
         // 列表页扫描需要用到这两个（2026-11-02）
@@ -345,11 +398,14 @@ object SponsorFeature {
             SponsorUi.invalidatePlayback()
         }
         if (whitelisted() || !Prefs.bool(Prefs.K_SPONSOR_NET)) return@runOnPlaybackMain
+        if (currentHost921 && controller.durationMs <= 0L) return@runOnPlaybackMain
         requests.submit(controller.durationMs)?.let(::fetchActive)
     }
 
     private fun selectVideo(video: PlaybackRequestGate.Video?) {
         if (!requests.select(video)) return
+        SegmentDraft.clearAfterSubmit()
+        clear921Manual()
         playbackWork = false
         lastBvid = video?.bvid.orEmpty()
         lastCid = video?.cid ?: 0L
@@ -376,6 +432,7 @@ object SponsorFeature {
                     controller.onSegments(segments)
                     playbackWork = segments.isNotEmpty()
                     SponsorUi.invalidatePlayback()
+                    if (currentHost921 && playbackWork) sample921Playback()
                     if (failure != null) notifyFetchFailure("$bvid/$cid", failure)
                     Logger.i("sponsor", "bvid=$bvid segments=${segments.size} dur=${ticket.durationMs}")
                     if (!unitePlayer) segmentWorker.execute { noteLockCategories(bvid) }
@@ -745,6 +802,7 @@ object SponsorFeature {
         var ok = false
         for (clsName in listOf(
             "com.bilibili.pegasus.data.base.PegasusResponse",
+            "com.bilibili.pegasus.data.request.PegasusResponseWrapper",
             "com.bilibili.pegasus.api.modelv2.PegasusHotFeedResponse",
         )) {
             val cls = runCatching { Class.forName(clsName, false, cl) }.getOrNull() ?: continue
@@ -809,6 +867,8 @@ object SponsorFeature {
         if (items.isEmpty()) return
         if (!HomeFeedLabels.enabled()) return
         val cards = cardsOf(items)
+        val hot = via.contains("PegasusHotFeedResponse")
+        if (cards == (if (hot) HomeFeedLabels.popularOrder() else HomeFeedLabels.order())) return
         val hit = cards.count { it.bvid.isNotEmpty() }
         if (feedDataProbe < 6) {
             feedDataProbe++
@@ -936,8 +996,8 @@ object SponsorFeature {
         runCatching {
             val moss = Class.forName(POPULAR_MOSS, false, cl)
             for (m in moss.declaredMethods) {
-                if (m.name != "index") continue
-                if (m.parameterCount != 1) continue
+                if (m.name !in setOf("index", "executeIndex")) continue
+                if (m.parameterCount != 1 || m.parameterTypes[0].name != POPULAR_REQ) continue
                 if (m.returnType == Void.TYPE) continue
                 runCatching {
                     xp.hook(m)
@@ -984,6 +1044,41 @@ object SponsorFeature {
             }
         }.onFailure { Logger.d("sponsor", "PopularMoss async hook: ${it.javaClass.simpleName}") }
         return armed > 0
+    }
+
+    /** Observe actual lists, including cached/coroutine responses, without replacing the reply. */
+    private fun install921FollowingData(xp: XposedInterface, cl: ClassLoader) {
+        val seen = java.util.WeakHashMap<Any, Boolean>()
+        for (name in listOf("DynamicList", "CardVideoDynList")) runCatching {
+            val type = Class.forName("com.bapis.bilibili.app.dynamic.v2.$name", false, cl)
+            val getter = type.getDeclaredMethod("getListList")
+            xp.hook(getter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "sponsor.following.$name"))
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val owner = chain.thisObject
+                    if (owner != null && HomeFeedLabels.enabled() && result is List<*> && result.isNotEmpty() &&
+                        synchronized(seen) { seen.put(owner, true) == null }) {
+                        runCatching {
+                            for (item in result.take(64)) {
+                                val modules = CompatReflect.callMethod(item, "getModulesList") as? List<*> ?: continue
+                                for (module in modules.take(24)) {
+                                    if (CompatReflect.callMethod(module, "hasModuleDynamic") != true) continue
+                                    val dynamic = CompatReflect.callMethod(module, "getModuleDynamic") ?: continue
+                                    if (CompatReflect.callMethod(dynamic, "hasDynArchive") != true) continue
+                                    val video = CompatReflect.callMethod(dynamic, "getDynArchive") ?: continue
+                                    val title = (CompatReflect.callMethod(video, "getTitle") as? String).orEmpty()
+                                    val bvid = (CompatReflect.callMethod(video, "getBvid") as? String)?.takeIf(BvConverter::looksLikeBvid)
+                                        ?: (CompatReflect.callMethod(video, "getAvid") as? Number)?.toLong()?.let(BvConverter::toBvid)
+                                    if (bvid != null && title.isNotBlank()) HomeFeedLabels.rememberTitle(title, bvid)
+                                }
+                            }
+                            scheduleRescan()
+                        }
+                    }
+                    result
+                }
+        }.onFailure { Logger.d("sponsor", "following labels $name: ${it.javaClass.simpleName}") }
     }
 
     /** 从 `PopularReply` 取 `items: List<Card>`，逐张挖 bvid + 标题。 */
@@ -1668,14 +1763,7 @@ object SponsorFeature {
         //
         // 现在：只要拿到了 bvid 且缓存里没有，就**一律触发拉取**（内部有 inFlight
         // 去重 + 6 线程池 + 前缀块命中，不会重复请求），滚动时也能补上。
-        val category = VideoLabelCache.cachedOnly(resolved)
-        if (category == null) {
-            VideoLabelCache.labelOf(resolved) { scheduleRescan() }
-            labelFetchProbe++
-            if (labelFetchProbe <= 600) {
-                Logger.i("sponsor", "label fetch trigger pos=$position bvid=${resolved.take(12)}")
-            }
-        }
+        val category = VideoLabelCache.cachedOnly(resolved) ?: VideoLabelCache.labelOf(resolved)
         ThumbnailLabel.apply(
             itemView, category,
             alignToCover = item != null,
@@ -1905,21 +1993,17 @@ object SponsorFeature {
      * 该接口返回**当前页**（`ps` 条），翻页时会被反复调用
      * ⇒ 用 [HomeFeedLabels.appendSpace] **累加**，列表因此能覆盖全部投稿。
      */
+    internal fun observe921SpaceJson(text: String?) {
+        if (currentHost921 && HomeFeedLabels.enabled()) onSpaceSearchJson(text)
+    }
+
     private fun onSpaceSearchJson(text: String?) {
         text ?: return
-        if (text.length < 32 || !text.contains("vlist")) return
+        if (text.length < 32) return
         runCatching {
             val root = org.json.JSONObject(text)
-            val data = root.optJSONObject("data") ?: return@runCatching
-            val list = data.optJSONObject("list") ?: return@runCatching
-            val vlist = list.optJSONArray("vlist") ?: return@runCatching
-            val cards = ArrayList<HomeFeedLabels.FeedCard>(vlist.length())
-            for (i in 0 until vlist.length()) {
-                val o = vlist.optJSONObject(i) ?: continue
-                val bvid = o.optString("bvid").orEmpty()
-                val title = o.optString("title").orEmpty()
-                if (bvid.isNotEmpty()) cards.add(HomeFeedLabels.FeedCard(bvid, title))
-            }
+            val data = root.optJSONObject("data") ?: root
+            val cards = Sponsor921CoverPolicy.spaceCards(data)
             if (cards.isEmpty()) return@runCatching
             val page = data.optJSONObject("page")
             val pn = page?.optInt("pn", -1) ?: -1
@@ -2105,6 +2189,7 @@ object SponsorFeature {
     private val ADAPTER_CLASSES = listOf(
         // ★ 2026-11-28 9.20 首页主 RecyclerView 的 adapter（真机：`rv ad=boy1`）。
         "boy1",
+        "n6y1", // 9.21: getItemCount/onBindViewHolder use the same b list.
         "com.bilibili.pegasus.promo.index.i",
         "com.bilibili.pegasus.promo.index.ConvergeContentFragment\$c",
         "com.bilibili.pegasus.promo.converge.c",
@@ -2163,7 +2248,7 @@ object SponsorFeature {
      * 两处都是**只读旁听**（`proceed()` 之后处理，绝不改返回值），
      * 所以就算锚点猜错最坏结果也只是「没有角标」，不会影响首页加载。
      */
-    private fun installThumbnailLabels(xp: XposedInterface, cl: ClassLoader) {
+    private fun installThumbnailLabels(xp: XposedInterface, cl: ClassLoader, currentHost: Boolean = false) {
         // ★ 2026-11-04：读回磁盘上的分类缓存（对齐上游 `chrome.storage.local`）。
         //   没有这一层，每次进 App 都要重新拉（单次 ~1s），用户滚动比网络快
         //   ⇒ 标签回来时卡片已滚出屏幕 ⇒ 体感「后面的视频永远没标记」。
@@ -2208,6 +2293,7 @@ object SponsorFeature {
         // `MdlDynArchive.getBvid()` —— UI 渲染视频卡一定会读它，
         // 读到就顺手把「本篇标题 → bvid」记进自学习缓存（`rememberTitle`）。
         // 这样关注页、以及任何走动态流的页面都自动覆盖。
+        if (currentHost) install921FollowingData(xp, cl)
         val dynOk = runCatching {
             val cls = Class.forName(DYN_ARCHIVE, false, cl)
             val cover = cls.getDeclaredMethod("getCoverLeftText1")
@@ -2242,12 +2328,15 @@ object SponsorFeature {
         Logger.i("sponsor", "thumb label space model armed=$spaceModelOk")
         val spaceListOk = runCatching { installSpaceListHook(xp, cl) }.getOrDefault(false)
         Logger.i("sponsor", "thumb label space list model armed=$spaceListOk")
-        runCatching { SpaceHttpTags.install(xp, cl) }
+        if (currentHost) runCatching { installSpaceFeedObserver(xp, cl) }
+            .onFailure { Logger.w("sponsor", "space archive observer: ${it.javaClass.simpleName}") }
+        if (!currentHost) runCatching { SpaceHttpTags.install(xp, cl) }
             .onFailure { Logger.d("sponsor", "space http tags install: ${it.javaClass.simpleName}") }
         runCatching { HiloSpaceCards.install(xp, cl) }
             .onFailure { Logger.d("sponsor", "hilo space cards install: ${it.javaClass.simpleName}") }
-        runCatching { SpaceWebLabels.install(xp, cl) }
-            .onFailure { Logger.d("sponsor", "space web labels install: ${it.javaClass.simpleName}") }
+        runCatching {
+            if (currentHost) Sponsor921SpaceView.install(xp, cl) else SpaceWebLabels.install(xp, cl)
+        }.onFailure { Logger.d("sponsor", "space web labels install: ${it.javaClass.simpleName}") }
 
         // ---- ①e 搜索页数据面（2026-11-04 用户：「覆盖到搜索页」）----------------
         //
@@ -2256,7 +2345,7 @@ object SponsorFeature {
         // ⇒ 钩 `SearchMoss#searchAll/searchByType`（与去广告的搜索净化同一批锚点），
         //   从回包里把 (标题, bvid) 登记进「标题 → bvid」累积缓存，
         //   视图侧再用 `resolveBvidByTexts` 按标题反查。
-        val searchOk = installSearchLabelData(xp, cl)
+        val searchOk = !currentHost && installSearchLabelData(xp, cl)
         Logger.i("sponsor", "thumb label search data armed=$searchOk")
 
         // ---- ①d 首页/热门 Adapter 绑定面（2026-11-03，最可靠的 bvid 来源）--------
@@ -2857,6 +2946,7 @@ object SponsorFeature {
                 }
                 if (decor == null) return@runCatching
                 if (act == null || act !in LIST_ACTIVITIES) return@runCatching
+                if (act == "com.bilibili.app.authorspace.local.LocalAuthorSpaceActivity") Sponsor921SpaceView.refresh(decor)
                 rescanSpace(decor)
             }.onFailure { Logger.d("sponsor", "rescan: ${it.javaClass.simpleName}") }
         }, RESCAN_THROTTLE_MS)
@@ -3308,7 +3398,7 @@ object SponsorFeature {
         // 不再依赖标题文本（标题截断时一定失败）。
         val homeAdapter = RvAccess.adapter(rv)
         val adapterList = runCatching {
-            if (homeAdapter?.javaClass?.simpleName == "boy1") {
+            if (homeAdapter?.javaClass?.name in setOf("boy1", "n6y1")) {
                 CompatReflect.getField(homeAdapter, "b") as? List<*>
             } else null
         }.getOrNull()
@@ -3446,11 +3536,7 @@ object SponsorFeature {
         /** 验收用：非 null 时直接用这个分类画，不查缓存、也不需要 bvid。 */
         forcedCat: String? = null,
     ) {
-        var cat = forcedCat ?: VideoLabelCache.cachedOnly(bvid)
-        if (cat == null) {
-            VideoLabelCache.labelOf(bvid) { scheduleRescan() }
-            cat = VideoLabelCache.cachedOnly(bvid)
-        }
+        var cat = forcedCat ?: VideoLabelCache.cachedOnly(bvid) ?: VideoLabelCache.labelOf(bvid)
         // ★★★ 2026-11-04 诊断开关（用户：「先测试下各个页面能不能正常贴标」）：
         //   服务端标了恰饭的视频在真实数据里很少（本机抽样 7 张首页卡、14 张热门卡，
         //   `videoLabels` 全 0）⇒ 想验证「贴标链路通不通」只能等运气。
@@ -5556,6 +5642,46 @@ object SponsorFeature {
         }
     }
 
+    internal fun sample921Playback() {
+        if (!currentHost921 || !enabled() || !Prefs.bool(Prefs.K_SPONSOR_NET)) { clear921Manual(); return }
+        UniteSponsorPlayer.sampleForeground(playbackWork)
+    }
+
+    internal fun clear921Manual() {
+        if (manualSegment921 == null) return
+        manualSegment921 = null
+        manualDisplayVersion++
+        SponsorUi.showManualButton(false)
+    }
+
+    private fun update921Manual(player: Any, position: Long) {
+        val next = controller.manualCandidate(position, includeSeekInside = true)
+        if (manualSegment921 == next) return
+        clear921Manual()
+        if (next == null || !SponsorUi.hasForegroundPlayer()) return
+        manualSegment921 = next
+        val version = ++manualDisplayVersion
+        val label = SponsorCategory.of(next.category)?.shortLabel ?: next.category
+        val bvid = lastBvid
+        val cid = lastCid
+        SponsorUi.showManualButton(true, label) {
+            val pos = currentPosition(player) ?: return@showManualButton
+            if (submissionAllowed() && UniteSponsorPlayer.isCurrent(player, bvid, cid) && pos in next.startMs until next.endMs) {
+                skipManual(player, next)
+                SponsorUi.showManualButton(false)
+            }
+        }
+        val timeout = when (Prefs.string(Prefs.K_SPONSOR_SKIP_BTN_DURATION, "segment")) {
+            "3s" -> 3_000L
+            "5s" -> 5_000L
+            else -> 0L
+        }
+        if (timeout > 0L) playbackMain.postDelayed({
+            if (manualDisplayVersion == version) SponsorUi.showManualButton(false)
+        }, timeout)
+        Logger.i("sponsor", "9.21 manual skip shown pos=$position")
+    }
+
     private fun skipManual(player: Any, segment: SkipSegment) {
         val seek = PlayerHook.seekMethod ?: return
         val pos = runCatching { toLongSafe(PlayerHook.positionGetter?.invoke(player)) }.getOrNull() ?: 0L
@@ -5818,14 +5944,18 @@ object SponsorFeature {
         onResult: (String) -> Unit,
     ) {
         val userId = userIdOrEmpty()
+        val bvid = lastBvid
+        val cid = lastCid
         when {
-            !Prefs.bool(Prefs.K_SPONSOR_NET) -> onResult(MSG_NET_OFF)
+            !enabled() || !Prefs.bool(Prefs.K_SPONSOR_NET) -> onResult(MSG_NET_OFF)
             !SponsorIdentity.isValid(userId) -> onResult(MSG_NO_ID)
-            lastBvid.isEmpty() -> onResult("当前没有视频身份")
+            bvid.isEmpty() || cid <= 0L || whitelisted() -> onResult("当前没有可提交的视频")
+            durationMs <= 0 || endMs > durationMs -> onResult("片段超出视频时长")
+            startMs < 0 || endMs.toLong() - startMs < SegmentDraft.MIN_DURATION_MS -> onResult("片段时间无效")
             !submitInFlight.compareAndSet(false, true) -> onResult(MSG_BUSY)
             else -> Thread({
                 try {
-                    val r = SponsorClient.submitSegment(lastBvid, lastCid.toString(), userId, category, startMs, endMs, durationMs)
+                    val r = SponsorClient.submitSegment(bvid, cid.toString(), userId, category, startMs, endMs, durationMs)
                     onResult(if (r.successful) "提交成功" else "提交失败（HTTP ${r.statusCode}）")
                 } finally {
                     submitInFlight.set(false)

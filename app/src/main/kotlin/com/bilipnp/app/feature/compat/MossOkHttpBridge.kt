@@ -32,6 +32,10 @@ internal object MossOkHttpBridge {
 
     /** key → handler(response) -> response?（null = 不改） */
     private val handlers = java.util.concurrent.CopyOnWriteArrayList<Pair<String, (Any) -> Any?>>()
+
+    /** key → handler(request) -> newRequest?（null = 不改；2026-12-03 直播原画需要改请求 URL）。 */
+    private val requestHandlers = java.util.concurrent.CopyOnWriteArrayList<Pair<String, (Any) -> Any?>>()
+
     private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** 原始 wrapper → 代理 wrapper（避免每次调用都新建代理，引发 equals 抖动）。 */
@@ -42,6 +46,12 @@ internal object MossOkHttpBridge {
     fun add(key: String, handler: (Any) -> Any?) {
         handlers.removeAll { it.first == key }
         handlers.add(key to handler)
+    }
+
+    /** 请求侧改写（改 URL / header）。在 `proceed` 之前跑，返回 null 表示不改。 */
+    fun addRequest(key: String, handler: (Any) -> Any?) {
+        requestHandlers.removeAll { it.first == key }
+        requestHandlers.add(key to handler)
     }
 
     fun install(xp: XposedInterface, cl: ClassLoader): Boolean {
@@ -117,7 +127,11 @@ internal object MossOkHttpBridge {
             when (method.name) {
                 "intercept" -> {
                     val c = args?.getOrNull(0) ?: return@newProxyInstance null
-                    val req = CompatReflect.callMethod(c, "request")
+                    var req = CompatReflect.callMethod(c, "request")
+                    for ((_, h) in requestHandlers) {
+                        val r = runCatching { h(req ?: return@runCatching null) }.getOrNull()
+                        if (r != null) req = r
+                    }
                     var resp = CompatReflect.callMethod(c, "proceed", req)
                     for ((_, h) in handlers) {
                         val r = runCatching { h(resp ?: return@runCatching null) }.getOrNull()

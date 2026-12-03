@@ -209,6 +209,7 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
                 if (first == null || e.y < row.top + first.top || e.y > row.top + first.bottom ||
                     e.x < row.left + row.paddingLeft || e.x > row.right - row.paddingRight) activePointerId=-1
                 if (activePointerId >= 0) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
                     sampling?.finger(true);indicator.keyboardFocus(null);indicator.contact(e.x,e.y,0f,0f)
                     preview(e.x, true); indicator.press(true)
                 }
