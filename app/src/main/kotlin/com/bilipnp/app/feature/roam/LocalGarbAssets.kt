@@ -118,13 +118,29 @@ internal object LocalGarbAssets {
         val legacy = Prefs.string("roam." + cat + "_url")
         if (legacy.isBlank()) return null
         val ctx = Prefs.appContext ?: return null
-        Logger.i(
-            TAG,
-            "local_asset: import legacy cat=" + cat + " len=" + legacy.length +
-                " scheme=" + legacy.substringBefore("://"),
-        )
-        val msg = apply(ctx, cat, legacy, label = label(cat))
-        return if (msg.startsWith("已应用")) localFile(cat) else null
+        // ★ 2026-12-04：**不在调用线程下载**。
+        //
+        //   本方法的调用方之一是 `LocalGarbImageHook` 的 `ImageRequestBuilder#url` 钩子，
+        //   跑在**主线程**（图片加载链路）。原实现在这里同步 `apply()` → `readBytes(url)`
+        //   （15s 超时）⇒ 要么 `NetworkOnMainThreadException` 被 `runCatching` 吞掉
+        //   （表现为"迁移永远不成功"），要么直接 ANR。
+        //
+        //   现在：本次返回 null（调用方放行原 URL，用户看到官方图），
+        //   后台导入完成后下一次调用就会命中 `localFile`。`legacyDone` 仍然保证只触发一次。
+        Thread({
+            runCatching {
+                Logger.i(
+                    TAG,
+                    "local_asset: import legacy cat=" + cat + " len=" + legacy.length +
+                        " scheme=" + legacy.substringBefore("://"),
+                )
+                val msg = apply(ctx, cat, legacy, label = label(cat))
+                Logger.i(TAG, "local_asset: legacy import cat=" + cat + " ok=" + msg.startsWith("已应用"))
+            }.onFailure {
+                Logger.w(TAG, "local_asset: legacy import failed " + it.javaClass.simpleName)
+            }
+        }, "garb-legacy-import").apply { isDaemon = true }.start()
+        return null
     }
 
     /**

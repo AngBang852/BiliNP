@@ -26,6 +26,12 @@ internal object ThemeApplyFeature {
     private const val TAG = "roam.theme_apply"
     private const val TIMEOUT_MS = 20000
 
+    /** 单条目解压上限（装扮包里的动图/视频最大几 MB，32MB 足够）。 */
+    private const val MAX_UNZIP_ENTRY_BYTES = 32L * 1024 * 1024
+
+    /** 单个包解压总量上限（防 zip bomb 把 /data 写满）。 */
+    private const val MAX_UNZIP_TOTAL_BYTES = 256L * 1024 * 1024
+
     /** 我们自己那份 garb JSON（宿主会覆盖磁盘上的 garb.conf，所以必须另存一份）。 */
     internal const val K_ROAM_THEME_GARB = "roam.theme_garb"
 
@@ -246,20 +252,73 @@ internal object ThemeApplyFeature {
         c.disconnect()
     }
 
+    /**
+     * 解压装扮包到 [dir]。
+     *
+     * ★ 2026-12-04 安全批1（Zip Slip + zip bomb）：装扮包来自服务端 `package_url`
+     *   或用户导入的主题包，属**不可信输入**。原实现直接 `File(dir, e.name)`，
+     *   一条 `../../databases/x.db` 的条目就能写到 filesDir 之外的任意位置。
+     *   现在三道闸：
+     *   1. 目标路径 canonical 化后必须仍在 [dir] 之内；
+     *   2. 单条目写入上限 [MAX_UNZIP_ENTRY_BYTES]；
+     *   3. 整包写入总量上限 [MAX_UNZIP_TOTAL_BYTES]。
+     */
     private fun unzip(zip: File, dir: File) {
+        val root = dir.canonicalFile
+        val rootPrefix = root.path + File.separator
+        var total = 0L
         ZipInputStream(zip.inputStream()).use { zis ->
             var e = zis.nextEntry
             while (e != null) {
-                val target = File(dir, e.name)
+                val target = runCatching { File(root, e.name).canonicalFile }.getOrNull()
+                if (target == null ||
+                    (target.path != root.path && !target.path.startsWith(rootPrefix))
+                ) {
+                    Logger.w(TAG, "unzip: skip out-of-root entry")
+                    e = zis.nextEntry
+                    continue
+                }
                 if (e.isDirectory) {
                     target.mkdirs()
                 } else {
                     target.parentFile?.mkdirs()
-                    target.outputStream().use { zis.copyTo(it) }
+                    val written = runCatching {
+                        copyCapped(zis, target, MAX_UNZIP_ENTRY_BYTES)
+                    }.getOrElse {
+                        Logger.w(TAG, "unzip: entry rejected " + it.javaClass.simpleName)
+                        0L
+                    }
+                    total += written
+                    if (total > MAX_UNZIP_TOTAL_BYTES) {
+                        Logger.w(TAG, "unzip: total size exceeded, abort")
+                        break
+                    }
                 }
                 e = zis.nextEntry
             }
         }
+    }
+
+    /** 带上限的拷贝：超过 [limit] 抛异常（由调用方记日志并跳过该条目）。 */
+    private fun copyCapped(input: java.io.InputStream, out: File, limit: Long): Long {
+        var written = 0L
+        try {
+            out.outputStream().use { os ->
+                val buf = ByteArray(8 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    written += n
+                    if (written > limit) throw IllegalStateException("entry exceeds $limit bytes")
+                    os.write(buf, 0, n)
+                }
+            }
+        } catch (t: Throwable) {
+            // 超限/中断的半截文件不留在磁盘上
+            runCatching { out.delete() }
+            throw t
+        }
+        return written
     }
 
     /**

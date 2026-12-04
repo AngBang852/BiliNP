@@ -33,18 +33,6 @@ internal object SpaceCoverOverride {
     const val K_ON = "roam.space_bg_local_on"
     const val K_FILE = "roam.space_bg_local_file"
 
-    /** 字段名里出现这些词、且值以 http 开头，才认为是「头图」。 */
-    private val URL_KEYS = arrayOf(
-        "cover", "header", "banner", "space", "image", "img_url", "back",
-        // 新版空间资料接口的头图字段叫 top_photo（`/x/space/wbi/acc/info`）
-        "top_photo", "photo",
-        // `/x/web-interface/card` 的 `data.space.s_img / l_img`（小图 / 大图）
-        "s_img", "l_img",
-    )
-
-    /** 这些键绝不能动（头像 / 图标 / 背景色）—— 换了就是「头像被换掉」。 */
-    private val BLOCK_KEYS = arrayOf("face", "avatar", "portrait", "icon", "color", "bg_color")
-
     /** 本地文件存在时返回 `file://` URL，否则 null。 */
     internal fun localUrl(): String? {
         // 9.21 的 Compose 图片加载器不接受 file:// 头图；继续替换会让空间背景空白。
@@ -118,38 +106,6 @@ internal object SpaceCoverOverride {
         }
         if (changed) Logger.i(TAG, "space_cover: served local header for this device")
         return changed
-    }
-
-    private fun walk(node: Any?, local: String, depth: Int, onHit: () -> Unit) {
-        if (depth > 4) return
-        when (node) {
-            is JSONObject -> {
-                for (key in node.keys().asSequence().toList()) {
-                    val v = node.opt(key)
-                    if (v is String && looksLikeHeaderUrl(key, v)) {
-                        node.put(key, local)
-                        onHit()
-                    } else {
-                        walk(v, local, depth + 1, onHit)
-                    }
-                }
-            }
-            is JSONArray -> {
-                // 数组里没有键名，无法判断是不是头图；之前无差别把数组里的图片 URL
-                // 全换成本地文件，导致勋章/小图标一起裂开。这里只递归，不直接替换。
-                for (i in 0 until node.length()) {
-                    walk(node.opt(i), local, depth + 1, onHit)
-                }
-            }
-        }
-    }
-
-    private fun looksLikeHeaderUrl(key: String, value: String): Boolean {
-        if (!value.startsWith("http")) return false
-        if (!looksLikeImage(value)) return false
-        val k = key.lowercase()
-        if (BLOCK_KEYS.any { k.contains(it) }) return false
-        return URL_KEYS.any { k.contains(it) }
     }
 
     private fun looksLikeImage(url: String): Boolean {

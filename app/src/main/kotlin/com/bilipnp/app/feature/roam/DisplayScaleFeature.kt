@@ -36,6 +36,7 @@ internal object DisplayScaleFeature {
 
     internal fun enabled(): Boolean = RoamFeature.enabled() && configured() != null
 
+    @Synchronized
     internal fun install(xp: XposedInterface) {
         applied.clear()
         base.clear()
@@ -46,19 +47,21 @@ internal object DisplayScaleFeature {
         }.getOrNull()
         if (method != null) {
             resolved = true
-            if (enabled()) {
-                armed = runCatching {
-                    xp.hook(method)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .setId(HookRegistry.makeId(F, DisplayScalePolicy.SITE, DisplayScalePolicy.SIG))
-                        .intercept { chain ->
-                            val metrics = chain.proceed()
-                            runCatching { apply(metrics as? DisplayMetrics, configured()) }
-                            metrics
-                        }
-                    true
-                }.getOrElse { false }
-            }
+            // ★ 2026-12-04 修：钩子**常装**，不再用 `if (enabled())` 挡住。
+            //   原来关掉开关就完全不 hook，`apply(metrics, null)` 的还原路径永远没有机会执行
+            //   ⇒ 已经放大的界面会一直停在放大状态，直到重启宿主。
+            //   现在拦截器每次都把「当前配置」传进去：开着就施加，关着（null）就还原。
+            armed = runCatching {
+                xp.hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, DisplayScalePolicy.SITE, DisplayScalePolicy.SIG))
+                    .intercept { chain ->
+                        val metrics = chain.proceed()
+                        runCatching { apply(metrics as? DisplayMetrics, configured()) }
+                        metrics
+                    }
+                true
+            }.getOrElse { false }
         }
         HookRegistry.register(
             F,
@@ -69,9 +72,9 @@ internal object DisplayScaleFeature {
             reason = when {
                 !resolved -> "${DisplayScalePolicy.HOST_RESOURCES}#" +
                     "${DisplayScalePolicy.METHOD_GET_DISPLAY_METRICS}() not resolvable"
-                !enabled() -> "开关关闭（取值 " +
-                    "${Prefs.string(DisplayScalePolicy.KEY, DisplayScalePolicy.OFF)}）"
                 !armed -> "hook rejected"
+                !enabled() -> "钩子已装、当前关闭（值 " +
+                    "${Prefs.string(DisplayScalePolicy.KEY, DisplayScalePolicy.OFF)}，会还原）"
                 else -> DisplayScalePolicy.describe(configured())
             },
         )
@@ -91,6 +94,18 @@ internal object DisplayScaleFeature {
      *
      * 幂等：同一个实例 + 同一个比例只施加一次，切换档位从原始值重算。
      */
+    /**
+     * 把一个比例施加到一份 metrics 上；`scale == null` 时还原原始值。
+     *
+     * ★ 2026-12-04 两处修：
+     * 1. **加锁**。`applied` / `base` 是普通 `WeakHashMap`，而钩点在
+     *    `Resources#getDisplayMetrics()` 上 —— **任意线程**都会调。原来没有同步，
+     *    并发下可能死循环/丢条目，`applied[metrics] == scale` 这个幂等判据被破坏，
+     *    同一份 metrics 会被重复叠加缩放。方法级 `synchronized`（object 锁）足够：
+     *    无争用时开销可以忽略，且快速路径本来就只是一次 map 查询。
+     * 2. **关闭后能还原**。见 [install] 的注释。
+     */
+    @Synchronized
     @Suppress("DEPRECATION") // scaledDensity 在新 SDK 被标 deprecated，但 7.4.0 宿主仍按它算 sp
     internal fun apply(metrics: DisplayMetrics?, scale: Float?) {
         if (metrics == null) return
@@ -114,5 +129,6 @@ internal object DisplayScaleFeature {
     }
 
     /** 只给单测/诊断用：当前被记账的实例数。 */
+    @Synchronized
     internal fun trackedCount(): Int = applied.size
 }

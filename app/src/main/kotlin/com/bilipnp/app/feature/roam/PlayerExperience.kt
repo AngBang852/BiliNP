@@ -312,9 +312,20 @@ internal object PlayerExperience {
             shouldKeepDanmaku(w, threshold)
         }
         if (kept.size == elems.size) return reply
+        // ★★ 2026-12-04 修（审核 P1-37）：`addAllElems` 在 protobuf-javalite 里的签名是
+        //   `addAllElems(Iterable<? extends T>)`，而这里按 `List.class` **精确匹配** ⇒
+        //   抛 NoSuchMethodException 被外层 runCatching 吞掉。更糟的是 `clearElems()`
+        //   已经先执行了 —— **整段弹幕被清空且加不回去**。
+        //   现在先按「参数可赋值」找方法，找到才 clear；找不到就原样返回（不清空）。
+        val addMethod = runCatching {
+            reply.javaClass.methods.firstOrNull {
+                it.name == REPLY_ADD_ALL_ELEMS && it.parameterCount == 1 &&
+                    it.parameterTypes[0].isAssignableFrom(kept.javaClass)
+            }
+        }.getOrNull() ?: return reply
         runCatching {
             reply.javaClass.getMethod(REPLY_CLEAR_ELEMS).invoke(reply)
-            reply.javaClass.getMethod(REPLY_ADD_ALL_ELEMS, List::class.java).invoke(reply, kept)
+            addMethod.invoke(reply, kept)
         }
         return reply
     }
@@ -399,52 +410,9 @@ internal object PlayerExperience {
     }
 
     // ---------------------------------------------------------------- site13
-
-    private fun installNoLongPressSpeed(xp: XposedInterface, cl: ClassLoader) {
-        val sig = "roam.player.no_longpress_speed"
-        val on = Prefs.bool(Prefs.K_ROAM_PLAYER_NO_LONGPRESS, false)
-        val classes = listOf(GESTURE_CLASS_1, GESTURE_CLASS_2, GESTURE_CLASS_3, SPEED_CLASS)
-        if (!on) {
-            HookRegistry.register(F, 13, sig, true, false, reason = "toggle off (zero action)")
-            return
-        }
-        var armed = 0
-        for (name in classes) {
-            val subSig = "$sig#${name.substringAfterLast('.')}"
-            val ok = runCatching {
-                val c = Class.forName(name, false, cl)
-                val ms = c.declaredMethods.filter { it.name == ON_LONG_PRESS }
-                if (ms.isEmpty()) {
-                    HookRegistry.register(F, 13, subSig, false, false, "no onLongPress")
-                    return@runCatching
-                }
-                var n = 0
-                for (m in ms) {
-                    val hooked = runCatching {
-                        xp.hook(m)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .setId(HookRegistry.makeId(F, 13, "$subSig#${m.parameterTypes.size}"))
-                            .intercept { chain ->
-                                if (RoamFeature.enabled()) null else chain.proceed()
-                            }
-                        true
-                    }.getOrElse { false }
-                    if (hooked) n++
-                }
-                if (n > 0) armed++
-                HookRegistry.register(F, 13, subSig, true, n > 0,
-                    reason = "onLongPress skipped ×$n")
-            }.getOrElse {
-                HookRegistry.register(F, 13, subSig, false, false,
-                    "class load failed: ${it.javaClass.simpleName}")
-            }
-        }
-        HookRegistry.register(
-            F, 13, sig, true, armed > 0,
-            reason = "long-press speed suppressed on $armed/4 handler classes",
-        )
-        Logger.i("roam", "no_longpress_speed armed=$armed/4")
-    }
+    // 2026-12-04：site13「禁长按加速」（installNoLongPressSpeed）已整段删除。
+    // 该功能的 `K_ROAM_PLAYER_NO_LONGPRESS` 菜单行早在 2026-10 就移除了，
+    // 钩子也从未被 install() 调用过 —— 属下线功能。
 
     // ---------------------------------------------------------------- site14
 

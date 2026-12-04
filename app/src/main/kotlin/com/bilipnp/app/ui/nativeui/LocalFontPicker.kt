@@ -66,25 +66,30 @@ internal object LocalFontPicker {
             return true
         }
         val uri = data.data!!
-        val path = runCatching {
-            var name = "subtitle_font"
-            runCatching {
-                activity.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
+        // ★★ 2026-12-04 修（审核 P1-52）：字体文件的 `copyTo` 原来跑在**主线程**
+        //   （Activity 结果回调里），ttc 可达数十 MB ⇒ 选完字体界面直接卡死。
+        //   现在搬后台，结果回主线程回调。
+        Thread({
+            val path = runCatching {
+                var name = "subtitle_font"
+                runCatching {
+                    activity.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
+                    }
                 }
-            }
-            val ext = EXTENSIONS.firstOrNull { name.lowercase().endsWith(it) }
-                ?: return@runCatching null      // 扩展名不对：拒绝，避免把任意文件当字体
-            val dir = File(activity.getExternalFilesDir(null), "bilipnp/fonts").apply { mkdirs() }
-            val target = File(dir, "font" + ext)
-            activity.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { out -> input.copyTo(out) }
-            } ?: return@runCatching null
-            Logger.i("roam", "subtitle font saved: ${target.length() / 1024}KB -> ${target.absolutePath}")
-            target.absolutePath
-        }.getOrNull()
-        cb?.invoke(path)
+                val ext = EXTENSIONS.firstOrNull { name.lowercase().endsWith(it) }
+                    ?: return@runCatching null      // 扩展名不对：拒绝，避免把任意文件当字体
+                val dir = File(activity.getExternalFilesDir(null), "bilipnp/fonts").apply { mkdirs() }
+                val target = File(dir, "font" + ext)
+                activity.contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { out -> input.copyTo(out) }
+                } ?: return@runCatching null
+                Logger.i("roam", "subtitle font saved: ${target.length() / 1024}KB -> ${target.absolutePath}")
+                target.absolutePath
+            }.getOrNull()
+            android.os.Handler(android.os.Looper.getMainLooper()).post { cb?.invoke(path) }
+        }, "font-import").apply { isDaemon = true }.start()
         return true
     }
 }

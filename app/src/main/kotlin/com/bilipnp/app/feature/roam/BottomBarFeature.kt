@@ -79,7 +79,7 @@ internal object BottomBarFeature {
     /** 早装（onPackageLoaded）是否已把捕获 + 解析出口过滤装上。 */
     private val earlyArmed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** 早装版的配置/签名闸门是否已打开（见 [gateOpen]）。 */
+    /** 早装版的配置/签名闸门是否已打开（见 [ensureGate]）。 */
     @Volatile
     private var gatePass = false
 
@@ -539,28 +539,28 @@ internal object BottomBarFeature {
      * 失败一律**放行但不改对象**（宁可不生效，也不在未知宿主上乱动数据）。
      */
     /**
-     * 供**其它早装 feature** 复用的闸门入口：取 Context → init Prefs → 过签名闸门（结果缓存）。
+     * 签名 + 配置闸门（结果缓存）。
+     *
+     * ★★ 2026-12-04 合并（审核 P2）：这里原来有**两份**几乎一样的实现 ——
+     *   `ensureGate(ctx)` 供其它早装 feature 复用、`gateOpen()` 是内部版，
+     *   唯一差别是后者多打两行日志。两份都在热路径上（每次 `parseObject` / 每次过滤都调），
+     *   后续改动极容易只改一份。
+     *
+     *   现在只有一个入口，日志由 [tag] 控制：传 null 就不打（热路径自动重试不刷屏）。
      *
      * @param ctx 调用方手上的 Context（可为空；空则走 `ActivityThread#getApplication` 兜底）
+     * @param tag 日志前缀；null = 静默
      */
-    internal fun ensureGate(ctx: android.content.Context? = null): Boolean {
+    internal fun ensureGate(ctx: android.content.Context? = null, tag: String? = null): Boolean {
         if (gatePass) return true
         val c = ctx ?: earlyAppContext() ?: return false
         runCatching { Prefs.init(c) }
         val ok = runCatching { HostSignature.verify(c) }.getOrDefault(false)
-        if (ok) gatePass = true
-        return ok
-    }
-    private fun gateOpen(): Boolean {
-        if (gatePass) return true
-        val ctx = earlyAppContext() ?: return false
-        runCatching { Prefs.init(ctx) }
-        val ok = runCatching { HostSignature.verify(ctx) }.getOrDefault(false)
         if (ok) {
             gatePass = true
-            Logger.i("roam", "hide_bottom early gate OPEN (config+signature ready)")
-        } else {
-            Logger.w("roam", "hide_bottom early gate CLOSED (signature rejected)")
+            if (tag != null) Logger.i("roam", "$tag early gate OPEN (config+signature ready)")
+        } else if (tag != null) {
+            Logger.w("roam", "$tag early gate CLOSED (signature rejected)")
         }
         return ok
     }
@@ -618,7 +618,7 @@ internal object BottomBarFeature {
         @Suppress("UNCHECKED_CAST")
         val items = list as? MutableList<Any?> ?: return
         if (items.isEmpty()) return
-        if (!gateOpen()) return
+        if (!ensureGate(tag = "hide_bottom")) return
         val hidden = HomeTabPolicy.parse(Prefs.string(HomeTabPolicy.KEY))
         if (hidden.isEmpty()) return
         var removed = 0
@@ -671,7 +671,7 @@ internal object BottomBarFeature {
         }
         // 早装（ContentProvider 阶段）触发时 Prefs 可能还没 init：这里按需取 Application Context
         // 并过一次签名闸门；拿不到就**这一次不改对象**（下次触发再试），绝不在未知宿主上乱动数据。
-        if (!gateOpen()) return
+        if (!ensureGate(tag = "hide_bottom")) return
         // 「底栏 → 净化红点」：先清每个 tab 的数字角标（关注流未读数等），
         // 再走下面的隐藏逻辑 —— 否则 hidden 为空时早退会漏掉这一步。
         if (Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT, false)) {

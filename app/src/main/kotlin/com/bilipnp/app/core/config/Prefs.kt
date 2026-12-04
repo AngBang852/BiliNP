@@ -690,14 +690,14 @@ object Prefs {
 
     /**
      * - K_ROAM_LONG_PRESS_SPEED：「长按播放速度」（批次23，String，取值见
-     *   `feature/roam/LongPressSpeedPolicy.kt`，`"0"` = 关闭）。
+     *   `feature/roam/LongPressSpeedPolicy.kt`（已删除），`"0"` = 关闭）。
      *
      * 上游 `patches/PlaybackSpeedPatch.kt` 是**编译期注入** `@Keep longPressSpeed(speed)`
      * （`speed == 2.0f || speed == 3.0f` 时返回 `Settings.LongPressPlaybackSpeed()`），
      * 由 patcher 改进宿主调用点；7.4.0 里没有可注入的字节码，所以本模块改走**运行期**
      * 两段式：①钩宿主 4 个长按手势 handler 的 `onLongPress(MotionEvent)` 打时间戳；
      * ②钩播放器核心 `tv.danmaku.biliplayerimpl.core.r0#b(F)`（改速入口，实测 `b(F)V` 公开），
-     * 时间戳新鲜（≤ [LongPressSpeedPolicy.MARKER_TTL_MS]）且请求值恰好是 2x/3x 时换成用户设定值。
+     * 时间戳新鲜（≤ `LongPressSpeedPolicy.MARKER_TTL_MS`（已删除））且请求值恰好是 2x/3x 时换成用户设定值。
      *
      * 半装说明：判定依赖「长按后短时间内出现的 2x/3x 改速请求」这一时序特征，
      * 若宿主把长按改速走别的入口（不是 `r0#b(F)`），本项不会生效但也不会误伤（原样 proceed）。
@@ -745,8 +745,8 @@ object Prefs {
      * 上游 `biliroaming_setting_customize_player.xml` 的 `auto_generate_subtitle` 是**一个开关控两条管线**：
      * ① 繁中轨 → 生成简中轨（`SubtitleHook.kt:350-380`）；② 英文字幕 → 三方翻译成简中（`SubtitleHelper.translate`）。
      * 本模块此前把这一行写成 `MenuKit.todo(...)` 灰字占位（无键、点了只弹「未实现」），
-     * 而两条管线其实都已落地：① = [com.bilipnp.app.feature.roam.SubtitleInjectFeature]（site49），
-     * ② = [com.bilipnp.app.feature.roam.SubtitleTranslateFeature]（site116）。
+     * 而两条管线其实都已落地：① = `SubtitleInjectFeature`（已删除），
+     * ② = `SubtitleTranslateFeature`（已删除）。
      * 用户 m04282/m00001 要求「生成字幕加开关」⇒ 本键就是那两条管线的**生成侧**总闸。
      *
      * 语义边界（如实）：
@@ -1205,7 +1205,7 @@ object Prefs {
      * ★ 2026-10-30 用户：「虽然没有大会员，但是开了无限试用会员画质也应该生效啊」。
      *   上游语义（`TrialQualityPatch.makeVipFree`）：在 **playurl 响应**上把 `needVip` 的 DASH 流
      *   标成 `vipFree=true`、`needVip=false`，并 `clearAb()`。本模块按同一语义实现，见
-     *   [com.bilipnp.app.feature.roam.TrialVipPolicy]/`TrialVipFeature`（site 59/60/61）。
+     *   `TrialVipPolicy`（保留）/`TrialVipFeature`（已删除）。
      */
     const val K_ROAM_TRIAL_VIP_QUALITY = "roam.trial_vip_quality"
 
@@ -1231,7 +1231,7 @@ object Prefs {
      * 所以**不能**像视频那样「标记免费」；而且本模块**不伪造 URL** ——
      * 服务端没下发杜比音轨，这一项就只是让 UI 显示可选但点了没声。
      * 设备不支持杜比解码（原生 `enableDolbyHDR`）时同样播不了。
-     * 见 [com.bilipnp.app.feature.roam.MemberAudioPolicy]。
+     * 见 `MemberAudioPolicy`（已删除）。
      */
     const val K_ROAM_MEMBER_AUDIO = "roam.member_audio"
 
@@ -1353,7 +1353,7 @@ object Prefs {
     /**
      * 批次8 · C 区字幕两项（2026-10-15；第六段落码后由「替代实现」升级为**真移植**）。
      *
-     * 三个开关的语义（`SubtitleConfigPolicy` 文件头有逐条上游取证）：
+     * 三个开关的语义（`SubtitleConfigPolicy`（已删除）文件头原有逐条上游取证）：
      * - `K_ROAM_SUBTITLE_FORCE_HANS`：上游 `auto_generate_subtitle`。**两个半边**：
      *   ① site46 把宿主 `danmaku_subtitle_lan_main` 的读取值换成 `zh-CN`（选轨）；
      *   ② site49 在 `DMMoss.dmView` 回包上伪造一条 `lan="zh-CN"` 的轨道（生成），

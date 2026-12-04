@@ -108,10 +108,24 @@ internal object ModuleAssets {
         // ★ 2026-11-12 真正能用的通道：模块 App 的 ContentProvider（见 AssetProvider）。
         //   宿主解析不出模块 APK 路径（codeSource 非 file、包可见性拦 PackageManager），
         //   zip 直读全部失败 —— 只有 content:// 不依赖路径和可见性。
-        candidates += Source("content-provider") { asset ->
-            ctx.contentResolver.openInputStream(
-                android.net.Uri.parse("content://com.bilipnp.app.assets/$asset"),
-            )
+        //
+        // ★★ 2026-12-04：先校验这个 authority **确实由本模块提供**，再走 content://。
+        //   否则模块 App 未安装时，第三方应用可以抢先注册同名 authority
+        //   （`com.bilipnp.app.assets`）并返回任意 HTML —— 而 WebUI 那条链路是挂了
+        //   消息桥的，等于把页面内容交给别人控制。
+        //   校验不到（provider 没注册 / resolve 返回 null）就整条候选跳过，
+        //   后面还有 package-context / module-pm 两级在模块已装时接手。
+        val providerOwner = runCatching {
+            ctx.packageManager.resolveContentProvider("${PACKAGE}.assets", 0)?.packageName
+        }.getOrNull()
+        if (providerOwner == PACKAGE) {
+            candidates += Source("content-provider") { asset ->
+                ctx.contentResolver.openInputStream(
+                    android.net.Uri.parse("content://${PACKAGE}.assets/$asset"),
+                )
+            }
+        } else {
+            Logger.w("ui", "asset source content-provider skipped: owner=$providerOwner")
         }
         // Compatibility fallback: useful in the module process and on same-user installs.
         candidates += Source("package-context") { asset ->
@@ -164,15 +178,9 @@ internal object ModuleAssets {
             )
         }
         Logger.w("ui", "asset open failed: ${failure?.javaClass?.simpleName ?: "missing resource"} path=$path")
-        // ★ 2026-11-12 最后一道兜底：WebUI 页面**编进了 dex**（[WebUiPayload]）。
-        //   宿主里 APK 路径解析不出来时，所有基于文件/包上下文的通道全断，
-        //   内嵌副本不依赖任何路径，一定能读到。
-        if (path == "webui/index.html") {
-            runCatching {
-                Logger.i("ui", "asset source=embedded-dex path=$path")
-                return java.io.ByteArrayInputStream(WebUiPayload.html())
-            }.onFailure { Logger.w("ui", "embedded payload failed: ${it.javaClass.simpleName}") }
-        }
+        // ★ 2026-12-04：原来这里有一段「WebUI 页面编进 dex」的兜底（`WebUiPayload`，
+        //   119 KB 的内嵌 HTML）。WebUI 整条链路已删除（见 `WebUiHost` 的类注释），
+        //   内嵌页面一并移除 —— 直接抛给调用方，由它决定降级。
         throw java.io.IOException("Bundled asset not available: $path", failure)
     }
 

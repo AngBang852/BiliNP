@@ -143,7 +143,16 @@ class SkipController(
                 val entered = SkipGate.enteredContinuously(
                     prevPositionMs.takeIf { it >= 0 }, positionMs, s.startMs, elapsed,
                 )
-                if (!entered) return SkipDecision.None
+                if (!entered) {
+                    // ★ 2026-12-04 修：原来这里直接 `return SkipDecision.None`，跳过了函数
+                    //   末尾的 prevPositionMs/prevAtMs 更新 ⇒ 下一拍 `enteredContinuously`
+                    //   拿到的 previous 仍是旧采样点、elapsed 持续放大，连续播放判定永久失真
+                    //   （关闭 `skip_on_seek` 后表现为「深处进入永不判定」）。
+                    prevPositionMs = positionMs
+                    prevAtMs = nowMs
+                    lastPositionMs = positionMs
+                    return SkipDecision.None
+                }
             }
 
             if (s.uuid.isNotEmpty()) consumed += s.uuid

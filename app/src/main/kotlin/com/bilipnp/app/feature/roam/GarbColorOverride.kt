@@ -52,32 +52,6 @@ internal object GarbColorOverride {
      */
     fun ensureContrast(rawJson: String): String = rawJson
 
-    /** 旧实现留档（不再调用）。 */
-    private fun ensureContrastLegacy(rawJson: String): String {
-        val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return rawJson
-        val bg = obj.optInt("sideBgColor", 0)
-        val fg = obj.optInt("fontColor", 0)
-        if (bg == 0 && fg == 0) return rawJson          // 没设颜色，不动
-        val bgLum = luminance(bg)
-        val fgLum = luminance(fg)
-        if (kotlin.math.abs(bgLum - fgLum) >= 0.35) return rawJson   // 反差够，不动
-        val fixed = if (bgLum > 0.55) 0xFF1E1E1E.toInt() else 0xFFFFFFFF.toInt()
-        runCatching {
-            obj.put("fontColor", fixed)
-            obj.put("mainFontColor", fixed)
-        }
-        Logger.i(TAG, "contrast guard: fg forced to " + Integer.toHexString(fixed))
-        return obj.toString()
-    }
-
-    /** 相对亮度（0..1）。 */
-    private fun luminance(argb: Int): Double {
-        val r = ((argb shr 16) and 0xFF) / 255.0
-        val g = ((argb shr 8) and 0xFF) / 255.0
-        val b = (argb and 0xFF) / 255.0
-        fun lin(c: Double) = if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
-        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-    }
 
     /** 供「我的主题」等处判断是否正在覆盖。 */
     fun active(): Boolean = ThemeColorFeature.themeColorOn() && ThemeColorFeature.effectiveColor() != null

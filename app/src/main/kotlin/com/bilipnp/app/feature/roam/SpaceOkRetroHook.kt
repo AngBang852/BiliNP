@@ -54,7 +54,11 @@ internal object SpaceOkRetroHook {
                 if (SpaceJsonFeature.needSpaceRewrite()) {
                     val rewritten = runCatching {
                         OkHttpJsonRewrite.rewriteResponse(
-                            out, cl, SpaceJsonPolicy::isSpace, SpaceJsonPolicy::rewrite, "space json",
+                            out, cl, SpaceJsonPolicy::isSpace,
+                            // 2026-12-04：顺手缓存空间页昵称/签名（只读，不改响应），
+                            // 供「长按自由复制」在纯 Compose 空间页使用（见 SpaceIdentity）。
+                            { text -> SpaceIdentity.observe(text); SpaceJsonPolicy.rewrite(text) },
+                            "space json",
                         )
                     }.getOrNull()
                     if (rewritten != null) out = rewritten

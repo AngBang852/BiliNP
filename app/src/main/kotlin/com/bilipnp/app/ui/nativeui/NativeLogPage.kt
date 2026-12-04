@@ -320,11 +320,22 @@ internal class NativeLogPage(private val host: Context) {
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.3f)).start()
         else line.translationX=target
     }
+    /**
+     * tab 切换时的列表动画句柄。
+     *
+     * ★★ 2026-12-04 修（审核 P1-56）：原来这个 `ValueAnimator` 创建后就丢了引用，
+     * 上面的 `list.animate().cancel()` 取消的是 **ViewPropertyAnimator**（另一套），
+     * 对这个 ValueAnimator 无效 ⇒ 快速连点两个 tab 会同时跑多个动画改 alpha/translationX，
+     * 末态取决于竞速。现在保存引用并在下一次/关闭时 cancel。
+     */
+    private var tabAnimator: android.animation.ValueAnimator? = null
+
     private fun animateListFromTab(direction:Int) {
         if(!::list.isInitialized || !list.isAttachedToWindow) return
         val travel=px(36).toFloat()*direction
         list.animate().cancel()
-        android.animation.ValueAnimator.ofFloat(0f,1f).apply {
+        tabAnimator?.cancel()
+        tabAnimator = android.animation.ValueAnimator.ofFloat(0f,1f).apply {
             duration=240L
             interpolator=android.view.animation.DecelerateInterpolator(1.5f)
             addUpdateListener { a ->
@@ -538,6 +549,8 @@ internal class NativeLogPage(private val host: Context) {
         }
     }
     fun close(){if(closed)return;closed=true;++revision; dropdown.dismiss(); datesTask?.cancel(true); main.removeCallbacksAndMessages(null);task?.cancel(true);io.shutdownNow()
+        // ★ 2026-12-04：tab 切换动画也要取消（见 animateListFromTab 的字段注释）
+        tabAnimator?.cancel(); tabAnimator = null
         if(::root.isInitialized){root.removeCallbacks(syncGeometry);root.setOnApplyWindowInsetsListener(null);if(root.viewTreeObserver.isAlive)root.viewTreeObserver.removeOnGlobalLayoutListener(windowLayout)}
         dialog?.dismiss();dialog=null;if(::list.isInitialized){list.setOnScrollListener(null);list.adapter=null};adapter.rows=emptyList();tabs.forEach{it.page=null;it.expanded.clear()};actions.detach()}
 }

@@ -95,7 +95,7 @@ object CopyGuardPolicy {
         "com.bilibili.droid.ClipboardHelper",
     )
 
-    /** **长按文本复制**的来源前缀（7.4.0 指令级剪贴板写入点实测表）。 */
+    /** **长按文本复制**的来源前缀（7.4.0 指令级剪贴板写入点实测表 + 9.21 增量）。 */
     internal val LONG_PRESS_PREFIXES: List<String> = listOf(
         // 动态 / 广告卡正文（长按文本）
         "com.bilibili.ad.adview.following.widget.EllipsizingTextView",
@@ -106,6 +106,7 @@ object CopyGuardPolicy {
         // 评论区 / 动态长按菜单框架
         "com.bilibili.app.comm.supermenu",
         "com.bilibili.app.comment2",
+        "com.bilibili.app.comment3",
         // 专栏 / 分区页 / 音乐投稿 / 帮助页 / 视频简介
         "com.bilibili.column.web",
         "com.bilibili.app.pangu.region",
@@ -114,6 +115,20 @@ object CopyGuardPolicy {
         "tv.danmaku.bili.ui.video.section.info",
         // 通用文本 TextView 选择路径（防漏网；此时栈里通常也有 android.widget.TextView）
         "android.widget.TextView",
+        // ---- 9.21 增量（DEX 实证）----
+        // ① 评论区已迁到 `kntr.common.comment` 的 Compose 卡片：
+        //    `Lkntr/common/comment/card/ui/i#a` const-string「长按弹出更多操作菜单」、
+        //    `Lcpu#b`「长按可直接回复这条评论」。
+        //    评论菜单里点「复制」时，复制动作也在 comment 模块内发起，
+        //    最终落 `android.content.ClipboardManager#setPrimaryClip`。
+        "kntr.common.comment",
+        // ② Compose 文本选择菜单的复制（等价于平台 `TextView.onTextContextMenuItem` 的精确路径）。
+        //    动态详情页（Opus）正文是 Compose SelectionContainer，长按 → 选择 → 复制 走这里。
+        "androidx.compose.foundation.text.selection",
+        "androidx.compose.ui.platform",
+        // ③ 动态详情页（Opus / followinglist）正文的复制入口。
+        "com.bilibili.bplus.followinglist",
+        "com.bilibili.bplus.followingcard",
     )
 
     /**
@@ -181,6 +196,46 @@ object CopyGuardPolicy {
         if (origin != CopyOrigin.LONG_PRESS_TEXT) return CopyDecision.PASS
         return CopyDecision(swallow = true, showDialog = true)
     }
+
+    /**
+     * 长按意图时间窗（2026-12-04）：**不依赖混淆类名表**的判定入口。
+     *
+     * ## 为什么需要第二条判定通道
+     * [decide] 依赖 [LONG_PRESS_PREFIXES] 这张**类名表**，而 9.21 的评论与动态详情页
+     * 已经整体迁到 Compose（`kntr.common.comment`、`androidx.compose.*`），宿主自己的
+     * 长按菜单也不再是 `bplus.followingcard`。类名表按版本必然漂移 —— 用户遇到的
+     * 「评论里点复制还是直接复制」「动态详情页长按只是复制全部」两件事，根因都是
+     * 来源被判成 [CopyOrigin.UNKNOWN] → 放行。
+     *
+     * 时间窗通道换个角度：**长按是用户动作，剪贴板写入是它的后果**。
+     * 只要在 [LONG_PRESS_WINDOW_MS] 内发生过长按，且来源不在明确放行表里，
+     * 这次写入就是长按派生的，按长按复制治理。类名完全不参与判定，跨版本不漂移。
+     *
+     * 窗口取 10 秒的依据：评论区长按 → 宿主菜单弹出 → 手指移到「复制」→ 点下去，
+     * 正常操作 2~4 秒；动态详情页长按 → 复制全部 立即发生。10 秒足够覆盖慢手，
+     * 又不会把「长按看菜单、十秒后再单独复制别处」误判进来。
+     *
+     * @param longPressAgeMs 距最近一次长按的毫秒数；负值表示当前会话没有长按记录
+     */
+    fun decideWithLongPress(
+        enabled: Boolean,
+        origin: CopyOrigin,
+        text: CharSequence?,
+        longPressAgeMs: Long,
+    ): CopyDecision {
+        if (!enabled) return CopyDecision.PASS
+        val body = normalize(text) ?: return CopyDecision.PASS
+        if (isLinkLike(body)) return CopyDecision.PASS
+        // 明确放行（播放器进度 / H5 桥 / 设置页摘要 / 通用工具类）与自噬，一律不动。
+        if (origin == CopyOrigin.OTHER || origin == CopyOrigin.SELF) return CopyDecision.PASS
+        if (origin == CopyOrigin.LONG_PRESS_TEXT) return CopyDecision(swallow = true, showDialog = true)
+        // UNKNOWN：只有确实刚长按过，才认定是长按派生写入。
+        if (longPressAgeMs in 0..LONG_PRESS_WINDOW_MS) return CopyDecision(swallow = true, showDialog = true)
+        return CopyDecision.PASS
+    }
+
+    /** 长按意图时间窗（毫秒）：距最近一次长按多久内的剪贴板写入算「长按派生」。 */
+    const val LONG_PRESS_WINDOW_MS = 10_000L
 
     /** 对话框标题（对齐上游 `K5.d()`：标题「自由复制内容」）。 */
     const val DIALOG_TITLE = "自由复制内容"

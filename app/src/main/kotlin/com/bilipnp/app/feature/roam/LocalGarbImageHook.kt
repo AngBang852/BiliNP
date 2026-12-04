@@ -59,8 +59,12 @@ internal object LocalGarbImageHook {
                         // ★ 2026-11-14 15:41 诊断：把"装扮类"图片的 URL 打出来
                         //   （变形后打，避免整条日志被脱敏机制吃掉），
                         //   用来反查评论区那个卡片到底加载的是哪个地址。
-                        if (raw.contains("garb")) {
-                            // 2026-11-24：全量落盘（不再 2s 节流，节流会漏掉 play_icon 这类一次性请求）
+                        if (raw.contains("garb") && com.bilipnp.app.BuildConfig.DEBUG) {
+                            // ★★ 2026-12-04 修（审核 P1-31）：这段是 2026-11-14 的一次性取证
+                            //   （把装扮类图片 URL 落盘，反查评论区卡片加载的是哪个地址）。
+                            //   它原来**在发布包里也跑** —— 每个进程最多 200 次外部存储 append，
+                            //   既是隐私面（把用户资源地址写到 /sdcard）也是无谓 IO。
+                            //   现在只在 debug 构建里执行。
                             runCatching {
                                 if (urlLogN++ < 200) {
                                     val ctx = com.bilipnp.app.core.config.Prefs.appContext

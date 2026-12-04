@@ -64,8 +64,8 @@ class SponsorServerTest {
         val list = SponsorServer.candidates(emptySet(), "https://mine.example")
         assertEquals("https://bsbsb.top", list[0])
         assertEquals("https://bsbsb.cc", list[1])
-        assertEquals("http://103.236.70.57:9876", list[2])
-        assertEquals("https://mine.example", list[3])
+        assertEquals("https://mine.example", list[2])
+        assertEquals(3, list.size)
     }
 
     @Test
@@ -84,7 +84,8 @@ class SponsorServerTest {
     @Test
     fun `empty custom adds nothing`() {
         val list = SponsorServer.candidates(emptySet(), "")
-        assertEquals(3, list.size)
+        // 2026-12-04：明文 http 的官方别名已从前端清单移除 ⇒ 只剩主站 + 备用 1
+        assertEquals(2, list.size)
     }
 
     // ---- nextAfter（降级顺序）------------------------------------------------
@@ -96,7 +97,7 @@ class SponsorServerTest {
 
     @Test
     fun `next after last candidate is null when no custom`() {
-        assertNull(SponsorServer.nextAfter("http://103.236.70.57:9876"))
+        assertNull(SponsorServer.nextAfter("https://bsbsb.cc"))
     }
 
     @Test
@@ -118,14 +119,23 @@ class SponsorServerTest {
     fun `labels`() {
         assertEquals("主站", SponsorServer.labelOf("https://bsbsb.top"))
         assertEquals("备用 1", SponsorServer.labelOf("https://bsbsb.cc"))
-        assertEquals("备用 2（官方别名）", SponsorServer.labelOf("http://103.236.70.57:9876"))
+        // 2026-12-04：原「备用 2（官方别名）」= 明文 http 节点，已从清单移除。
+        // 它现在既不是候选也不是官方节点，因此只能显示为「自定义」。
+        assertEquals("自定义", SponsorServer.labelOf("http://103.236.70.57:9876"))
         assertEquals("自定义", SponsorServer.labelOf("https://mine.example"))
+    }
+
+    @Test
+    fun `no cleartext official node remains`() {
+        // 安全批1 回归：官方清单里不允许出现 http://（凭据会明文出站）
+        val official = listOf(SponsorServer.OFFICIAL_MAIN) + SponsorServer.OFFICIAL_BACKUPS
+        assertTrue(official.none { it.startsWith("http://") })
     }
 
     @Test
     fun `all list includes disabled nodes`() {
         val all = SponsorServer.all(null)
-        assertEquals(3, all.size)
+        assertEquals(2, all.size)
         assertEquals("https://bsbsb.top", all[0])
     }
 }

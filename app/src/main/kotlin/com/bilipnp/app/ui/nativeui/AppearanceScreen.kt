@@ -98,9 +98,11 @@ internal class AppearanceScreen(
         // Route style affects push/pop only; the standalone app has no nested feature routes.
         if (hosted && UiPrefs.motionOn()) {
             ui += choice("page-motion", "transition", "页面过渡动效", "进入或返回功能子页时的动画", StyleOptions.pageMotion(ctx), PAGE_STYLES) { StyleOptions.setPageMotion(ctx, it) }
+        }
+        // ★★ 2026-12-04 修（审核 P1-54）：这一项原来**被误包进上面的 `if` 里** ——
+        //   独立 App（`hosted == false`）或关掉「界面动效」时，「预测性返回手势」整项消失。
         ui += rows.toggle("settings:predictive-back", "back", "预测性返回手势", "返回时使用系统预测性动画", StyleOptions.predictiveBack(ctx)) { on ->
             StyleOptions.setPredictiveBack(ctx, on); repaint("settings:predictive-back")
-        }
         }
         ui += choice("dock-mode", "dock", "底部导航栏模式", "底栏的显示效果", dock, DOCK_STYLES) { StyleOptions.setDockMode(ctx, it) }
         ui += slider("font", "type", "字体大小", "在系统字号基础上缩放模块文字", 85..140, "%", v.fontPercent) { a, n -> a.copy(fontPercent = n) }

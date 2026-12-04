@@ -220,7 +220,15 @@ object JsonHookFeature {
             if (entries.isEmpty()) return@runCatching false
             var hooked = 0
             for (m in entries) {
-                val id = HookRegistry.makeId(F, 22, "$FASTJSON#${m.name}(${m.parameterTypes.size}p)")
+                // ★★ 2026-12-04 修（hook id 撞车）：
+                //   原来 id 只到「方法名 + 参数个数」—— `fastjson.JSON` 的
+                //   `parseObject(String,Class)` 与 `parseObject(String,Type)` 参数个数都是 2，
+                //   会算出**同一个 id**。libxposed 对同 id 是「静默替换旧 hook」，
+                //   于是后挂的重载把先挂的顶掉，部分 parse 入口彻底失去过滤，
+                //   而 HookRegistry 只登记一次 site22，报告里完全看不出来。
+                //   现在把参数类型签名也编进 id。
+                val paramSig = m.parameterTypes.joinToString(",") { it.name }
+                val id = HookRegistry.makeId(F, 22, "$FASTJSON#${m.name}($paramSig)")
                 runCatching {
                     xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
                         .intercept { chain ->

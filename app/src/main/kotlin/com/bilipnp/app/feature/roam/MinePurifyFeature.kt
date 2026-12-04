@@ -360,12 +360,27 @@ internal object MinePurifyFeature {
                         MineEntryFeature.injectIntoForPurify(it)
                     }
                 }
-                val filtered = filterMineItems(original, section, Prefs.string(Prefs.K_ROAM_MINE_HIDE))
+                // ★ 2026-12-04 修：这两个调用原来**裸在 intercept 里**，而 intercept 落在
+                //   `holder/b#M0` 上 —— 任何反射/宿主对象异常都会让下面的 `chain.proceed()`
+                //   根本不执行，宿主拿不到列表，**整个分区渲染成空壳**（不是"过滤没生效"，
+                //   是"什么都没有"）。现在各自兜住：失败就当作"不过滤 / 不合并"，
+                //   proceed 一定会跑到。
+                val filtered = runCatching {
+                    filterMineItems(original, section, Prefs.string(Prefs.K_ROAM_MINE_HIDE))
+                }.getOrElse {
+                    Logger.w("roam", "mine_purify filter failed: ${it.javaClass.simpleName}")
+                    null
+                }
                 // ★ 2026-10-22 用户：分区标题隐藏后，**后面的分区要能补上前一个网格的空位**
                 //   （「隐藏后留出的空位，后面的要能补上空位」）。做法：标题被隐藏的分区不自己
                 //   起一格，把它的条目**追加进上一个「标题可见」分区的网格**，自己整块 GONE
                 //   （见 [mergeIntoPreviousGrid] / [applySectionVisibility]）。
-                val merged = mergeIntoPreviousGrid(chain.thisObject, section, filtered ?: original)
+                val merged = runCatching {
+                    mergeIntoPreviousGrid(chain.thisObject, section, filtered ?: original)
+                }.getOrElse {
+                    Logger.w("roam", "mine_purify merge failed: ${it.javaClass.simpleName}")
+                    false
+                }
                 if (section != null) {
                     if (merged) mergedSections.add(section) else mergedSections.remove(section)
                 }

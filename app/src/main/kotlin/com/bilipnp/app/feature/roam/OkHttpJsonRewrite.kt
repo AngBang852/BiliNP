@@ -108,10 +108,12 @@ internal object OkHttpJsonRewrite {
         if (code != 200) return null
         val body = CompatReflect.callMethod(original, "body") ?: return null
         val mediaType = CompatReflect.callMethod(body, "contentType")
-        val text = CompatReflect.callMethod(body, "string") as? String ?: return null
+        val read = readBody(body) ?: return null
         // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
-        val newText = rewrite(text) ?: text
-        val rebuilt = rebuild(original, bodyClass, mediaType, newText) ?: return null
+        val newText = rewrite(read.text) ?: read.text
+        val rebuilt = rebuild(original, bodyClass, mediaType, newText)
+            ?: read.bytes?.let { rebuild(original, bodyClass, mediaType, it) }
+            ?: return null
         runCatching { CompatReflect.callMethod(body, "close") }
         Logger.i("roam", "$tag: rewritten $path")
         rebuilt
@@ -144,9 +146,31 @@ internal object OkHttpJsonRewrite {
         return doTransformRewrite(original, bodyCls, url, rewrite, tag)
     }
 
-    /** `newBuilder().body(ResponseBody.create(mediaType, text)).removeHeader("Content-Length").build()`。 */
-    private fun rebuild(original: Any, bodyClass: Class<*>, mediaType: Any?, text: String): Any? {
-        val replacement = CompatReflect.callStatic(bodyClass, "create", mediaType, text) ?: return null
+    /**
+     * 一次 body 读取的结果：文本 + **原始字节**。
+     *
+     * ★ 2026-12-04：`body.string()` 会消费原流，而 `rebuild()` 万一失败，
+     * 调用方只能下发一份空 body（页面空白 / JSON 解析失败）。留字节是为了
+     * 重建失败时用 `ResponseBody.create(MediaType, byte[])` 再兜一次。
+     */
+    private class BodyRead(val text: String, val bytes: ByteArray?)
+
+    private fun readBody(body: Any): BodyRead? {
+        val bytes = CompatReflect.callMethod(body, "bytes") as? ByteArray
+        val text = bytes?.toString(Charsets.UTF_8)
+            ?: (CompatReflect.callMethod(body, "string") as? String)
+            ?: return null
+        return BodyRead(text, bytes)
+    }
+
+    /**
+     * `newBuilder().body(ResponseBody.create(mediaType, payload)).removeHeader("Content-Length").build()`。
+     *
+     * @param payload `String`（正常路径）或 `ByteArray`（重建失败后的兜底）——
+     *   `CompatReflect.callStatic` 按 `isInstance` 匹配重载，两种类型会命中不同的 `create`。
+     */
+    private fun rebuild(original: Any, bodyClass: Class<*>, mediaType: Any?, payload: Any): Any? {
+        val replacement = CompatReflect.callStatic(bodyClass, "create", mediaType, payload) ?: return null
         val builder = CompatReflect.callMethod(original, "newBuilder") ?: return null
         CompatReflect.callMethod(builder, "body", replacement)
         CompatReflect.callMethod(builder, "removeHeader", "Content-Length")
@@ -321,10 +345,12 @@ internal object OkHttpJsonRewrite {
         if (code != 200) return null
         val body = CompatReflect.callMethod(original, "body") ?: return null
         val mediaType = CompatReflect.callMethod(body, "contentType")
-        val text = CompatReflect.callMethod(body, "string") as? String ?: return null
+        val read = readBody(body) ?: return null
         // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
-        val newText = rewrite(url, text) ?: text
-        val rebuilt = rebuild(original, bodyClass, mediaType, newText) ?: return null
+        val newText = rewrite(url, read.text) ?: read.text
+        val rebuilt = rebuild(original, bodyClass, mediaType, newText)
+            ?: read.bytes?.let { rebuild(original, bodyClass, mediaType, it) }
+            ?: return null
         runCatching { CompatReflect.callMethod(body, "close") }
         Logger.i("roam", "$tag: rewritten ${LiveRoomQnPolicy.pathOf(url ?: "")}")
         rebuilt
@@ -348,10 +374,12 @@ internal object OkHttpJsonRewrite {
         if (code != 200) return null
         val body = CompatReflect.callMethod(original, "body") ?: return null
         val mediaType = CompatReflect.callMethod(body, "contentType")
-        val text = CompatReflect.callMethod(body, "string") as? String ?: return null
+        val read = readBody(body) ?: return null
         // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
-        runCatching { observe(request, text) }
-        val rebuilt = rebuild(original, bodyClass, mediaType, text) ?: return null
+        runCatching { observe(request, read.text) }
+        val rebuilt = rebuild(original, bodyClass, mediaType, read.text)
+            ?: read.bytes?.let { rebuild(original, bodyClass, mediaType, it) }
+            ?: return null
         runCatching { CompatReflect.callMethod(body, "close") }
         Logger.i("roam", "$tag: observed $path")
         rebuilt

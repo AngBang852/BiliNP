@@ -92,7 +92,16 @@ internal object HostLiquidDockFeature {
                 }.getOrDefault(false)
                 if (!active && wasActive) bound.update(false)
                 // The host checks flags & 1 before rebuilding its background modifiers.
-                val forced = if (active != wasActive) chain.args.toTypedArray().apply { this[2] = (this[2] as Int) or 1 } else null
+                // ★★ 2026-12-04 修（审核 P2）：`this[2] as Int` 是硬转换 —— 宿主某版把第 3 参
+                //   改成 Integer / long / 枚举时会抛 ClassCastException，而本 intercept 跑在
+                //   Compose 合成线程上，异常会直接打断底栏绘制。改成安全转换：拿不到 Int 就
+                //   按「不改参数」走原路径（`forced` 保持 null）。
+                val forced = if (active != wasActive) {
+                    chain.args.toTypedArray().apply {
+                        val flags = this[2] as? Int
+                        if (flags != null) this[2] = flags or 1
+                    }
+                } else null
                 val saved = painting.get()
                 if (active) painting.set(PaintPass(bound)) else painting.remove()
                 try { if (forced == null) chain.proceed() else chain.proceed(forced) }

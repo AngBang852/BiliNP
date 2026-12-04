@@ -163,39 +163,46 @@ internal object UposSpeedTestAction {
      */
     private fun throughputKbps(host: String, samplePath: String): Long {
         if (samplePath.isEmpty()) return 0L
-        val url = "https://$host$samplePath"
-        val start = System.nanoTime()
+        // ★★ 2026-12-04 修（审核 P1-39）：原来只在**成功路径** `ssl.close()`，
+        //   异常分支直接 return 0 ⇒ 每次失败的探测都泄漏一个 socket / fd
+        //   （一轮 20 条线路最多泄 20 个）。改成局部 val + finally 统一关闭。
+        //   同时删掉只赋值、从未读取的 `headerEnd`。
+        var raw: Socket? = null
+        var ssl: SSLSocket? = null
         return try {
-            val raw = Socket()
-            raw.connect(InetSocketAddress(host, PORT), TIMEOUT_MS)
-            raw.soTimeout = SPEED_TIMEOUT_MS
+            val rawSocket = Socket()
+            raw = rawSocket
+            rawSocket.connect(InetSocketAddress(host, PORT), TIMEOUT_MS)
+            rawSocket.soTimeout = SPEED_TIMEOUT_MS
             val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-            val ssl = factory.createSocket(raw, host, PORT, true) as SSLSocket
-            ssl.soTimeout = SPEED_TIMEOUT_MS
-            ssl.startHandshake()
+            val sslSocket = factory.createSocket(rawSocket, host, PORT, true) as SSLSocket
+            ssl = sslSocket
+            sslSocket.soTimeout = SPEED_TIMEOUT_MS
+            sslSocket.startHandshake()
             val head = "GET $samplePath HTTP/1.1\r\n" +
                 "Host: $host\r\n" +
                 "Range: bytes=0-${SPEED_SAMPLE_BYTES - 1}\r\n" +
                 "User-Agent: Mozilla/5.0\r\n" +
                 "Connection: close\r\n\r\n"
-            ssl.outputStream.write(head.toByteArray())
-            ssl.outputStream.flush()
+            sslSocket.outputStream.write(head.toByteArray())
+            sslSocket.outputStream.flush()
             val buf = ByteArray(16384)
             var total = 0
-            var headerEnd = false
             val readStart = System.nanoTime()
             while (total < SPEED_SAMPLE_BYTES) {
-                val n = ssl.inputStream.read(buf)
+                val n = sslSocket.inputStream.read(buf)
                 if (n <= 0) break
-                if (!headerEnd && n > 0) headerEnd = true
                 total += n
             }
             val elapsed = (System.nanoTime() - readStart) / 1_000_000L
-            ssl.close()
             if (total <= 0 || elapsed <= 0L) 0L else (total.toLong() * 8L) / elapsed
         } catch (t: Throwable) {
             Logger.d("roam", "upos speed probe failed: ${t.javaClass.simpleName}")
             0L
+        } finally {
+            runCatching { ssl?.close() }
+            // ssl 没建起来时（握手前就失败）底层 socket 还开着
+            if (ssl == null) runCatching { raw?.close() }
         }
     }
 

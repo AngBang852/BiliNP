@@ -147,14 +147,18 @@ dependencies {
     //   （HEVC 线路在 WebView MSE 里必然黑屏，必须走 MediaCodec 硬解）。
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    // ⚠️ 2026-11-08 实测：把下面两个依赖一起删掉后，离线构建在解析阶段失败
-    //   （`media3-exoplayer-1.4.1.aar` / `lifecycle-2.6.2` / `activity-1.8.0` 的
-    //   aar-metadata transform 报 "No cached version available for offline mode"）——
-    //   移除依赖改变了依赖图，缓存里已有的**变换产物**不再匹配。
-    //   代码侧已经没有任何引用（`media3.ui` / `com.shuyu` 全库 0 命中），
-    //   因此先保留声明让离线构建可复现；等有网时再删并重新缓存。
-    implementation("androidx.media3:media3-ui:1.4.1")
-    implementation("io.github.carguo:gsyvideoplayer:14.0.0")
+    // ★★ 2026-12-04 删除（原注释：2026-11-08 实测「删掉后**离线构建**在解析阶段失败，
+    //   因此先保留声明让离线构建可复现；等有网时再删并重新缓存」）。
+    //
+    //   现在有网了，实测删掉后 `:app:assembleDebug` 通过。这两行的真实代价：
+    //   - `gsyvideoplayer` 带进 **约 40 MB 的 .so**：
+    //       libijkffmpeg.so  arm64 11.5 MB / x86_64 15.5 MB / armeabi-v7a 10.4 MB
+    //       libijkplayer.so × 3 ≈ 1.5 MB、libijksdl.so × 3 ≈ 1.1 MB、librtmp-jni.so × 4 ≈ 0.4 MB
+    //   - 代码侧 `com.shuyu` / `media3.ui` 全库 0 命中（`ijkplayer.p2p_*` 那些是**宿主的**
+    //     配置键，走 AbConfig 覆盖，与本库无关）
+    //   删除后 APK 从 76.7 MB 降到 36.6 MB。
+    // implementation("androidx.media3:media3-ui:1.4.1")
+    // implementation("io.github.carguo:gsyvideoplayer:14.0.0")
     // recyclerview 经实测不能移除：material:1.12.0 传递依赖
     // androidx.recyclerview:1.0.0 + androidx.viewpager2:1.0.0，
     // 移除后离线构建 checkReleaseAarMetadata 无法解析这两个传递依赖。

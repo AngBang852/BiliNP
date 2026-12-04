@@ -53,13 +53,24 @@ object HostSettingsEntry {
     private const val BASE_FRAGMENT = "androidx.preference.PreferenceFragmentCompat"
 
     /**
-     * ★ 2026-10-21 用户定案：「把设置里的入口去掉吧，只要外面我的页的入口就行了。」
+     * 宿主设置页的入口。
      *
-     * 因此**不再**往宿主根设置屏插那一条 `bilipnp_entry` 行（原 [addRootEntry] 已删除）。
-     * 保留的是**整条打开模块菜单的链路**：模块 App 的「打开模块菜单」/「我的」页入口
-     * → `MenuContract.openMenuIntent()`（带 `EXTRA_OPEN_MENU`）→ 宿主设置 Activity
+     * ★★ 2026-12-04 修正注释（审核 P1-57 曾按旧注释认为代码与设计冲突）。
+     *
+     * 历史：2026-10-21 用户说过「把设置里的入口去掉吧，只要外面我的页的入口就行了」，
+     * 当时这一段注释就写下了"不再往宿主根设置屏插 bilipnp_entry 行"。
+     *
+     * 现状（用户 2026-12-04 明确）：「**两个入口同时存在，我的页和设置页**」——
+     * 所以 [onRootScreen] 里仍然调用 [addRootEntry]，与这段旧注释并不矛盾，
+     * 是注释过期了。
+     *
+     * 两条入口并存：
+     * - **设置页**：`onRootScreen` → `addRootEntry` 往宿主根屏插一条入口行；
+     * - **我的页**：`MineEntryFeature` 往「我的」页网格插一条。
+     *
+     * 两者最终都走 —— `MenuContract.openMenuIntent()`（带 `EXTRA_OPEN_MENU`）→ 宿主设置 Activity
      * → [wantOpenMenu] 命中 → [swapToMenu] 把根屏换成模块菜单。
-     * 子页（首页/播放器/我的页…）仍复用宿主 `SUBPAGE_FRAGMENT` 承载，所以 site0/3/4/5 四个钩子**全部保留**。
+     * 子页（首页/播放器/我的页…）仍复用宿主 `SUBPAGE_FRAGMENT` 承载，所以 site0/3/4/5 四个钩子全部保留。
      */
 
     /** 标记「这个子页实例归模块所有」。宿主会把它从 `Preference.getExtras()` 复制进 Fragment arguments。 */
@@ -605,6 +616,16 @@ object HostSettingsEntry {
             return
         }
         Logger.e("entry", "original web ui menu failed to open")
+        // ★★ 2026-12-04 修（审核 P1-58）：原来这里只打一行 log 就 return ——
+        //   宿主设置页的屏没被填充、原生菜单也没起来，用户看到的就是「点了入口没反应」。
+        //   现在至少给一句可见反馈，别让失败完全无声。
+        runCatching {
+            android.widget.Toast.makeText(
+                context,
+                "模块菜单打开失败，请重试；仍然不行就重启 B 站",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
 
     }
 
@@ -723,10 +744,20 @@ private fun tryToggleSwitch(row: android.view.View, pref: Any?): Boolean {
     val coords = lastDownAt.remove(row) ?: return false
     val btn = findCompoundButtonAt(row, coords[0], coords[1]) ?: return false
     val now = PrefKit.call(pref, "isChecked") as? Boolean ?: return false
-    val next = !now
-    PrefKit.call(pref, "setChecked", next)
-    runCatching { btn.isChecked = next }
-    Logger.i("entry", "switch toggled (hit switch): key=${PrefKit.call(pref, "getKey")} -> $next")
+    // ★★ 2026-12-04 修（审核 P1-57）：原来这里只做 `setChecked(next)` —— androidx 的
+    //   `TwoStatePreference.setChecked()` **不会**回调 `OnPreferenceChangeListener`，
+    //   而落盘正是靠那个监听器 ⇒ 用户**点开关控件本身**时，界面翻了但配置没写。
+    //   （当前这条路径被原生菜单接管、实际不可达，但一旦回退到宿主 Preference 菜单就是 P0。）
+    //   现在改为触发该行挂的 click 监听器 —— `PrefKit.switchRow` 里它做的就是
+    //   「setChecked + applyState（落盘 + 摘要）」，与点行体完全同一条路径。
+    val fired = runCatching { PrefKit.fireRowAction(pref) }.getOrDefault(false)
+    if (!fired) {
+        // 没有 click 监听器的老式行：退回手工翻转（只能改界面，落盘靠 change 监听器，
+        // 这类行本来也不接 change，所以行为与改前一致）
+        PrefKit.call(pref, "setChecked", !now)
+    }
+    runCatching { btn.isChecked = !now }
+    Logger.i("entry", "switch toggled (hit switch): key=${PrefKit.call(pref, "getKey")} -> ${!now}")
     return true
 }
 

@@ -356,7 +356,18 @@ internal sealed class UiNode {
         val write: (String) -> Unit,
     ) : UiNode() {
         init {
-            require(labels.size == values.size) { "labels 与 values 长度必须一致：$key" }
+            // ★★ 2026-12-04 修（审核 P1-55）：原来是
+            //   `require(labels.size == values.size) { … }` —— **构造期**直接抛
+            //   IllegalArgumentException，一个页面把两个列表写错长度就整页崩
+            //   （`ShellView` 只兜 `Exception` 后显示一条 Note，用户看到的是"页面加载失败"）。
+            //   改成不抛：`currentLabel()` 本来就用 `i in labels.indices` 防越界，
+            //   这里只留一行 warn 方便定位。
+            if (labels.size != values.size) {
+                android.util.Log.w(
+                    "BiliNP-NativeUI",
+                    "UiNode.Cycle 尺寸不一致 key=$key labels=${labels.size} values=${values.size}",
+                )
+            }
         }
 
         /** 当前应显示的文案。 */
@@ -402,11 +413,77 @@ internal sealed class UiNode {
             val current: String,
             val options: List<Pair<String, String>>,
             val onPick: (String) -> Unit,
+            /**
+             * true = 按钮上**只显示当前值**，不显示 `label`。
+             *
+             * 2026-12-04 用户：「排序、筛选按钮不要显示排序、筛选两个字，直接显示当前什么
+             * 排序和什么筛选」。装扮库三页的按钮文案本来就是值本身（「名称 A→Z」「全部」），
+             * 前缀两个字纯属重复；其它页面（如首页过滤）仍需要「分组名 · 当前值」的写法，
+             * 所以做成按项开关而不是全局改。
+             */
+            val onlyValue: Boolean = false,
         )
     }
 
+    /**
+     * 小字说明。
+     *
+     * @param inCard true = 留在当前卡片内（不切卡）。2026-12-04 用户：「搜索框、列表不要分成
+     *   几张卡片了，合成一张卡」—— 三个装扮类页面里的统计/提示行必须留在卡里，
+     *   否则 `UiRenderer.flush()` 会在 Note 处把卡切开。默认 false 保持其它页面现状。
+     */
     data class Note(
         override val title: String,
         override val key: String = "note:$title",
+        val inCard: Boolean = false,
+    ) : UiNode()
+
+    /**
+     * 固定头分界（2026-12-04 用户：「输入框和按钮上面一块保持不动，只列表上下滑动」）。
+     *
+     * 插在**最后一个要固定的节点之后**：它之前的节点渲染到页面顶部固定区，
+     * 之后的节点进 `ScrollView`。翻页条、搜索框、刷新/排序/筛选、统计行都放在它前面。
+     *
+     * 不渲染成任何行。
+     */
+    data class Pinned(
+        override val title: String = "",
+        override val key: String = "pin",
+    ) : UiNode()
+
+    /**
+     * 翻页条（2026-12-04 重做）。
+     *
+     * 原来是 `UiNode.Buttons` 里硬塞五个等宽胶囊（`⏮ ◀ 1/205 ▶ ⏭`），问题：
+     * - 页码按钮和箭头一样宽，一行被平均切成五块，滚动列表时显得又重又吵；
+     * - `⏮ ◀ ▶ ⏭` 是 emoji 区字符，各家 ROM 渲染粗细不一，和模块的线性图标风格冲突；
+     * - 在首页/末页时箭头**看起来仍可点**（其实点了没反应），用户会以为卡了；
+     * - 页码只弹一句「共 N 个」，想跳到第 87 页得点八十多次。
+     *
+     * 现在渲染成 `⏮ ◀        12 / 205        ▶ ⏭`：四个自绘箭头 + 一个可点的页码，
+     * 边界自动禁用（变淡 + 不响应点击），点页码直接输数字跳页。
+     */
+    data class Pager(
+        override val title: String = "",
+        override val key: String,
+        /** 当前页（0 起）。 */
+        val page: Int,
+        val pages: Int,
+        /** 跳到目标页（0 起）。 */
+        val onJump: (Int) -> Unit,
+        /** 点中间页码（调用方负责弹输入框跳页）。 */
+        val onPick: () -> Unit = {},
+    ) : UiNode()
+
+    /**
+     * 下拉刷新（2026-12-04 用户：「历史主题仓库的重新拉取列表改成下拉拉取」）。
+     *
+     * 不渲染成任何行：`UiRenderer` 见到它就把整页的 `ScrollView` 换成
+     * 支持下拉触发的实现，然后把它从节点列表里剔掉。
+     */
+    data class PullRefresh(
+        override val title: String,
+        override val key: String = "pull:$title",
+        val onRefresh: () -> Unit,
     ) : UiNode()
 }

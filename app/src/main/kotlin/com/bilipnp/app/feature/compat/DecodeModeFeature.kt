@@ -106,6 +106,7 @@ internal object DecodeModeFeature {
      * `chain.proceed()` 的异常照旧上抛，交给 PROTECTIVE 模式与宿主处理。
      */
     private fun applyOverride(chain: XposedInterface.Chain): Any? {
+        var restore: Pair<Any, Boolean>? = null
         runCatching {
             val item = chain.thisObject ?: return@runCatching
             val params = CompatReflect.getField(item, DecodeModePolicy.FIELD_CONFIG_PARAMS)
@@ -113,8 +114,11 @@ internal object DecodeModeFeature {
             val desired = DecodeModePolicy.desiredHardware(DecodeModePolicy.currentMode())
                 ?: return@runCatching
             val host = CompatReflect.getField(params, DecodeModePolicy.FIELD_ENABLE_HW_CODEC) as? Boolean
+                ?: return@runCatching
             if (host == desired) return@runCatching
             if (CompatReflect.setBooleanField(params, DecodeModePolicy.FIELD_ENABLE_HW_CODEC, desired)) {
+                // 记下原值，proceed 之后还原（见函数末尾的 finally）
+                restore = params to host
                 Logger.i(
                     "compat",
                     "decode mode ${DecodeModePolicy.currentMode()}: " +
@@ -124,7 +128,21 @@ internal object DecodeModeFeature {
                 Logger.w("compat", "decode mode: ${DecodeModePolicy.FIELD_ENABLE_HW_CODEC} write rejected")
             }
         }
-        return chain.proceed()
+        return try {
+            chain.proceed()
+        } finally {
+            // ★★ 2026-12-04 修（审核 P1-44）：原来改写完**不还原**。
+            //   `params` 是 item 持有的对象，会被后续播放/直播复用 ——
+            //   软解档的副作用会溢出到本次播放之外（下一个视频、甚至直播间仍按软解跑）。
+            //   `DecodeMode921` 那边早就做了 try/finally 还原，这里与它对齐。
+            restore?.let { (params, original) ->
+                runCatching {
+                    CompatReflect.setBooleanField(
+                        params, DecodeModePolicy.FIELD_ENABLE_HW_CODEC, original,
+                    )
+                }
+            }
+        }
     }
 
     /** 设置页动态说明行的标题（正文来自 [summary]，不要写成静态常量）。 */

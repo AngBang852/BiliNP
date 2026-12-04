@@ -7,7 +7,6 @@ import android.os.SystemClock
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import com.bilipnp.app.feature.roam.TrialVipFeature
 import com.bilipnp.app.feature.roam.TrialVipPolicy
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
@@ -86,7 +85,13 @@ object QualityFeature {
      */
     private val desired = AtomicInteger(0)
 
-    /** 上一次「记住选档」的来源，便于日志判读（面板 q2 / 列表项）。 */
+    /**
+     * 上一次「记住选档」的来源，便于日志判读（面板 q2 / 列表项）。
+     *
+     * ★ 2026-12-04：`setQn` 的手选档改写分支随「解锁会员画质」一起删除后，
+     *   本字段暂时**没有读取点**（只在 `remember()` 里写）。保留是因为它是
+     *   排查"用户到底在哪个入口选的档"的唯一线索，将来接回诊断时直接可用。
+     */
     @Volatile private var desiredSource: String = "none"
 
     /**
@@ -342,6 +347,23 @@ object QualityFeature {
         )
     }
 
+    /**
+     * 窗口化 VIP 谓词（INV-3）。
+     *
+     * ★ 2026-12-04 审计结论（**不是漏接线**）：
+     *
+     * `install()` 里**有意不调用**本函数。用户 2026-12-02 决定删除「解锁会员画质」三项
+     * （`docs/2026-12-02_移除会员画质与播放器净化.md`：解锁会员画质 / 解析器 Cookie /
+     * 去除免费试看提示），本模块不再改写任何会员身份判定，所以 `vipInstalled` 恒为 false，
+     * 六处 `VipWindow.withFrame` 只做「帧内标记」、不产生任何伪造效果 —— 这是设计结果。
+     *
+     * 保留本函数与 `VipWindow` 的理由：
+     * 1. 决策帧的有界语义（INV-3）仍是画质/字幕等功能的回归基线；
+     * 2. 若将来恢复该功能，只需在 `install()` 里补两行调用。
+     *
+     * ⚠️ 真要重新启用时的正确做法：对 [VIP_USER] / [VIP_EXTRA] 各调一次本函数（site 4/5），
+     * 并把 `vipInstalled` 纳入 `HookRegistry` 报告 —— 否则报告会显示「画质已装好」而谓词是空的。
+     */
     private fun installVipPredicate(xp: XposedInterface, cl: ClassLoader, cls: String, site: Int, sig: String) {
         val ok = runCatching {
             val c = Class.forName(cls, false, cl)
@@ -409,31 +431,34 @@ object QualityFeature {
                                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                                 .setId(id)
                                 .intercept { chain ->
-                                    val q = desired.get()
-                                    if (q >= PREMIUM_MIN && enabled() && isLoggedIn()) {
-                                        // 请求侧改写；响应路径完全不碰（INV-4 构造性成立）
-                                        Logger.i("quality", "qn rewrite: panel pick $q (src=$desiredSource) on $name")
-                                        VipWindow.withFrame { chain.proceed(arrayOf(boxQn(q, isLong))) }
-                                    } else {
-                                        // ---- 批次18：默认清晰度（只提升，不降低；用户选过档则不介入）
-                                        val current = (chain.args.getOrNull(0) as? Number)?.toInt()
-                                        val target = DefaultQnPolicy.defaultShouldApply(
-                                            switchEnabled = enabled(),
-                                            userPicked = userPickedThisSession,
-                                            target = defaultQnTarget(),
-                                        )
-                                        if (current != null && DefaultQnPolicy.shouldRaise(current, target, userPicked = false)) {
-                                            // ★ 2026-11-01：跳过已知够不到的档（否则会死循环请求）
-                                            val realTarget = reachableTarget(target!!)
-                                            if (realTarget <= current) {
-                                                chain.proceed()
-                                            } else {
-                                                Logger.i("quality", "qn rewrite: default $current -> $realTarget on $name")
-                                                chain.proceed(arrayOf(boxQn(realTarget, isLong)))
-                                            }
-                                        } else {
+                                    // ★★ 2026-12-04：**删除「面板手选会员档 → 直接改写请求」整条分支**。
+                                    //
+                                    //   那是「解锁会员画质」的残留：非大会员在面板选 4K/8K 时，
+                                    //   模块会把 qn 抬到会员档再发出去（服务端虽然会降级，但请求侧
+                                    //   已经在冒充会员档位了）。用户 2026-12-02 已决定删除该项，
+                                    //   见 `docs/2026-12-02_移除会员画质与播放器净化.md`。
+                                    //
+                                    //   现在请求档位完全交给宿主：大会员手选 4K，宿主自己就会请求 4K；
+                                    //   非大会员手选 4K，宿主自己降级或提示 —— 模块不介入。
+                                    //
+                                    //   默认清晰度（起播自动提升）**保留**，这是 2026-12-02 明确留下的。
+                                    val current = (chain.args.getOrNull(0) as? Number)?.toInt()
+                                    val target = DefaultQnPolicy.defaultShouldApply(
+                                        switchEnabled = enabled(),
+                                        userPicked = userPickedThisSession,
+                                        target = defaultQnTarget(),
+                                    )
+                                    if (current != null && DefaultQnPolicy.shouldRaise(current, target, userPicked = false)) {
+                                        // ★ 2026-11-01：跳过已知够不到的档（否则会死循环请求）
+                                        val realTarget = reachableTarget(target!!)
+                                        if (realTarget <= current) {
                                             chain.proceed()
+                                        } else {
+                                            Logger.i("quality", "qn rewrite: default $current -> $realTarget on $name")
+                                            chain.proceed(arrayOf(boxQn(realTarget, isLong)))
                                         }
+                                    } else {
+                                        chain.proceed()
                                     }
                                 }
                             true
@@ -981,8 +1006,8 @@ object QualityFeature {
             Logger.i("quality", "target $target unreachable, real max=$served (stop raising)")
         }
 
-        // 把真实 VIP 身份同步给「无限试用会员画质」（它要用它决定提示文案要不要改）
-        runCatching { TrialVipFeature.observeRealVip(realVipObserved, realVipEffective) }
+        // 2026-12-04：原「把真实 VIP 身份同步给无限试用会员画质」的调用随
+        // TrialVipFeature 一起删除（该功能 2026-12-02 已下线）。
         Logger.i(
             "quality",
             "served qn=$served target=$target streams=$streamCount scene=$scene" +

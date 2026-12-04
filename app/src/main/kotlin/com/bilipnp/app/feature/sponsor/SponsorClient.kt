@@ -117,6 +117,21 @@ object SponsorClient {
         return host in SponsorServer.allowedHosts() && u.host.isNotEmpty()
     }
 
+    /**
+     * 带凭据的请求（POST 面）必须是 https；只有本机回环允许明文 http。
+     *
+     * ★ 2026-12-04 安全批1：`vote` / `setUsername` / `userInfo` 会把**私有 ID**
+     *   （服务端据此鉴权的凭据）拼进查询串。原来白名单里有一个明文 http 的官方别名，
+     *   一旦请求降级到那个节点，凭据就明文出站。那个节点已从
+     *   [SponsorServer.OFFICIAL_BACKUPS] 移除，这里再加一道**运行期**闸：
+     *   即使用户自定义了一个 http 地址，写操作也不会把凭据送到明文链路上。
+     */
+    private fun secureForCredentials(u: URL): Boolean {
+        if (u.protocol.equals("https", true)) return true
+        if (!u.protocol.equals("http", true)) return false
+        return u.host.lowercase() in setOf("127.0.0.1", "localhost", "::1")
+    }
+
     /** 当前 base 里请求失败时，按清单换下一个节点（返回 null = 没有下一个）。 */
     private fun failover(fromBase: String): String? = SponsorServer.nextAfter(fromBase)
 
@@ -484,6 +499,10 @@ object SponsorClient {
             if (!allowedUrl(u)) {
                 Logger.e("sponsor", "refuse non-whitelisted post url host=${u.host}")
                 return MutationResult(false, -1, "refused url")
+            }
+            if (!secureForCredentials(u)) {
+                Logger.e("sponsor", "refuse cleartext post host=${u.host}")
+                return MutationResult(false, -1, "refused cleartext")
             }
             conn = (u.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

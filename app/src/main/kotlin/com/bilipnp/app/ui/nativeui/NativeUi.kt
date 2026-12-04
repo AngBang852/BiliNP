@@ -68,8 +68,18 @@ internal object NativeUi {
     }
 
     /** 页面骨架：Xmark `.container`（`max-width:420px; padding: 90px 16px 100px`）。 */
-    fun page(ctx: Context, bottomPadding: Int = 110): Pair<ScrollView, LinearLayout> {
-        val scroll = ScrollView(ctx).apply {
+    /**
+     * 页面骨架：`ScrollView` + 居中列。
+     *
+     * @param onPullRefresh 非空时换成 [PullScroll]：**滚到顶部再继续下拉**超过阈值就回调一次。
+     *   2026-12-04 用户：「历史主题仓库的重新拉取列表改成下拉拉取」。
+     */
+    fun page(
+        ctx: Context,
+        bottomPadding: Int = 110,
+        onPullRefresh: (() -> Unit)? = null,
+    ): Pair<ScrollView, LinearLayout> {
+        val scroll = (if (onPullRefresh != null) PullScroll(ctx, onPullRefresh) else ScrollView(ctx)).apply {
             isFillViewport = true; clipToPadding = false
             isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_ALWAYS
             tag = "bilinp.scroll"
@@ -216,4 +226,55 @@ internal object NativeUi {
     /** Xmark `.toggle`：42×24 胶囊，选中 `--ok` 绿，滑块右移。 */
     fun switchView(ctx: Context, checked: Boolean, onChange: (Boolean) -> Unit): View =
         XmarkSwitch(ctx, checked, onChange)
+
+    /**
+     * 支持「下拉刷新」的 `ScrollView`（2026-12-04）。
+     *
+     * ## 为什么手写而不是用 SwipeRefreshLayout
+     * 项目没引 `androidx.swiperefreshlayout`（离线构建加依赖要重新拉包），
+     * 而且这里只需要「滚到顶再往下拉一段」这一个语义，自己判比引一整套刷新控件更轻。
+     *
+     * ## 判定
+     * - `ACTION_DOWN` 时记录起点，只有 `scrollY == 0`（已经在顶部）才武装；
+     * - `ACTION_MOVE` 里纵向位移超过 [thresholdDp] 且尚未触发 → 回调一次并置位，
+     *   一次手势只触发一次（`fired`）；
+     * - 抬手/取消清武装，下次重新计。
+     *
+     * 触发时给一次 `CLOCK_TICK` 触感 —— 页面重建（`refresh()`）会把列表刷掉，
+     * 没有触感的话用户会觉得「下拉了但什么都没发生」。
+     */
+    private class PullScroll(
+        ctx: Context,
+        private val onRefresh: () -> Unit,
+    ) : ScrollView(ctx) {
+        private val thresholdDp = 72
+        private var downY = 0f
+        private var armed = false
+        private var fired = false
+
+        override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downY = ev.y
+                    armed = scrollY == 0
+                    fired = false
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (armed && !fired) {
+                        val threshold = px(context, thresholdDp)
+                        if (ev.y - downY > threshold) {
+                            fired = true
+                            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            onRefresh()
+                        }
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    armed = false
+                }
+            }
+            return super.onTouchEvent(ev)
+        }
+    }
 }

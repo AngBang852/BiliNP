@@ -38,9 +38,43 @@ internal object MossOkHttpBridge {
 
     private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** 原始 wrapper → 代理 wrapper（避免每次调用都新建代理，引发 equals 抖动）。 */
+    /**
+     * 原始 wrapper → 代理 wrapper（避免每次调用都新建代理，引发 equals 抖动）。
+     *
+     * ★★ 2026-12-04 修（审核 P1-42）：原来是 `WeakHashMap<Any, Any>` —— **value 强引用 key**。
+     *   代理的 `InvocationHandler` 捕获了 `original`（正是这个 Map 的 key），
+     *   于是 `value → original` 形成强引用链 ⇒ key 永远不会被 GC ⇒ **弱引用完全失效**，
+     *   条目只增不减。
+     *
+     *   现在 value 换成 `WeakReference`：key 与 value 互不阻塞回收。
+     *   缓存失效只会导致「重建一个 `newProxyInstance`」（微秒级），功能无影响。
+     */
     private val proxyCache = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<Any, Any>(),
+        java.util.WeakHashMap<Any, java.lang.ref.WeakReference<Any>>(),
+    )
+
+    /**
+     * 原始 client → **已挂拦截器**的 client（弱引用）。
+     *
+     * `wrapper.get()` 每次都会 `newBuilder().addInterceptor(...).build()`。OkHttp 的
+     * `newBuilder()` 会共享连接池 / Dispatcher / cache（只有配置项是复制的），所以这里
+     * 不是"每次一套连接池"那种灾难；但同一份 client 反复派生仍然白造对象。
+     * 用这张表按原始 client 缓存派生结果。
+     */
+    private val clientCache = java.util.Collections.synchronizedMap(
+        java.util.WeakHashMap<Any, java.lang.ref.WeakReference<Any>>(),
+    )
+
+    /**
+     * **我们派生出来的** client 集合（弱引用）。
+     *
+     * 幂等闸：如果宿主把 `get()` 的返回值缓存起来、又作为「原始 client」传回来
+     * （例如某个中间层把 wrapper 包了一层），`attach()` 会再挂一个拦截器 ⇒
+     * 同一请求被 handler 处理两次（净化做两遍、反馈改写两次）。
+     * 命中这张表就直接原样返回。
+     */
+    private val wrappedResults: MutableSet<Any> = java.util.Collections.newSetFromMap(
+        java.util.WeakHashMap<Any, Boolean>(),
     )
 
     fun add(key: String, handler: (Any) -> Any?) {
@@ -78,10 +112,10 @@ internal object MossOkHttpBridge {
                 .intercept { chain ->
                     val original = chain.proceed() ?: return@intercept null
                     if (!wrapper.isInstance(original)) return@intercept original
-                    val cached = proxyCache[original]
-                    if (cached != null) return@intercept cached
+                    // ★ 2026-12-04：value 现在是 WeakReference，取值要 .get()
+                    proxyCache[original]?.get()?.let { return@intercept it }
                     val proxy = makeWrapperProxy(original, cl, wrapper, iface, clientCls)
-                    proxyCache[original] = proxy
+                    proxyCache[original] = java.lang.ref.WeakReference(proxy)
                     proxy
                 }
             true
@@ -120,7 +154,21 @@ internal object MossOkHttpBridge {
         return proxy
     }
 
+    /**
+     * 给 [client] 挂上拦截器，返回派生出的 client。
+     *
+     * ★★ 2026-12-04 修（审核 P1-42），两道闸：
+     * 1. **幂等**：如果传进来的 client 本身就是我们派生出来的（宿主缓存了 `get()` 的返回值
+     *    又传回来），直接原样返回 —— 否则会在已带拦截器的 client 上再叠一个，
+     *    同一请求被 handler 处理两次。
+     * 2. **复用**：同一个原始 client 只派生一次（`clientCache`）。
+     *
+     * 注意 OkHttp 的 `newBuilder()` 会共享连接池 / Dispatcher / cache，
+     * 所以这里"新建 client"并不是"新建一套连接池"，开销远小于直觉。
+     */
     private fun attach(client: Any, cl: ClassLoader, iface: Class<*>): Any {
+        if (wrappedResults.contains(client)) return client
+        clientCache[client]?.get()?.let { return it }
         val builder = CompatReflect.callMethod(client, "newBuilder") ?: return client
         var proxy: Any? = null
         proxy = java.lang.reflect.Proxy.newProxyInstance(cl, arrayOf(iface)) { _, method, args ->
@@ -146,6 +194,11 @@ internal object MossOkHttpBridge {
             }
         }
         val withInterceptor = CompatReflect.callMethod(builder, "addInterceptor", proxy) ?: builder
-        return CompatReflect.callMethod(withInterceptor, "build") ?: client
+        val built = CompatReflect.callMethod(withInterceptor, "build") ?: client
+        if (built !== client) {
+            clientCache[client] = java.lang.ref.WeakReference(built)
+            wrappedResults.add(built)
+        }
+        return built
     }
 }

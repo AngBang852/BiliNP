@@ -72,6 +72,11 @@ internal object SpaceJsonPolicy {
             data.remove(FIELD_HIDDEN)
             changed = true
         }
+        // 2026-12-04：禁用节日主题（对齐漫游X `disable_comm_skin`：删 data.common_equip）。
+        // 公共装扮就是 B站 在节日给所有人套的那套主题；删掉后按用户自己的装扮渲染。
+        if (FestivalThemePolicy.enabled() && FestivalThemePolicy.stripCommonEquip(data)) {
+            changed = true
+        }
         if (SpaceCleanPolicy.enabled() && SpaceCleanPolicy.apply(data)) changed = true
         // 2026-11-12：**本地空间头图**（只自己可见）。
         //   空间页头图来自这条响应的 URL 字段 —— 把本机渲染用的那些 URL 换成本地文件，

@@ -367,7 +367,9 @@ internal object SponsorUi {
         if (rawP > 0) {
             val dur = SponsorFeature.currentDurationMs()
             val base = if (rawM > 0) {
-                if (dur <= 0L) return 0L
+                // ★ 2026-12-04：拿不到总时长就无法把 rawP 换算成毫秒 —— 这里必须返回 null
+                //   （"未知"），不能返回 0：0 会被下游当成"起播位置"参与片段判定。
+                if (dur <= 0L) return null
                 (rawP.toLong() * dur / rawM).coerceIn(0L, dur)
             } else {
                 rawP.toLong()          // 已是毫秒
@@ -397,8 +399,11 @@ internal object SponsorUi {
         }
         // 最后：MediaSession（需要权限，通常拿不到）
         systemMediaPosition()?.let { if (it > 0L) return it }
-        // 还没数据 ⇒ 起播位置 0
-        return 0L
+        // ★ 2026-12-04：**还没有任何数据 ⇒ 返回 null（未知）**，不是 0。
+        //   原实现恒返回 0L，于是 `SponsorFeature` 里 `if (pos == null) return` 与
+        //   `?: currentPosition(player)` 两条兜底都是死代码，「读不到位置」被当成
+        //   "起播位置 0" 参与 decide() —— 起播那一拍会把 0 当成真实进度。
+        return null
     }
 
     /** 上次读到的真实播放位置（毫秒）；-1 = 尚无。 */
@@ -599,6 +604,13 @@ internal object SponsorUi {
         hookedProgressRaw = -1
         hookedMaxRaw = 0
         hookedProgressAt = 0L
+        // ★ 2026-12-04 修：原来漏清 Drawable.setLevel 通道。它是 `currentPositionFromSeekBar`
+        //   的**第一优先**来源（356-362 行），不清 ⇒ 换视频后仍读上一条视频的位置，
+        //   且 30 秒内还会继续外推 —— 跳过/静音判定会一直用错时间轴。
+        levelMs = -1L
+        levelMsAt = 0L
+        // 旧 MediaSession 记录的也是上一条视频的位置
+        mediaSessions.clear()
         seekBarRef = null
     }
 

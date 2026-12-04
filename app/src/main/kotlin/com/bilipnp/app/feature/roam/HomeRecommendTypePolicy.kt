@@ -36,16 +36,26 @@ internal object HomeRecommendTypePolicy {
         "番剧", "电影", "电视剧", "纪录片", "综艺", "课堂", "漫画", "无权查看视频",
     )
 
-    /** 16 项 value，与 [LABELS] 一一对应。 */
+    /** 17 项 value，与 [LABELS] 一一对应。 */
     internal val VALUES: Array<CharSequence> = arrayOf(
         "advertisement", "game", "mall", "creation_promo", "promo", "banner", "article", "vertical", "live",
         "bangumi", "movie", "tv", "documentary", "variety", "course", "comic", "cannot_play",
     )
 
-    /** 每项的行内说明（上游 `biliroaming_home_recommend_summaries`，空项照抄为空）。 */
+    /**
+     * 每项的行内说明（上游 `biliroaming_home_recommend_summaries`，空项照抄为空）。
+     *
+     * ★★ 2026-12-04 修（审核 P1-41，单测 `seventeen curated entries are pinned` 一直在红）：
+     *   原来只有 **16** 项，并且从第 9 项（`live`）起**整体错位一位** ——
+     *   「番剧内容」被挂到了「直播」、「电影内容」被挂到「番剧」…最后一项 `cannot_play`
+     *   干脆没有。菜单里用户看到的就是一排错一位的说明。
+     *   现在补齐 17 项并按 [LABELS] 语义对齐；「例如充电专属」归到 `cannot_play`
+     *   （充电专属视频对未充电用户就是"无权查看"）。
+     */
     internal val SUMMARIES: Array<String> = arrayOf(
         "包含轮播图的广告", "", "会员购商品卡", "视频下方创作推广卡", "推广内容", "追番更新、活动提示",
-        "图文动态与专栏（文章类卡片）", "", "番剧内容", "电影内容", "电视剧内容", "纪录片内容", "综艺内容",
+        "图文动态与专栏（文章类卡片）", "", "",
+        "番剧内容", "电影内容", "电视剧内容", "纪录片内容", "综艺内容",
         "", "", "例如充电专属",
     )
 

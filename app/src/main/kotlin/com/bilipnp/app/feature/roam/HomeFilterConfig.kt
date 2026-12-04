@@ -1,6 +1,7 @@
 package com.bilipnp.app.feature.roam
 
 import android.content.Context
+import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.feature.roam.HomeCardFilter.CardFacts
 import com.bilipnp.app.feature.roam.HomeCardFilter.CompiledRegexes
 import com.bilipnp.app.feature.roam.HomeCardFilter.Config
@@ -93,7 +94,18 @@ object HomeFilterConfig {
         }
 
     fun read(ctx: Context): Config {
-        val sp = ctx.getSharedPreferences("bilipnp", Context.MODE_PRIVATE)
+        // ★★ 2026-12-04 修（首页过滤「从未生效」的第一根因）：
+        //   原来这里是 `ctx.getSharedPreferences("bilipnp", …)`，而当调用方传进来的是
+        //   **宿主 Application Context**（`RoamFeature.install(xp, cl, appContext)` /
+        //   `HomeFeedConvertFeature`）时，读到的是**宿主进程**的 `shared_prefs/bilipnp.xml`；
+        //   菜单写入走 `Prefs`，而 `Prefs.init` 已经改成统一用**模块自己的 Context**
+        //   （见 `Prefs.init` 的 `createPackageContext(MODULE_PKG)`）⇒ 两份文件互不相干。
+        //   结果：菜单里勾了「广告」，`isConfigured()` 仍恒为 false，整条首页过滤零动作，
+        //   而且日志里只会看到「configured=false」，看起来像"用户没配"。
+        //
+        //   现在优先走 `Prefs`（与写入同一份 SP）；`Prefs` 尚未初始化时（极端早调用）才落回原路径。
+        val sp = runCatching { Prefs.checkedBackupStore() }.getOrNull()
+            ?: ctx.getSharedPreferences("bilipnp", Context.MODE_PRIVATE)
         return Config(
             // 存储的是上游 16 个 value（勾选=隐藏）；这里展开成宿主卡 token（`ad`/`pgc`…），
             // 老配置里直接写的 token 原样保留 —— 展开表见 [HomeRecommendTypePolicy.TOKENS]。

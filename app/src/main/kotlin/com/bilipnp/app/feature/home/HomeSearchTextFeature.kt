@@ -135,7 +135,7 @@ internal object HomeSearchTextFeature {
      * 每条独立 runCatching + PROTECTIVE，逐条如实登记。
      */
     private fun armAll(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean {
-        var duArmed = false
+        var anyArmed = false
 
         // ---- site 56：du 入参置空（唯一已证实的文本写入口） --------------------------------
         runCatching {
@@ -149,7 +149,7 @@ internal object HomeSearchTextFeature {
                     // 不隐藏 View（用户仍可点搜索框）。开关现查：关 = 原样透传。
                     if (enabled()) chain.proceed(arrayOf<Any?>("")) else chain.proceed()
                 }
-            duArmed = true
+            anyArmed = true
             register(
                 SITE_DU, SIG_DU, true, true,
                 "[$phase] armed on $BASE_MAIN#du(CharSequence) -> \"\" " +
@@ -174,6 +174,7 @@ internal object HomeSearchTextFeature {
                 "[$phase] armed on $SWITCH_TV#setTextWithAnimation -> \"\" " +
                     "(自有方法；现知调用方仅 du，此处兜住将来的其它调用方)",
             )
+            anyArmed = true
         }.onFailure {
             register(SITE_ANIM, SIG_ANIM, false, false, "[$phase] ${it.message ?: it.javaClass.simpleName}")
         }
@@ -202,13 +203,18 @@ internal object HomeSearchTextFeature {
                 "[$phase] armed on $TEXT_VIEW#setText(CharSequence)（final 单实现；仅 SwitchTextView " +
                     "receiver 且开关开启时置空，其余 TextView 直通）",
             )
+            anyArmed = true
         }.onFailure {
             register(SITE_SETTEXT, SIG_SETTEXT, false, false, "[$phase] ${it.message ?: it.javaClass.simpleName}")
         }
 
-        // 主通道（du，唯一已证实的写入口）装上即视为早装成功；
-        // 57/58 是双保险，单条失败只影响兜底强度，如实登记即可。
-        return duArmed
+        // ★ 2026-12-04 修：原来这里 `return duArmed`（只认 site56）。
+        //   9.20 起宿主已无 `du` 方法 ⇒ 恒 false ⇒ `installEarly` 把闸复位 ⇒ `install`
+        //   再跑一遍 `armAll` ⇒ site57/58 用**同一个 hook id** 二次挂载，触发
+        //   `DUPLICATE hook id`（真机每次启动 3 条），且这批登记被丢弃。
+        //   现在「任意一条装上」就算成功：57/58 本身是有意义的兜底通道，
+        //   只有三条全失败才放开闸让晚装重试。
+        return anyArmed
     }
 
     private fun register(site: Int, sig: String, resolved: Boolean, armed: Boolean, reason: String) {

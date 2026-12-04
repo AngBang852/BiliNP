@@ -140,9 +140,40 @@ internal object LiveChrome921 {
             private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             private val draw = ViewTreeObserver.OnPreDrawListener { render(); true }
 
+            /**
+             * `getIdentifier` 的结果缓存（name → id）。
+             *
+             * ★ 2026-12-04：`render()` 挂在 `OnPreDrawListener` 上**每帧**跑，一次要查
+             * 60+ 个资源名。`getIdentifier` 是字符串查表（内部无缓存），每帧几十次纯属白烧，
+             * 直播间滚动时直接掉帧。资源 id 在同一个 APK 里是常量，首次解析后缓存即可
+             * （0 = 不存在，也缓存，免得每帧重复查一个永远不存在的名字）。
+             */
+            private val idCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+            private fun idOf(root: View, name: String): Int {
+                idCache[name]?.let { return it }
+                val id = runCatching { root.resources.getIdentifier(name, "id", PKG) }.getOrDefault(0)
+                idCache[name] = id
+                return id
+            }
+
+            /**
+             * 两次 `render()` 的最小间隔。
+             *
+             * ★ 2026-12-04：原来没有任何节流 —— 每帧一次全树 BFS × 十余次。
+             * 隐藏是「持续压住」而不是一次性动作（Lynx 会重建视图），所以 300ms 一次足够：
+             * 重建后最多 300ms 补上，人眼不可见；而同文件里的 `hideByDesc`/`hideByText`/
+             * `hideByClass` 早就各自有 1s 节流，只有主路径漏了。
+             */
+            private var lastRenderAt = 0L
+            private val RENDER_INTERVAL_MS = 300L
+
             private fun render() {
                 val root = decor ?: return
                 if (!Prefs.bool(Prefs.K_MASTER)) return
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastRenderAt < RENDER_INTERVAL_MS) return
+                lastRenderAt = now
                 val picked = LivePurifyPolicy.current()
                 if (LivePurifyPolicy.wants(picked, LivePurifyPolicy.TOKEN_GIFT_PLANET)) {
                     hide(root, GIFT_PLANET)
@@ -241,9 +272,7 @@ internal object LiveChrome921 {
                 if (now - lastTextScan < 1000) return
                 lastTextScan = now
                 // 弹幕列表里的文本是用户内容，不能按关键词隐藏（「一起玩」这种词会误伤）。
-                val danmakuId = runCatching {
-                    root.resources.getIdentifier("recycler_v2", "id", PKG)
-                }.getOrDefault(0)
+                val danmakuId = idOf(root, "recycler_v2")
                 val queue = ArrayDeque<View>()
                 queue.add(root)
                 while (queue.isNotEmpty()) {
@@ -293,7 +322,7 @@ internal object LiveChrome921 {
             private fun hide(root: View, names: List<String>) {
                 val ids = HashSet<Int>(names.size)
                 for (name in names) {
-                    val id = root.resources.getIdentifier(name, "id", PKG)
+                    val id = idOf(root, name)
                     if (id == 0) {
                         if (seen.add("noid:$name")) Logger.i("roam", "live chrome: id missing $name")
                     } else {
@@ -324,7 +353,7 @@ internal object LiveChrome921 {
 
             /** 隐藏某个 id 容器的第 index 个子（Lynx 自绘内容没有 id 时按结构隐藏）。 */
             private fun hideChild(root: View, parentIdName: String, index: Int) {
-                val id = root.resources.getIdentifier(parentIdName, "id", PKG)
+                val id = idOf(root, parentIdName)
                 if (id == 0) {
                     if (seen.add("noid:$parentIdName")) Logger.i("roam", "live chrome: id missing $parentIdName")
                     return

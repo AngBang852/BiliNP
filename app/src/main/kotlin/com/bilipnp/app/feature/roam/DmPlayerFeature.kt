@@ -80,41 +80,9 @@ internal object DmPlayerFeature {
     }
 
     // ---- site 68：自动选择 AI 中文字幕 ---------------------------------------------
-
-    private fun armAiSubtitle(xp: XposedInterface, cl: ClassLoader) {
-        val site = DmPlayerPolicy.SITE_AI_SUBTITLE
-        val sig = DmPlayerPolicy.SIG_AI_SUBTITLE
-        if (!gate(site, sig, Prefs.K_ROAM_DM_AI_SUBTITLE)) return
-        val method = resolveSync(cl, DmPlayerPolicy.DM_MOSS, DmPlayerPolicy.DM_VIEW_METHOD)
-        if (method == null) {
-            register(site, sig, false, false, notFound(DmPlayerPolicy.DM_MOSS, DmPlayerPolicy.DM_VIEW_METHOD))
-            return
-        }
-        arm(xp, site, sig, method) { reply -> applyAiSubtitle(reply, cl) }
-    }
-
-    /**
-     * 上游 `DmView.kt:165-171`：字幕里没有简中（`zh-Hans`/`zh-CN`）且存在 `ai-zh` 时，
-     * 把该条改成 `lan="zh-Hans"` + `type=SubtitleType.CC`（让播放器把它当成 CC 简中选中）。
-     */
-    private fun applyAiSubtitle(reply: Any?, cl: ClassLoader) {
-        reply ?: return
-        val subtitle = CompatReflect.callMethod(reply, DmPlayerPolicy.DM_GET_SUBTITLE) ?: return
-        val items = (CompatReflect.callMethod(subtitle, DmPlayerPolicy.SUBTITLE_LIST) as? List<*>)
-            ?.filterNotNull() ?: return
-        if (items.isEmpty()) return
-        val langs = items.mapNotNull { CompatReflect.callMethod(it, DmPlayerPolicy.SUB_GET_LAN) as? String }
-        if (!DmPlayerPolicy.shouldPromoteAiSubtitle(langs)) return
-        val cc = runCatching {
-            Class.forName(DmPlayerPolicy.SUB_TYPE_CLASS, false, cl)
-                .getField(DmPlayerPolicy.SUB_TYPE_CC).get(null)
-        }.getOrNull() ?: return
-        val target = items.firstOrNull {
-            CompatReflect.callMethod(it, DmPlayerPolicy.SUB_GET_LAN) == DmPlayerPolicy.LAN_AI_ZH
-        } ?: return
-        CompatReflect.invokeVoid(target, DmPlayerPolicy.SUB_SET_LAN, DmPlayerPolicy.LAN_HANS)
-        CompatReflect.invokeVoid(target, DmPlayerPolicy.SUB_SET_TYPE, cc)
-    }
+    // 2026-12-04：`armAiSubtitle` / `applyAiSubtitle` 已删除。
+    // 该功能的开关 `roam.dm.auto_select_ai_subtitle` 菜单行早已移除（`feature/entry` 下无引用），
+    // `install()` 也从未调用过它 —— 属下线功能。
 
     // ---- site 72：恢复旧版弹幕设置面板 ---------------------------------------------
 
@@ -193,28 +161,7 @@ internal object DmPlayerFeature {
     }
 
     // ---- site 71：全局关闭章节进度条 ------------------------------------------------
-
-    private fun armSegmented(xp: XposedInterface, cl: ClassLoader) {
-        val site = DmPlayerPolicy.SITE_SEGMENTED
-        val sig = DmPlayerPolicy.SIG_SEGMENTED
-        if (!gate(site, sig, Prefs.K_ROAM_DM_NO_SEGMENTED)) return
-        val method = resolveSync(cl, DmPlayerPolicy.VIEW_MOSS, DmPlayerPolicy.VIEW_PROGRESS_METHOD)
-        if (method == null) {
-            register(
-                site, sig, false, false,
-                notFound(DmPlayerPolicy.VIEW_MOSS, DmPlayerPolicy.VIEW_PROGRESS_METHOD),
-            )
-            return
-        }
-        arm(xp, site, sig, method) { reply -> applySegmented(reply) }
-    }
-
-    /** 上游 `ViewProgress.kt:49-50`：`reply.pointPermanent = false`（关掉拖动条上的章节点）。 */
-    private fun applySegmented(reply: Any?) {
-        reply ?: return
-        val value = DmPlayerPolicy.pointPermanentValue(true) ?: return
-        CompatReflect.invokeVoid(reply, DmPlayerPolicy.SET_POINT_PERMANENT, value)
-    }
+    // 2026-12-04：`armSegmented` / `applySegmented` 已删除（同 site 68，开关菜单行已移除、从未被 install 调用）。
 
     // ---- 公共 ---------------------------------------------------------------------
 

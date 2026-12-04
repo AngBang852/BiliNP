@@ -192,25 +192,41 @@ internal object GifReplyFeature {
         if (code != 200) return null
         val body = CompatReflect.callMethod(original, "body") ?: return null
         val mediaType = CompatReflect.callMethod(body, "contentType")
-        val text = CompatReflect.callMethod(body, "string") as? String ?: return null
+        // ★ 2026-12-04：留一份原始字节。`string()` 会消费原流，而 `rebuild()` 万一失败，
+        //   直接 return null 会让调用方下发**已被抽干**的原响应（宿主拿到空 body，
+        //   表现为「发 Gif 后没反应 / 解析失败」）。有字节就能再兜一次。
+        val rawBytes = CompatReflect.callMethod(body, "bytes") as? ByteArray
+        val text = rawBytes?.toString(Charsets.UTF_8)
+            ?: (CompatReflect.callMethod(body, "string") as? String)
+            ?: return null
         // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
         val newText = when (action) {
             GifReplyPage.Action.VIP_PRIVILEGE -> GifReplyPage.rewriteVipPrivilege(text)
             GifReplyPage.Action.REPLY_ADD -> GifReplyPage.rewriteReplyAdd(text)
             GifReplyPage.Action.NONE -> null
         } ?: text
-        val rebuilt = rebuild(original, bodyClass, mediaType, newText) ?: return null
+        val rebuilt = rebuild(original, bodyClass, mediaType, newText)
+            ?: rawBytes?.let { rebuild(original, bodyClass, mediaType, it) }
+            ?: return null
         runCatching { CompatReflect.callMethod(body, "close") }
         Logger.i("roam", "gif reply: rewrote body of $path")
         rebuilt
     }.getOrNull()
 
-    /** `newBuilder().body(ResponseBody.create(mediaType, text)).removeHeader("Content-Length").build()`。 */
-    private fun rebuild(original: Any, bodyClass: Class<*>, mediaType: Any?, text: String): Any? {
-        val replacement = CompatReflect.callStatic(bodyClass, "create", mediaType, text) ?: return null
+    /**
+     * `newBuilder().body(ResponseBody.create(mediaType, payload)).removeHeader("Content-Length").build()`。
+     *
+     * ★ 2026-12-04：① 补 `removeHeader("Content-Encoding")` —— 本文件原来漏了这一条，
+     *   而另外三处同型实现（`OkHttpJsonRewrite` / `BangumiAdsFeature` / `SearchPurifyPage`）
+     *   都有；`string()`/`bytes()` 已解压，保留 gzip 头会让宿主对明文再解压一次。
+     *   ② `payload` 收 `Any`：`String` 与 `ByteArray` 会命中不同的 `create` 重载。
+     */
+    private fun rebuild(original: Any, bodyClass: Class<*>, mediaType: Any?, payload: Any): Any? {
+        val replacement = CompatReflect.callStatic(bodyClass, "create", mediaType, payload) ?: return null
         val builder = CompatReflect.callMethod(original, "newBuilder") ?: return null
         CompatReflect.callMethod(builder, "body", replacement)
         CompatReflect.callMethod(builder, "removeHeader", "Content-Length")
+        CompatReflect.callMethod(builder, "removeHeader", "Content-Encoding")
         return CompatReflect.callMethod(builder, "build")
     }
 

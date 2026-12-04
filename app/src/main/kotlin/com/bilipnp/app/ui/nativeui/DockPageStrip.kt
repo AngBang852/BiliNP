@@ -40,6 +40,22 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
     private val visible = Rect()
     private val strip = Rect()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    /**
+     * 缩放专用的 Paint（只开 FILTER，不开 ANTI_ALIAS）—— 与 `Bitmap.createScaledBitmap(…, true)`
+     * 的采样方式一致，避免复用画布后出现边缘差异。
+     */
+    private val scalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /**
+     * 复用缓冲。
+     *
+     * ★ 2026-12-04：`project()` 每 60ms 跑一次，原来每次新建
+     * `tmp` Bitmap + `pix` IntArray（`sharp` / `low` 要 publish 出去，不能复用）。
+     * 尺寸只在布局变化时改变，按尺寸复用即可，滚动时的 GC 压力能降下来。
+     */
+    private var tmpBuf: Bitmap? = null
+    private var pixBuf: IntArray? = null
     private var visits = 0
     private var marks = 0
     private val update = Runnable { queued=false; if(!paused && !closed) project() }
@@ -107,12 +123,27 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
             c.translate(-strip.left.toFloat(),-strip.top.toFloat())
             visits=0;marks=0;paintView(c,page,0)
             // Real, twice-directional box low-pass on the narrow source, NOT a smooth tint over the ink.
-            val tmp=Bitmap.createScaledBitmap(sharp,maxOf(2,w/2),maxOf(2,h/2),true)
-            val lw=tmp.width;val lh=tmp.height;val pix=IntArray(lw*lh);tmp.getPixels(pix,0,lw,0,0,lw,lh)
+            val tw = maxOf(2, w / 2)
+            val th = maxOf(2, h / 2)
+            var tmp = tmpBuf
+            if (tmp == null || tmp.isRecycled || tmp.width != tw || tmp.height != th) {
+                runCatching { tmp?.recycle() }
+                tmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+                tmpBuf = tmp
+            }
+            val tmpBitmap = tmp ?: return
+            val tmpCanvas = Canvas(tmpBitmap)
+            tmpCanvas.drawBitmap(sharp, null, Rect(0, 0, tw, th), scalePaint)
+            val lw=tmpBitmap.width;val lh=tmpBitmap.height
+            var pix = pixBuf
+            if (pix == null || pix.size != lw * lh) {
+                pix = IntArray(lw * lh)
+                pixBuf = pix
+            }
+            tmpBitmap.getPixels(pix,0,lw,0,0,lw,lh)
             val radius=(min(lw.toFloat()/strip.width(),lh.toFloat()/strip.height())*dp*7f).roundToInt().coerceIn(1,12)
             val filtered=WallpaperPixels.blur(pix,lw,lh,radius)
             val low=Bitmap.createBitmap(filtered,lw,lh,Bitmap.Config.ARGB_8888)
-            if(tmp!==sharp)tmp.recycle()
             publish(Frame(sharp,low,pad,dw,dh))
             if(!reported||(!reportedInk&&marks>0)){
                 reported=true;if(marks>0)reportedInk=true

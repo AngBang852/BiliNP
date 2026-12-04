@@ -87,7 +87,6 @@ internal object SkinScan {
 
         val found = java.util.Collections.synchronizedList(ArrayList<SkinMall.Entry>())
         val done = AtomicInteger(0)
-        val alive = AtomicBoolean(true)
         progress = Progress(0, total, 0, true)
         onProgress(progress)
 
@@ -120,7 +119,6 @@ internal object SkinScan {
             pool.shutdown()
             pool.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)
         }
-        alive.set(false)
         running = false
         val result = ArrayList(found)
         progress = Progress(total, total, result.size, false)

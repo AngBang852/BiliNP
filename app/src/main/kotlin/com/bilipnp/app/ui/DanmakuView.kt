@@ -58,14 +58,25 @@ object DanmakuFetcher {
         //   这里手写 protobuf 解析（DmSegMobileReply.elems[]），不引入 protobuf 依赖。
         val out = ArrayList<Item>()
         var index = 1
+        var emptyStreak = 0
         while (index <= 20) {                      // 最多 2 小时
             val bytes = getBytes(
                 "https://api.bilibili.com/x/v2/dm/web/seg.so?type=1&oid=" + cid +
                     "&segment_index=" + index,
             ) ?: break
-            if (bytes.isEmpty()) break
-            val items = parseSeg(bytes)
-            if (items.isEmpty()) break
+            // ★★ 2026-12-04 修（审核 P1-67）：原来是
+            //   `if (bytes.isEmpty()) break` + `if (items.isEmpty()) break` ——
+            //   视频中段某 6 分钟没人发弹幕，**后面所有分段就都不拉了**，
+            //   表现为「后半段弹幕整片消失」。
+            //   现在只有「HTTP 失败」（bytes == null）才终止；单个空段继续往下一段走，
+            //   连续两段空才判定已经到底（既不错过中段空档，也不对 10 分钟的视频空打 18 次请求）。
+            val items = if (bytes.isEmpty()) emptyList() else parseSeg(bytes)
+            if (items.isEmpty()) {
+                if (++emptyStreak >= 2) break
+                index++
+                continue
+            }
+            emptyStreak = 0
             out.addAll(items)
             index++
         }

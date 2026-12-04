@@ -401,8 +401,22 @@ object RoamFeature {
                     if (!enabled() || !HomeFilterConfig.isConfigured(config)) {
                         return@intercept chain.proceed()
                     }
-                    val src = chain.getArg(0) as? org.json.JSONArray
-                    val srcList = src ?: return@intercept chain.proceed()
+                    // ★★ 2026-12-04 修（首页过滤「从未生效」的第二根因）：
+                    //   钩点形参是 `com.alibaba.fastjson.JSONArray`（见上面 `arrCls`），
+                    //   原实现 `as? org.json.JSONArray` 恒为 null ⇒ 每张卡都直接 proceed，
+                    //   整条首页过滤一次都没跑过；而下面仍无条件 `armed = true`，
+                    //   报告里看起来是「已装好」。
+                    //
+                    //   ⚠️ 编译期**没有** fastjson 依赖（它由宿主 ClassLoader 在运行期提供），
+                    //   所以不能直接写 `as? com.alibaba.fastjson.JSONArray` —— 会 unresolved。
+                    //   这里拿到 `Any`，用 `toString()` 转成 org.json 交给既有判定链，
+                    //   回写时用 `arrCls` 反射调 `parseArray(String)`。
+                    val fastArr: Any = chain.getArg(0) ?: return@intercept chain.proceed()
+                    if (!fastArr.javaClass.name.endsWith("JSONArray")) {
+                        return@intercept chain.proceed()
+                    }
+                    val srcList = runCatching { org.json.JSONArray(fastArr.toString()) }
+                        .getOrNull() ?: return@intercept chain.proceed()
                     // 一次性证据：证明这条解析面真的在宿主首屏路径上（armed 只说明装上了）�?
                     if (homeFilterFirstCall.compareAndSet(false, true)) {
                         Logger.i(
@@ -438,7 +452,12 @@ object RoamFeature {
                         Logger.w("roam", "home_filter would empty the page -> keep original (${srcList.length()})")
                         return@intercept chain.proceed()
                     }
-                    chain.proceed(arrayOf(out))
+                    // 回写成 fastjson（形参类型），失败则原样放行 —— 绝不给宿主一个类型错的对象
+                    val back = runCatching {
+                        arrCls.getMethod("parseArray", String::class.java)
+                            .invoke(null, out.toString())
+                    }.getOrNull() ?: return@intercept chain.proceed()
+                    chain.proceed(arrayOf(back))
                 }
             HookRegistry.register(F, 5, sig, true, true,
                 reason = "home_filter armed on pegasus parser input (zero-action until keywords configured)")
@@ -479,18 +498,65 @@ object RoamFeature {
      *
      * 9.21 entryOnly 分支原先只调 [installDynFilterOnly]，`RoamUiBeautify` /
      * `CopyGuardFeature` 都没有安装点 —— 菜单里开关能点，但钩子从未装上。
+     *
+     * ## ★ 2026-12-04 下线功能清理记录（改代码 / 复查前先读这段）
+     *
+     * `install()` 里有多处「只有注释、没有 install 调用」的位置，它们**不是漏接线**，
+     * 而是功能已由用户明确删除。2026-12-04 已把这些实现整份移除：
+     *
+     * | 已删除的源文件 | 功能 | 判定依据 |
+     * | --- | --- | --- |
+     * | `roam/TrialVipFeature.kt` | 无限试用会员画质 | 2026-12-02 删除「解锁会员画质」三项 |
+     * | `roam/MemberAudioFeature.kt` + `MemberAudioPolicy.kt` | 会员音频 | 同上；菜单键无引用 |
+     * | `roam/SubtitleConfigFeature.kt` + `SubtitleConfigPolicy.kt` | 字幕语言控制 | 菜单键无引用 |
+     * | `roam/SubtitleStyleFeature.kt` + `SubtitleStyleAction.kt` + `entry/menu/SubtitleStyleMenu.kt` | 自定义字幕样式（整页无入口） | `SubtitleStyleMenu` 全仓无引用 |
+     * | `roam/SubtitleInjectFeature.kt` + `SubtitleInjectPolicy.kt` | 生成简中字幕 | 菜单键无引用 |
+     * | `roam/SubtitleTranslateFeature.kt` + `SubtitleTranslatePolicy.kt` | 字幕翻译 | 菜单键无引用 |
+     * | `roam/PlaybackSpeedFeature.kt` + `PlaybackSpeedPolicy.kt` | 记忆倍速 | `K_ROAM_PLAYBACK_SPEED` 菜单无引用 |
+     * | `roam/PinchRatioFeature.kt` + `PinchRatioPolicy.kt` | 双指缩放 | `K_ROAM_PINCH_RATIO` 菜单无引用 |
+     * | `roam/LongPressSpeedFeature.kt` + `LongPressSpeedPolicy.kt` | 长按倍速 | `K_ROAM_LONG_PRESS_SPEED` 菜单无引用 |
+     * | `roam/DynTypeAction.kt` | 动态页类型多选弹窗 | 随动态页过滤下线 |
+     * | `entry/menu/DynKeywordMenu.kt` | 动态页关键词子页 | 同上 |
+     * | `compat/CommentImageFix` / `SmallStationPostFix` / `UgcSeasonMultipartFix` / `WatchLaterFix` | 四项兼容修复 | `CompatFeature` 内已有删除注释 |
+     *
+     * **函数体已删、常量保留**：`PlayerExperience.installNoLongPressSpeed`（site13）、
+     * `DmPlayerFeature.armAiSubtitle` / `armSegmented` —— 常量仍被 `PlayerExperienceTest` /
+     * `DmPlayerPolicyTest` 守护，删了会连带删掉锚点值证据。
+     *
+     * **刻意保留的"看似字幕相关"文件**：
+     * - `SubtitleStylePolicy.kt` —— 它的 `parseColor` / `formatColor` / `hsvToHex`
+     *   被 `AppearanceScreen` / `ColorWheelDialog` / `UiRenderer` 复用（外观系统的色盘），
+     *   不是字幕专用；
+     * - `DynFilterPolicy.kt` —— 仍被 `RangeRowDecorator` 与 `shouldDropDyn` 引用。
+     *
+     * 回退：`docs/回退/20261204-清理下线功能/`（47 个文件，`main__` / `test__` 前缀）。
      */
     internal fun installMiscOnly(xp: XposedInterface, cl: ClassLoader) {
         RoamUiBeautify.install(xp, cl)
         CopyGuardFeature.install(xp, cl)
+        // 2026-12-04：禁用节日主题 = 删空间接口里的 data.common_equip。
+        // entryOnly 模式下主 install() 不跑，空间 JSON 通道也就没人装 ——
+        // 这里补上 okretro 出口（它的拦截器每次现查开关，改完免重启）。
+        runCatching { SpaceOkRetroHook.install(xp, cl) }
+        FestivalThemeFeature.install(xp, cl)
     }
 
     private fun installDynFilter(xp: XposedInterface, cl: ClassLoader) {
         val sig = "roam.dyn_filter(dynAll+dynVideo)"
+        // ★★ 2026-12-03 用户定案：动态页六项过滤（类型/关键词/时长/播放/评论/点赞）**已整块删除**，
+        //   菜单里只剩「移除 up主的推荐」（见 `DynamicMenu.kt` 类注释；`PAGE_DYN_TYPES` /
+        //   `PAGE_DYN_KEYWORD` 两个页面已无导航入口，属孤儿分派）。
+        //   ⇒ 下面这些值**故意**保持为空，它们是"下线状态"，不是漏接线。
+        //   `installDynFilter` 仍然要跑，因为「移除 up主的推荐」还要生效。
+        //   ⚠️ 若要恢复过滤，必须**同时**做两件事，只做一边就是僵尸开关：
+        //   ① 把下面三处换成从 `Prefs` 读（键见 `DynFilterPolicy` / `Prefs.K_ROAM_DYN_*`）；
+        //   ② 恢复 `DynamicMenu` 的入口行。
         val types = emptySet<Int>()
         val typesEnabled = false
         // 「按关键词过滤」四组（内容 / UP主名 / UID / 话题），�?[DynFilterPolicy.KeywordRules]�?
         // 四组各自有开关（2026-10-22 用户：子�?4 项都要有开关）——关掉的组不参与过滤�?
+        // 读配置的小工具：下线状态下**没有调用点**（恢复过滤时用它，免得重写四组拼接）。
+        @Suppress("unused")
         fun group(enabledKey: String, dataKey: String): Set<String> =
             if (Prefs.bool(enabledKey, true)) {
                 DynFilterPolicy.parseKeywords(Prefs.string(dataKey))
@@ -501,7 +567,7 @@ object RoamFeature {
             content = emptySet(), up = emptySet(), uid = emptySet(), topic = emptySet(),
             contentRegex = false,
         )
-        // 三道区间（与首页同一套键语义：开关关 = null = 不过滤）
+        // 区间过滤同样随 2026-12-03 下线（键 `roam.dyn.*_filter` 保留只为备份兼容）
         val ranges = emptyList<HomeRangeFilter.Range?>()
         val anyRange = false
         val hideUpRecommend = Prefs.bool(Prefs.K_ROAM_DYN_HIDE_UP_RECOMMEND, false)
@@ -509,13 +575,15 @@ object RoamFeature {
             HookRegistry.register(F, 8, sig, true, false, reason = "no dyn filter configured")
             return
         }
-        val regexMode = Prefs.bool(Prefs.K_ROAM_DYN_REGEX, false)
+        // 正则模式键 `roam.dyn.regex` 随过滤下线一起停用（原 `val regexMode = …` 只算不用，2026-12-04 删）
         var hooked = 0
         val ok = runCatching {
             val moss = Class.forName(DYN_MOSS, false, cl)
-            for ((method, reqSimple, replySimple, clear, addAll) in listOf(
-                Quad("dynAll", "DynAllReq", "DynAllReply", "clearDynamicList", "addAllDynamicList"),
-                Quad("dynVideo", "DynVideoReq", "DynVideoReply", "clearDynamicList", "addAllDynamicList"),
+            // ★ 2026-12-04：`Quad` 原来还带 `clear` / `addAll` 两个字段，循环体里**从未使用**
+            //   （实际改动在 `filterDynReply` 内部，方法名也写死在那里）。删掉这两个死字段。
+            for ((method, reqSimple, replySimple) in listOf(
+                Quad("dynAll", "DynAllReq", "DynAllReply"),
+                Quad("dynVideo", "DynVideoReq", "DynVideoReply"),
             )) {
                 val reqCls = Class.forName("$DYN_PKG.${reqSimple}", false, cl)
                 val replyCls = Class.forName("$DYN_PKG.${replySimple}", false, cl)
@@ -652,8 +720,6 @@ object RoamFeature {
         val method: String,
         val req: String,
         val reply: String,
-        val clear: String,
-        val addAll: String,
     )
 
     /**

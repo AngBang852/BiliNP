@@ -123,8 +123,8 @@ internal object ThumbnailLabel {
 
         val cover = usableCover(coverHint) ?: largestImage(itemView)
         if (cover == null) {
-            // 卡片还没 layout ⇒ 宽限一帧再试（分类交由重扫重新判定）
-            scheduleAfterLayout(itemView, null, alignToCover)
+            // 卡片还没 layout ⇒ 宽限一帧再试（**必须把 allowed 带上**，见 scheduleAfterLayout）
+            scheduleAfterLayout(itemView, allowed, alignToCover)
             return
         }
         val text = SponsorCategory.of(allowed)?.label ?: allowed
@@ -195,7 +195,10 @@ internal object ThumbnailLabel {
         itemView.setTag(PENDING_KEY, true)
         itemView.post {
             itemView.setTag(PENDING_KEY, null)
-            runCatching { apply(itemView, null, alignToCover) }
+            // ★ 2026-12-04 修：原来这里写死 `null`（`apply(itemView, null, …)`），
+            //   而 `apply` 的语义是「`category == null` ⇒ **清除**角标」（见它的 KDoc 与 122 行）——
+            //   等于「宽限一帧再试」变成「宽限一帧再擦掉」，封面晚到的卡片永远补不上角标。
+            runCatching { apply(itemView, category, alignToCover) }
         }
     }
 

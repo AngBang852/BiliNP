@@ -47,7 +47,10 @@ class PreviewNoticeTest {
     fun safeRoute_officialDomainsPassThrough() {
         assertEquals("/h5/upower/index", PreviewNotice.safeRoute("https", "www.bilibili.com", "/h5/upower/index"))
         assertEquals("/x", PreviewNotice.safeRoute("https", "sub.bilibili.com", "/x"))
-        assertEquals("/video/av1", PreviewNotice.safeRoute("bilibili", "any.host", "/video/av1"))
+        // ★ 2026-12-04：`bilibili://` 不再无条件放行 —— 原来这条断言钉的是
+        //   「任意深链都交给路由器」这个开放重定向行为。现在只允许充电页。
+        assertNull(PreviewNotice.safeRoute("bilibili", "any.host", "/video/av1"))
+        assertEquals("/h5/upower/index", PreviewNotice.safeRoute("bilibili", "any.host", "/h5/upower/pay"))
     }
 
     @Test

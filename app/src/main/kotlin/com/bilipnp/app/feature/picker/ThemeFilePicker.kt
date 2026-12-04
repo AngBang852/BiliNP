@@ -4,8 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import com.bilipnp.app.core.util.Logger
+import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
 
 /**
@@ -17,11 +20,18 @@ import java.lang.ref.WeakReference
  * 结果回到**宿主 Activity**（模块代码注入在 B 站进程里），所以走
  * [HostResultBridge] 的 `dispatchActivityResult` / `onActivityResult` 双钩子转发，
  * requestCode 固定 [REQUEST_CODE]，未知码一律忽略。
+ *
+ * ★ 2026-12-04 安全批1：读取加了**大小上限 + 后台线程**。原来在主线程
+ *   `bufferedReader().readText()` 整文件读入，用户在文件选择器里误选一个大文件
+ *   就会直接把宿主进程 OOM 掉（用户视角是「点选文件后 B 站闪退」）。
  */
 internal object ThemeFilePicker {
 
     private const val TAG = "picker.theme"
     const val REQUEST_CODE = 20056
+
+    /** 主题配置文本上限：再大的"主题 JSON"都不是正常输入（2 MB 已远超实际）。 */
+    private const val MAX_BYTES = 2L * 1024 * 1024
 
     private var pending: WeakReference<((String?) -> Unit)>? = null
 
@@ -61,14 +71,53 @@ internal object ThemeFilePicker {
             cb(null)
             return true
         }
-        val text = runCatching { readText(act, uri) }.getOrNull()
-        Logger.i(TAG, "theme file: " + (name(act, uri)?.take(24) ?: "-") + " len=" + (text?.length ?: -1))
-        cb(text)
+        // ① 先看 SIZE（provider 声明的大小）：超限直接失败，不进读取路径
+        val declared = sizeOf(act, uri)
+        if (declared > MAX_BYTES) {
+            Logger.w(TAG, "theme file rejected too large ($declared bytes)")
+            cb(null)
+            return true
+        }
+        // ② 读取搬后台线程，读完回主线程回调（回调方要更新 UI）
+        Thread({
+            val text = runCatching { readText(act, uri) }.getOrNull()
+            Logger.i(TAG, "theme file: " + (name(act, uri)?.take(24) ?: "-") + " len=" + (text?.length ?: -1))
+            Handler(Looper.getMainLooper()).post {
+                // 异步期间宿主 Activity 可能已被销毁：此时回调方弹窗会 BadTokenException
+                if (act.isFinishing || act.isDestroyed) cb(null) else cb(text)
+            }
+        }, "theme-file-read").apply { isDaemon = true }.start()
         return true
     }
 
+    /** provider 声明的大小；拿不到返回 -1（不当作超限）。 */
+    private fun sizeOf(ctx: Context, uri: Uri): Long = runCatching {
+        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            val idx = c.getColumnIndex(OpenableColumns.SIZE)
+            if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
+        } ?: -1L
+    }.getOrDefault(-1L)
+
+    /**
+     * 带上限的读取。
+     *
+     * 即便 provider 没给 SIZE（`-1`），这里也会在读到 [MAX_BYTES] 时中止，
+     * 所以「读多少」永远有界。
+     */
     private fun readText(ctx: Context, uri: Uri): String? = runCatching {
-        ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        ctx.contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_BYTES) throw IllegalStateException("over $MAX_BYTES bytes")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray().toString(Charsets.UTF_8)
+        }
     }.getOrNull()
 
     private fun name(ctx: Context, uri: Uri): String? = runCatching {

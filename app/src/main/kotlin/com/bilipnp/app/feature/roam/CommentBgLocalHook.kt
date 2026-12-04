@@ -480,7 +480,7 @@ internal object CommentBgLocalHook {
             return
         }
         runCatching {
-            val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+            val bmp = cachedBg(f)
             if (bmp == null) {
                 if (now - lastLog5 > 3000) {
                     lastLog5 = now
@@ -491,6 +491,33 @@ internal object CommentBgLocalHook {
             view.background = android.graphics.drawable.BitmapDrawable(view.resources, bmp)
             if (swapped2++ == 0) Logger.i(TAG, "comment_bg item applied to " + view.javaClass.simpleName)
         }.onFailure { Logger.w(TAG, "item bg failed " + it.javaClass.simpleName + " " + it.message) }
+    }
+
+    /**
+     * 卡片背景图的**单张缓存**（路径 + mtime 失效）。
+     *
+     * ★ 2026-12-04：`applyToHolder` 挂在 `onBindViewHolder` 之后，每绑一次卡就
+     * `decodeFile` 一张大图 —— 主线程磁盘 IO + 每次新分配 Bitmap，评论区滚动必然抖动。
+     * 背景图只有一张，缓存住即可。
+     *
+     * 旧图**不 recycle**：它可能仍被某个 `BitmapDrawable` 持有，回收会让 View 画崩；
+     * 交给 GC（单张图，压力可忽略）。
+     */
+    private var bgCachePath: String = ""
+    private var bgCacheStamp: Long = 0L
+    private var bgCache: android.graphics.Bitmap? = null
+
+    private fun cachedBg(f: File): android.graphics.Bitmap? {
+        val stamp = runCatching { f.lastModified() }.getOrDefault(0L)
+        val hit = bgCache
+        if (hit != null && !hit.isRecycled && bgCachePath == f.absolutePath && bgCacheStamp == stamp) {
+            return hit
+        }
+        val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        bgCache = bmp
+        bgCachePath = f.absolutePath
+        bgCacheStamp = stamp
+        return bmp
     }
 
     @Volatile
@@ -822,13 +849,19 @@ internal object CommentBgLocalHook {
                 ?: return@runCatching src
             Logger.i(TAG, "comment_bg card src=" + bmp.width + "x" + bmp.height)
             // 1) 裁出实际图案（透明包围盒）
+            //
+            // ★ 2026-12-04：原来是双重循环逐像素 `getPixel(x, y)` —— 1000×1000 的素材
+            //   就是**一百万次 JNI 调用**，而这段跑在调用线程（评论区 bind 回调）上，
+            //   首次进入或缓存失效时必然卡顿。改成按行批量 `getPixels`（每行一次 JNI）。
             var left = bmp.width
             var right = -1
             var top = bmp.height
             var bottom = -1
+            val row = IntArray(bmp.width)
             for (y in 0 until bmp.height) {
+                bmp.getPixels(row, 0, bmp.width, 0, y, bmp.width, 1)
                 for (x in 0 until bmp.width) {
-                    if (android.graphics.Color.alpha(bmp.getPixel(x, y)) <= 8) continue
+                    if (android.graphics.Color.alpha(row[x]) <= 8) continue
                     if (x < left) left = x
                     if (x > right) right = x
                     if (y < top) top = y

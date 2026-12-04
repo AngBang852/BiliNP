@@ -177,10 +177,22 @@ internal object HomeFilterFeature {
         if (!Prefs.bool(Prefs.K_ROAM_HOME_NO_AUTO_REFRESH)) return
         val value = HomeFilterPolicy.disabledRefreshValue(true) ?: return
         val root = args.getOrNull(0) as? Map<*, *> ?: return
-        val configJson = root[HomeFilterPolicy.JSON_CONFIG_KEY] as? Map<*, *> ?: return
-        if (configJson.javaClass.name != HomeFilterPolicy.CONFIG_CLASS) return
+        val configJson = root[HomeFilterPolicy.JSON_CONFIG_KEY] as? MutableMap<*, *> ?: return
+        // ★★ 2026-12-04 修（`roam.home.disable_auto_refresh` 从未生效的根因）：
+        //   原实现是 `if (configJson.javaClass.name != HomeFilterPolicy.CONFIG_CLASS) return`。
+        //   但本钩点挂在 `BaseTMApiParser#d(com.alibaba.fastjson.JSONObject)` 上，
+        //   `root["config"]` 取出来的是 **fastjson JSONObject**（Map 实现），类名永远不等于
+        //   宿主 bean 的 `com.bilibili.pegasus.api.modelv2.Config` ⇒ 判定恒为真、直接 return，
+        //   一次都没改到过。现在改成结构判定：必须含这两个刷新键之一才动手
+        //   （写错键名最多多改一个未知字段，不会误伤别的模型）。
+        //   注：该开关的菜单行已移除，只能通过配置导入 / `bilipnp-reset.txt` 开启。
+        if (!configJson.containsKey(HomeFilterPolicy.FIELD_REFRESH_ACTIVE) &&
+            !configJson.containsKey(HomeFilterPolicy.FIELD_REFRESH_APPEAR)
+        ) {
+            return
+        }
         @Suppress("UNCHECKED_CAST")
-        val mutable = configJson as? MutableMap<String, Any?> ?: return
+        val mutable = configJson as MutableMap<String, Any?>
         mutable[HomeFilterPolicy.FIELD_REFRESH_ACTIVE] = value
         mutable[HomeFilterPolicy.FIELD_REFRESH_APPEAR] = value
     }
@@ -199,25 +211,24 @@ internal object HomeFilterFeature {
     // ---- site 66：屏蔽个性化推荐指引（钩面在 JsonHookFeature） ------------------------
 
     private fun registerGuidance(cl: ClassLoader) {
-        val site = HomeFilterPolicy.SITE_GUIDANCE
-        val sig = HomeFilterPolicy.SIG_GUIDANCE
         if (!RoamFeature.enabled()) {
-            register(site, sig, false, false, GATE_OFF)
+            Logger.i("roam", "home_guidance: gate off（不登记，钩面在 JsonHookFeature）")
             return
         }
         val cls = runCatching { Class.forName(HomeFilterPolicy.GUIDANCE_CLASS, false, cl) }.getOrNull()
         if (cls == null) {
-            register(site, sig, false, false, "${HomeFilterPolicy.GUIDANCE_CLASS} not found")
+            Logger.i("roam", "home_guidance: ${HomeFilterPolicy.GUIDANCE_CLASS} not found")
             return
         }
         val on = Prefs.bool(Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE)
-        register(
-            site, sig, true, on,
-            if (on) {
-                "armed via fastjson hook (JsonHookFeature), JSON.parse → null"
-            } else {
-                "${Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE}=false（开关关闭，不丢包）"
-            },
+        // ★★ 2026-12-04 修：这里原来调 `register(SITE_GUIDANCE, SIG_GUIDANCE, …)`，
+        //   而 `JsonHookFeature`（真正挂钩面的地方）对**同一对 site/sig** 也登记了一次
+        //   ⇒ 同一个 hook id 被登记两遍，每次启动刷一条
+        //   `DUPLICATE hook id=roam.66`，第二次登记被丢弃。
+        //   登记归 JsonHookFeature，这里只留状态日志。
+        Logger.i(
+            "roam",
+            "home_guidance: host=${cls.simpleName} on=$on（登记由 JsonHookFeature 完成）",
         )
     }
 

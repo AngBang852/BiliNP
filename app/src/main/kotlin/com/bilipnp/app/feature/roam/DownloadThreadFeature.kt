@@ -42,10 +42,19 @@ internal object DownloadThreadFeature {
     internal const val SIG_MANAGER = "roam.custom_download_thread(manager.i.h pool guard)"
 
     /** 功能开关（本模块自己的键；上游没有键，这是"动作型读取点"的等价物）。 */
-    internal fun downloadThreadOn(): Boolean =
-    Prefs.bool(Prefs.K_ROAM_CUSTOM_DOWNLOAD_THREAD) ||
-        // 2026-11-05：菜单去掉开关后，只要用户点进去设过数量就视为启用
-        DownloadThreadPolicy.storedCount(Prefs.int(Prefs.K_ROAM_DOWNLOAD_THREAD_COUNT, 0)) > 0
+    internal fun downloadThreadOn(): Boolean {
+        if (Prefs.bool(Prefs.K_ROAM_CUSTOM_DOWNLOAD_THREAD)) return true
+        // ★★ 2026-12-04 修：原式是
+        //   `DownloadThreadPolicy.storedCount(Prefs.int(key, 0)) > 0`，**恒为 true** ——
+        //   `storedCount` 对「未设置/非法」回落 `DEFAULT_COUNT = 1`，而 1 > 0 永远成立。
+        //   后果不是"开关失效"，而是**默认就启用**：`shouldBypassVipGate` 恒真，
+        //   用户从没设过并发数也会被拆掉大会员下载门槛（违反「装上即无行为变化」）。
+        //   现在要求：键必须被显式写过，且值大于宿主默认档位。
+        if (!Prefs.contains(Prefs.K_ROAM_DOWNLOAD_THREAD_COUNT)) return false
+        return DownloadThreadPolicy.storedCount(
+            Prefs.int(Prefs.K_ROAM_DOWNLOAD_THREAD_COUNT),
+        ) > DownloadThreadPolicy.DEFAULT_COUNT
+    }
 
     /** 读配置里的并发数（未设/非法 → 1）。 */
     internal fun storedCount(): Int =

@@ -52,20 +52,58 @@ internal object HiloHttpTags {
         Logger.i("sponsor", "hilo tags armed=$ok ctor=${ctor != null}")
     }
 
+    /** 解析上限：超过就只重建、不解析（避免把几十 MB 的 JSON 全量遍历）。 */
+    private const val MAX_PARSE_BYTES = 2 * 1024 * 1024
+
     private fun rewrite(req: Any?, resp: Any?, ctor: java.lang.reflect.Constructor<*>?): Any? {
         if (req == null || resp == null || ctor == null) return null
-        // 只处理空间/投稿接口，避免动别的 H5 页面
+        // 只处理空间/投稿接口，避免动别的 H5 页面。
+        //
+        // ★ 2026-12-04 修：原条件是
+        //   `contains("/x/space") || contains("arc/search") || contains("space")` ——
+        //   最后一个裸 `"space"` 让前两个形同虚设：任何带 space 的 URL
+        //   （`workspace`、`namespace`、`/x/v2/space/*` 之外的各种 H5 请求）都会命中，
+        //   然后对整份 JSON 做全树遍历。现在收窄成真正的路径片段。
         val uri = runCatching { CompatReflect.getField(req, "a")?.toString().orEmpty() }.getOrNull().orEmpty()
         val lower = uri.lowercase()
-        if (!(lower.contains("/x/space") || lower.contains("arc/search") || lower.contains("space"))) return null
+        val isSpace = lower.contains("/x/space") ||
+            lower.contains("/x/v2/space") ||
+            lower.contains("/space/") ||
+            lower.contains("arc/search")
+        if (!isSpace) return null
         val respCls = ctor.declaringClass
         if (!respCls.isInstance(resp)) return null
         val stream = runCatching { CompatReflect.getField(resp, "d") as? java.io.InputStream }.getOrNull() ?: return null
-        val bytes = runCatching {
-            val out = ByteArrayOutputStream()
-            stream.copyTo(out)
-            out.toByteArray()
-        }.getOrNull() ?: return null
+        // 读到上限为止；超限时**不解析**，但仍要把「已读 + 剩余」拼回去（见下面的 overflow 分支）
+        val head = ByteArrayOutputStream()
+        var total = 0
+        var overflow = false
+        runCatching {
+            val buf = ByteArray(8 * 1024)
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_PARSE_BYTES) {
+                    overflow = true
+                    break
+                }
+                head.write(buf, 0, n)
+            }
+        }.getOrElse { return null }
+        val bytes = head.toByteArray()
+        if (overflow) {
+            // 原流已被读掉前 MAX_PARSE_BYTES 字节：拼回完整流再重建，宿主拿到的内容不变
+            val merged = java.io.SequenceInputStream(java.io.ByteArrayInputStream(bytes), stream)
+            val code = runCatching { (CompatReflect.getField(resp, "a") as? Number)?.toInt() ?: 200 }
+                .getOrDefault(200)
+            val msg = runCatching { CompatReflect.getField(resp, "b")?.toString().orEmpty() }.getOrNull().orEmpty()
+            @Suppress("UNCHECKED_CAST")
+            val headers = runCatching { CompatReflect.getField(resp, "c") as? Map<String, String> }
+                .getOrNull() ?: emptyMap()
+            Logger.w("sponsor", "hilo tags: body over $MAX_PARSE_BYTES, skip parse")
+            return runCatching { ctor.newInstance(code, msg, headers, merged) }.getOrNull()
+        }
         val text = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull() ?: return null
         var changed = false
         val root = runCatching { JSONObject(text) }.getOrNull()

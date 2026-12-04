@@ -5,7 +5,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.os.Binder
 import android.os.ParcelFileDescriptor
+import android.os.Process
+import com.bilipnp.app.core.framework.HOST_PACKAGE
+import com.bilipnp.app.core.util.Logger
 import java.io.File
 
 /**
@@ -32,22 +36,86 @@ import java.io.File
  * content://com.bilipnp.app.assets/webui/index.html
  * content://com.bilipnp.app.assets/lib/arm64-v8a/libdexkit.so
  * ```
+ *
+ * ## ⚠️ 为什么不能加 signature 级权限（2026-12-04 安全批1）
+ *
+ * 这个 provider 的**调用方是宿主进程**（`tv.danmaku.bili`），而宿主与模块**签名不同**。
+ * 一旦声明 `android:permission="…signature"`，宿主立刻被系统拒掉 ⇒
+ * 「页面读取失败」与「dexkit 解不出 so」会**同时复发**（2026-11-12 那个事故）。
+ * 因此这里改为**在进程内做调用方判定 + 路径白名单**：
+ *
+ * 1. 调用方 UID 必须属于 `tv.danmaku.bili` / 本模块 / root / adb shell；
+ * 2. 只放行 [ALLOWED_PATHS] 里的资源，其余一律 null（= 不存在）。
+ *
+ * 白名单与 [ModuleAssets.open] 的 require 校验保持一致（那边多一条 `lib/` 例外，
+ * 因为 `lib/` 只走本 provider 这一条链路）。
  */
 class AssetProvider : ContentProvider() {
 
     companion object {
         const val AUTHORITY = "com.bilipnp.app.assets"
+
+        private const val MODULE_PACKAGE = "com.bilipnp.app"
+
+        /** 允许被跨进程读取的资源路径（与 ModuleAssets 的白名单同源）。 */
+        private val ALLOWED_PATHS = listOf(
+            Regex("""webui/[A-Za-z0-9_.-]+"""),
+            Regex("""fonts/[A-Za-z0-9_.-]+"""),
+            Regex("""backgrounds/2233_[1-8]\.jpg"""),
+            Regex("""lib/(arm64-v8a|armeabi-v7a|x86|x86_64)/libdexkit\.so"""),
+        )
+
+        private val EXACT_PATHS = setOf("player.html", "hls.min.js")
+
+        /** 单次可读的最大字节数（防止被当成大文件下载器）。 */
+        private const val MAX_BYTES = 8L * 1024 * 1024
+
+        /** 路径是否在白名单内。 */
+        internal fun isAllowedPath(path: String): Boolean =
+            path in EXACT_PATHS || ALLOWED_PATHS.any { it.matches(path) }
     }
 
     override fun onCreate(): Boolean = true
 
+    /**
+     * 调用方是否可信。
+     *
+     * - 本模块进程自读（`Process.myUid()`）；
+     * - root（0）与 adb shell（2000）—— 两者本来就能读 `/data/app`，不构成新暴露面，
+     *   且真机验收脚本依赖它；
+     * - 宿主包名或本模块包名（`getPackagesForUid`）。
+     *
+     * 其余一律拒绝。判定失败（uid 未知、PM 抛异常）按**不可信**处理（fail-closed）。
+     */
+    private fun callerAllowed(): Boolean {
+        val uid = runCatching { Binder.getCallingUid() }.getOrDefault(-1)
+        if (uid < 0) return false
+        if (uid == 0 || uid == 2000) return true
+        if (uid == Process.myUid()) return true
+        val pkgs = runCatching {
+            context?.packageManager?.getPackagesForUid(uid)
+        }.getOrNull() ?: return false
+        return pkgs.any { it == HOST_PACKAGE || it == MODULE_PACKAGE }
+    }
+
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
         val ctx = context ?: return null
+        if (!callerAllowed()) {
+            Logger.w("ui", "asset provider: rejected caller uid")
+            return null
+        }
         val path = uri.path?.removePrefix("/") ?: return null
-        if (path.isBlank()) return null
+        if (path.isBlank() || !isAllowedPath(path)) {
+            Logger.w("ui", "asset provider: rejected path")
+            return null
+        }
         val file = runCatching {
             if (path.startsWith("lib/")) libFromApk(ctx, path) else assetToCache(ctx, path)
         }.getOrNull() ?: return null
+        if (file.length() > MAX_BYTES) {
+            Logger.w("ui", "asset provider: file too large")
+            return null
+        }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
@@ -57,7 +125,10 @@ class AssetProvider : ContentProvider() {
         val out = File(File(ctx.cacheDir, "asset-serve"), safe)
         val assets = ctx.assets
         val stamp = runCatching {
-            assets.open(path).use { it.available().toLong() }
+            assets.open(path).use { probe ->
+                // 用流长度当版本戳：APK 更新后 assets 内容变化会被这里发现
+                probe.available().toLong()
+            }
         }.getOrDefault(0L)
         if (out.isFile && out.length() > 0 && stamp > 0 && out.length() == stamp) return out
         out.parentFile?.mkdirs()
@@ -73,6 +144,7 @@ class AssetProvider : ContentProvider() {
         val entryName = path // lib/<abi>/libdexkit.so
         java.util.zip.ZipFile(apk).use { zip ->
             val entry = zip.getEntry(entryName) ?: error("absent: $entryName")
+            if (entry.size > MAX_BYTES) error("too large: $entryName")
             zip.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
         }
         return out

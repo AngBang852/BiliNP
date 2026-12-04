@@ -55,8 +55,7 @@ internal object RangeRowDecorator {
         HomeFilterConfig.KEY_UP,
         HomeFilterConfig.KEY_CATEGORIES,
         HomeFilterConfig.KEY_CHANNELS,
-        // 关注页（2026-10-22）：类型/关键词都是弹窗行，同样不要 `>`
-        com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_TYPES_ENABLED,
+        // 2026-12-04：关注页（`roam.dyn.*`）的键随动态页过滤下线一起移除。
     )
     /** 已处理过 chevron 的行（避免重复打日志刷屏）。 */
     private val chevronLogged: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -70,15 +69,7 @@ internal object RangeRowDecorator {
         // ★ 2026-10-22 用户：「按点赞数过滤没有输入框么？和按评论数一样啊」——
         //   新加的行必须登记在这里，否则 RangeRowDecorator 不重建该行 ⇒ 没有上限/下限输入框。
         HomeFilterConfig.KEY_LIKE_FILTER to HomeFilterConfig.KEY_LIKE_RANGE,
-        // 关注页四道区间（2026-10-22 照首页铺开）
-        com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_DUR_FILTER
-            to com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_DUR_RANGE,
-        com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_PLAY_FILTER
-            to com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_PLAY_RANGE,
-        com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_COMMENT_FILTER
-            to com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_COMMENT_RANGE,
-        com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_LIKE_FILTER
-            to com.bilipnp.app.feature.roam.DynFilterPolicy.KEY_LIKE_RANGE,
+        // 2026-12-04：关注页四道区间（`roam.dyn.*`）随动态页过滤下线一起移除。
     )
 
 

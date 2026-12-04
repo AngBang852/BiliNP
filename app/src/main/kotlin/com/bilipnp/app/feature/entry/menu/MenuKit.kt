@@ -69,9 +69,6 @@ internal object MenuKit {
     /** 「美化 → 自定义主题色」子页（2026-11-09 用户：「自定义颜色也要去主题颜色界面设置」）。 */
     const val PAGE_THEME_COLOR = "beauty:color"
 
-    /** 「美化 → 历史主题仓库」子页（原「从主题仓库选择」，2026-11-09 改名并改子页）。 */
-    const val PAGE_THEME_REPO = "beauty:repo"
-
     /** 「美化 → 本地装扮库」子页（原「装扮库（离线）」，2026-11-09 改名并改子页）。 */
     const val PAGE_SKIN_LIB = "beauty:skinlib"
 

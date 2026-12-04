@@ -369,10 +369,29 @@ internal object SearchPurifyHost {
         var armedCount = 0
         for (name in listOf("getWord", "getValue", "getShow")) {
             val method = runCatching { cls.getMethod(name) }.getOrNull() ?: continue
+            // ★★ 2026-12-04 修：原来这三个 getter 一律返回 `""`。
+            //   `getShow` 若是 `boolean`（字段名 show 的常规形态），宿主拿到 String
+            //   会在 `checkcast` / 拆箱处抛 `ClassCastException` —— 直接崩搜索页。
+            //   现在按**返回类型**给对应的空值；类型不认识就跳过该 getter（宁可不拦，也不崩）。
+            val rt = method.returnType
+            val emptyValue: Any? = when {
+                rt == java.lang.Boolean.TYPE || rt == java.lang.Boolean::class.java -> false
+                rt == java.lang.Integer.TYPE || rt == java.lang.Integer::class.java -> 0
+                rt == java.lang.Long.TYPE || rt == java.lang.Long::class.java -> 0L
+                rt == String::class.java -> ""
+                else -> null
+            }
+            if (emptyValue == null) {
+                Logger.w(
+                    "adblock",
+                    "search words: $name() 返回 ${rt.simpleName}，无法安全置空，跳过",
+                )
+                continue
+            }
             xp.hook(method)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_WORDS_GETTER, "$SIG_WORDS_GETTER#$name"))
-                .intercept { chain -> if (inputTextOn()) "" else chain.proceed() }
+                .intercept { chain -> if (inputTextOn()) emptyValue else chain.proceed() }
             armedCount++
         }
         if (armedCount == 0) "DefaultWordsReply getters not resolvable" else null

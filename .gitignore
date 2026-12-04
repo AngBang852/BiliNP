@@ -30,6 +30,10 @@ docs/**/*.png
 docs/**/*.jpg
 docs/**/*.jpeg
 docs/**/*.webp
+# 设计素材（字体几十 MB、图源十几 MB）只在本机，不进仓库
+docs/素材/
+docs/**/*.ttf
+docs/**/*.otf
 tools/fonts/
 
 # ---- One-off local probe scripts ----

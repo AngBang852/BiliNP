@@ -114,26 +114,34 @@ internal object LocalImagePicker {
             cb?.invoke(null)
             return true
         }
-        val picked = runCatching { import(activity, data.data!!) }.getOrElse {
-            Logger.w("webui", "custom bg import failed: ${it.javaClass.simpleName}: ${it.message}")
-            fb?.invoke("图片读取失败：${it.javaClass.simpleName}")
-            null
-        }
-        if (picked != null) {
-            // 切到「本地模式」：background = 0，MenuBridge.wallpaper() 见 0 读 custom_bg.jpg。
-            // init 幂等（已初始化则跳过）；确保宿主进程里冷回调也能落盘。
-            // ★ 2026-11-13：只有「换模块壁纸」这条用法的请求码才切壁纸。
-            //   空间头图（[CODE_SPACE_BG]）只是借这个选择器取一张图，
-            //   之前一起把 `UiPrefs.background` 改成 0 —— 用户反馈
-            //   「选本地图片设置的头图，模块菜单背景也跟着变了」。
-            if (code != CODE_SPACE_BG) {
-                runCatching {
-                    UiPrefs.init(activity)
-                    UiPrefs.update { it.copy(background = 0) }
+        // ★★ 2026-12-04 修（审核 P1-52）：`import()` 会 `readBytes` 整张图（手机相册常见
+        //   十几 MB）+ `BitmapFactory` 解一次 bounds + `writeBytes` + Base64 编码，
+        //   原来**全在主线程**（Activity 结果回调里）⇒ 选完图界面卡住甚至 ANR。
+        //   现在整段搬后台，结果回主线程回调。
+        Thread({
+            val picked = runCatching { import(activity, data.data!!) }.getOrElse {
+                Logger.w("webui", "custom bg import failed: ${it.javaClass.simpleName}: ${it.message}")
+                null
+            }
+            if (picked != null) {
+                // 切到「本地模式」：background = 0，MenuBridge.wallpaper() 见 0 读 custom_bg.jpg。
+                // init 幂等（已初始化则跳过）；确保宿主进程里冷回调也能落盘。
+                // ★ 2026-11-13：只有「换模块壁纸」这条用法的请求码才切壁纸。
+                //   空间头图（[CODE_SPACE_BG]）只是借这个选择器取一张图，
+                //   之前一起把 `UiPrefs.background` 改成 0 —— 用户反馈
+                //   「选本地图片设置的头图，模块菜单背景也跟着变了」。
+                if (code != CODE_SPACE_BG) {
+                    runCatching {
+                        UiPrefs.init(activity)
+                        UiPrefs.update { it.copy(background = 0) }
+                    }
                 }
             }
-        }
-        cb?.invoke(picked)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (picked == null) fb?.invoke("图片读取失败")
+                cb?.invoke(picked)
+            }
+        }, "bg-import").apply { isDaemon = true }.start()
         return true
     }
 

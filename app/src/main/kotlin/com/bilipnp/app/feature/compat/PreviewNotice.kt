@@ -46,6 +46,9 @@ internal object PreviewNotice {
     internal const val HOST_CONTAINER_ID = "videoview_container_page"
     internal const val HOST_PACKAGE = "tv.danmaku.bili"
 
+    // ★ 2026-12-04：`data class` + internal 构造器会让生成的 `copy()` 暴露成 public
+    //   （Kotlin 2.2 起是错误）。加注解保持 copy 的可见性与构造器一致。
+    @ConsistentCopyVisibility
     internal data class Notice internal constructor(internal val message: String, internal val link: String)
 
     internal class Lookup internal constructor(internal val present: Boolean, internal val value: Notice?)
@@ -156,7 +159,16 @@ internal object PreviewNotice {
 
     /** 纯路由判定：返回重写后的 path 或 null（不放行）。 */
     internal fun safeRoute(scheme: String?, host: String?, path: String?): String? {
-        if (scheme == "bilibili") return path
+        // ★★ 2026-12-04 修（审核 P1-43）：原来 `scheme == "bilibili"` 直接 `return path`，
+        //   host 与 path **都不校验** —— 服务端下发的任意 `bilibili://…` 深链都会被
+        //   `BLRouter.routeTo` 执行，等于一个开放重定向面（可用来拉起任意宿主页面）。
+        //   这条横幅的语义只有「充电」，所以与 https 分支共用同一套 `/h5/upower/` 白名单；
+        //   不在白名单里就返回 null（按钮不可点），绝不交给路由器。
+        if (scheme == "bilibili") {
+            val p = path ?: return null
+            if (!p.startsWith("/h5/upower/")) return null
+            return if (p == "/h5/upower/pay") "/h5/upower/index" else p
+        }
         if (scheme == "https" && host != null &&
             (host == "www.bilibili.com" || host.endsWith(".bilibili.com"))
         ) {

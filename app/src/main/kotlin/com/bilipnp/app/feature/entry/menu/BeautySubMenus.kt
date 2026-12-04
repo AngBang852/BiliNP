@@ -12,7 +12,6 @@ import com.bilipnp.app.feature.roam.SkinIndex
 import com.bilipnp.app.feature.roam.SkinMall
 import com.bilipnp.app.feature.roam.ThemeApplyFeature
 import com.bilipnp.app.feature.roam.ThemeImportPolicy
-import com.bilipnp.app.feature.roam.ThemeRepo
 import com.bilipnp.app.feature.roam.ThemeRepoAction
 import com.bilipnp.app.ui.nativeui.UiNode
 
@@ -21,7 +20,6 @@ import com.bilipnp.app.ui.nativeui.UiNode
  *
  * ```
  * 导入主题     → PAGE_THEME_IMPORT   粘贴框 + 确定 / 选文件
- * 历史主题仓库 → PAGE_THEME_REPO     进页面即拉列表
  * 本地装扮库   → PAGE_SKIN_LIB       搜索 + 刷新按钮 + 分页 + 点条目进详情
  * 装扮详情     → PAGE_SKIN_DETAIL_PREFIX+id   全部部件，逐项应用/保存
  * ```
@@ -400,10 +398,15 @@ internal object BeautySubMenus {
                             },
                             UiNode.Buttons.Item(label = "删除", danger = true) {
                                 confirmDelete(ctx, name) { _ ->
+                                    // ★★ 2026-12-04 修（审核 P1-61）：原来用**渲染时捕获的下标 `i`**
+                                    //   去 `list.removeAt(i)`。而 `rememberCat` / `applyLocalGarb`
+                                    //   会 `add(0, …)` 置顶插入 —— 渲染之后只要应用过新条目，
+                                    //   同一个下标就指向**另一条记录**，删掉的是别人的主题。
+                                    //   改成按 url 精确匹配（重复 url 一并清掉更安全）。
                                     val list = catList(canonCat(cat)).toMutableList()
-                                    if (i in list.indices) list.removeAt(i)
+                                    val removed = list.removeAll { it.optString("url") == url }
                                     saveCatList(canonCat(cat), list)
-                                    MenuKit.toast(ctx, "已移除")
+                                    MenuKit.toast(ctx, if (removed) "已移除" else "这条已不在列表里")
                                     refresh()
                                 }
                             },
@@ -460,17 +463,25 @@ internal object BeautySubMenus {
                 val pack = packs.firstOrNull { it.first == name }
                     ?: packs.firstOrNull { it.second.any { item -> item.url == url } }
                 if (pack != null) {
-                    com.bilipnp.app.feature.roam.LocalEmotes.remember(
+                    val saved = com.bilipnp.app.feature.roam.LocalEmotes.remember(
                         pack.first, pack.second.map { it.url }, pack.second.map { it.name },
                     )
                     Prefs.putLocal("roam.emoji_applied_pack", pack.first)
-                    MenuKit.toast(ctx, "已应用「" + pack.first + "」到本地表情面板")
+                    MenuKit.toast(
+                        ctx,
+                        if (saved) "已应用「" + pack.first + "」到本地表情面板"
+                        else "本地表情存储已满，未能保存（可先清空部分表情）",
+                    )
                 } else if (url.startsWith("http")) {
-                    com.bilipnp.app.feature.roam.LocalEmotes.remember(
+                    val saved = com.bilipnp.app.feature.roam.LocalEmotes.remember(
                         name, listOf(url), listOf(name),
                     )
                     Prefs.putLocal("roam.emoji_applied_pack", name)
-                    MenuKit.toast(ctx, "已应用「" + name + "」（只有 1 张图）")
+                    MenuKit.toast(
+                        ctx,
+                        if (saved) "已应用「" + name + "」（只有 1 张图）"
+                        else "本地表情存储已满，未能保存（可先清空部分表情）",
+                    )
                 } else {
                     MenuKit.toast(ctx, "这条记录没有图片地址")
                 }
@@ -1043,7 +1054,7 @@ internal object BeautySubMenus {
                 },
             ),
         )
-        nodes.add(
+                nodes.add(
             UiNode.MenuButtons(
                 title = "",
                 key = "beauty:dcards_menu",
@@ -1056,8 +1067,8 @@ internal object BeautySubMenus {
                     ),
                     UiNode.MenuButtons.Item(
                         label = "排序",
-                        current = com.bilipnp.app.feature.roam.CatalogSort
-                            .labelOf(Prefs.int(Prefs.K_DCARD_SORT, 0)),
+                        onlyValue = true,
+                        current = Prefs.int(Prefs.K_DCARD_SORT, 0).toString(),
                         options = com.bilipnp.app.feature.roam.CatalogSort.LABELS
                             .mapIndexed { i, s -> i.toString() to s },
                         onPick = { v ->
@@ -1070,11 +1081,11 @@ internal object BeautySubMenus {
             ),
         )
         if (dcRefreshing) {
-            nodes.add(UiNode.Note("正在拉取全量收藏集目录…（可继续浏览，完成会自动刷新）"))
+            nodes.add(UiNode.Note("正在拉取全量收藏集目录…（可继续浏览，完成会自动刷新）", inCard = true))
         }
         val all = idx.all(ctx)
         if (all.isEmpty()) {
-            nodes.add(UiNode.Note("目录还是空的。点上面的「刷新目录」拉取全量收藏集。"))
+            nodes.add(UiNode.Note("目录还是空的。点上面的「刷新目录」拉取全量收藏集。", inCard = true))
             return nodes
         }
         val sortVal = com.bilipnp.app.feature.roam.CatalogSort.valueOf(
@@ -1096,13 +1107,14 @@ internal object BeautySubMenus {
         }
         nodes.add(
             UiNode.Note(
-                "目录 " + all.size + " 个收藏集 · 上次刷新 " + atText +
-                    " · 排序 " + com.bilipnp.app.feature.roam.CatalogSort
-                    .labelOf(Prefs.int(Prefs.K_DCARD_SORT, 0)),
+                // 2026-12-04：排序改成直接写在按钮上，这行不再重复
+                "目录 " + all.size + " 个收藏集 · 上次刷新 " + atText,
+                inCard = true,
             ),
         )
         nodes.add(
             pagerRow(
+                ctx = ctx,
                 key = "beauty:dcards_pager",
                 page = page,
                 pages = pages,
@@ -1111,12 +1123,12 @@ internal object BeautySubMenus {
                     MenuKit.toast(ctx, "第 " + (target + 1) + " 页")
                     refresh()
                 },
-                onInfo = { MenuKit.toast(ctx, "共 " + filtered.size + " 个收藏集") },
             ),
         )
+        nodes.add(UiNode.Pinned())
         val slice = filtered.drop(page * PAGE_SIZE).take(PAGE_SIZE)
         if (slice.isEmpty()) {
-            nodes.add(UiNode.Note("没有匹配的收藏集"))
+            nodes.add(UiNode.Note("没有匹配的收藏集", inCard = true))
         } else {
             for (e in slice) {
                 nodes.add(
@@ -1911,109 +1923,6 @@ internal object BeautySubMenus {
         UiNode.Note("导入后到「我的主题」里切换"),
     )
 
-    // ---- 历史主题仓库 -----------------------------------------------------
-
-    fun themeRepo(ctx: Context, cl: ClassLoader): List<UiNode> {
-        val names = GarbColorOverride.repoNames()
-        // 2026-11-10 用户：点进去就应该显示列表 —— 空列表时自动拉一次
-        // ★ 2026-11-10 修「一直跳动」：拉取失败时 `names` 仍为空，旧写法会：
-        //   拉 → 失败 → 置 false → refresh → 又是空 → 再拉 …… 无限循环。
-        //   现在失败也记一个标记，本次进页面不再自动重试（要重试走「重新拉取列表」按钮）。
-        if (names.isEmpty() &&
-            !Prefs.bool("roam.repo_loading") &&
-            !Prefs.bool("roam.repo_auto_failed")
-        ) {
-            Prefs.putLocal("roam.repo_loading", true)
-            Thread {
-                val list = runCatching { ThemeRepo.list() }.getOrDefault(emptyList())
-                GarbColorOverride.saveRepoNames(list)
-                Prefs.putLocal("roam.repo_loading", false)
-                if (list.isEmpty()) {
-                    Prefs.putLocal("roam.repo_auto_failed", true)
-                    Logger.w("entry", "repo auto list empty -> stop auto retry")
-                }
-                Logger.i("entry", "repo auto list=" + list.size)
-                if (list.isNotEmpty()) refresh()
-            }.apply { isDaemon = true }.start()
-        }
-
-        val q = Prefs.string(K_REPO_QUERY).trim()
-        val filtered = if (q.isEmpty()) names else names.filter { it.contains(q, true) }
-
-        val nodes = ArrayList<UiNode>()
-        // 搜索框 + 紧挨着的「搜索」按钮（2026-11-24）
-        nodes.add(
-            UiNode.SearchBox(
-                title = "",
-                key = K_REPO_QUERY,
-                hint = "输入主题名关键词，留空列出全部",
-                read = { Prefs.string(K_REPO_QUERY) },
-                write = { Prefs.putLocal(K_REPO_QUERY, it) },
-                onSearch = {
-                    repoPage = 0
-                    refresh()
-                },
-            ),
-        )
-        nodes.add(
-            UiNode.MenuButtons(
-                title = "",
-                key = "beauty:repo_menu",
-                items = listOf(
-                    UiNode.MenuButtons.Item(
-                        label = "重新拉取列表",
-                        current = "",
-                        options = emptyList(),
-                        onPick = {
-                            MenuKit.toast(ctx, "正在拉取…")
-                            Prefs.putLocal("roam.repo_auto_failed", false)
-                            Thread {
-                                val list = runCatching { ThemeRepo.list() }.getOrDefault(emptyList())
-                                GarbColorOverride.saveRepoNames(list)
-                                Logger.i("entry", "repo list=" + list.size)
-                                refresh()
-                                MenuKit.toast(ctx, "拉到 " + list.size + " 个主题")
-                            }.apply { isDaemon = true }.start()
-                        },
-                    ),
-                ),
-            ),
-        )
-        val pages = ((filtered.size + REPO_PAGE_SIZE - 1) / REPO_PAGE_SIZE).coerceAtLeast(1)
-        var page = repoPage
-        if (page !in 0 until pages) page = 0
-
-        nodes.add(
-            pagerRow(
-                key = "beauty:repo_pager",
-                page = page,
-                pages = pages,
-                onJump = { target ->
-                    repoPage = target
-                    MenuKit.toast(ctx, "第 " + (target + 1) + " 页")
-                    refresh()
-                },
-                onInfo = { MenuKit.toast(ctx, "共 " + filtered.size + " 个主题") },
-            ),
-        )
-
-        if (filtered.isEmpty()) {
-            nodes.add(UiNode.Note("正在读取主题列表…"))
-        } else {
-            for (name in filtered.drop(page * REPO_PAGE_SIZE).take(REPO_PAGE_SIZE)) {
-                nodes.add(
-                    UiNode.Action(title = name, key = "beauty:repo:" + name, summary = "") {
-                        MenuKit.toast(ctx, "正在下载「$name」…")
-                        Thread {
-                            MenuKit.toast(ctx, ThemeRepoAction.applyFromRepo(ctx, name))
-                        }.apply { isDaemon = true }.start()
-                    },
-                )
-            }
-        }
-        return nodes
-    }
-
     // ---- 本地装扮库 -------------------------------------------------------
 
     /** 每页显示多少套（2026-11-10 加分页）。 */
@@ -2027,11 +1936,6 @@ internal object BeautySubMenus {
 
     /** 收藏集搜索词（内存，不落盘）。 */
     @Volatile private var dcardQuery: String = ""
-
-    /** 历史主题仓库：每页条数 / 页码 / 搜索词。 */
-    private const val REPO_PAGE_SIZE = 20
-    @Volatile private var repoPage = 0
-    private const val K_REPO_QUERY = "roam.repo_query"
 
     /** 当前页码（0 起）—— 放内存里，避免被配置白名单/类型问题卡住。 */
     @Volatile private var skinPage = 0
@@ -2154,7 +2058,7 @@ internal object BeautySubMenus {
                 },
             ),
         )
-        // 刷新目录 / 排序 / 筛选：并排一行
+                // 刷新目录 / 排序 / 筛选：并排一行
         nodes.add(
             UiNode.MenuButtons(
                 title = "",
@@ -2179,8 +2083,8 @@ internal object BeautySubMenus {
                     ),
                     UiNode.MenuButtons.Item(
                         label = "排序",
-                        current = com.bilipnp.app.feature.roam.CatalogSort
-                            .labelOf(Prefs.int(Prefs.K_SKINLIB_SORT, 0)),
+                        onlyValue = true,
+                        current = Prefs.int(Prefs.K_SKINLIB_SORT, 0).toString(),
                         options = com.bilipnp.app.feature.roam.CatalogSort.LABELS
                             .mapIndexed { i, s -> i.toString() to s },
                         onPick = { v ->
@@ -2191,7 +2095,8 @@ internal object BeautySubMenus {
                     ),
                     UiNode.MenuButtons.Item(
                         label = "筛选",
-                        current = partLabel,
+                        onlyValue = true,
+                        current = Prefs.int("roam.skinlib.part", 0).toString(),
                         options = (listOf("全部") + PartIndex.PARTS.map { it.first })
                             .mapIndexed { i, s -> i.toString() to s },
                         onPick = { v ->
@@ -2207,13 +2112,13 @@ internal object BeautySubMenus {
         )
                 nodes.add(
             UiNode.Note(
+                // 2026-12-04 用户：「按钮下面的在线什么本地那一行字就不要显示排序、筛选了」。
+                // 排序/筛选现在直接写在按钮上，这行再重复一遍是噪音；只留数量与搜索词。
                 "在线 " + SkinMall.count() + " 套 · 本地 " + SkinIndex.count(ctx) + " 套" +
                     (if (q.isEmpty()) "" else " · 搜索「$q」") +
-                    " · 排序 " + com.bilipnp.app.feature.roam.CatalogSort
-                    .labelOf(Prefs.int(Prefs.K_SKINLIB_SORT, 0)) +
-                    " · 筛选 " + partLabel +
-                    (if (partKey.isEmpty()) "" else "（已索引 " + PartIndex.indexedCount(ctx) + " 套" +
-                        (if (indexingAll) "，索引中…" else "") + "）"),
+                    (if (partKey.isEmpty()) "" else " · 已索引 " + PartIndex.indexedCount(ctx) + " 套" +
+                        (if (indexingAll) "（索引中…）" else "")),
+                inCard = true,
             ),
         )
 
@@ -2238,6 +2143,7 @@ internal object BeautySubMenus {
 
         nodes.add(
             pagerRow(
+                ctx = ctx,
                 key = "beauty:skinlib_pager",
                 page = page,
                 pages = pages,
@@ -2246,13 +2152,13 @@ internal object BeautySubMenus {
                     MenuKit.toast(ctx, "第 " + (target + 1) + " 页")
                     refresh()
                 },
-                onInfo = { MenuKit.toast(ctx, "共 " + filtered.size + " 套") },
             ),
         )
-
+        nodes.add(UiNode.Pinned())
+        
         val slice = filtered.drop(page * PAGE_SIZE).take(PAGE_SIZE)
         if (slice.isEmpty()) {
-            nodes.add(UiNode.Note("没有匹配的装扮"))
+            nodes.add(UiNode.Note("没有匹配的装扮", inCard = true))
         } else {
             for ((id, name) in slice) {
                 // 2026-11-10 用户：点条目不再直接应用，进详情子页
@@ -2584,24 +2490,88 @@ internal object BeautySubMenus {
      *
      * 标签用符号：⏮ ◀ ▮N/M▮ ▶ ⏭ —— 一行放下，不占地方。
      */
+    /**
+     * 翻页条（2026-12-04 重做，见 [UiNode.Pager]）。
+     *
+     * 原来这里是 `UiNode.Buttons` 塞五个等宽胶囊（`⏮ ◀ 1/205 ▶ ⏭`）：
+     * 页码和箭头一样宽、边界不置灰、页码点了只能弹一句「共 N 个」。
+     * 现在交给 [UiNode.Pager] 渲染成「四个自绘箭头 + 中间可点页码」，
+     * 点页码直接弹数字输入框跳页。
+     */
     private fun pagerRow(
+        ctx: Context,
         key: String,
         page: Int,
         pages: Int,
         onJump: (Int) -> Unit,
-        onInfo: () -> Unit,
-    ): UiNode = UiNode.Buttons(
-        title = "",
+    ): UiNode = UiNode.Pager(
         key = key,
-        summary = "",
-        items = listOf(
-            UiNode.Buttons.Item(label = "⏮") { if (page > 0) onJump(0) },
-            UiNode.Buttons.Item(label = "◀") { if (page > 0) onJump(page - 1) },
-            UiNode.Buttons.Item(label = (page + 1).toString() + "/" + pages) { onInfo() },
-            UiNode.Buttons.Item(label = "▶") { if (page < pages - 1) onJump(page + 1) },
-            UiNode.Buttons.Item(label = "⏭") { if (page < pages - 1) onJump(pages - 1) },
-        ),
+        page = page,
+        pages = pages,
+        onJump = onJump,
+        onPick = { promptPage(ctx, page, pages, onJump) },
     )
+
+    /**
+     * 「跳到第几页」输入框。
+     *
+     * 用 `AlertDialog` + 单行 `EditText`：宿主没有可复用的输入控件，
+     * 而 `MenuKit.toast` 已经证明在宿主页面上弹系统对话框是稳的
+     * （`chooseDialog` 用的是同一套 `resolveHostActivity` 解析）。
+     *
+     * 输入容错：只认数字，超范围自动夹到 `1..pages`；回车等同「确定」。
+     */
+    private fun promptPage(ctx: Context, page: Int, pages: Int, onJump: (Int) -> Unit) {
+        val act = resolveHostActivity(ctx)
+        if (act == null) {
+            MenuKit.toast(ctx, "当前界面不可用，重进设置页再试")
+            return
+        }
+        act.runOnUiThread {
+            runCatching {
+                val input = android.widget.EditText(act).apply {
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    setText((page + 1).toString())
+                    setSelection(text.length)
+                    hint = "1 ~ $pages"
+                    setSingleLine(true)
+                }
+                val pad = (16 * act.resources.displayMetrics.density).toInt()
+                val box = android.widget.FrameLayout(act).apply {
+                    setPadding(pad, pad / 2, pad, 0)
+                    addView(input, android.widget.FrameLayout.LayoutParams(-1, -2))
+                }
+                val dialog = android.app.AlertDialog.Builder(act)
+                    .setTitle("跳到第几页（共 $pages 页）")
+                    .setView(box)
+                    .setPositiveButton("跳转", null)
+                    .setNegativeButton("取消", null)
+                    .create()
+                // setPositiveButton(null) + 手动接管：默认实现会无条件关框，
+                // 输入非法时我们想让框留着。
+                dialog.setOnShowListener {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val n = input.text.toString().trim().toIntOrNull()
+                        if (n == null || n < 1 || n > pages) {
+                            input.error = "请输入 1 ~ $pages"
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        onJump(n - 1)
+                    }
+                }
+                input.setOnEditorActionListener { _, action, _ ->
+                    if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                dialog.show()
+            }.onFailure { MenuKit.toast(ctx, "弹窗失败：" + it.javaClass.simpleName) }
+        }
+    }
 
     /**
      * 每类部件的**缩略图优先键** —— 已抽到 [com.bilipnp.app.feature.roam.GarbImageKeys]。

@@ -107,10 +107,17 @@ object AdblockFeature {
         site12Honor(xp, cl)
         site13LiveOrder(xp, cl)
         siteComments(xp, cl)
+        // ★ 2026-12-04：site19 原来**没有任何调用点** —— `adblock.word_search`
+        //   （屏蔽评论内的「关键词搜索」行内链接）菜单能点、钩子从未装上，
+        //   开关完全无效。补在这里；锚点不在就如实登记 MISSED，不影响别的站点。
+        site19CommentWordSearch(xp, cl)
         site18ViewReplyExtras(xp, cl)
         site20RemoveCmdDms(xp, cl)
         site21BlockUpdate(xp, cl)
         site41DmFeedback(xp, cl)
+        // ★ 2026-12-04：site43/44 同样从未被调用 —— 「按类型净化搜索结果」整条链
+        //   （同步改返回值 + 异步代理 handler）一直没有装钩，开关无效。补在这里。
+        site43SearchPurify(xp, cl)
         site45SearchPurifyPage(xp, cl)
         site46BangumiAds(xp, cl)
         // site57-61：净化搜索页面的宿主数据面（默认关键词 moss 钩 / stardust extra 置空 /
@@ -528,9 +535,13 @@ object AdblockFeature {
         //   旧门控 AdAbsView.M() 在新版不存在（AdAbsView 已 Kotlin 化，没有任何无参方法）；
         //   替代：类在位即通过，根 View 用同形状的 getAdRoot()Landroid/view/View;。
         //   holder 的绑定完成回调在 9.20 是 A()V（旧 a0()V）。
-        val rootGetter = runCatching {
-            Class.forName(AD_ABS_VIEW, false, cl).getMethod("getAdRoot")
-        }.getOrNull()
+        val adAbsCls = runCatching { Class.forName(AD_ABS_VIEW, false, cl) }.getOrNull()
+        if (adAbsCls == null) {
+            HookRegistry.register(F, 8, sig, resolved = false, armed = false,
+                reason = "9.20: $AD_ABS_VIEW not found")
+            return
+        }
+        val rootGetter = runCatching { adAbsCls.getMethod("getAdRoot") }.getOrNull()
         if (rootGetter == null) {
             HookRegistry.register(F, 8, sig, resolved = false, armed = false,
                 reason = "9.20: AdAbsView#getAdRoot() not found")
@@ -546,8 +557,18 @@ object AdblockFeature {
                     .intercept { chain ->
                         val r = chain.proceed()
                         runCatching {
-                            val root = rootGetter.invoke(chain.thisObject)
-                            if (root is View) collapseAdView(root)
+                            // ★★ 2026-12-04 修：`getAdRoot` 声明在 `AdAbsView` 上，而
+                            //   `chain.thisObject` 是 **holder**（`VideoUpperAdViewHolder` /
+                            //   `AdNestedUpperHolder`），两者没有继承关系 ⇒ 原来
+                            //   `rootGetter.invoke(chain.thisObject)` 必抛
+                            //   `IllegalArgumentException` 被 runCatching 吞掉，
+                            //   site8「折叠广告位」**一次都没真正执行过**（只剩两条空钩子）。
+                            //   现在从 holder 的 itemView 子树里找真正的 AdAbsView 实例再调。
+                            val adAbs = findAdAbsView(chain.thisObject, adAbsCls)
+                            if (adAbs != null) {
+                                val root = rootGetter.invoke(adAbs)
+                                if (root is View) collapseAdView(root)
+                            }
                         }
                         r
                     }
@@ -557,6 +578,30 @@ object AdblockFeature {
         }
         HookRegistry.register(F, 8, sig, resolved = true, armed = armed > 0,
             reason = "holders collapsed: $armed/2 (bind-finish GONE, no global setVisibility hook)")
+    }
+
+    /**
+     * 在 holder 的 `itemView` 子树里找第一个 `AdAbsView` 实例（找不到返回 null）。
+     *
+     * site8 的 holder（`VideoUpperAdViewHolder` / `AdNestedUpperHolder`）**本身不是**
+     * `AdAbsView` —— 真正的实例是它 itemView 里的某个子 View，所以不能直接对 holder
+     * 调 `getAdRoot`（见 [site8UpperAdViews] 的注释）。
+     */
+    private fun findAdAbsView(holder: Any?, adAbsCls: Class<*>): Any? {
+        val itemView = runCatching {
+            com.bilipnp.app.feature.compat.CompatReflect.getField(holder, "itemView") as? View
+        }.getOrNull() ?: return null
+        val queue = ArrayDeque<View>()
+        queue.add(itemView)
+        var guard = 0
+        while (queue.isNotEmpty() && guard++ < 256) {
+            val v = queue.removeFirst()
+            if (adAbsCls.isInstance(v)) return v
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) queue.add(v.getChildAt(i))
+            }
+        }
+        return null
     }
 
     // ---- site 9：Pegasus 解析器原始 JSON 入参过滤 -----------------------------------

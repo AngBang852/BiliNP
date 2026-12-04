@@ -134,9 +134,6 @@ object SponsorFeature {
 
     private var manualShownKey: String? = null
 
-    /** 「跳过」按钮弹出时刻（`elapsedRealtime`）。 */
-    @Volatile
-    private var manualShownAt = 0L
 
     /**
      * 「跳过」按钮的**墙钟截止时刻**（`elapsedRealtime`）。
@@ -3709,7 +3706,6 @@ object SponsorFeature {
                     )
                     .intercept { chain ->
                         val r = chain.proceed()
-                        noteScroll(chain.args)
                         scheduleScrollScan(chain.thisObject as? android.view.View)
                         r
                     }
@@ -3730,7 +3726,6 @@ object SponsorFeature {
                 )
                 .intercept { chain ->
                     val r = chain.proceed()
-                    noteScroll(chain.args)
                     scheduleScrollScan(chain.thisObject as? android.view.View)
                     r
                 }
@@ -3790,17 +3785,6 @@ object SponsorFeature {
     @Volatile
     private var lastScrollScanAt = 0L
 
-    /** 最近一次滚动事件与本次位移（`dispatchOnScrolled(dx, dy)` 的 dy）。 */
-    @Volatile
-    private var lastScrollEventAt = 0L
-
-    @Volatile
-    private var lastScrollDy = 0
-
-    private fun noteScroll(args: List<Any?>?) {
-        lastScrollEventAt = android.os.SystemClock.uptimeMillis()
-        lastScrollDy = (args?.getOrNull(1) as? Int) ?: 0
-    }
 
     /** 滚动扫描钩子是否已挂。 */
     @Volatile
@@ -5583,7 +5567,6 @@ object SponsorFeature {
 
         // 换了一个新片段 ⇒ 重新计算截止时刻
         manualShownKey = key
-        manualShownAt = now
         manualHideAt = when (Prefs.string(Prefs.K_SPONSOR_SKIP_BTN_DURATION, "segment")) {
             "5s" -> now + 5_000L
             "3s" -> now + 3_000L

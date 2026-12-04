@@ -396,8 +396,10 @@ class Module : XposedModule() {
                     }
                     if (HookRegistry.FEATURE_ADBLOCK in allowed) {
                         // 搜索页「移除bilibili热搜榜单 / 移除搜索发现」：okhttp 面 + 宿主数据面。
-                        runCatching { com.bilipnp.app.feature.adblock.SearchPurifyPageFeature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "search hide blocks install failed", it) }
+                        // ★ 2026-12-04：**不要**在这里单独调 `SearchPurifyPageFeature.install` ——
+                        //   下面 `AdblockFeature.install` 内部的 site45SearchPurifyPage 已经装了它，
+                        //   重复调用会让同一批 ArtMethod 挂两次，触发
+                        //   `DUPLICATE hook id=adblock.45`（真机每次启动 1 条）。
                         runCatching { com.bilipnp.app.feature.adblock.SearchPurifyHost.installEarly(this, cl) }
                             .onFailure { Logger.e("hook", "search hide blocks host install failed", it) }
                         runCatching { com.bilipnp.app.feature.adblock.SearchChrome921.install(this, cl, ctx) }
@@ -466,10 +468,10 @@ class Module : XposedModule() {
                     .onFailure { Logger.e("hook", "player ad block install failed", it) }
                 runCatching { com.bilipnp.app.feature.adblock.VipTipFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "video vip tip install failed", it) }
-                runCatching { com.bilipnp.app.feature.adblock.BangumiAdsFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "video bangumi ads install failed", it) }
-                runCatching { com.bilipnp.app.feature.adblock.DmFeedbackFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "video dm feedback install failed", it) }
+                // ★ 2026-12-04：**不要**在这里再单独调 BangumiAdsFeature / DmFeedbackFeature ——
+                //   `AdblockFeature.install()`（上一行）内部的 site41DmFeedback / site45SearchPurifyPage /
+                //   site46BangumiAds 已经把它们装过了。重复调用会让同一批 ArtMethod 被挂第二次，
+                //   触发 `DUPLICATE hook id=adblock.41/45/46`（真机每次启动 3 条），登记被丢弃。
                 runCatching { com.bilipnp.app.feature.roam.CommentCheckFeature.install(this, cl, ctx) }
                     .onFailure { Logger.e("hook", "video comment check install failed", it) }
                 runCatching { com.bilipnp.app.feature.roam.GifReplyFeature.install(this, cl) }

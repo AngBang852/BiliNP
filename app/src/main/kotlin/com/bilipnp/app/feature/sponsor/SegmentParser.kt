@@ -155,8 +155,16 @@ object SegmentParser {
             if (endSec <= startSec) return drop("end-not-after-start")
         }
 
-        // 秒 -> 毫秒。先做有限性/上界判断再取整，避免 *1000 饱和。
-        if (endSec > MAX_SEGMENT_MS / 1000.0 + 1.0) return drop("end-beyond-max")
+        // 秒 -> 毫秒。这里只做**有限性**判断，不再限制绝对位置。
+        //
+        // ★ 2026-12-04 修：原实现是
+        //   `if (endSec > MAX_SEGMENT_MS / 1000.0 + 1.0) return drop("end-beyond-max")`，
+        //   把片段的**绝对位置**限制在 1 小时（MAX_SEGMENT_MS = 60min）以内。
+        //   于是 1 小时以上的长视频（直播回放、课程、合集）里**所有**片段——哪怕只有 10 秒——
+        //   都会被整条丢弃，表现为「网页有片段、手机上没标记」。
+        //   上限的本意是**单片段时长**（见下面 164 行的 `endMs - startMs > MAX_SEGMENT_MS`），
+        //   位置合法性交给 171-174 的 `durationMs` 收敛。
+        if (!startSec.isFinite() || !endSec.isFinite()) return drop("non-finite")
         val startMs = (startSec * 1000.0).roundToLong()
         var endMs = (endSec * 1000.0).roundToLong()
         if (startMs < 0L) return drop("start-ms-negative")

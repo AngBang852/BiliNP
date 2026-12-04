@@ -3,7 +3,6 @@ package com.bilipnp.app.feature.entry
 import android.content.Context
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.config.Prefs
-import com.bilipnp.app.feature.roam.DynFilterPolicy
 import com.bilipnp.app.feature.roam.HomeFilterConfig
 import com.bilipnp.app.feature.roam.HomeRecommendTypePolicy
 import com.bilipnp.app.feature.entry.menu.AboutMenu
@@ -12,7 +11,6 @@ import com.bilipnp.app.feature.entry.menu.BeautyMenu
 import com.bilipnp.app.feature.entry.menu.BeautySubMenus
 import com.bilipnp.app.feature.entry.menu.BottomBarMenu
 import com.bilipnp.app.feature.entry.menu.DynamicMenu
-import com.bilipnp.app.feature.entry.menu.DynKeywordMenu
 import com.bilipnp.app.feature.entry.menu.HomeFilterKeywordMenu
 import com.bilipnp.app.feature.entry.menu.HomeFilterMenu
 import com.bilipnp.app.feature.entry.menu.HomeMenu
@@ -136,8 +134,9 @@ internal object ModuleMenu {
             MenuKit.PAGE_HOME_FILTER_KEYWORD ->
                 block(MenuKit.PAGE_HOME_FILTER_KEYWORD) { HomeFilterKeywordMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_DYNAMIC -> block(MenuKit.PAGE_DYNAMIC) { DynamicMenu.fill(screen, ctx, cl) }
-            MenuKit.PAGE_DYN_KEYWORD ->
-                block(MenuKit.PAGE_DYN_KEYWORD) { DynKeywordMenu.fill(screen, ctx, cl) }
+            // 2026-12-04：`PAGE_DYN_KEYWORD` / `PAGE_DYN_TYPES` 两个分派已删除 ——
+            // 动态页六项过滤由用户于 2026-12-03 下线，两个页面都没有导航入口（孤儿分派），
+            // `DynKeywordMenu` / `DynFilterPolicy` 源文件同步移除。
             MenuKit.PAGE_MINE -> block(MenuKit.PAGE_MINE) { MineMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_LIVE -> block(MenuKit.PAGE_LIVE) { LiveMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_VIDEO -> block(MenuKit.PAGE_VIDEO) { VideoMenu.fill(screen, ctx, cl) }
@@ -155,9 +154,6 @@ internal object ModuleMenu {
             // 「美化 → 导入主题 / 历史主题仓库 / 本地装扮库」子页（2026-11-09 用户：点击进子页）
             MenuKit.PAGE_THEME_IMPORT -> block(MenuKit.PAGE_THEME_IMPORT) {
                 BeautySubMenus.importTheme(ctx, cl).forEach { node -> MenuKit.add(screen, node) }
-            }
-            MenuKit.PAGE_THEME_REPO -> block(MenuKit.PAGE_THEME_REPO) {
-                BeautySubMenus.themeRepo(ctx, cl).forEach { node -> MenuKit.add(screen, node) }
             }
             MenuKit.PAGE_MY_THEME -> block(MenuKit.PAGE_MY_THEME) {
                 BeautySubMenus.myTheme(ctx, cl).forEach { node -> MenuKit.add(screen, node) }
@@ -222,29 +218,7 @@ internal object ModuleMenu {
                     ),
                 )
             }
-            MenuKit.PAGE_DYN_TYPES -> block(MenuKit.PAGE_DYN_TYPES) {
-                MenuKit.add(
-                    screen,
-                    MenuKit.checkListBody(
-                        MenuKit.PAGE_DYN_TYPES,
-                        items = {
-                            val picked = DynFilterPolicy.parseTypes(Prefs.string(Prefs.K_ROAM_DYN_TYPES))
-                            DynFilterPolicy.TYPE_LABELS.mapIndexed { i, label ->
-                                label to (DynFilterPolicy.TYPE_VALUES[i] in picked)
-                            }
-                        },
-                        emptyText = "没有可选类型",
-                        onSave = { picked ->
-                            val values = DynFilterPolicy.TYPE_LABELS.indices
-                                .filter { DynFilterPolicy.TYPE_LABELS[it] in picked }
-                                .map { DynFilterPolicy.TYPE_VALUES[it] }
-                                .toSet()
-                            Prefs.putLocal(Prefs.K_ROAM_DYN_TYPES, DynFilterPolicy.serializeTypes(values))
-                            Prefs.putLocal(DynFilterPolicy.KEY_TYPES_ENABLED, values.isNotEmpty())
-                        },
-                    ),
-                )
-            }
+            // 2026-12-04：`PAGE_DYN_TYPES` 分派已随动态页过滤下线一起删除（见上）。
             // 直播间「净化直播间浮窗」勾选子页（2026-10-31：上游是多选集合）
             MenuKit.PAGE_LIVE_PURIFY -> block(MenuKit.PAGE_LIVE_PURIFY) {
                 MenuKit.add(

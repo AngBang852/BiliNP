@@ -112,7 +112,12 @@ internal object SplashFeature {
                         //   写到模块目录去了，读的时候 `int=[] ext=[logo.img]` 当然找不到。
                         val target = splashCandidates("image.img").firstOrNull() ?: return@runCatching false
                         target.parentFile?.mkdirs()
-                        val conn = (java.net.URL(stored).openConnection() as java.net.HttpURLConnection).apply {
+                        // ★★ 2026-12-04 修：这里原来用的是 `stored`，而分支 ② 的前提就是
+                        //   `stored == "local"` ⇒ `URL("local")` 必抛 MalformedURLException，
+                        //   被 runCatching 吞掉后只打一行 "migrate http url failed"。
+                        //   也就是说「键是 local 但文件丢失」这种状态**永远修不好**。
+                        //   现在用真正算出来的 `source`。
+                        val conn = (java.net.URL(source).openConnection() as java.net.HttpURLConnection).apply {
                             connectTimeout = 10000
                             readTimeout = 10000
                             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
@@ -160,7 +165,12 @@ internal object SplashFeature {
             }
         ) armed++
         if (armStringGetter(xp, splashClass, SplashPolicy.METHOD_GET_THUMB, SplashPolicy.SIG_IMAGE) {
-                SplashPolicy.imageUrlOverride(true, Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL))
+                // ★ 2026-12-04：原来这里写死 `true`，等于**绕过** `roam.splash_image_on`
+                //   —— 用户关掉开关后只要 URL 还在就会被替换，直到重启宿主。
+                SplashPolicy.imageUrlOverride(
+                    Prefs.bool(Prefs.K_ROAM_SPLASH_IMAGE_ON, false),
+                    Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL),
+                )
             }
         ) armed++
         if (armMode(xp, splashClass)) armed++
@@ -319,6 +329,9 @@ internal object SplashFeature {
      * - 其它（旧 http(s) URL）→ 照旧走策略
      */
     private fun logoOverride(): String? {
+        // ★ 2026-12-04：先判开关 —— 原来这里**完全不看** `roam.splash_logo_on`，
+        //   只要 URL 还留着就替换，用户关掉开关后 Logo 仍旧被换，直到重启宿主。
+        if (!Prefs.bool(Prefs.K_ROAM_SPLASH_LOGO_ON, false)) return null
         val stored = Prefs.string(Prefs.K_ROAM_SPLASH_LOGO_URL)
         if (stored.isEmpty()) return null
         if (stored.startsWith("data:image") || stored.startsWith("file://")) return stored

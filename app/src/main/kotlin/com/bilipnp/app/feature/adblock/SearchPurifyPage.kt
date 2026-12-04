@@ -127,21 +127,34 @@ internal object SearchPurifyPageFeature {
         if (code != 200) return null
         val body = CompatReflect.callMethod(original, "body") ?: return null
         val mediaType = CompatReflect.callMethod(body, "contentType")
-        val text = CompatReflect.callMethod(body, "string") as? String ?: return null
+        // ★ 2026-12-04：留原始字节 —— 见 rebuild 的注释（重建失败不能下发空 body）。
+        val rawBytes = CompatReflect.callMethod(body, "bytes") as? ByteArray
+        val text = rawBytes?.toString(Charsets.UTF_8)
+            ?: (CompatReflect.callMethod(body, "string") as? String)
+            ?: return null
         // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
         val newText = SearchPurifyPage.rewriteBody(text, path, hideTrending, hideDiscover) ?: text
-        val rebuilt = rebuild(original, bodyClass, mediaType, newText) ?: return null
+        val rebuilt = rebuild(original, bodyClass, mediaType, newText)
+            ?: rawBytes?.let { rebuild(original, bodyClass, mediaType, it) }
+            ?: return null
         runCatching { CompatReflect.callMethod(body, "close") }
         Logger.i("adblock", "search hide blocks: rewrote body of $path (${newText.length} chars)")
         rebuilt
     }.getOrNull()
 
-    /** `newBuilder().body(ResponseBody.create(mediaType, text)).removeHeader("Content-Length").build()`。 */
-    private fun rebuild(original: Any, bodyClass: Class<*>, mediaType: Any?, text: String): Any? {
-        val replacement = CompatReflect.callStatic(bodyClass, "create", mediaType, text) ?: return null
+    /**
+     * `newBuilder().body(ResponseBody.create(mediaType, payload)).removeHeader("Content-Length").build()`。
+     *
+     * ★ 2026-12-04：① 补 `removeHeader("Content-Encoding")`（原来漏了，`bytes()`/`string()`
+     *   已解压，保留 gzip 头会让宿主对明文再解压一次）；② `payload` 收 `Any`，
+     *   `String` 与 `ByteArray` 命中不同的 `create` 重载。
+     */
+    private fun rebuild(original: Any, bodyClass: Class<*>, mediaType: Any?, payload: Any): Any? {
+        val replacement = CompatReflect.callStatic(bodyClass, "create", mediaType, payload) ?: return null
         val builder = CompatReflect.callMethod(original, "newBuilder") ?: return null
         CompatReflect.callMethod(builder, "body", replacement)
         CompatReflect.callMethod(builder, "removeHeader", "Content-Length")
+        CompatReflect.callMethod(builder, "removeHeader", "Content-Encoding")
         return CompatReflect.callMethod(builder, "build")
     }
 

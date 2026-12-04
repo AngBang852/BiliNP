@@ -177,4 +177,84 @@ class CopyGuardPolicyTest {
         assertFalse(s.contains("正文"))
         assertEquals("自由复制内容", CopyGuardPolicy.DIALOG_TITLE)
     }
+
+    // ------------------------------------------------------- 长按意图时间窗（2026-12-04）
+
+    @Test
+    fun `nine two one compose frames classify as long press`() {
+        // 9.21 DEX 实证：评论区迁到 kntr.common.comment 的 Compose 卡片；
+        // 剪贴板写入最终经 android.content.ClipboardManager#setPrimaryClip。
+        val frames = listOf(
+            "android.content.ClipboardManager",
+            "androidx.compose.ui.platform.AndroidClipboardManager",
+            "kntr.common.comment.card.ui.i",
+        )
+        assertEquals(CopyOrigin.LONG_PRESS_TEXT, CopyGuardPolicy.classify(frames))
+    }
+
+    @Test
+    fun `long press window decides unknown origin only inside window`() {
+        // UNKNOWN + 刚长按过 → 认作长按派生（这是修「评论里点复制还是直接复制」的关键）
+        val inside = CopyGuardPolicy.decideWithLongPress(
+            enabled = true,
+            origin = CopyOrigin.UNKNOWN,
+            text = "评论正文",
+            longPressAgeMs = 1_200L,
+        )
+        assertTrue("窗口内必须吞掉", inside.swallow)
+        assertTrue("窗口内必须弹框", inside.showDialog)
+
+        // UNKNOWN + 长按已过期 → 放行（不能把「长按看菜单、十秒后单独复制别处」也算进来）
+        val outside = CopyGuardPolicy.decideWithLongPress(
+            enabled = true,
+            origin = CopyOrigin.UNKNOWN,
+            text = "评论正文",
+            longPressAgeMs = CopyGuardPolicy.LONG_PRESS_WINDOW_MS + 1,
+        )
+        assertTrue("窗口外必须放行", outside.isPass)
+
+        // 没有长按记录（-1）→ 放行
+        assertTrue(
+            CopyGuardPolicy.decideWithLongPress(true, CopyOrigin.UNKNOWN, "评论正文", -1L).isPass,
+        )
+    }
+
+    @Test
+    fun `long press window never touches allow list or self`() {
+        // 放行表优先：即使刚长按过，播放器进度 / 设置页摘要 也不能被吞
+        for (origin in listOf(CopyOrigin.OTHER, CopyOrigin.SELF)) {
+            assertTrue(
+                "origin $origin 必须放行（即使窗口内）",
+                CopyGuardPolicy.decideWithLongPress(true, origin, "正文", 100L).isPass,
+            )
+        }
+    }
+
+    @Test
+    fun `long press window still respects link and switch and empty text`() {
+        // 链接类永不拦截（复制分享链接是刚需）
+        assertTrue(
+            CopyGuardPolicy.decideWithLongPress(true, CopyOrigin.UNKNOWN, "https://b23.tv/abc", 100L).isPass,
+        )
+        // 开关关 → 零动作
+        assertTrue(
+            CopyGuardPolicy.decideWithLongPress(false, CopyOrigin.UNKNOWN, "正文", 100L).isPass,
+        )
+        // 空文本
+        assertTrue(
+            CopyGuardPolicy.decideWithLongPress(true, CopyOrigin.UNKNOWN, "   ", 100L).isPass,
+        )
+    }
+
+    @Test
+    fun `long press window agrees with plain decide on known origin`() {
+        // 已知长按来源：两条判定必须一致，避免「同一次复制两套结论」
+        for (age in listOf(-1L, 0L, 500L, CopyGuardPolicy.LONG_PRESS_WINDOW_MS + 5)) {
+            assertEquals(
+                "age=$age 时 decide 与 decideWithLongPress 必须一致",
+                CopyGuardPolicy.decide(true, CopyOrigin.LONG_PRESS_TEXT, "正文"),
+                CopyGuardPolicy.decideWithLongPress(true, CopyOrigin.LONG_PRESS_TEXT, "正文", age),
+            )
+        }
+    }
 }

@@ -24,14 +24,19 @@ internal object SpaceJsonFeature {
         RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_SPACE_IGNORE_BLACKLIST)
 
     /**
-     * 只要「忽略拉黑」**或**「本地空间头图」任一需要改写，就要装钩。
+     * 只要「忽略拉黑」**或**「本地空间头图」**或**「长按自由复制」任一需要，
+     * 就要装钩。
      *
      * ★ 2026-11-13 用户：「空间头图应用不生效」。
      *   原来 `on = ignoreBlacklistOn()` —— 用户没开那个拉黑开关时，`rewrite` 根本不会被执行，
      *   `SpaceCoverOverride` 写得再对也永远没机会换图。
+     *
+     * ★ 2026-12-04：「长按自由复制」也需要这条通道 —— 用户空间页是纯 Compose，
+     *   长按取不到文本（见 [SpaceIdentity] 的 KDoc），只能从响应里缓存昵称/签名。
      */
     internal fun needSpaceRewrite(): Boolean =
-        ignoreBlacklistOn() || SpaceCoverOverride.enabled() || SpaceCleanPolicy.enabled()
+        ignoreBlacklistOn() || SpaceCoverOverride.enabled() || SpaceCleanPolicy.enabled() ||
+            CopyGuardFeature.enabledForSpace() || FestivalThemePolicy.enabled()
 
     internal fun install(xp: XposedInterface, cl: ClassLoader) {
         statuses.clear()
@@ -76,6 +81,9 @@ internal object SpaceJsonFeature {
 
     private fun rewriteWithSponsorLabels(text: String?): String? {
         com.bilipnp.app.feature.sponsor.SponsorFeature.observe921SpaceJson(text)
+        // 2026-12-04：顺手缓存空间页昵称/签名，供「长按自由复制」在纯 Compose 空间页使用。
+        // 只读，不改响应；字段解析见 [SpaceIdentity]。
+        SpaceIdentity.observe(text)
         return SpaceJsonPolicy.rewrite(text)
     }
 

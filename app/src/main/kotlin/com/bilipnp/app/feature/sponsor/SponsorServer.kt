@@ -34,19 +34,23 @@ internal object SponsorServer {
     /**
      * 官方备用节点（顺序即优先级）。
      *
-     * - `https://bsbsb.cc`：官方备用域名（2026-11-04 实测 `/api/videoLabels/70e3` 200，内容与主站一致）；
-     * - `http://103.236.70.57:9876`：官方别名（IP 直连，**明文 http** —— 走不通时才用，
-     *   因此排在 https 之后；宿主的 `usesCleartextTraffic=true` 让它可用）。
+     * - `https://bsbsb.cc`：官方备用域名（2026-11-04 实测 `/api/videoLabels/70e3` 200，内容与主站一致）。
+     *
+     * ★ 2026-12-04 安全批1：原来的 `http://103.236.70.57:9876`（明文 http 的官方别名）
+     *   **已移除**。原因不是「不好用」，而是 `SponsorClient.vote` / `setUsername` /
+     *   `userInfo` 会把**私有 ID**（服务端据此鉴权的凭据）拼在 URL 查询串里发出去；
+     *   落到明文节点上，同网段任何设备或运营商链路都能直接读到该凭据并冒用身份。
+     *   该节点本身是 IP 直连、无证书，也没有 https 端口可用，所以只能整条去掉。
+     *   若将来官方给出 https 别名，加到本列表即可（`SponsorClient.post` 只放行 https）。
      */
     val OFFICIAL_BACKUPS: List<String> = listOf(
         "https://bsbsb.cc",
-        "http://103.236.70.57:9876",
     )
 
     // ---- 纯函数（JVM 可测）------------------------------------------------------
 
     /**
-     * 规范化一个 base 地址：去空白、去尾部 `/`、补 `http://`（缺协议时）。
+     * 规范化一个 base 地址：去空白、去尾部 `/`、**缺协议时补 `https://`**（不补 http）。
      *
      * @return 规范化后的 base；空串或形态非法（无主机）返回 `null`
      */
@@ -123,7 +127,6 @@ internal object SponsorServer {
     fun labelOf(base: String): String = when (normalize(base)) {
         normalize(OFFICIAL_MAIN) -> "主站"
         normalize("https://bsbsb.cc") -> "备用 1"
-        normalize("http://103.236.70.57:9876") -> "备用 2（官方别名）"
         else -> "自定义"
     }
 

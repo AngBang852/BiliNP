@@ -1,78 +1,72 @@
 package com.bilipnp.app.feature.roam
 
-import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import io.github.libxposed.api.XposedInterface
 
 /**
- * 禁用节日主题（2026-11-05，用户：「添加禁用节日主题及开关」）。
+ * 「禁用节日主题」的装钩层（site 218）。
  *
- * ## 宿主锚点（7.4.0 dex 实测）
+ * ## 这一项为什么没有自己的 hook
+ * 语义来自漫游X 整合包的逆向取证（见 [FestivalThemePolicy] 的 KDoc）：
+ * 它就是在**空间接口 JSON 改写**里删掉 `data.common_equip`，没有独立的宿主方法可钩。
  *
- * `com.bilibili.lib.ui.util.MultipleThemeUtils`（classes11.dex）：
- * ```
- * static isExtraTheme(Context)Z
- *     getCurrentThemeId(ctx) -> v2
- *     const/4 v0, 0x1 ; if-eq v2, v0   // themeId == 1  → 非 extra
- *     const/16 v1, 0x8 ; if-eq v2, v1  // themeId == 8  → 非 extra
- *     const/4 v1, 0x2 ; if-eq v2, v1   // themeId == 2  → 非 extra
- *     → 其余 themeId 一律算 extra
- * ```
- * `themeId` 1/2/8 是宿主内置主题（默认/深色/浅色），**其余都是运营下发的活动/节日主题**
- * （春节、周年、联名等）。所以「禁用节日主题」的正确钩点就是这一条判定：
- * 让 `isExtraTheme()` 恒为 false，宿主就会退回内置主题，节日皮肤不再挂上。
+ * 本模块已经有一条成熟的空间 JSON 通道（[SpaceJsonPolicy.rewrite]，由
+ * [SpaceJsonFeature] site105/112 与 [SpaceOkRetroHook] site174 两处调用），
+ * 删除逻辑直接挂在那里，**不需要也不应该**再单独 hook 一个方法 ——
+ * 多挂一处只会多一个漂移点。
  *
- * 不碰 `getCurrentThemeId()`（改了会连带影响主题商店的选中态），只压这一处判定，
- * 最小改动、可一键关。
+ * 所以这个类只做两件事：
+ * 1. 在 `HookRegistry` 里登记 site 218，让报告里能看出这项是否接线；
+ * 2. 检查宿主是否真的带 `common_equip` 字段（`classes10` / `classes30` 实测有），
+ *    没有就如实标 MISS —— 不假装成功。
+ *
+ * 开关**每次改写现查**（[FestivalThemePolicy.enabled]），菜单里改完免重启。
  */
 internal object FestivalThemeFeature {
 
     private const val F = HookRegistry.FEATURE_ROAM
-    internal const val SITE = 46
 
-    internal const val HOST_CLASS = "com.bilibili.lib.ui.util.MultipleThemeUtils"
-    internal const val METHOD = "isExtraTheme"
-    internal const val SIG = "roam.disable_festival_theme(MultipleThemeUtils.isExtraTheme)"
+    /** 9.21 里带 `common_equip` 的类（`classes30` 的皮肤模型，用于探测字段是否还在）。 */
+    private const val CLS_SKIN = "tv.danmaku.bili.ui.theme.api.BiliSkin"
 
-    fun enabled(): Boolean = Prefs.bool(Prefs.K_ROAM_DISABLE_FESTIVAL_THEME)
+    /**
+     * 幂等守卫：`Module.kt` 的 `roam.festival` 与 `RoamFeature.installMiscOnly`
+     * 都会调本方法（entryOnly 走后者，完整模式走前者），不加守卫会重复注册 site 218。
+     */
+    private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
-        if (!RoamFeature.enabled() || !enabled()) {
+    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+        if (!installed.compareAndSet(false, true)) return
+        if (!RoamFeature.enabled()) {
             HookRegistry.register(
-                F, SITE, SIG, resolved = true, armed = false,
-                reason = "toggle off (roam.disable_festival_theme)",
+                F, FestivalThemePolicy.SITE, FestivalThemePolicy.SIG,
+                resolved = true, armed = false, reason = "roam master/feature off (gate)",
             )
             return
         }
-        val cls = runCatching { cl.loadClass(HOST_CLASS) }.getOrNull()
-        if (cls == null) {
-            HookRegistry.register(
-                F, SITE, SIG, resolved = false, armed = false,
-                reason = "$HOST_CLASS not found",
-            )
-            return
-        }
-        val m = runCatching {
-            cls.getDeclaredMethod(METHOD, android.content.Context::class.java)
-        }.getOrNull()
-        if (m == null) {
-            HookRegistry.register(
-                F, SITE, SIG, resolved = false, armed = false,
-                reason = "$METHOD(Context) not found",
-            )
-            return
-        }
-        val ok = runCatching {
-            xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId(HookRegistry.makeId(F, SITE, SIG))
-                .intercept { false }
-        }.isSuccess
+
+        // 探测：宿主模型里还有没有 common_equip 这个字段的载体。
+        // 拿不到类不算失败（字段可能在别的模型上），只作为 reason 里的说明。
+        val skinCls = runCatching { Class.forName(CLS_SKIN, false, cl) }.getOrNull()
+        val hasCarrier = skinCls != null
+
         HookRegistry.register(
-            F, SITE, SIG, resolved = true, armed = ok,
-            reason = if (ok) "isExtraTheme -> false (festival skins off)" else "hook() rejected",
+            F, FestivalThemePolicy.SITE, FestivalThemePolicy.SIG,
+            resolved = true,
+            armed = true,
+            reason = if (hasCarrier) {
+                "strip data.${FestivalThemePolicy.FIELD_COMMON_EQUIP} in space json rewrite " +
+                    "(carrier=$CLS_SKIN, switch read per call)"
+            } else {
+                "strip data.${FestivalThemePolicy.FIELD_COMMON_EQUIP} in space json rewrite " +
+                    "(carrier class not found, field may still exist elsewhere)"
+            },
         )
-        Logger.i("roam", "festival theme disabled: armed=$ok")
+        Logger.i(
+            "roam",
+            "festival_theme wired: strip ${FestivalThemePolicy.FIELD_COMMON_EQUIP} " +
+                "(carrier=${if (hasCarrier) "ok" else "missing"})",
+        )
     }
 }

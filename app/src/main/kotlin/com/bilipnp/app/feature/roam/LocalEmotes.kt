@@ -56,10 +56,16 @@ internal object LocalEmotes {
     /**
      * 记下一整套表情（同名同 URL 就地更新，新的排前面）。
      *
+     * ★★ 2026-12-04 修（审核 P2）：原来直接 `Prefs.putLocal(KEY, json)` **不看返回值**。
+     *   `Prefs` 对字符串有 256KB 上限，400 条表情 + 长 URL 完全可能触顶，而
+     *   `putLocal` 超限时返回 `false` 且**静默**（只写一行日志）——
+     *   用户点「应用」看到的是"已应用"，实际一条都没存进去。
+     *
      * @param pack 装扮名（用来分组显示）
+     * @return `true` = 已落盘；`false` = 被上限/白名单拒绝（调用方应提示用户）
      */
-    fun remember(pack: String, urls: List<String>, names: List<String> = emptyList()) {
-        if (urls.isEmpty()) return
+    fun remember(pack: String, urls: List<String>, names: List<String> = emptyList()): Boolean {
+        if (urls.isEmpty()) return true
         val old = all()
         val seen = LinkedHashMap<String, Item>()
         for ((i, u) in urls.withIndex()) {
@@ -73,7 +79,9 @@ internal object LocalEmotes {
         for (it in list) {
             arr.put(JSONObject().put("pack", it.pack).put("name", it.name).put("url", it.url))
         }
-        Prefs.putLocal(KEY, if (list.isEmpty()) "" else arr.toString())
+        val ok = Prefs.putLocal(KEY, if (list.isEmpty()) "" else arr.toString())
+        if (!ok) com.bilipnp.app.core.util.Logger.w("roam", "local_emotes: putLocal rejected (items=${list.size})")
+        return ok
     }
 
     fun count(): Int = all().size

@@ -76,7 +76,18 @@
         <!-- 2026-11-12：模块资源通道。宿主进程解析不出模块 APK 路径
              （codeSource 非 file + 包可见性拦 getApplicationInfo），
              于是 WebUI 的 assets 和 dexkit 的 .so 都读不到。
-             这里让模块自己的进程当搬运工，宿主用 content:// 读字节。 -->
+             这里让模块自己的进程当搬运工，宿主用 content:// 读字节。
+
+             ★ 2026-12-04 安全批1：**不能**给它声明 signature 级权限。
+               调用方是宿主进程（tv.danmaku.bili），与本模块**签名不同**；
+               加 signature 权限会让宿主直接被系统拒掉 ⇒ 2026-11-12
+               「页面读取失败 + dexkit 解不出 so」那个事故立刻复发。
+               访问控制改在 AssetProvider 内部完成：
+                 ① Binder.getCallingUid() 必须是宿主/本模块/root/adb shell；
+                 ② 路径必须命中白名单（webui/、fonts/、backgrounds/2233_N.jpg、
+                    player.html、hls.min.js、lib/<abi>/libdexkit.so）；
+                 ③ 单文件 ≤ 8MB。
+               修改这一段之前请先读 AssetProvider 的类注释。 -->
         <provider
             android:name=".ui.nativeui.AssetProvider"
             android:authorities="${applicationId}.assets"

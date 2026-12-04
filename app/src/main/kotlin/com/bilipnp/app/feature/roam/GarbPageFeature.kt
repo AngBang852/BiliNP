@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
+import com.bilipnp.app.BuildConfig
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
@@ -31,7 +32,10 @@ internal object GarbPageFeature {
     private val ID_RE = Regex("""(?:item_id=|/detail/|itemId=)(\d{2,12})""")
 
     fun install(xp: XposedInterface, cl: ClassLoader) {
-        enableWebViewDebugging()
+        // ★ 2026-12-04 安全批1：调试开关绝不进发布包。
+        //   原实现在生产路径**无条件** `setWebContentsDebuggingEnabled(true)`，
+        //   等于把宿主进程所有 WebView（含带登录态的 H5 页面）交给 chrome://inspect 接管。
+        if (BuildConfig.DEBUG) enableWebViewDebugging()
 
         val wv = runCatching { Class.forName("android.webkit.WebView", false, cl) }.getOrNull()
         if (wv == null) {

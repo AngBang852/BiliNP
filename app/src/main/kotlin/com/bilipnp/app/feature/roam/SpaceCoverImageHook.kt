@@ -110,16 +110,28 @@ internal object SpaceCoverImageHook {
     @Volatile
     private var maxPullDy = 0f
 
-    /** 头图 View（`SpaceHeaderFragment2` 字段 `q`），下拉过阈值时用它触发全屏预览。 */
+    /**
+     * 头图 View（`SpaceHeaderFragment2` 字段 `q`），下拉过阈值时用它触发全屏预览。
+     *
+     * ★★ 2026-12-04：与下面的 Fragment 一样改成弱引用 —— View 的 Context 链同样通到 Activity。
+     */
     @Volatile
-    private var headerViewRef: android.view.View? = null
+    private var headerViewRef: java.lang.ref.WeakReference<android.view.View>? = null
 
-    /** 空间页 Fragment 与它的 `BiliSpaceHeader`（下拉过阈值 → 调 `uu()` 打开全屏）。 */
+    /**
+     * 空间页 Fragment 与它的 `BiliSpaceHeader`（下拉过阈值 → 调 `uu()` 打开全屏）。
+     *
+     * ★★ 2026-12-04 修（审核 P1-36）：原来是 `var fragmentRef: Any?` —— **强引用**。
+     * 本类是 `object`（静态存活），字段一旦赋值就永远指向那个 Fragment，
+     * 而 Fragment 持有 Activity ⇒ 用户进出空间页 N 次，N 个页面（含整棵 View 树）都回收不掉。
+     * `spaceHeaderRef` 同理（header View 的 Context 链同样通到 Activity）。
+     * 现在两个都改成弱引用。
+     */
     @Volatile
-    private var fragmentRef: Any? = null
+    private var fragmentRef: java.lang.ref.WeakReference<Any>? = null
 
     @Volatile
-    private var spaceHeaderRef: Any? = null
+    private var spaceHeaderRef: java.lang.ref.WeakReference<Any>? = null
 
     /**
      * 打开「下拉全屏」页（`AuthorSpaceFansWallDropDownActivity`）。
@@ -133,9 +145,9 @@ internal object SpaceCoverImageHook {
      * 比 `performClick()` 可靠（后者没触发，见 §9.11）。
      */
     private fun openFullScreen() {
-        val fr = fragmentRef
-        val hd = spaceHeaderRef
-        val hv = headerViewRef
+        val fr = fragmentRef?.get()
+        val hd = spaceHeaderRef?.get()
+        val hv = headerViewRef?.get()
         Logger.i(
             TAG,
             "space_cover_img: open fr=" + (fr != null) + " hd=" + (hd != null) + " hv=" + (hv != null),
@@ -224,11 +236,13 @@ internal object SpaceCoverImageHook {
                     val frag = chain.getThisObject()
                     val space = chain.getArg(0)
                     runCatching {
-                        headerViewRef = frag?.javaClass?.getDeclaredField("q")
-                            ?.apply { isAccessible = true }?.get(frag) as? android.view.View
+                        val hv = (frag?.javaClass?.getDeclaredField("q")
+                            ?.apply { isAccessible = true }?.get(frag) as? android.view.View)
+                        headerViewRef = hv?.let { java.lang.ref.WeakReference(it) }
                     }
-                    fragmentRef = frag
-                    spaceHeaderRef = runCatching { headerField?.get(space) }.getOrNull()
+                    fragmentRef = java.lang.ref.WeakReference(frag)
+                    spaceHeaderRef = runCatching { headerField?.get(space) }
+                        .getOrNull()?.let { java.lang.ref.WeakReference(it) }
                     if (SpaceCoverOverride.enabled()) {
                         runCatching { rewrite(space) }
                             .onFailure { Logger.w(TAG, "space_cover_img: rewrite failed " + it.javaClass.simpleName) }
@@ -770,7 +784,7 @@ internal object SpaceCoverImageHook {
      */
     private fun attachOverlay(frag: Any?, name: String, number: String) {
         runCatching {
-            val headerView = headerViewRef ?: return@runCatching
+            val headerView = headerViewRef?.get() ?: return@runCatching
             val parent = headerView.parent as? android.view.ViewGroup ?: return@runCatching
             overlayView?.let { old -> if (old.parent === parent) parent.removeView(old) }
             val density = parent.resources.displayMetrics.density

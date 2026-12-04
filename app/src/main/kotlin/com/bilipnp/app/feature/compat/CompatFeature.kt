@@ -47,10 +47,8 @@ object CompatFeature {
                 PartFixResumeHub.install(xp, cl)
                 // site 1：新式动态详情页评论修复（锚点 classes18 全量实测，2026-10-14）。
                 DynamicCommentFix.install(xp, cl)
-                // 修复图文评论已按用户要求删除，不再安装 CommentImageFix。
-                // 小站图文修复已按用户要求删除（2026-11-30），不再安装 SmallStationPostFix。
-                // 修复合集分P播放已按用户要求删除，不再安装 UgcSeasonMultipartFix。
-                // 修复稍后再看已按用户要求删除，不再安装 WatchLaterFix。
+                // 图文评论 / 小站图文 / 合集分P / 稍后再看 四项修复已按用户要求删除，
+                // 源文件也已在 2026-12-04 的「下线功能清理」中移除。
                 // site 7：普通/充电 UGC 升级错误兜底（PlayURLMoss 锚 dex12_dump:25397，
                 // gRPC 头链 MethodDescriptor$i/$b + lite/b.b + HeadersKt d/i/n/j 全实测）。
                 PlayerUniteFix.install(xp, cl)

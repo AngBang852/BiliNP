@@ -51,7 +51,29 @@ internal object AutoLikeFeature {
     internal const val VIDEO_DETAIL_ACTIVITY = "com.bilibili.ship.theseus.detail.UnitedBizDetailsActivity"
     internal val RETRY_DELAYS_MS = longArrayOf(300L, 900L, 2200L)
 
-    private val likedAids: MutableSet<Long> = Collections.newSetFromMap(WeakHashMap())
+    /**
+     * 已处理过的 aid（去重）。
+     *
+     * ★★ 2026-12-04 修（审核 P1-26）：原来是
+     * `Collections.newSetFromMap(WeakHashMap())` —— 元素类型是**装箱 `Long`**，
+     * 弱引用下一个 GC 就可能被回收 ⇒ 同一个视频会被重复点赞 / 重复触发。
+     * 改成强引用集合，并用 32 条容量上限防无限增长（一次会话里连播的视频远少于这个数）。
+     */
+    private val likedAids: MutableSet<Long> = java.util.Collections.synchronizedSet(
+        object : LinkedHashSet<Long>() {
+            override fun add(element: Long): Boolean {
+                val added = super.add(element)
+                if (size > 32) {
+                    val it = iterator()
+                    if (it.hasNext()) {
+                        it.next()
+                        it.remove()
+                    }
+                }
+                return added
+            }
+        },
+    )
 
     /** 详情页活动（自维护；上游 `ApplicationDelegate.getTopActivity()` 的等价物）。 */
     private val autoLikeActivities = WeakHashMap<Any, Boolean>()

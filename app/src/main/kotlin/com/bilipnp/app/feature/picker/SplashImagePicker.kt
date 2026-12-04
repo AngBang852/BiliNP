@@ -42,6 +42,15 @@ internal object SplashImagePicker {
     /** data URL 原始字节上限：150KB → base64 ≈ 200K 字符，稳在 Prefs 256KB 上限内。 */
     private const val MAX_RAW_BYTES = 150_000
 
+    /**
+     * 用户选的**源文件**上限（2026-12-04 安全批1）。
+     *
+     * 原实现 `openInputStream(uri)?.use { it.readBytes() }` 无上限读入整个文件 ——
+     * 虽然已经在后台线程，但读几百 MB 进堆仍会 OOM 掉宿主进程（后台 OOM 一样杀进程）。
+     * 20 MB 足够覆盖手机相册里的任何单张图（HEIF/PNG/超采样 JPEG 都不超过这个量级）。
+     */
+    private const val MAX_SOURCE_BYTES = 20L * 1024 * 1024
+
     private val pending = HashMap<Int, WeakReference<(String?) -> Unit>>()
 
     /** 打开系统图片选择器；成功回调存储值，取消/失败回调 null。 */
@@ -77,14 +86,17 @@ internal object SplashImagePicker {
                 .onFailure { Logger.w(TAG, "splash import failed: " + it.javaClass.simpleName) }
                 .getOrNull()
             Logger.i(TAG, "slot=$slot storedLen=" + (stored?.length ?: -1))
-            Handler(Looper.getMainLooper()).post { cb(stored) }
+            Handler(Looper.getMainLooper()).post {
+                // 异步期间宿主 Activity 可能已被销毁：回调方弹窗会 BadTokenException
+                if (act.isFinishing || act.isDestroyed) cb(null) else cb(stored)
+            }
         }.apply { isDaemon = true }.start()
         return true
     }
 
     /** 读取 → 压缩 → 产出存储值。image=data URL；logo=file://（外置主+内置兜底）。 */
     private fun import(ctx: Context, uri: Uri, slot: Int): String? {
-        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        val bytes = readSourceCapped(ctx, uri) ?: return null
         if (bytes.size < 64) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -98,6 +110,41 @@ internal object SplashImagePicker {
             if (path == null) null else "file://$path"
         }
     }
+
+    /**
+     * 带上限读源文件（[MAX_SOURCE_BYTES]）。
+     *
+     * 先看 provider 声明的 SIZE 直接拒绝，再在流式读取里二次兜底 ——
+     * provider 不给 SIZE 的 URI（部分第三方文件管理器）也读不出界。
+     */
+    private fun readSourceCapped(ctx: Context, uri: Uri): ByteArray? = runCatching {
+        val declared = ctx.contentResolver.query(
+            uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null,
+        )?.use { c ->
+            val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+            if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
+        } ?: -1L
+        if (declared > MAX_SOURCE_BYTES) {
+            Logger.w(TAG, "image rejected too large ($declared bytes)")
+            return null
+        }
+        ctx.contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_SOURCE_BYTES) {
+                    Logger.w(TAG, "image read exceeded limit")
+                    return null
+                }
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+    }.getOrNull()
 
     /** Logo 文件落盘：外置主目标 + 内部兜底，返回第一个成功的绝对路径。 */
     private fun writeLogo(ctx: Context, raw: ByteArray): String? {

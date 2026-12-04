@@ -76,8 +76,24 @@ internal object FeatureOverview {
         if (Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = true
     }
 
-    /** The section text stays outside the surface. Only the ends of each run get the large corners. */
-    fun segments(parent: LinearLayout, nodes: List<UiNode>, render: (UiNode) -> View) {
+    /**
+     * The section text stays outside the surface. Only the ends of each run get the large corners.
+     *
+     * @param toupperTop true = 这段的最上沿**不收圆角**（与上方内容连成一张卡）。
+     * @param toupperBottom true = 这段的最下沿**不收圆角**（与下方内容连成一张卡）。
+     *
+     * 2026-12-04 用户：「视觉上必须分开两张卡么？不能只显示 1 张卡么？」
+     * —— 固定头（搜索框/翻页条）与滚动列表本来就是同一张卡的两段，只是滚动行为不同；
+     * 让接缝两侧都不收圆角、也不留间距，看上去就是完整的一张卡。
+     */
+    fun segments(
+        parent: LinearLayout,
+        nodes: List<UiNode>,
+        toupperTop: Boolean = false,
+        toupperBottom: Boolean = false,
+        flatInner: Boolean = false,
+        render: (UiNode) -> View,
+    ) {
         val ctx = parent.context
         val mi=UiTheme.isMiuix(ctx)
         val outer = UiTheme.dp(ctx, UiTheme.groupRadius(ctx).coerceIn(5f, 36f))
@@ -85,8 +101,18 @@ internal object FeatureOverview {
         nodes.forEachIndexed { index, node ->
             val joinPrevious = (node as? UiNode.Buttons)?.noDividerTop == true
             val joinNext = (nodes.getOrNull(index + 1) as? UiNode.Buttons)?.noDividerTop == true
-            val top = when { index == 0 -> outer; joinPrevious -> 0f; else -> seam }
-            val bottom = when { index == nodes.lastIndex -> outer; joinNext -> 0f; else -> seam }
+            val top = when {
+                index == 0 -> if (toupperTop) 0f else outer
+                joinPrevious -> 0f
+                flatInner -> 0f
+                else -> seam
+            }
+            val bottom = when {
+                index == nodes.lastIndex -> if (toupperBottom) 0f else outer
+                joinNext -> 0f
+                flatInner -> 0f
+                else -> seam
+            }
             val item = render(node)
             item.tag = node.key // ShellView uses the original key to scroll to a search hit.
             item.background = GradientDrawable().apply {
@@ -94,12 +120,14 @@ internal object FeatureOverview {
                 cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
             }
             item.setPaddingRelative(item.paddingStart + dp(ctx, 16), item.paddingTop, item.paddingEnd + dp(ctx, 16), item.paddingBottom)
-            if(mi && index>0 && !joinPrevious) {
+            if(mi && index>0 && !joinPrevious && !flatInner) {
                 val divider=FrameLayout(ctx).apply { setBackgroundColor(UiTheme.container(ctx));
                     addView(View(ctx).apply { setBackgroundColor(UiTheme.sectionDivider(ctx)) },FrameLayout.LayoutParams(-1,1).apply { marginStart=dp(ctx,16);marginEnd=dp(ctx,16) }) }
                 parent.addView(divider,LinearLayout.LayoutParams(-1,1))
             }
-            parent.addView(item, LinearLayout.LayoutParams(-1, -2).apply { if (!mi && index > 0 && !joinPrevious) topMargin = dp(ctx,2) })
+            parent.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
+                if (!mi && index > 0 && !joinPrevious && !flatInner) topMargin = dp(ctx, 2)
+            })
         }
     }
 
@@ -144,7 +172,12 @@ internal object FeatureOverview {
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
         val clear = iconButton(ctx, "clear", "清除搜索") { input.text.clear() }.apply { visibility = View.GONE }
         bar.addView(clear, LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)))
-        column.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(ctx, 10) })
+        // 搜索框与下方分类卡片之间留一道呼吸位（2026-12-04 用户：「功能页的搜索框不要
+        // 挨着下面的空降助手这些项目卡片」）。原来只有 topMargin，底部是 0，卡片紧贴。
+        column.addView(bar, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(ctx, 10)
+            bottomMargin = dp(ctx, 14)
+        })
         column.addView(results); column.addView(categories)
 
         var generation = 0

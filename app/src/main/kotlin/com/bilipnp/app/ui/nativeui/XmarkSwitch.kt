@@ -41,6 +41,10 @@ internal class XmarkSwitch(
         isFocusable = true
         contentDescription = if (checked) "已开启" else "已关闭"
         setOnClickListener { toggle() }
+        // ★★ 2026-12-04 修（审核 P1-53）：`setLayerType(LAYER_TYPE_SOFTWARE, knobPaint)` 原来在
+        //   `onDraw` 里**每帧**调用（为的是 `setShadowLayer` 的柔和阴影），等于每帧切一次渲染层
+        //   并强制整个视图走软件绘制。层类型是视图级配置，设一次就够。
+        setLayerType(LAYER_TYPE_SOFTWARE, knobPaint)
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
@@ -66,25 +70,44 @@ internal class XmarkSwitch(
         onChange(checkedState)
     }
 
+    /**
+     * 动画句柄（可取消）。
+     *
+     * ★★ 2026-12-04 修（审核 P1-53）：原来用 `post` 自循环的匿名 Runnable，引用不保存 ⇒
+     *   快速连点会产生多个循环同时改 `progress`，离屏后仍跑到 t=1。
+     */
+    private var progressAnimator: android.animation.ValueAnimator? = null
+
     private fun animateProgress(target: Float) {
+        progressAnimator?.cancel()
         val start = progress
-        val startTime = System.currentTimeMillis()
-        val duration = 220L
-        post(object : Runnable {
-            override fun run() {
-                val t = ((System.currentTimeMillis() - startTime).toFloat() / duration).coerceIn(0f, 1f)
-                progress = start + (target - start) * t
+        progressAnimator = android.animation.ValueAnimator.ofFloat(start, target).apply {
+            duration = 220L
+            addUpdateListener { a ->
+                progress = a.animatedValue as Float
                 invalidate()
-                if (t < 1f) postOnAnimation(this) else progress = target
             }
-        })
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        progressAnimator?.cancel()
+        progressAnimator = null
+        super.onDetachedFromWindow()
     }
 
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = UiTheme.dp(context, 42f).roundToInt()
         val h = UiTheme.dp(context, 24f).roundToInt()
-        setMeasuredDimension(w, h)
+        // ★★ 2026-12-04 修（审核 P1-53）：原来完全忽略 MeasureSpec、直接
+        //   `setMeasuredDimension(w, h)` —— 父容器给 EXACTLY（或 weight）时，
+        //   视图尺寸与布局槽位不一致（`RangeRowDecorator` 那类行里会错位）。
+        setMeasuredDimension(
+            resolveSize(w, widthMeasureSpec),
+            resolveSize(h, heightMeasureSpec),
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -113,7 +136,7 @@ internal class XmarkSwitch(
         knobPaint.color = Color.WHITE
         knobPaint.setShadowLayer(if (UiPrefs.motionOn()) UiTheme.dp(context, 2f) else 0f,
             0f, UiTheme.dp(context, 1f), 0x33000000)
-        setLayerType(LAYER_TYPE_SOFTWARE, knobPaint)
+        // ★ 2026-12-04：`setLayerType` 已在 init 里设过一次，这里不能再调（每帧切层类型）。
         canvas.drawCircle(cx, h / 2f, knobSize / 2f, knobPaint)
         knobPaint.clearShadowLayer()
     }

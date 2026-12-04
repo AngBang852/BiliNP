@@ -62,14 +62,8 @@ class UiNodeCoverageTest {
         )
     }
 
-    @Test fun everyNodeHasAWebUiBridgeBranch() {
-        val bridge = readMainSource("com/bilipnp/app/ui/webui/MenuBridge.kt")
-        val missing = nodeNames().filterNot { bridge.contains("is UiNode.$it") }
-        assertTrue(
-            "WebUI 桥 MenuBridge.kt 漏了以下节点的序列化分支（漏了就会降级/丢弃，" +
-                "模块 App 端看不到真控件）：\n" +
-                missing.joinToString("\n") { "  - UiNode.$it" },
-            missing.isEmpty(),
-        )
-    }
+    // ★ 2026-12-04：`everyNodeHasAWebUiBridgeBranch` 已删除 ——
+    //   WebUI 页面与它的 JS 桥（`MenuBridge` 里约 1,400 行序列化分支）整体移除，
+    //   「节点必须两头都画」这条约束不再成立。原生渲染侧仍由
+    //   `everyNodeHasARendererBranch` 守护。
 }

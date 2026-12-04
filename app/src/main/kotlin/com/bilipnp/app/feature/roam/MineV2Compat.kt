@@ -177,6 +177,12 @@ internal object MineV2Compat {
                 }
             }
             hookLegacyUpdate(xp, cl)
+        }.onFailure {
+            // ★ 2026-12-04 修（审核 P1-35）：整段 install 原来包在**裸 runCatching** 里，
+            //   既没有 onFailure 也没有分段保护 —— `Class.forName("...UserInfoKt")` 等
+            //   任一类缺失就整段抛出，后面所有钩子（含 hookLegacyUpdate）静默不装，
+            //   日志里一个字都没有。至少让失败可见。
+            Logger.w("roam", "mine_v2 install failed: ${it.javaClass.simpleName}: ${it.message}")
         }
     }
 

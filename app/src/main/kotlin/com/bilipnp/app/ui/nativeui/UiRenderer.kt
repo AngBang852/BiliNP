@@ -20,11 +20,43 @@ internal object UiRenderer {
         rootFeature: Boolean = false, initialQuery: String = "",
         search: ((String, (List<UiNode>, Boolean) -> Unit) -> Unit)? = null,
     ): View {
-        val (scroll, column) = NativeUi.page(ctx, bottomPadding)
+        // 下拉刷新（2026-12-04）：节点里出现 PullRefresh 就把 ScrollView 换成支持下拉的实现，
+        // 该节点本身不渲染成任何行。
+        val pullRefresh = nodes.filterIsInstance<UiNode.PullRefresh>().firstOrNull()
+        val (scroll, column) = NativeUi.page(ctx, bottomPadding, pullRefresh?.onRefresh)
+        // 固定头（2026-12-04）：节点里出现 Pinned 时，把它之前的节点放到 ScrollView **外面**，
+        // 于是搜索框/翻页条等固定在顶部，只有列表跟随手指滚动。
+        val hasPinned = nodes.any { it is UiNode.Pinned }
         column.setPadding(column.paddingLeft, 0, column.paddingRight, column.paddingBottom)
         val back = (nodes.firstOrNull() as? UiNode.Action)?.takeIf { !rootFeature && it.key == "feature:back" }
         val barHeight = NativeUi.px(ctx, if (UiTheme.isMiuix(ctx)) 78 else 60)
-        val root = FadeHeaderScaffold(ctx, scroll,
+        val fixedBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            // 卡片距标题栏的**外部**留白，与其它页面第一张卡一致（12dp）。
+            // 卡内搜索框自己的内边距在 searchBox() 里给 —— 之前只加了外部留白，
+            // 输入框仍然贴着卡片上沿，用户看到的就是「一直挨着边」。
+            setPadding(column.paddingLeft, NativeUi.px(ctx, 12), column.paddingRight, 0)
+        }
+        val contentCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        if (hasPinned) {
+            contentCol.addView(fixedBar, LinearLayout.LayoutParams(-1, -2))
+            contentCol.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            // 固定区必须和滚动列**同宽居中**：`NativeUi.page` 的列会按 paneWidth 收窄
+            // （真机 1440 屏实测列宽 1412，而 fixedBar 直接 MATCH_PARENT 是 1440），
+            // 不校正就会出现「上面宽、下面窄」的错位（2026-12-04 用户实测反馈）。
+            column.post {
+                val w = column.width
+                if (w > 0) {
+                    val lp = fixedBar.layoutParams as? LinearLayout.LayoutParams
+                    if (lp != null && lp.width != w) {
+                        lp.width = w
+                        lp.gravity = Gravity.CENTER_HORIZONTAL
+                        fixedBar.layoutParams = lp
+                    }
+                }
+            }
+        }
+        val root = FadeHeaderScaffold(ctx, if (hasPinned) contentCol else scroll,
             FeatureOverview.header(ctx, header, subtitle, back, sharedActions = !ownBackground), barHeight)
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         if (rootFeature && search != null) {
@@ -38,26 +70,49 @@ internal object UiRenderer {
 
         val batch = ArrayList<UiNode>()
         var section: UiNode.Section? = null
+        // flush 的落点：有 Pinned 时**先**落固定区，遇到 Pinned 后切回滚动区。
+        // （上一版写反了：Pinned 之后仍落 fixedBar，结果整页都挤进固定区、ScrollView 高度 0。）
+        var sink: LinearLayout = if (hasPinned) fixedBar else list
         fun flush() {
             if (batch.isEmpty()) return
             val label = section
             if (label != null && label.title.isNotBlank()) {
-                list.addView(FeatureOverview.section(ctx, label.title).apply { tag = label.key })
-            } else {
-                list.addView(android.widget.Space(ctx), LinearLayout.LayoutParams(1, NativeUi.px(ctx, 8)))
+                sink.addView(FeatureOverview.section(ctx, label.title).apply { tag = label.key })
+            } else if (sink.childCount > 0) {
+                // 只在已经有过内容时补间距：固定区第一段、滚动区第一段都不留缝，
+                // 这样「固定头 + 列表」在视觉上是**一张卡**（2026-12-04 用户要求）。
+                sink.addView(android.widget.Space(ctx), LinearLayout.LayoutParams(1, NativeUi.px(ctx, 8)))
             }
-            FeatureOverview.segments(list, batch) { node -> item(ctx, node, rootFeature, onNav, onChanged) }
+            FeatureOverview.segments(
+                sink, batch,
+                toupperTop = hasPinned && sink === list,
+                toupperBottom = hasPinned && sink === fixedBar,
+                // 固定区内部不许有接缝/分隔线：搜索框、按钮行、统计、翻页条是**一整块**工具区
+                // （2026-12-04 用户：「上面的按钮和文字之间不要有分隔横线」）。
+                flatInner = hasPinned && sink === fixedBar,
+            ) { node -> item(ctx, node, rootFeature, onNav, onChanged) }
             batch.clear(); section = null
         }
         for (node in nodes) {
             if (node === back) continue // The original back action now lives in the fixed toolbar.
             when (node) {
                 is UiNode.Section -> { flush(); section = node }
-                is UiNode.Note -> {
+                is UiNode.PullRefresh -> Unit // 已由 NativeUi.page 消费，不出行
+                is UiNode.Pinned -> {
+                    // 固定区到此结束：把已攒的节点落到 fixedBar，之后一律回滚动区。
                     flush()
-                    if (node.title.isNotBlank()) list.addView(NativeUi.text(ctx, node.title, FeatureOverview.DETAIL_SP, NativeUi.Tone.MUTED).apply {
-                        tag = node.key; setPaddingRelative(NativeUi.px(ctx, 16), NativeUi.px(ctx, 12), NativeUi.px(ctx, 16), 0)
-                    })
+                    sink = list
+                }
+                is UiNode.Note -> {
+                    if (node.inCard) {
+                        // 留在卡里：切卡会让「搜索框 / 列表」裂成两张，用户明确要求合成一张
+                        batch.add(node)
+                    } else {
+                        flush()
+                        if (node.title.isNotBlank()) sink.addView(NativeUi.text(ctx, node.title, FeatureOverview.DETAIL_SP, NativeUi.Tone.MUTED).apply {
+                            tag = node.key; setPaddingRelative(NativeUi.px(ctx, 16), NativeUi.px(ctx, 12), NativeUi.px(ctx, 16), 0)
+                        })
+                    }
                 }
                 else -> batch.add(node)
             }
@@ -111,21 +166,16 @@ internal object UiRenderer {
                 is UiNode.SubtitlePreview -> subtitlePreview(ctx, node)
                 is UiNode.CheckList -> checkList(ctx, node, onChanged)
                 is UiNode.Radio -> radioGroup(ctx, node, onChanged)
-                is UiNode.SearchBox -> {
-                    val group = NativeUi.row(ctx)
-                    val input = FeatureOverview.themedInput(ctx).apply {
-                        setSingleLine(true); setText(node.read()); hint = node.hint; contentDescription = node.title
-                        setTextColor(UiTheme.text(ctx)); setHintTextColor(UiTheme.textDim(ctx)); textSize = 14f * UiTheme.fontScale()
-                        imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-                    }
-                    fun submit() { node.write(input.text.toString()); node.onSearch(); onChanged() }
-                    input.setOnEditorActionListener { _, action, _ -> if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) { submit(); true } else false }
-                    group.addView(input,LinearLayout.LayoutParams(0,-2,1f)); group.addView(NativeUi.button(ctx,"搜索", action = ::submit)); group
-                }
+                is UiNode.SearchBox -> searchBox(ctx, node, onChanged)
                 is UiNode.MenuButtons -> NativeUi.row(ctx).apply {
                     node.items.forEach { item ->
                         val active = item.options.firstOrNull { it.first == item.current }?.second.orEmpty()
-                        val b = NativeUi.button(ctx, listOf(item.label,active).filter { it.isNotBlank() }.joinToString(" · "), action = {})
+                        val text = if (item.onlyValue) {
+                            active.ifBlank { item.label }
+                        } else {
+                            listOf(item.label, active).filter { it.isNotBlank() }.joinToString(" · ")
+                        }
+                        val b = NativeUi.button(ctx, text, action = {})
                         b.setOnClickListener {
                             val popup = android.widget.PopupMenu(UiTheme.controlContext(ctx),b)
                             item.options.forEachIndexed { i, opt ->
@@ -146,6 +196,10 @@ internal object UiRenderer {
                     clickable = false, onClick = {})
                 is UiNode.Note -> NativeUi.note(ctx, node.title)
                 is UiNode.Section -> FeatureOverview.section(ctx, node.title)
+                // 下拉刷新不是一行（`render` 已用它改造 ScrollView），落到这里说明有人单独渲染它
+                is UiNode.PullRefresh -> View(ctx)
+                is UiNode.Pinned -> View(ctx)
+                is UiNode.Pager -> pagerRow(ctx, node)
             }
 
     private fun row(
@@ -784,6 +838,300 @@ internal object UiRenderer {
     }
 
     /**
+     * 翻页条（2026-12-04 重做，见 [UiNode.Pager] 的 KDoc）。
+     *
+     * ```
+     * ⏮ ◀            12 / 205            ▶ ⏭
+     * ```
+     * - 四个箭头**自绘**（`PagerArrowView`），不用 `⏮⏪⏩⏭` 这些 emoji 区字符；
+     * - 边界禁用：首/末页对应的箭头变淡到 26% 且 `isEnabled=false`（不接点击、
+     *   无障碍也读作 disabled），用户一眼看出"到头了"；
+     * - 中间页码是**可点的胶囊**（强调色文字），点它由调用方弹输入框直接跳页；
+     * - 整行高度 48dp，和列表行同一节奏，不再是一排厚胶囊。
+     */
+    private fun pagerRow(ctx: Context, node: UiNode.Pager): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = NativeUi.px(ctx, 48)
+        }
+        val canPrev = node.page > 0
+        val canNext = node.page < node.pages - 1
+
+        fun arrow(style: PagerArrowView.Style, enabled: Boolean, target: Int) =
+            PagerArrowView(ctx, style, enabled).apply {
+                layoutParams = LinearLayout.LayoutParams(NativeUi.px(ctx, 40), NativeUi.px(ctx, 40))
+                isClickable = enabled
+                isFocusable = enabled
+                if (enabled) {
+                    foreground = UiTheme.rowRipple(ctx)
+                    setOnClickListener { node.onJump(target) }
+                }
+                contentDescription = when (style) {
+                    PagerArrowView.Style.FIRST -> "第一页"
+                    PagerArrowView.Style.PREV -> "上一页"
+                    PagerArrowView.Style.NEXT -> "下一页"
+                    PagerArrowView.Style.LAST -> "最后一页"
+                }
+            }
+
+        row.addView(arrow(PagerArrowView.Style.FIRST, canPrev, 0))
+        row.addView(arrow(PagerArrowView.Style.PREV, canPrev, (node.page - 1).coerceAtLeast(0)))
+
+        val label = NativeUi.text(
+            ctx,
+            "${node.page + 1} / ${node.pages}",
+            13f,
+            NativeUi.Tone.ACCENT,
+            bold = true,
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(NativeUi.px(ctx, 14), NativeUi.px(ctx, 8), NativeUi.px(ctx, 14), NativeUi.px(ctx, 8))
+            isClickable = true; isFocusable = true
+            foreground = UiTheme.rowRipple(ctx)
+            background = GradientDrawable().apply {
+                cornerRadius = NativeUi.px(ctx, 10).toFloat()
+                setColor(UiTheme.withAlpha(UiTheme.accent(), 26))
+            }
+            contentDescription = "第 ${node.page + 1} 页，共 ${node.pages} 页，点击跳页"
+            setOnClickListener { node.onPick() }
+        }
+        // 页码居中：左右各夹一个弹性空 View，箭头固定 40dp 宽
+        row.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+        row.addView(label, LinearLayout.LayoutParams(-2, -2))
+        row.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+
+        row.addView(arrow(PagerArrowView.Style.NEXT, canNext, (node.page + 1).coerceAtMost(node.pages - 1)))
+        row.addView(arrow(PagerArrowView.Style.LAST, canNext, node.pages - 1))
+        return row
+    }
+
+    /**
+     * 翻页箭头（自绘）。
+     *
+     * `FIRST` / `LAST` 在单箭头前加一条竖线（`|◀` / `▶|`），和「上一页 / 下一页」
+     * 区分开；线宽与箭头同粗细、同圆头，和模块里其它线性图标一致。
+     * 禁用时整支画笔降到 26% 透明度 —— 不用另做一套灰色资源。
+     */
+    private class PagerArrowView(
+        ctx: Context,
+        private val style: Style,
+        private val enabled: Boolean,
+    ) : View(ctx) {
+        enum class Style { FIRST, PREV, NEXT, LAST }
+
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = UiTheme.dp(context, 1.8f)
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+            color = UiTheme.withAlpha(
+                if (enabled) UiTheme.text(context) else UiTheme.textDim(context),
+                if (enabled) 210 else 66,
+            )
+        }
+        private val path = android.graphics.Path()
+
+        init {
+            alpha = if (enabled) 1f else 0.55f
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val cx = w * 0.50f
+            val cy = h * 0.50f
+            val arm = minOf(w, h) * 0.15f
+            val left = style == Style.FIRST || style == Style.PREV
+
+            path.reset()
+            // 箭头本体：一个 V（左右方向）
+            val tipX = if (left) cx - arm * 0.55f else cx + arm * 0.55f
+            val tailX = if (left) cx + arm * 0.55f else cx - arm * 0.55f
+            path.moveTo(tailX, cy - arm)
+            path.lineTo(tipX, cy)
+            path.lineTo(tailX, cy + arm)
+            canvas.drawPath(path, paint)
+
+            // 「第一页 / 最后一页」再画一条竖线
+            val bar = style == Style.FIRST || style == Style.LAST
+            if (bar) {
+                val barX = if (left) cx - arm * 1.25f else cx + arm * 1.25f
+                canvas.drawLine(barX, cy - arm, barX, cy + arm, paint)
+            }
+        }
+    }
+
+    /**
+     * 搜索栏（2026-12-04 重写，用于「历史主题仓库 / 本地装扮库 / 收藏集卡面」三个页面）。
+     *
+     * ## 旧实现的问题
+     * 原来是一行 `LinearLayout` 里塞一个 `themedInput` + 一个 `NativeUi.button("搜索")`：
+     * - 输入框和按钮**各自带背景**，高度/圆角对不上，看起来是两个控件并排，不是一条搜索栏；
+     * - 没有放大镜、没有清除按钮，清空只能长按删字；
+     * - `title = ""` 时 `contentDescription` 为空，无障碍读屏读不出这是什么；
+     * - 点「搜索」才有反馈，输入过程中看不出当前有没有过滤条件。
+     *
+     * ## 现在的结构（一条 46dp 的圆角槽）
+     * ```
+     * ┌────────────────────────────────────────────┐
+     * │ (⌕)  [输入框 透明背景 …………………]  (✕)  │ 搜索 │
+     * └────────────────────────────────────────────┘
+     * ```
+     * - 放大镜是**自绘**的（`SearchGlyphView`，圆环 + 手柄），不依赖 emoji 字体；
+     * - 清除按钮只在有内容时出现，点一下清空并**立即重新搜索**；
+     * - 右侧「搜索」是强调色文字按钮，与输入框同一条槽，不再单独一个胶囊；
+     * - 聚焦时整条槽的描边换成强调色（`focusRing`），视觉上是一个整体；
+     * - 回车（IME_ACTION_SEARCH）与点「搜索」等价；
+     * - `contentDescription` 回退顺序：`title` → `hint` → 「搜索」。
+     */
+    private fun searchBox(ctx: Context, node: UiNode.SearchBox, onChanged: () -> Unit): View {
+        val wrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            // 卡内内边距：上面 12dp 让输入框不贴卡片上沿，下面 10dp 与按钮行分开。
+            setPadding(0, NativeUi.px(ctx, 12), 0, NativeUi.px(ctx, 10))
+        }
+
+        if (node.title.isNotBlank()) {
+            wrap.addView(
+                NativeUi.text(ctx, node.title, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+                    setPadding(NativeUi.px(ctx, 2), 0, 0, NativeUi.px(ctx, 6))
+                },
+            )
+        }
+
+        val bar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = NativeUi.px(ctx, 46)
+            background = searchSlot(ctx, focused = false)
+            setPadding(NativeUi.px(ctx, 12), 0, NativeUi.px(ctx, 4), 0)
+        }
+
+        val glyph = SearchGlyphView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(NativeUi.px(ctx, 16), NativeUi.px(ctx, 16))
+        }
+
+        val input = FeatureOverview.themedInput(ctx).apply {
+            setSingleLine(true)
+            // 槽本身负责背景，输入框必须透明，否则会出现「框中框」
+            background = null
+            hint = node.hint.ifBlank { "搜索" }
+            contentDescription = node.title.ifBlank { node.hint.ifBlank { "搜索" } }
+            setText(node.read())
+            setSelection(text?.length ?: 0)
+            textSize = 14f * UiTheme.fontScale()
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            setPadding(NativeUi.px(ctx, 8), 0, NativeUi.px(ctx, 8), 0)
+            includeFontPadding = false
+        }
+
+        val clear = NativeUi.text(ctx, "✕", 13f, NativeUi.Tone.MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(NativeUi.px(ctx, 10), NativeUi.px(ctx, 8), NativeUi.px(ctx, 10), NativeUi.px(ctx, 8))
+            contentDescription = "清空"
+            isClickable = true; isFocusable = true
+            foreground = UiTheme.rowRipple(ctx)
+        }
+
+        val go = NativeUi.text(ctx, "搜索", 13f, NativeUi.Tone.ACCENT, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(NativeUi.px(ctx, 12), NativeUi.px(ctx, 10), NativeUi.px(ctx, 12), NativeUi.px(ctx, 10))
+            isClickable = true; isFocusable = true
+            foreground = UiTheme.rowRipple(ctx)
+        }
+
+        fun syncClear() {
+            clear.visibility = if (input.text.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
+        }
+
+        fun submit() {
+            node.write(input.text.toString())
+            node.onSearch()
+            syncClear()
+            onChanged()
+        }
+
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) = syncClear()
+        })
+        input.setOnEditorActionListener { _, action, _ ->
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                submit(); true
+            } else {
+                false
+            }
+        }
+        input.setOnFocusChangeListener { _, hasFocus ->
+            bar.background = searchSlot(ctx, hasFocus)
+            // 失焦时把当前输入落盘（不触发搜索）：切到别的页再回来，关键字还在。
+            if (!hasFocus) node.write(input.text.toString())
+        }
+        clear.setOnClickListener {
+            if (input.text.isNullOrEmpty()) return@setOnClickListener
+            input.setText("")
+            submit()
+        }
+        go.setOnClickListener { submit() }
+
+        syncClear()
+        bar.addView(glyph)
+        bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(clear)
+        bar.addView(go)
+        wrap.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        return wrap
+    }
+
+    /**
+     * 搜索槽的底：常态是卡片色 + 一圈很淡的描边，聚焦时换成强调色描边。
+     *
+     * 单独抽出来是因为 `EditText` 自己的 `editSurface` 走的是**输入框自身**的焦点态，
+     * 而这里背景挂在**外层槽**上（输入框透明），焦点态得手动同步。
+     */
+    private fun searchSlot(ctx: Context, focused: Boolean): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = UiTheme.dp(ctx, 12f)
+        setColor(UiTheme.sheet(ctx))
+        setStroke(
+            NativeUi.px(ctx, if (focused) 2 else 1).coerceAtLeast(1),
+            if (focused) UiTheme.primary(ctx)
+            else UiTheme.blend(UiTheme.container(ctx), UiTheme.text(ctx), .34f),
+        )
+    }
+
+    /**
+     * 自绘放大镜（圆环 + 45° 手柄）。
+     *
+     * 不用 emoji：`🔍` 在不同 ROM 上是彩色 emoji，跟模块的灰阶线性图标风格冲突；
+     * 也不额外加 drawable 资源，省得和宿主的资源合并打架。
+     */
+    private class SearchGlyphView(ctx: Context) : View(ctx) {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = UiTheme.dp(context, 1.6f)
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            color = UiTheme.withAlpha(UiTheme.textDim(context), 190)
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val r = minOf(w, h) * 0.30f
+            val cx = w * 0.42f
+            val cy = h * 0.42f
+            canvas.drawCircle(cx, cy, r, paint)
+            val start = r * 0.72f
+            canvas.drawLine(
+                cx + start, cy + start,
+                w * 0.88f, h * 0.88f,
+                paint,
+            )
+        }
+    }
+
+    /**
      * 「一行多个按钮」（2026-11-06 用户：保存和删除要两个按钮，添加也要做成按钮）。
      *
      * 渲染成：上段标题（可选）+ 下段横向排开的胶囊按钮。按钮样式复用档位胶囊
@@ -950,9 +1298,32 @@ internal object UiRenderer {
         return ByteArray(0)
     }
 
+    /**
+     * 缩略图加载线程池。
+     *
+     * ★ 2026-12-04：原来每张图 `Thread{}.start()` —— 列表 30 张图就是 30 个线程，
+     * 每个还带 8 秒网络超时；快速翻页时会堆出上百个线程。
+     * 改成 4 线程的有界池：超出的排队，不无限开线程。
+     */
+    private val thumbPool = java.util.concurrent.Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "bilipnp-thumb").apply { isDaemon = true }
+    }
+
+    /**
+     * `ImageView` → 最近一次请求的 url。
+     *
+     * 用 `WeakHashMap` 而不是 `View.setTag(int, …)`：后者要求 key 是**资源 id**
+     * （任意 int 会抛 `IllegalArgumentException`），而普通 `setTag(Object)` 会与
+     * 其它渲染逻辑抢同一个槽位。
+     */
+    private val thumbWanted = java.util.Collections.synchronizedMap(
+        java.util.WeakHashMap<android.widget.ImageView, String>(),
+    )
+
     private fun loadThumbInto(view: android.widget.ImageView, url: String) {
         if (url.isBlank()) return
-        Thread {
+        thumbWanted[view] = url
+        thumbPool.execute {
             val bmp = runCatching {
                 val bytes: ByteArray = if (url.startsWith("data:")) {
                     val b64 = url.substringAfter(',', "")
@@ -982,10 +1353,14 @@ internal object UiRenderer {
             }.getOrNull()
             if (bmp != null) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    runCatching { view.setImageBitmap(bmp) }
+                    // ★ 只回写**仍然属于这次请求**的 ImageView：列表复用后，
+                    //   慢请求不能覆盖已经换成新 url 的格子。
+                    if (thumbWanted[view] == url) {
+                        runCatching { view.setImageBitmap(bmp) }
+                    }
                 }
             }
-        }.apply { isDaemon = true }.start()
+        }
     }
 
     /** 档位胶囊：`.touch-btn.active` 的效果（强调色 12% 底 + 强调色文字）。 */
