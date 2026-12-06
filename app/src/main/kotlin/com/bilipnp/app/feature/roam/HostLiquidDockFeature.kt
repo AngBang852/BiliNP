@@ -6,6 +6,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
@@ -25,6 +26,10 @@ internal object HostLiquidDockFeature {
     private var binding: WeakReference<Binding>? = null
     private val painting = ThreadLocal<PaintPass?>()
     private var firstApply = true
+    /** 一次性诊断：主题应用后底栏不生效时，看 state / items 到底是哪一项不满足。 */
+    private val dockProbe = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val rowProbe = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val bindProbe = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun enabled() = RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_BOTTOM_LIQUID_DOCK)
 
@@ -33,18 +38,9 @@ internal object HostLiquidDockFeature {
         val result = runCatching {
             fun type(name: String) = Class.forName(name, false, cl)
             val owner = type(OWNER)
-            val row = type("llp0")
-            val style = type("fzk").getField("f")
-            val tabs = row.getField("a")
-            val sizeClass = row.getField("b")
-            val themed = row.getField("c")
-            val styleField = row.getField("d")
             val tab = type("emp0")
             val selected = tab.getField("e")
             val publish = tab.getField("n")
-            val normal = type("kntr.common.screen.adjust.KScreenAdjustUtilsKt").methods.single {
-                it.name == "isNormal" && it.parameterTypes.contentEquals(arrayOf(sizeClass.type))
-            }
             val bg = type("androidx.compose.foundation.BackgroundKt").declaredMethods.single {
                 it.name == "background-bw27NRU\$default" && it.parameterCount == 5 && it.parameterTypes[1] == java.lang.Long.TYPE
             }
@@ -70,46 +66,74 @@ internal object HostLiquidDockFeature {
                 args[1] = 0L // Compose Color.Transparent in sRGB
                 chain.proceed(args)
             }
-            val renderRow = row.getDeclaredMethod("invoke", Any::class.java, Any::class.java, Any::class.java)
-            // Keep the two background calls observable even if ART has already compiled this lambda.
-            runCatching { xp.deoptimize(renderRow) }
-            hook(renderRow, "row").intercept { chain ->
-                val bound = (if (armed) binding?.get() else null) ?: return@intercept chain.proceed()
-                val wasActive = bound.optics != null
-                val active = runCatching {
-                    val lambda = chain.thisObject ?: return@runCatching false
-                    // Read inside this composition so either switch edge invalidates its scope.
-                    if (stateGet.invoke(bound.state) != true) return@runCatching false
-                    if (themed.getBoolean(lambda) && (style.get(styleField.get(lambda)) as? String).orEmpty().isNotEmpty()) {
-                        return@runCatching false
+            // ★ 2026-12-06 用户：「主题应用后底栏冲突，把原来设置的液态底栏顶掉了」。
+            //   根因：宿主有**两套** HomeBottomTabContainer ——
+            //   默认 `slp0` 与主题 `h0q0`，各自行 lambda 是 `llp0` / `d0q0`。
+            //   真机日志（06:06 启动）实证：钩行 lambda 的 `invoke` **一次都没触发**
+            //   （没有 `dock row hook fired` 行）—— Compose 的 ComposableLambda 把调用路由到
+            //   自己的桩，或 ART 已把 lambda 内联进外层静态方法。改为直接钩外层静态入口
+            //   `slp0.a(...)` / `h0q0.a(...)`（各 10 个参数、void），第 2 参就是 tab 列表。
+            for ((container, kind) in listOf("slp0" to "default", "h0q0" to "theme")) {
+                val cls = runCatching { type(container) }.getOrNull() ?: continue
+                val entry = cls.declaredMethods.firstOrNull {
+                    java.lang.reflect.Modifier.isStatic(it.modifiers) && it.name == "a" &&
+                        it.parameterCount == 10 && it.returnType == Void.TYPE
+                } ?: continue
+                runCatching { xp.deoptimize(entry) }
+                hook(entry, "row:$container").intercept { chain ->
+                    if (rowProbe.compareAndSet(false, true)) {
+                        Logger.i(
+                            "roam",
+                            "dock row hook fired container=$container kind=$kind bound=${binding?.get() != null} armed=$armed",
+                        )
                     }
-                    val items = tabs.get(lambda) as? List<*> ?: return@runCatching false
-                    if (items.isEmpty() || items.any { !tab.isInstance(it) }) return@runCatching false
-                    val index = items.indexOfFirst { !publish.getBoolean(it) && selected.getBoolean(it) }
-                    val compact = normal.invoke(null, sizeClass.get(lambda)) == true
-                    bound.update(true, items.size, index, compact)
-                    true
-                }.getOrDefault(false)
-                if (!active && wasActive) bound.update(false)
-                // The host checks flags & 1 before rebuilding its background modifiers.
-                // ★★ 2026-12-04 修（审核 P2）：`this[2] as Int` 是硬转换 —— 宿主某版把第 3 参
-                //   改成 Integer / long / 枚举时会抛 ClassCastException，而本 intercept 跑在
-                //   Compose 合成线程上，异常会直接打断底栏绘制。改成安全转换：拿不到 Int 就
-                //   按「不改参数」走原路径（`forced` 保持 null）。
-                val forced = if (active != wasActive) {
-                    chain.args.toTypedArray().apply {
-                        val flags = this[2] as? Int
-                        if (flags != null) this[2] = flags or 1
-                    }
-                } else null
-                val saved = painting.get()
-                if (active) painting.set(PaintPass(bound)) else painting.remove()
-                try { if (forced == null) chain.proceed() else chain.proceed(forced) }
-                finally { if (saved == null) painting.remove() else painting.set(saved) }
+                    val bound = (if (armed) binding?.get() else null) ?: return@intercept chain.proceed()
+                    val wasActive = bound.optics != null
+                    val active = runCatching {
+                        // Read inside this composition so either switch edge invalidates its scope.
+                        val st = stateGet.invoke(bound.state)
+                        val rawItems = chain.getArg(1) as? List<*>
+                        if (dockProbe.compareAndSet(false, true)) {
+                            Logger.i(
+                                "roam",
+                                "dock probe: container=$container state=$st items=${rawItems?.size} " +
+                                    "first=${rawItems?.firstOrNull()?.javaClass?.name} " +
+                                    "tabType=${tab.name}",
+                            )
+                        }
+                        if (st != true) return@runCatching false
+                        // 不再因「themed && style 非空」退出：主题的 tab 子项（图标/文字）
+                        // 继续由宿主渲染，液态底栏只接管背景层。
+                        val items = rawItems ?: return@runCatching false
+                        if (items.isEmpty() || items.any { !tab.isInstance(it) }) return@runCatching false
+                        val index = items.indexOfFirst { !publish.getBoolean(it) && selected.getBoolean(it) }
+                        bound.update(true, items.size, index, true)
+                        // 主题容器（h0q0）自带 tail_bg 与主题图标，默认双背景分支走不到；
+                        // 交给覆盖层画主题图标 + 文字，背景仍是液态材质。
+                        if (kind == "theme") bound.bindOverlay(items.filterNotNull(), index)
+                        true
+                    }.getOrDefault(false)
+                    if (!active && wasActive) bound.update(false)
+                    // The host checks flags & 1 before rebuilding its background modifiers.
+                    val forced = if (active != wasActive) {
+                        chain.args.toTypedArray().apply {
+                            val flags = this[9] as? Int
+                            if (flags != null) this[9] = flags or 1
+                        }
+                    } else null
+                    val saved = painting.get()
+                    if (active) painting.set(PaintPass(bound)) else painting.remove()
+                    try { if (forced == null) chain.proceed() else chain.proceed(forced) }
+                    finally { if (saved == null) painting.remove() else painting.set(saved) }
+                }
+                Logger.i("roam", "bottom liquid dock row hook armed: $container")
             }
             hook(owner.methods.single { it.name == "setContent" && it.parameterCount == 1 }, "owner").intercept { chain ->
                 val view = if (armed) chain.thisObject as? View else null
-                if (view != null && view.id == TAB_HOST_ID) runCatching {
+                if (bindProbe.compareAndSet(false, true)) {
+                    Logger.i("roam", "dock bind probe: view=${view?.javaClass?.name} id=${view?.id} expect=$TAB_HOST_ID")
+                }
+                if (view != null && (view.id == TAB_HOST_ID || binding?.get()?.owner?.isAttachedToWindow != true)) runCatching {
                     if (binding?.get()?.owner !== view) {
                         binding?.get()?.close()
                         val model = requireNotNull(stateFactory.invoke(null, enabled(), policy))
@@ -160,6 +184,7 @@ internal object HostLiquidDockFeature {
         private var start = 0f
         private var last = 0f
         private var lastAt = 0L
+        private var overlay: ThemeDockOverlay? = null
 
         init {
             owner.addOnAttachStateChangeListener(this)
@@ -173,7 +198,7 @@ internal object HostLiquidDockFeature {
         }
 
         fun update(active: Boolean, count: Int = 0, index: Int = -1, compact: Boolean = true) {
-            if (!active) { restore(); return }
+            if (!active) { overlay?.visibility = View.GONE; restore(); return }
             this.count = count
             this.index = index
             this.compact = compact
@@ -196,6 +221,25 @@ internal object HostLiquidDockFeature {
                 owner.background = background
             }
             position()
+        }
+
+        /** 在宿主底栏之上叠一层主题图标/文字（背景仍用本 feature 的液态材质）。 */
+        fun bindOverlay(items: List<Any>, index: Int) {
+            val existing = overlay
+            if (existing != null) {
+                existing.bind(owner, items, index)
+                existing.visibility = View.VISIBLE
+                return
+            }
+            // 行 lambda 在 Compose 组合/布局期间执行，直接 addView 会触发
+            // 「requestLayout during layout」；挂到下一帧再建覆盖层。
+            owner.post {
+                if (overlay != null) return@post
+                val created = ThemeDockOverlay.attach(owner) ?: return@post
+                overlay = created
+                created.bind(owner, items, index)
+                created.visibility = View.VISIBLE
+            }
         }
 
         private fun position() {
@@ -251,6 +295,7 @@ internal object HostLiquidDockFeature {
         }
 
         private fun restore() {
+            overlay?.visibility = View.GONE
             if (background != null && owner.background === background) owner.background = original
             optics?.release()
             background = null
@@ -275,6 +320,8 @@ internal object HostLiquidDockFeature {
             optics?.clearSelection()
         }
         fun close() {
+            overlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            overlay = null
             restore()
             store.unregisterOnSharedPreferenceChangeListener(prefChange)
             owner.removeOnLayoutChangeListener(layout)

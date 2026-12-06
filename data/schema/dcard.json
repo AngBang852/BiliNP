@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bilinp.local/schema/dcard.json",
+  "title": "收藏集实体",
+  "description": "data/dcards/entries/<id>.json。唯一真相；index.json 由 build 派生。",
+  "type": "object",
+  "required": ["id", "name", "lotteryId", "status", "cards"],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "dlc_act_id，文件名同此值"
+    },
+    "name": {
+      "type": "string",
+      "description": "收藏集名（目录里的 name）"
+    },
+    "lotteryId": {
+      "type": "integer",
+      "description": "dlc_lottery_id；0 = 没有卡池，点开必 -400"
+    },
+    "lotteryName": {
+      "type": "string",
+      "description": "卡池名（lottery_home_detail 的 name）"
+    },
+    "cover": {
+      "type": "string",
+      "description": "封面图 URL"
+    },
+    "sold": {
+      "type": "string",
+      "description": "销量文案，如「已售 2万+份」"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["ok", "empty", "no_lottery"],
+      "description": "ok=有卡面；empty=接口正常但无卡；no_lottery=lottery_id 为 0"
+    },
+    "totalBookCnt": {
+      "type": "integer",
+      "description": "预约人数（total_book_cnt）"
+    },
+    "cardCount": { "type": "integer", "minimum": 0 },
+    "videoCount": { "type": "integer", "minimum": 0, "description": "其中带签名视频（动图）的卡数" },
+    "schema": { "type": "integer", "description": "实体 schema 版本" },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["cardTypeId", "name", "image"],
+        "properties": {
+          "cardTypeId": { "type": "integer" },
+          "name": { "type": "string" },
+          "image": { "type": "string", "description": "静态卡面 overview/cover" },
+          "scarcity": {
+            "type": "integer",
+            "description": "40=大隐藏（典藏）、30..39=小隐藏、1..29=普通"
+          },
+          "isMute": { "type": "boolean" },
+          "width": { "type": "integer" },
+          "height": { "type": "integer" },
+          "videos": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "签名 mp4 地址，带 deadline/upsig，约 2 小时过期。用于展示结构，不作长期可播地址。"
+          },
+          "videoDownloads": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "下载专用地址"
+          }
+        }
+      }
+    },
+    "rights": {
+      "type": "array",
+      "description": "act_rights_infos：各场景权益",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rightsType": {
+            "type": "integer",
+            "description": "1 空间头图 / 2 头像 / 3,4,6,7 其它展示位 / 5 大会员专属"
+          },
+          "resource": {
+            "type": "string",
+            "description": "JSON 字符串：background / header_image / avatar_image / logo_mode / card_images / vip_required"
+          }
+        }
+      }
+    },
+    "verifiedAt": { "type": "integer", "description": "核验时间（毫秒）" }
+  }
+}

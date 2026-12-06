@@ -9,10 +9,14 @@ import com.bilipnp.app.feature.roam.GarbCrawler
 import com.bilipnp.app.feature.roam.PendantFeature
 import com.bilipnp.app.feature.roam.SkinAssets
 import com.bilipnp.app.feature.roam.SkinIndex
+import com.bilipnp.app.feature.roam.SkinLibraryStore
 import com.bilipnp.app.feature.roam.SkinMall
+import com.bilipnp.app.feature.roam.DCardLibraryStore
 import com.bilipnp.app.feature.roam.ThemeApplyFeature
 import com.bilipnp.app.feature.roam.ThemeImportPolicy
 import com.bilipnp.app.feature.roam.ThemeRepoAction
+import com.bilipnp.app.feature.roam.sync.SyncEngine
+import com.bilipnp.app.ui.nativeui.SyncPanel
 import com.bilipnp.app.ui.nativeui.UiNode
 
 /**
@@ -101,24 +105,73 @@ internal object BeautySubMenus {
 
     internal fun confirmDelete(ctx: Context, what: String, onDone: (Boolean) -> Unit) {
         val host = com.bilipnp.app.core.util.dialogThemeOf(ctx)
-        val check = android.widget.CheckBox(ctx).apply {
+        val px = { v: Int -> com.bilipnp.app.ui.nativeui.NativeUi.px(ctx, v) }
+        // ★ 2026-12-06 用户两轮反馈：
+        //   ① 「删除框位置不对，没有和文字对齐、挨着」——带 text 的 CheckBox 在宿主主题下
+        //      按钮/文字基线各走各的，再加 48px 左内边距，看起来勾选框缩在左边、文字很远；
+        //   ② 「删除框和文字都没和上面的标题对齐」——对话框内容面板的左右内边距与标题
+        //      不是同一个值，固定 padding 对不齐。
+        //   现在：CheckBox(无文字) + TextView 横向行，垂直居中、6dp 间距；对话框 show 之后
+        //   用标题（android.R.id.alertTitle）的窗口 X 与行的窗口 X 求差，整体 translationX
+        //   对齐 —— 不依赖具体主题的 padding 数值。
+        val check = android.widget.CheckBox(
+            com.bilipnp.app.ui.nativeui.UiTheme.controlContext(ctx),
+        ).apply {
+            text = ""
+            minimumWidth = px(24)
+            minimumHeight = px(24)
+            buttonTintList = com.bilipnp.app.ui.nativeui.FeatureOverview.checkedColors(ctx)
+        }
+        val label = android.widget.TextView(ctx).apply {
             text = "彻底删除本地文件"
-            setPadding(48, 24, 48, 0)
+            textSize = 14f
+            setTextColor(com.bilipnp.app.ui.nativeui.UiTheme.text(ctx))
         }
         val box = android.widget.LinearLayout(ctx).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            addView(check)
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            minimumHeight = px(48)
+            setPadding(0, px(4), 0, 0)
+            addView(check, android.widget.LinearLayout.LayoutParams(px(24), px(24)))
+            addView(
+                label,
+                android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = px(6) },
+            )
+            setOnClickListener { check.performClick() }
         }
         // 2026-11-12 用户：「点删除没反应」——弹框本身可能失败（ctx 不是 Activity /
         // 主题不兼容），原来被 runCatching 吞掉，什么都不发生。
         // 现在：弹不出来就按「只从列表移除」直接执行，保证删除一定生效。
         val shown = runCatching {
-            android.app.AlertDialog.Builder(ctx, host)
+            val dialog = android.app.AlertDialog.Builder(ctx, host)
                 .setTitle("删除「$what」")
                 .setView(box)
                 .setPositiveButton("删除") { _, _ -> onDone(check.isChecked) }
                 .setNegativeButton("取消", null)
-                .show()
+                .create()
+            dialog.setOnShowListener {
+                // 布局完成后再对齐：标题的左缘（窗口坐标）− 行的左缘 = 需要平移的距离。
+                box.post {
+                    runCatching {
+                        // AlertDialog 的标题 id 是 framework 内部的 `alertTitle`（不在
+                        // android.R.id 里），运行时按名字查；查不到再退回公开的 android.R.id.title。
+                        val res = ctx.resources
+                        val titleId = res.getIdentifier("alertTitle", "id", "android")
+                            .takeIf { it != 0 } ?: android.R.id.title
+                        val title = dialog.findViewById<android.view.View>(titleId)
+                        if (title != null && title.width > 0) {
+                            val t = IntArray(2); title.getLocationInWindow(t)
+                            val b = IntArray(2); box.getLocationInWindow(b)
+                            val delta = t[0] - b[0]
+                            if (delta != 0) box.translationX = delta.toFloat()
+                        }
+                    }
+                }
+            }
+            dialog.show()
             true
         }.getOrDefault(false)
         if (!shown) onDone(false)
@@ -804,16 +857,29 @@ internal object BeautySubMenus {
             // ★★★ 11:50 用户反复「太大 / 黑背景」—— CSS 那层怎么改都不稳（!important 互相压）。
             //   釜底抽薪：**直接把图缩放到目标像素**，图片本身就这么大，CSS 只负责显示，
             //   不再依赖 .row-thumb / .row-thumb-wide 的尺寸规则。
-            val boxW = 160
-            val boxH = 90
+            //
+            // ★★★ 2026-12-06 用户：「头像挂件页显示的缩略图现在是一长条根本显示不全」——
+            //   这里原来**永远**输出 160×90 横条画布：头像挂件是方图，被塞进横条后
+            //   再由 UI 的 48×48 `CENTER_CROP` 二次裁切，两头就没了。
+            //   现在按裁切后的真实宽高比选画布：横条素材（评论背景 972×162 / 卡片 438×132）
+            //   仍用 160×90；方图素材（头像挂件 / 皮肤 / 表情）用 96×96，两者都**完整装入不裁切**。
+            val cw = right - left + 1
+            val ch = bottom - top + 1
+            val boxW: Int
+            val boxH: Int
+            if (cw.toFloat() / ch >= 1.5f) {
+                boxW = 160; boxH = 90
+            } else {
+                boxW = 96; boxH = 96
+            }
             // ★★★ 12:40 用户：「被裁切显示不全」—— 这里用 maxOf 是「放大到盖满再裁」，
             //   所以图案两头被切掉（CSS 改 contain 也救不回来，因为图本身已经被裁了）。
-            //   改成 minOf：整张图**完整装进** 160×90 画布并居中，绝不裁切。
-            val scale = minOf(boxW.toFloat() / (right - left + 1), boxH.toFloat() / (bottom - top + 1))
-            val sw = ((right - left + 1) * scale).toInt().coerceIn(1, boxW)
-            val sh = ((bottom - top + 1) * scale).toInt().coerceIn(1, boxH)
+            //   改成 minOf：整张图**完整装进**画布并居中，绝不裁切。
+            val scale = minOf(boxW.toFloat() / cw, boxH.toFloat() / ch)
+            val sw = (cw * scale).toInt().coerceIn(1, boxW)
+            val sh = (ch * scale).toInt().coerceIn(1, boxH)
             val cropped0 = android.graphics.Bitmap.createBitmap(
-                bmp, left, top, right - left + 1, bottom - top + 1,
+                bmp, left, top, cw, ch,
             )
             val small = android.graphics.Bitmap.createScaledBitmap(cropped0, sw, sh, true)
             if (cropped0 !== small) cropped0.recycle()
@@ -979,21 +1045,45 @@ internal object BeautySubMenus {
      */
     private fun saveOne(ctx: Context, name: String, urls: List<String>) {
         if (urls.isEmpty()) {
-            MenuKit.toast(ctx, "没有可保存的图片")
+            MenuKit.toast(ctx, "没有可保存的内容")
             return
         }
         Thread {
-            val n = runCatching {
-                // 用 47('/' 的码点) 取文件名，避开引号嵌套
-                val files = urls.mapIndexed { i, s ->
-                    (i.toString() + "_" + s.split("/").last()) to s
+            var n = 0
+            var videos = 0
+            runCatching {
+                // 2026-12-05：按扩展名分流 —— mp4 进相册视频库，其余走图片库。
+                //   之前一律当图片存，动图卡只存下了 card_img。
+                val images = ArrayList<Pair<String, String>>()
+                for ((i, s) in urls.withIndex()) {
+                    val base = s.substringBefore('?').split("/").last()
+                    if (base.endsWith(".mp4", true) || base.endsWith(".m4v", true)) {
+                        if (com.bilipnp.app.feature.roam.SkinAssets
+                                .saveVideoToGallery(ctx, name, s)
+                        ) {
+                            videos++
+                        }
+                    } else {
+                        images.add((i.toString() + "_" + base) to s)
+                    }
                 }
-                com.bilipnp.app.feature.roam.SkinAssets
-                    .saveImagesToGallery(ctx, name, files)
-            }.getOrDefault(0)
-            runCatching { MenuKit.toast(ctx, "已保存 " + n + " 张到相册") }
+                if (images.isNotEmpty()) {
+                    n = com.bilipnp.app.feature.roam.SkinAssets
+                        .saveImagesToGallery(ctx, name, images)
+                }
+            }
+            val text = buildString {
+                if (videos > 0) append("动图 ").append(videos).append(" 个已存到相册视频")
+                if (n > 0) {
+                    if (isNotEmpty()) append("，")
+                    append("图片 ").append(n).append(" 张已存到相册")
+                }
+                if (isEmpty()) append("保存失败（签名可能已过期，重开这个收藏集再试）")
+            }
+            runCatching { MenuKit.toast(ctx, text) }
             com.bilipnp.app.core.util.Logger.i(
-                "entry", "saveOne name=" + name + " need=" + urls.size + " saved=" + n,
+                "entry",
+                "saveOne name=" + name + " need=" + urls.size + " img=" + n + " video=" + videos,
             )
         }.apply { isDaemon = true }.start()
     }
@@ -1036,7 +1126,6 @@ internal object BeautySubMenus {
      * 数据落 [com.bilipnp.app.feature.roam.DigitalCardIndex]（文件库，可增量刷新）。
      */
     fun digitalCardHome(ctx: Context): List<UiNode> {
-        val idx = com.bilipnp.app.feature.roam.DigitalCardIndex
         purgeSkinQueryOnce()
         val q = dcardQuery.trim()
         val nodes = ArrayList<UiNode>()
@@ -1060,10 +1149,10 @@ internal object BeautySubMenus {
                 key = "beauty:dcards_menu",
                 items = listOf(
                     UiNode.MenuButtons.Item(
-                        label = "刷新目录",
+                        label = "拉取数据",
                         current = "",
                         options = emptyList(),
-                        onPick = { dcRefreshCatalog(ctx) },
+                        onPick = { SyncPanel.confirmAndStart(ctx, "dcard") },
                     ),
                     UiNode.MenuButtons.Item(
                         label = "排序",
@@ -1080,12 +1169,19 @@ internal object BeautySubMenus {
                 ),
             ),
         )
-        if (dcRefreshing) {
-            nodes.add(UiNode.Note("正在拉取全量收藏集目录…（可继续浏览，完成会自动刷新）", inCard = true))
+        SyncPanel.maybePromptRestore(ctx, "dcard")
+        val snap = SyncEngine.snapshot()
+        if (snap.active && snap.kind == "dcard") {
+            nodes.add(
+                UiNode.Note(
+                    "正在拉取收藏集：" + snap.phase.label + " " + snap.percent + "%（可继续浏览，完成会自动刷新）",
+                    inCard = true,
+                ),
+            )
         }
-        val all = idx.all(ctx)
+        val all = DCardLibraryStore.all(ctx).filter { it.visible }
         if (all.isEmpty()) {
-            nodes.add(UiNode.Note("目录还是空的。点上面的「刷新目录」拉取全量收藏集。", inCard = true))
+            nodes.add(UiNode.Note("目录还是空的。点上面的「拉取数据」拉取全量收藏集。", inCard = true))
             return nodes
         }
         val sortVal = com.bilipnp.app.feature.roam.CatalogSort.valueOf(
@@ -1100,15 +1196,16 @@ internal object BeautySubMenus {
         if (page !in 0 until pages) page = 0
         dcPage = page
 
-        val at = idx.lastRefresh(ctx)
-        val atText = if (at <= 0L) "从未刷新" else {
+        val at = DCardLibraryStore.lastSyncAt(ctx)
+        val atText = if (at <= 0L) "从未拉取" else {
             java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
                 .format(java.util.Date(at))
         }
         nodes.add(
             UiNode.Note(
                 // 2026-12-04：排序改成直接写在按钮上，这行不再重复
-                "目录 " + all.size + " 个收藏集 · 上次刷新 " + atText,
+                "目录 " + DCardLibraryStore.count(ctx) + " 个 · 可看 " + all.size +
+                    " 个 · 上次更新 " + atText,
                 inCard = true,
             ),
         )
@@ -1148,43 +1245,9 @@ internal object BeautySubMenus {
     /**
      * 全量刷新收藏集目录（后台）。
      *
-     * 接口是「pn + 游标」双参数分页（见 [com.bilipnp.app.feature.roam.DigitalCard.acts]），
-     * 这里顺着游标一路翻到 `has_more=0`，每 20 页合并入库一次，避免一次性占内存。
+     * 2026-12-05：旧的 `while (guard < 400)` 链路已被「拉取数据」取代
+     * （[SyncPanel.confirmAndStart] → `DCardSyncJob`），这里不再保留实现。
      */
-    private fun dcRefreshCatalog(ctx: Context) {
-        if (dcRefreshing) {
-            MenuKit.toast(ctx, "已经在刷新了")
-            return
-        }
-        dcRefreshing = true
-        MenuKit.toast(ctx, "开始拉取全量收藏集目录…")
-        Thread {
-            val idx = com.bilipnp.app.feature.roam.DigitalCardIndex
-            val dc = com.bilipnp.app.feature.roam.DigitalCard
-            var offset = ""
-            var page = 1
-            var total = 0
-            var guard = 0
-            try {
-                while (guard < 400) {
-                    guard++
-                    val batch = runCatching { dc.acts(pages = 20, startPage = page, startOffset = offset) }
-                        .getOrNull() ?: break
-                    if (batch.items.isEmpty()) break
-                    total += idx.merge(ctx, idx.entriesOf(batch.items))
-                    offset = batch.nextOffset
-                    page = batch.nextPage
-                    if (!batch.hasMore || offset.isBlank()) break
-                }
-                idx.markRefreshed(ctx)
-                Logger.i("entry", "dcard catalog refresh pages=$page added=$total")
-                MenuKit.toast(ctx, "收藏集目录已更新：新增 $total 个（共 " + idx.count(ctx) + " 个）")
-            } finally {
-                dcRefreshing = false
-                refresh()
-            }
-        }.apply { isDaemon = true }.start()
-    }
 
     /**
      * 单个收藏集的卡面列表（2026-11-11）：
@@ -1199,7 +1262,21 @@ internal object BeautySubMenus {
             ?: com.bilipnp.app.feature.roam.DigitalCardPolicy.Act(
                 actId, lottery, name, "", "",
             )
-        val cards = dcCards[actId]
+        val localCards = DCardLibraryStore.cards(ctx, actId)
+        val localAt = DCardLibraryStore.cardsAt(ctx, actId)
+        // 旧版卡面文件（v1）没有动图字段：先展示旧图，后台重拉一次升级到 v2
+        // 旧版卡面文件没有签名地址；签名约 2 小时过期 → 一并后台重拉
+        val staleVideo = localCards.any { it.isVideo && com.bilipnp.app.feature.roam.DigitalCardPolicy.isExpired(it.animation) }
+        if (localCards.isNotEmpty() && (DCardLibraryStore.cardsVersion(ctx, actId) < 3 || staleVideo)) {
+            dcFetchCards(ctx, act)
+        }
+        val localFresh = localCards.isNotEmpty() && localAt > 0L &&
+            System.currentTimeMillis() - localAt <= DCardLibraryStore.CARDS_TTL_MS
+        val cards = when {
+            localFresh -> localCards
+            dcCards[actId] != null -> dcCards[actId]
+            else -> null
+        }
         val nodes = ArrayList<UiNode>()
         if (lottery <= 0L) {
             nodes.add(UiNode.Note("这个收藏集没有 lottery_id，打不开卡面（可能已结束）"))
@@ -1227,17 +1304,30 @@ internal object BeautySubMenus {
                 UiNode.Thumb(
                     title = c.name,
                     key = "beauty:dcard_" + c.image,
-                    summary = c.rarity.ifBlank { act.name },
+                    summary = (c.rarity.ifBlank { act.name }) + (if (c.isVideo) " · 动图" else ""),
                     url = c.image,
+                    // 2026-12-05 用户：「缩略图可点开显示全图」；动图卡优先播视频
+                    preview = { previewCard(ctx, c) },
                     items = listOf(
                         // 2026-11-11 用户：「每个卡片的应用启动图和空间头图也是放在应用按钮里选择」
                         UiNode.Buttons.Item(label = "应用") {
                             // 2026-11-12 用户：「启动图显示的收藏集卡片来源要显示收藏集的名字」
                             //   ⇒ name = 卡名，source = 收藏集名
-                            promptImageTarget(ctx, c.image, c.name, act.name)
+                            // 2026-12-06：动图卡把签名 mp4 一起传下去，应用菜单里才有
+                            //   「启动图（动图）/（静图）」二选一。
+                            promptImageTarget(ctx, c.image, c.name, act.name, c.animation)
                         },
                         UiNode.Buttons.Item(label = "保存") {
-                            saveOne(ctx, "收藏集_" + c.name, listOf(c.image))
+                            // 2026-12-05 用户：「动图保存应该同时保存静图和动图，
+                            //   静图保存就只保存静图」。
+                            //   ⇒ 动图卡传 [静图, mp4] 两个地址，saveOne 按扩展名分流；
+                            //     静态卡只有一个地址，行为不变。
+                            val urls = if (c.animation.isNotBlank()) {
+                                listOf(c.image, c.animation)
+                            } else {
+                                listOf(c.image)
+                            }
+                            saveOne(ctx, "收藏集_" + c.name, urls)
                         },
                     ),
                 ),
@@ -1247,30 +1337,224 @@ internal object BeautySubMenus {
     }
 
     /**
+     * 卡面预览（2026-12-05 重做）。
+     *
+     * 用户反馈：「点缩略图看大图必须要全屏么」——不要全屏。
+     * 现在统一用 [compactDialog]：宽度铺满内容区、高度封顶在屏幕 62%，
+     * 圆角 + 跟随界面风格，图片 `FIT_CENTER` 留边，不再铺满整屏。
+     *
+     * 动图卡：`item_list[].card_info.video_list` 是**服务端签好**的 mp4 地址
+     * （见 `DigitalCardPolicy.VideoCard`），`VideoView` 直接播；
+     * 播不了（签名过期 / CDN 拒绝）退回静态首帧并提示重新打开收藏集。
+     */
+    private fun previewCard(
+        ctx: Context,
+        c: com.bilipnp.app.feature.roam.DigitalCardPolicy.Card,
+    ) {
+        Logger.i(
+            "roam",
+            "dcard preview name=" + c.name + " video=" + c.isVideo +
+                " animLen=" + c.animation.length,
+        )
+        previewMedia(ctx, c.name, c.image, c.animation)
+    }
+
+    /**
+     * 大图预览：**静图与动图共用一套框**（2026-12-06 用户：
+     * 「我的主题启动图页点缩略图应该要能和收藏集一样显示大图来看包括静图动图」）。
+     *
+     * - `motionUrl` 空 → 静态大图（[showImageIn] 异步解码，支持 data:/file:///http）；
+     * - `motionUrl` 非空 → [compactDialog] 里放 `VideoView` 循环播放，静音；
+     *   播不了（签名过期 / CDN 拒绝）退回 [stillUrl] 并提示重开收藏集刷新签名。
+     *
+     * @param title 预览框顶部标题（卡名 / 启动图名）
+     * @param stillUrl 静图地址（动图的首帧也走这里兜底）
+     */
+    private fun previewMedia(ctx: Context, title: String, stillUrl: String, motionUrl: String) {
+        val still = stillUrl.ifBlank { motionUrl }
+        if (motionUrl.isBlank()) {
+            // 静态图也用同一个紧凑框，视觉与动图一致（旧 previewImage 是系统 AlertDialog）
+            val act0 = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
+            if (act0 == null) {
+                previewImage(ctx, still)
+                return
+            }
+            act0.runOnUiThread {
+                runCatching {
+                    val dlg = compactDialog(act0, title)
+                    dlg.show()
+                    showImageIn(dlg, still)
+                }.onFailure { previewImage(ctx, still) }
+            }
+            return
+        }
+        val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx) ?: run {
+            previewImage(ctx, still)
+            return
+        }
+        act.runOnUiThread {
+            runCatching {
+                val dlg = compactDialog(act, title)
+                val vv = android.widget.VideoView(act)
+                dlg.body.addView(vv, android.widget.FrameLayout.LayoutParams(-1, -1))
+                var fellBack = false
+                vv.setOnPreparedListener { mp ->
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    vv.start()
+                }
+                vv.setOnErrorListener { _, what, _ ->
+                    Logger.w("roam", "preview video error what=$what")
+                    if (!fellBack) {
+                        fellBack = true
+                        MenuKit.toast(ctx, "动图播放失败，已切换到首帧（可重开收藏集刷新签名）")
+                        showImageIn(dlg, still)
+                    }
+                    true
+                }
+                vv.setVideoURI(android.net.Uri.parse(motionUrl))
+                dlg.show()
+                vv.start()
+            }.onFailure {
+                previewImage(ctx, still)
+            }
+        }
+    }
+
+    // ---- 紧凑预览框（2026-12-05） --------------------------------------------
+
+    /** 预览框：高度封顶、圆角、跟随界面风格，不是全屏。 */
+    private class CompactDialog(
+        val dialog: android.app.Dialog,
+        val body: android.widget.FrameLayout,
+    ) {
+        fun show() = dialog.show()
+        fun dismiss() = runCatching { dialog.dismiss() }
+    }
+
+    private fun compactDialog(act: android.app.Activity, title: String): CompactDialog {
+        val dm = act.resources.displayMetrics
+        val maxH = (dm.heightPixels * 0.62f).toInt()
+        val maxW = (dm.widthPixels * 0.9f).toInt()
+
+        val dialog = android.app.Dialog(act, com.bilipnp.app.core.util.dialogThemeOf(act))
+        val root = android.widget.LinearLayout(act).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val pad = (12 * dm.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            background = com.bilipnp.app.ui.nativeui.UiTheme.pill(
+                act, com.bilipnp.app.ui.nativeui.UiTheme.container(act), 0,
+            )
+        }
+        if (title.isNotBlank()) {
+            root.addView(
+                com.bilipnp.app.ui.nativeui.NativeUi.text(
+                    act, title,
+                    com.bilipnp.app.ui.nativeui.XmarkTheme.FS_SM,
+                    com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED,
+                ).apply { setPadding(0, 0, 0, (8 * dm.density).toInt()) },
+            )
+        }
+        // 高度封顶：超过 62% 屏高就裁到 62%，保持宽高比由 scaleType 处理
+        val body = object : android.widget.FrameLayout(act) {
+            override fun onMeasure(w: Int, h: Int) {
+                super.onMeasure(
+                    w,
+                    android.view.View.MeasureSpec.makeMeasureSpec(maxH, android.view.View.MeasureSpec.AT_MOST),
+                )
+            }
+        }
+        root.addView(body, android.widget.LinearLayout.LayoutParams(-1, -2))
+        val close = com.bilipnp.app.ui.nativeui.NativeUi.text(
+            act, "关闭",
+            com.bilipnp.app.ui.nativeui.XmarkTheme.FS_SM,
+            com.bilipnp.app.ui.nativeui.NativeUi.Tone.ACCENT, bold = true,
+        ).apply {
+            gravity = android.view.Gravity.END
+            val p = (10 * dm.density).toInt()
+            setPadding(p, p, 0, 0)
+            isClickable = true
+            setOnClickListener { runCatching { dialog.dismiss() } }
+        }
+        root.addView(close)
+        dialog.setContentView(root)
+        dialog.window?.setLayout(maxW, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.window?.setGravity(android.view.Gravity.CENTER)
+        return CompactDialog(dialog, body)
+    }
+
+    /** 在预览框里放一张静态图（异步解码）。 */
+    private fun showImageIn(dlg: CompactDialog, url: String) {
+        if (url.isBlank()) return
+        val act = dlg.dialog.context
+        dlg.body.removeAllViews()
+        val iv = android.widget.ImageView(act).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+        }
+        dlg.body.addView(iv, android.widget.FrameLayout.LayoutParams(-1, -2))
+        Thread {
+            val bmp = runCatching {
+                val bytes: ByteArray = if (url.startsWith("data:")) {
+                    android.util.Base64.decode(
+                        url.substringAfter(",", ""), android.util.Base64.DEFAULT,
+                    )
+                } else {
+                    java.net.URL(url).openStream().use { it.readBytes() }
+                }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+            if (bmp != null) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    runCatching { iv.setImageBitmap(bmp) }
+                }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /**
      * 「应用到哪里？」—— 启动图 / 空间头图（2026-11-11，2026-11-12 带上名称与来源）。
+     *
+     * ★ 2026-12-06 用户：「收藏集里动图应用时应该要能选择是应用动图还是静图」——
+     *   动图卡的应用菜单从两项变成三项：
+     *   `启动图（动图）` / `启动图（静图）` / `空间头图`。选「静图」时**同时清掉**
+     *   动图标记与 `image.mp4`，否则换了静图启动页还在播上一张的动图。
      *
      * @param name 启动图列表里显示的名字（卡面 = 卡名）
      * @param source 来源（2026-11-12 用户：「来源要显示收藏集的名字」）——收藏集名 / 「本地文件」
+     * @param anim 动图（签名 mp4）地址；空 = 静图，菜单里不出现「动图」这一项
      */
     private fun promptImageTarget(
         ctx: Context,
         url: String,
         name: String = "",
         source: String = "",
+        anim: String = "",
     ) {
         if (url.isBlank()) {
             MenuKit.toast(ctx, "这张图没有可用地址")
             return
+        }
+        val hasMotion = anim.isNotBlank()
+        val labels = if (hasMotion) {
+            arrayOf("启动图（动图）", "启动图（静图）", "空间头图")
+        } else {
+            arrayOf("启动图", "空间头图")
         }
         val show = {
             runCatching {
                 android.app.AlertDialog.Builder(
                     ctx, com.bilipnp.app.core.util.dialogThemeOf(ctx),
                 )
-                    .setTitle("应用到哪里？")
-                    .setItems(arrayOf("启动图", "空间头图")) { _, which ->
-                        if (which == 0) applyImageAsSplash(ctx, url, name, source)
-                        else applyImageAsSpaceBg(ctx, url, name)
+                    .setTitle(if (hasMotion) "应用到哪里？（这张是动图）" else "应用到哪里？")
+                    .setItems(labels) { _, which ->
+                        when {
+                            !hasMotion && which == 0 -> applyImageAsSplash(ctx, url, name, source)
+                            !hasMotion -> applyImageAsSpaceBg(ctx, url, name)
+                            which == 0 -> applyImageAsSplash(ctx, url, name, source, anim)
+                            which == 1 -> applyImageAsSplash(ctx, url, name, source)
+                            else -> applyImageAsSpaceBg(ctx, url, name)
+                        }
                     }
                     .setNegativeButton("取消", null)
                     .show()
@@ -1288,59 +1572,118 @@ internal object BeautySubMenus {
      *   直接写 http URL 会落到 `else -> null`，永远没图。
      *   ⇒ 这里**先把图下载到本地**（`splash/image.img`），再写 `local` 哨兵，
      *   符合 2026-11-08 v4 的存储契约。
+     *
+     * ★ 2026-12-06 用户：「动图应用启动图后，启动时显示的是静图不是动图」——
+     *   加了 `anim` 参数：动图卡除了首帧 `image.img`，还把签名 mp4 下到
+     *   `splash/image.mp4` 并打开 `roam.splash_image_motion`；覆盖层用
+     *   `TextureView + MediaPlayer` 播它。**静图始终保留**（首帧兜底 / 窗口背景 /
+     *   列表缩略图），mp4 下载失败就自动退回静图，不会出现黑屏。
+     *
+     * @param anim 动图（签名 mp4）地址；空 = 只应用静图，同时**清掉**旧的动图标记
+     *   （否则换回静图后启动页还在播上一张的动图）
      */
     private fun applyImageAsSplash(
         ctx: Context,
         url: String,
         name: String = "",
         source: String = "",
+        anim: String = "",
     ) {
         if (url.isBlank()) {
             MenuKit.toast(ctx, "这张图没有可用地址")
             return
         }
         Thread {
-            val local = runCatching {
-                // ★ 2026-11-12：必须写到**宿主**的外部目录 —— SplashFeature 读取时用的是
-                //   `Prefs.appContext`（宿主 tv.danmaku.bili），菜单里的 ctx 可能是模块自己，
-                //   写到模块目录就读不到（真机日志：`ext=[logo.img] int=[]`）。
-                val host = com.bilipnp.app.core.config.Prefs.appContext ?: ctx
-                val dir = (host.getExternalFilesDir(null) ?: host.filesDir).let {
-                    java.io.File(it, "splash").apply { mkdirs() }
-                }
-                val target = java.io.File(dir, "image.img")
-                val bytes: ByteArray = if (url.startsWith("data:")) {
-                    android.util.Base64.decode(url.substringAfter(',', ""), android.util.Base64.DEFAULT)
-                } else {
-                    val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 10000
-                        readTimeout = 10000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
-                        setRequestProperty("Referer", "https://www.bilibili.com/")
-                    }
-                    try {
-                        if (conn.responseCode !in 200..299) throw IllegalStateException("http ${conn.responseCode}")
-                        conn.inputStream.use { it.readBytes() }
-                    } finally {
-                        conn.disconnect()
-                    }
-                }
-                target.writeBytes(bytes)
-                target
-            }.getOrNull()
-            if (local == null) {
+            // ★ 2026-11-12：必须写到**宿主**的外部目录 —— SplashFeature 读取时用的是
+            //   `Prefs.appContext`（宿主 tv.danmaku.bili），菜单里的 ctx 可能是模块自己，
+            //   写到模块目录就读不到（真机日志：`ext=[logo.img] int=[]`）。
+            val host = com.bilipnp.app.core.config.Prefs.appContext ?: ctx
+            val dir = (host.getExternalFilesDir(null) ?: host.filesDir).let {
+                java.io.File(it, "splash").apply { mkdirs() }
+            }
+            val stillFile = java.io.File(dir, com.bilipnp.app.feature.roam.SplashFeature.STILL_FILE)
+            val motionFile = java.io.File(dir, com.bilipnp.app.feature.roam.SplashFeature.MOTION_FILE)
+
+            val stillOk = runCatching {
+                val bytes = fetchBytes(url, 10_000) ?: return@runCatching false
+                stillFile.writeBytes(bytes)
+                stillFile.length() > 0L
+            }.getOrDefault(false)
+            if (!stillOk) {
                 MenuKit.toast(ctx, "启动图下载失败，没写入")
                 return@Thread
             }
+
+            // ---- 动图：下载 mp4；失败就删掉旧文件并回落静图 ----
+            var motionOk = false
+            if (anim.isNotBlank()) {
+                motionOk = runCatching {
+                    val bytes = fetchBytes(anim, 60_000) ?: return@runCatching false
+                    // 少于 4KB 基本是错误页 / 空壳，别当视频写进去
+                    if (bytes.size < 4096) return@runCatching false
+                    motionFile.writeBytes(bytes)
+                    motionFile.length() > 4096L
+                }.getOrDefault(false)
+            }
+            if (!motionOk) runCatching { motionFile.delete() }
+
             Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_URL, "local")
             Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_ON, true)
+            Prefs.putLocal(Prefs.K_ROAM_SPLASH_MOTION, motionOk)
             Prefs.putLocal(K_SPLASH_CUR_NAME, name)
             Prefs.putLocal(K_SPLASH_CUR_SOURCE, source)
-            rememberSplash(url, name = name, source = source)
-            MenuKit.toast(ctx, "已应用到启动页（下次冷启动生效）")
+            // 记录里**始终**保留 anim（哪怕这次下载失败）：这张卡本来就是动图，
+            // 保留下来列表才会继续显示「应用动图 / 应用静图」两个按钮，
+            // 重开收藏集后 `promptImageTarget` 会用新签名覆盖它，一次自愈。
+            rememberSplash(url, name = name, source = source, anim = anim)
+            Logger.i(
+                "entry",
+                "splash apply still=" + stillFile.length() + "B motion=" + motionOk +
+                    (if (motionOk) " " + motionFile.length() + "B" else ""),
+            )
+            MenuKit.toast(
+                ctx,
+                when {
+                    motionOk -> "已应用动图到启动页（下次冷启动生效）"
+                    anim.isNotBlank() -> "动图下载失败（签名可能已过期），已应用静图；重开收藏集再试"
+                    else -> "已应用到启动页（下次冷启动生效）"
+                },
+            )
             refresh()
         }.apply { isDaemon = true }.start()
     }
+
+    /**
+     * 取字节：`data:` / `file://` / http(s) 三种都能读（2026-12-06 抽出来给动图复用）。
+     *
+     * http 带 UA + Referer，与「保存到相册」同一套头 —— 裸 `openStream()` 会被
+     * `i0.hdslb.com` / `upos-*` 的部分路径拒掉。
+     *
+     * @return null = 读失败（非 2xx / 网络异常 / 空 body）
+     */
+    private fun fetchBytes(url: String, timeoutMs: Int = 10_000): ByteArray? = runCatching {
+        when {
+            url.startsWith("data:") ->
+                android.util.Base64.decode(url.substringAfter(',', ""), android.util.Base64.DEFAULT)
+            url.startsWith("file://") ->
+                java.io.File(url.removePrefix("file://")).readBytes()
+            else -> {
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = timeoutMs
+                    readTimeout = timeoutMs
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                    setRequestProperty("Referer", "https://www.bilibili.com/")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) return null
+                    conn.inputStream.use { it.readBytes() }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }
+    }.getOrNull()
 
     /**
      * 任意图片 → 空间头图：合成一个 `space_bg` 部件写进当前主题（宿主自己渲染）。
@@ -1459,9 +1802,6 @@ internal object BeautySubMenus {
     /** 收藏集列表当前页（0 起）。 */
     @Volatile private var dcPage = 0
 
-    /** 是否正在全量刷新目录（防重复点击）。 */
-    @Volatile private var dcRefreshing = false
-
     @Volatile private var dcActs: List<com.bilipnp.app.feature.roam.DigitalCardPolicy.Act>? = null
     /** 上一次批量拉取的游标 / 页码（增量刷新用）。 */
     @Volatile private var dcOffset: String = ""
@@ -1520,6 +1860,7 @@ internal object BeautySubMenus {
                 com.bilipnp.app.feature.roam.DigitalCard.cards(act)
             }.getOrDefault(emptyList())
             dcCards[act.actId] = list
+            if (list.isNotEmpty()) DCardLibraryStore.writeCards(ctx, act.actId, list)
             dcInflight.remove(key)
             Logger.i("entry", "dcard act=" + act.actId + " cards=" + list.size)
             refresh()
@@ -1583,6 +1924,20 @@ internal object BeautySubMenus {
     /** 本地表情页一次最多渲染多少行。 */
     private const val MAX_ROWS = 60
 
+    /**
+     * 「皮肤」子页（2026-12-06 重排：对齐启动图页）。
+     *
+     * 用户原话：「做我的主题里的皮肤页的项目的缩略图显示，皮肤页改成和启动页一样的
+     * 下面显示列表有应用有删除，上面显示当前应用的皮肤。」
+     *
+     * 布局：
+     * 1. 顶部开关（启用自制主题）；
+     * 2. **当前应用的皮肤**：缩略图 + 名字（没有可显示的主题时不占位）；
+     * 3. **列表放最下面**：每套皮肤一行缩略图 + 名字 + 「应用」「删除」两个按钮。
+     *
+     * 缩略图取值：`GarbImageKeys.cover("skin", properties)`，优先 `image_preview`，
+     * 其次 `image_cover`、`head_bg`（与装扮详情页同一套口径）。
+     */
     fun skinHome(ctx: Context, cl: ClassLoader): List<UiNode> {
         val nodes = ArrayList<UiNode>()
         nodes.add(UiNode.Switch(
@@ -1592,47 +1947,128 @@ internal object BeautySubMenus {
             read = { Prefs.bool(Prefs.K_ROAM_SKIN) },
             write = { Prefs.putLocal(Prefs.K_ROAM_SKIN, it) },
         ))
-        // 2026-11-10 用户：「皮肤页里面不需要显示什么当前：什么皮肤这个」——
-        // 当前生效的主题已经由圆点亮着表达，这一行纯冗余，删掉。
+        // ★ 2026-12-06：历史条目自愈 —— 修复前从「装扮库 → 皮肤」应用的记录
+        //   名字是空的（显示成 `装扮#63784`）、JSON 是 Garb 形态（取不到缩略图）。
+        //   走后台线程（要解析几 MB 的本地索引），改完由 hook 触发一次重绘。
+        runCatching { com.bilipnp.app.feature.roam.ThemeLibrary.upgradeAsync(ctx) }
         val items = com.bilipnp.app.feature.roam.ThemeLibrary.items()
-        if (items.isEmpty()) {
-            nodes.add(UiNode.Note("本地还没有保存的主题"))
-        } else {
-            // 2026-11-10 用户：「每一项皮肤改成圆点应用不要预览、应用，删除按钮放在和皮肤名一行在名字后面」。
-            // ⇒ 一项一行：名字 + 删除（尾随按钮）+ 圆点。点整行/圆点即应用，不再有「预览」「应用」按钮。
+        val currentName = runCatching {
+            com.bilipnp.app.feature.roam.ThemeLibrary.currentName(ctx)
+        }.getOrDefault("")
+        // ---- 导入主题入口（2026-12-06 从美化页顶层移进来；放在当前皮肤上面）----
+        nodes.add(
+            UiNode.Nav(
+                title = "导入主题",
+                key = "beauty:skin_import",
+                summary = "粘贴或选文件导入，导入后到「我的主题」里切换",
+                pageId = MenuKit.PAGE_THEME_IMPORT,
+            ),
+        )
+        // ---- 当前应用的皮肤 ----
+        val currentThumb = currentSkinThumb(ctx, items, currentName)
+        if (currentThumb.second.isNotBlank() || currentName.isNotBlank()) {
             nodes.add(
-                UiNode.Radio(
-                    title = "",
-                    key = "beauty:skin_radio",
-                    summary = "",
-                    options = items.map { it.name to it.name },
-                    optionAction = { name ->
-                        UiNode.Buttons.Item(label = "删除", danger = true) {
-                            deleteSkin(ctx, name)
-                        }
-                    },
-                    read = {
-                        com.bilipnp.app.feature.roam.ThemeLibrary.currentName(ctx)
-                    },
-                    write = { name ->
-                        val target = items.firstOrNull { it.name == name }
-                        if (target != null) {
-                            MenuKit.toast(ctx, "正在应用「" + name + "」…")
-                            Thread {
-                                val msg: String = runCatching {
-                                    com.bilipnp.app.feature.roam.ThemeApplyFeature
-                                        .apply(ctx, target.json) { }
-                                    "已应用「" + name + "」"
-                                }.getOrDefault("应用失败")
-                                MenuKit.toast(ctx, msg)
-                                refresh()
-                            }.apply { isDaemon = true }.start()
-                        }
-                    },
+                UiNode.Thumb(
+                    title = "当前皮肤",
+                    key = "beauty:skin_current",
+                    summary = currentName.ifBlank { "未命名" },
+                    url = currentThumb.second,
+                    items = emptyList(),
                 ),
             )
         }
+        // ---- 下面：本地主题列表 ----
+        if (items.isEmpty()) {
+            nodes.add(UiNode.Note("本地还没有保存的主题"))
+        } else {
+            nodes.add(UiNode.Note("本地主题库（" + items.size + "）"))
+            for (item in items) {
+                nodes.add(
+                    UiNode.Thumb(
+                        title = item.name,
+                        key = "beauty:skin_row:" + item.name.hashCode(),
+                        summary = if (item.name == currentName) "当前应用" else "",
+                        // ★ 2026-12-06：优先用入库时算好的 thumb（Garb 形态也能取到图），
+                        //   再退回按 JSON 现算。
+                        url = item.thumb.ifBlank { skinThumbOf(item.json) },
+                        items = listOf(
+                            UiNode.Buttons.Item(label = "应用") { applySkin(ctx, item) },
+                            UiNode.Buttons.Item(label = "删除", danger = true) {
+                                deleteSkin(ctx, item.name)
+                            },
+                        ),
+                    ),
+                )
+            }
+        }
         return nodes
+    }
+
+    /** 应用一套本地主题（下载资源 → 写 theme_json / garb）。 */
+    private fun applySkin(ctx: Context, item: com.bilipnp.app.feature.roam.ThemeLibrary.Item) {
+        MenuKit.toast(ctx, "正在应用「" + item.name + "」…")
+        // ★ 2026-12-06：历史条目里有「Garb 形态」的记录（没有 properties），
+        //   ThemeApplyFeature.apply 对它只会回一句「既没有 package_url 也没有 properties」。
+        //   这类条目按 id 走本地索引 / 联网抓详情重放，别让列表里的「应用」变成死按钮。
+        val hasProps = runCatching {
+            val root = org.json.JSONObject(item.json)
+            val eq = root.optJSONObject("user_equip") ?: root
+            eq.optJSONObject("properties") != null || eq.optJSONObject("data") != null
+        }.getOrDefault(false)
+        if (!hasProps && item.id > 0L) {
+            Thread {
+                val msg = com.bilipnp.app.feature.roam.ThemeRepoAction
+                    .applyById(ctx, item.id, item.name)
+                MenuKit.toast(ctx, msg)
+                refresh()
+            }.apply { isDaemon = true }.start()
+            return
+        }
+        // ThemeApplyFeature.apply 自带后台线程，完成回调里再提示真实结果；
+        // 旧实现用外层 Thread 包住，提示会在下载开始时就提前弹出（假“已应用”）。
+        com.bilipnp.app.feature.roam.ThemeApplyFeature.apply(ctx, item.json) { msg ->
+            MenuKit.toast(ctx, msg)
+            refresh()
+        }
+    }
+
+    /**
+     * 从一份主题 JSON 里取皮肤缩略图。
+     *
+     * `ThemeLibrary` 存的是规范化后的 `{"user_equip":{...}}`，`properties` 可能在
+     * `user_equip` 下，也可能直接是裸装扮对象；都兼容。
+     *
+     * ★ 2026-12-06：统一交给 `ThemeThumb` —— 它还认得**Garb 形态**
+     *   （`headBgPath` 等），而这里原来只找 `properties`，
+     *   从「装扮库 → 皮肤」应用后回存的记录因此恒为灰块。
+     */
+    private fun skinThumbOf(json: String): String =
+        runCatching { com.bilipnp.app.feature.roam.ThemeThumb.of(json) }.getOrDefault("")
+
+    /**
+     * 当前生效皮肤的缩略图（名字 + URL）。
+     *
+     * 先按名字在主题库里找；找不到再读当前生效的 garb JSON（`roam.theme_garb`）
+     * 里的头图字段 —— 从「本地装扮库」应用的主题不会进 `roam.theme_json`，
+     * 但 `ThemeLibrary.currentName(ctx)` 能拿到它的名字。
+     */
+    private fun currentSkinThumb(
+        ctx: Context,
+        items: List<com.bilipnp.app.feature.roam.ThemeLibrary.Item>,
+        currentName: String,
+    ): Pair<String, String> {
+        val matched = items.firstOrNull { it.name == currentName }
+        if (matched != null) {
+            val url = matched.thumb.ifBlank { skinThumbOf(matched.json) }
+            if (url.isNotBlank()) return currentName to url
+        }
+        // 从「本地装扮库」应用的主题不进主题库清单时，直接读当前生效的 Garb JSON。
+        // ★ 2026-12-06：交给 ThemeThumb —— 它同时认 properties 与 Garb 两种形态。
+        val garbRaw = Prefs.string(com.bilipnp.app.feature.roam.ThemeApplyFeature.K_ROAM_THEME_GARB)
+        val url = runCatching {
+            com.bilipnp.app.feature.roam.ThemeThumb.of(garbRaw)
+        }.getOrDefault("")
+        return currentName to url
     }
 
     /** 删除一条本地主题（2026-11-10：从列表里点名字后面的「删除」）。 */
@@ -1661,14 +2097,28 @@ internal object BeautySubMenus {
     /** 本地启动图库（2026-11-10）：选过的图都记下来，可随时切回。 */
     private const val K_SPLASH_LIST = "roam.splash_images"
 
-    /** 一条启动图记录（2026-11-12：从纯 URL 升级成带名字与来源）。 */
-    private data class SplashEntry(val url: String, val name: String, val source: String)
+    /**
+     * 一条启动图记录（2026-11-12：从纯 URL 升级成带名字与来源）。
+     *
+     * 2026-12-06 再加 [anim]：收藏集动图卡应用成启动图后，`url` 只是**静图**（列表缩略图
+     * 与兜底画面），真正的启动图是签名 mp4。签名约 2 小时过期，所以这里存原地址，
+     * 点「应用」时重新下载；过期就退回静图并提示重开收藏集。
+     */
+    private data class SplashEntry(
+        val url: String,
+        val name: String,
+        val source: String,
+        val anim: String = "",
+    ) {
+        /** 这条记录是不是动图（能播才叫动图）。 */
+        val motion: Boolean get() = anim.isNotBlank()
+    }
 
     /**
      * 读启动图列表。
      *
-     * 兼容旧格式（纯字符串数组）与新格式（`{url,name,source}`）：
-     * 旧记录没有名字，就用 URL 的文件名兜底。
+     * 兼容三种格式：纯字符串数组（最旧）/ `{url,name,source}`（2026-11-12）/
+     * `{url,name,source,anim}`（2026-12-06 动图）。旧记录没有名字就用 URL 文件名兜底。
      */
     private fun splashEntries(): List<SplashEntry> {
         val raw = Prefs.string(K_SPLASH_LIST)
@@ -1685,6 +2135,7 @@ internal object BeautySubMenus {
                         u,
                         o.optString("name").ifBlank { fileNameOf(u) },
                         o.optString("source"),
+                        o.optString("anim"),
                     ),
                 )
             } else {
@@ -1705,7 +2156,11 @@ internal object BeautySubMenus {
         val arr = org.json.JSONArray()
         for (e in list) {
             arr.put(
-                org.json.JSONObject().put("url", e.url).put("name", e.name).put("source", e.source),
+                org.json.JSONObject()
+                    .put("url", e.url)
+                    .put("name", e.name)
+                    .put("source", e.source)
+                    .put("anim", e.anim),
             )
         }
         Prefs.putLocal(K_SPLASH_LIST, arr.toString())
@@ -1723,12 +2178,19 @@ internal object BeautySubMenus {
      *
      * @param name 显示名（本地图给文件名，卡面给卡名）
      * @param source 来源（「本地文件 · 路径」/「主题 · 名称」/「收藏集 · 名称」）
+     * @param anim 动图（签名 mp4）地址；空 = 静图。同一个 `url` 再次记录时**以新值为准**
+     *   （动图卡重开收藏集后签名会刷新，旧签名已经不能播）。
      */
-    private fun rememberSplash(url: String, name: String = "", source: String = "") {
+    private fun rememberSplash(
+        url: String,
+        name: String = "",
+        source: String = "",
+        anim: String = "",
+    ) {
         if (url.isBlank()) return
         val list = splashEntries().toMutableList()
         list.removeAll { it.url == url }
-        list.add(0, SplashEntry(url, name.ifBlank { fileNameOf(url) }, source))
+        list.add(0, SplashEntry(url, name.ifBlank { fileNameOf(url) }, source, anim))
         while (list.size > 30) list.removeAt(list.size - 1)
         saveSplashEntries(list)
     }
@@ -1819,13 +2281,18 @@ internal object BeautySubMenus {
         //   标题固定写「当前启动图」，名称与来源放副标题，两者都不会再被空值吃掉。
         val curRaw = Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL)
         if (curRaw.isNotBlank()) {
-            val localFile = (ctx.getExternalFilesDir(null) ?: ctx.filesDir).let {
-                java.io.File(java.io.File(it, "splash"), "image.img")
+            val splashDir = (ctx.getExternalFilesDir(null) ?: ctx.filesDir).let {
+                java.io.File(it, "splash")
             }
+            val stillFile = java.io.File(splashDir, com.bilipnp.app.feature.roam.SplashFeature.STILL_FILE)
+            val motionFile = java.io.File(splashDir, com.bilipnp.app.feature.roam.SplashFeature.MOTION_FILE)
             val previewUrl = when {
-                curRaw == "local" && localFile.isFile -> "file://" + localFile.absolutePath
+                curRaw == "local" && stillFile.isFile -> "file://" + stillFile.absolutePath
                 else -> curRaw
             }
+            // ★ 2026-12-06：当前启动图如果是动图，点缩略图要能看动图（用户第 3 条）。
+            val motionNow = Prefs.bool(Prefs.K_ROAM_SPLASH_MOTION) && motionFile.isFile &&
+                motionFile.length() > 0L
             val curName = Prefs.string(K_SPLASH_CUR_NAME)
                 .ifBlank { splashEntries().firstOrNull { it.url != "local" }?.name.orEmpty() }
             val curSource = Prefs.string(K_SPLASH_CUR_SOURCE)
@@ -1836,6 +2303,10 @@ internal object BeautySubMenus {
                     if (isNotEmpty()) append(" · ")
                     append(curSource)
                 }
+                if (motionNow) {
+                    if (isNotEmpty()) append(" · ")
+                    append("动图")
+                }
             }
             nodes.add(
                 UiNode.Thumb(
@@ -1843,6 +2314,14 @@ internal object BeautySubMenus {
                     key = "beauty:splash_current",
                     summary = sub,
                     url = previewUrl,
+                    preview = {
+                        previewMedia(
+                            ctx,
+                            if (curName.isNotBlank()) curName else "当前启动图",
+                            previewUrl,
+                            if (motionNow) "file://" + motionFile.absolutePath else "",
+                        )
+                    },
                     items = emptyList(),
                 ),
             )
@@ -1854,27 +2333,49 @@ internal object BeautySubMenus {
         } else {
             nodes.add(UiNode.Note("本地启动图库（" + saved.size + "）"))
             for (e in saved) {
+                // 动图记录给两个应用按钮，静图记录只有一个（2026-12-06 用户第 1 条）。
+                val applyItems = ArrayList<UiNode.Buttons.Item>(2)
+                applyItems.add(
+                    UiNode.Buttons.Item(label = if (e.motion) "应用动图" else "应用") {
+                        // ★★ 2026-12-06 真机根因（用户：「启动图替换不生效」）：
+                        //   这里原来直接把 **http URL** 写进 `roam.splash_image_url`，
+                        //   而 `SplashFeature.localSplashBitmap()` 只解 `data:` / `file://`
+                        //   / `local` 三种形态 —— 于是启动图恒为空，
+                        //   日志实证：`splash: local image src=https://i0.h ok=false`。
+                        //   改成走 applyImageAsSplash：先下到 `splash/image.img` 再写 `local`。
+                        // 动图记录把签名 mp4 一起带下去；签名过期会自动退回静图并提示。
+                        applyImageAsSplash(ctx, e.url, e.name, e.source, e.anim)
+                    },
+                )
+                if (e.motion) {
+                    applyItems.add(
+                        UiNode.Buttons.Item(label = "应用静图") {
+                            applyImageAsSplash(ctx, e.url, e.name, e.source)
+                        },
+                    )
+                }
+                applyItems.add(
+                    UiNode.Buttons.Item(label = "删除", danger = true) {
+                        confirmDelete(ctx, e.name) {
+                            saveSplashEntries(splashEntries().filterNot { it.url == e.url })
+                            MenuKit.toast(ctx, "已移除")
+                            refresh()
+                        }
+                    },
+                )
                 nodes.add(
                     UiNode.Thumb(
                         title = e.name,
                         key = "beauty:splash_row:" + e.url.hashCode(),
-                        summary = e.source,
+                        summary = if (e.motion) {
+                            if (e.source.isBlank()) "动图" else e.source + " · 动图"
+                        } else {
+                            e.source
+                        },
                         url = e.url,
-                        items = listOf(
-                            UiNode.Buttons.Item(label = "应用") {
-                                Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_URL, e.url)
-                                Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_ON, true)
-                                MenuKit.toast(ctx, "已应用「" + e.name + "」")
-                                refresh()
-                            },
-                            UiNode.Buttons.Item(label = "删除", danger = true) {
-                                confirmDelete(ctx, e.name) {
-                                    saveSplashEntries(splashEntries().filterNot { it.url == e.url })
-                                    MenuKit.toast(ctx, "已移除")
-                                    refresh()
-                                }
-                            },
-                        ),
+                        // 2026-12-06 用户：「点缩略图应该要能和收藏集一样显示大图来看包括静图动图」
+                        preview = { previewMedia(ctx, e.name, e.url, e.anim) },
+                        items = applyItems,
                     ),
                 )
             }
@@ -1889,13 +2390,17 @@ internal object BeautySubMenus {
     const val K_IMPORT_TEXT = "roam.import_text"
 
     fun importTheme(ctx: Context, cl: ClassLoader): List<UiNode> = listOf(
-        UiNode.Text(
+        // 2026-12-05 用户：「导入主题的输入框重写优化下，要可以拖动高度」
+        // ⇒ 换成可拖动高度的多行输入框，粘贴长 JSON 时能自己把框拉大。
+        UiNode.TextArea(
             title = "主题 JSON",
             key = K_IMPORT_TEXT,
-            summary = "",
+            summary = "拖动右下角可调整高度",
             hint = ThemeImportPolicy.HINT,
             enabledKey = null,
             lines = 6,
+            minLines = 3,
+            maxLines = 20,
             read = { Prefs.string(K_IMPORT_TEXT) },
             write = { Prefs.putLocal(K_IMPORT_TEXT, it) },
         ),
@@ -1966,8 +2471,11 @@ internal object BeautySubMenus {
     /** 本地装扮库的完整 id 列表（排序后），供「索引本页」按页取用。 */
     private fun skinLibIds(ctx: Context): List<Long> {
         val all = LinkedHashMap<Long, String>()
-        for (item in SkinIndex.all(ctx)) all[item.id] = item.name
-        for (e in SkinMall.cached()) if (!all.containsKey(e.id)) all[e.id] = e.name
+        for (e in SkinLibraryStore.all(ctx)) all[e.id] = e.name
+        if (all.isEmpty()) {
+            for (item in SkinIndex.all(ctx)) all[item.id] = item.name
+            for (e in SkinMall.cached()) if (!all.containsKey(e.id)) all[e.id] = e.name
+        }
         val sortVal = com.bilipnp.app.feature.roam.CatalogSort.valueOf(
             Prefs.int(Prefs.K_SKINLIB_SORT, 0),
         )
@@ -2065,21 +2573,10 @@ internal object BeautySubMenus {
                 key = "beauty:skinlib_menu",
                 items = listOf(
                     UiNode.MenuButtons.Item(
-                        label = "刷新目录",
+                        label = "拉取数据",
                         current = "",
                         options = emptyList(),
-                        onPick = {
-                            MenuKit.toast(ctx, "正在拉取在线目录（约 1 分钟）…")
-                            Thread {
-                                val before = SkinMall.count()
-                                val got = SkinMall.fetchCatalog(200)
-                                SkinMall.merge(got)
-                                val after = SkinMall.count()
-                                Logger.i("entry", "skinlib fetch got=" + got.size + " before=$before after=$after")
-                                refresh()
-                                MenuKit.toast(ctx, "本次拉到 " + got.size + " 条，新增 " + (after - before) + " 套（总计 " + after + "）")
-                            }.apply { isDaemon = true }.start()
-                        },
+                        onPick = { SyncPanel.confirmAndStart(ctx, "skin") },
                     ),
                     UiNode.MenuButtons.Item(
                         label = "排序",
@@ -2110,11 +2607,21 @@ internal object BeautySubMenus {
                 ),
             ),
         )
-                nodes.add(
+                SyncPanel.maybePromptRestore(ctx, "skin")
+        val libAll = SkinLibraryStore.all(ctx)
+        val lastAt = SkinLibraryStore.lastSyncAt(ctx)
+        val lastText = if (lastAt <= 0L) "从未拉取" else {
+            java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date(lastAt))
+        }
+        val verified = libAll.count { it.verifiedAt > 0L }
+        val syncSnap = SyncEngine.snapshot()
+        nodes.add(
             UiNode.Note(
                 // 2026-12-04 用户：「按钮下面的在线什么本地那一行字就不要显示排序、筛选了」。
                 // 排序/筛选现在直接写在按钮上，这行再重复一遍是噪音；只留数量与搜索词。
-                "在线 " + SkinMall.count() + " 套 · 本地 " + SkinIndex.count(ctx) + " 套" +
+                "本地 " + libAll.size + " 套 · 已核验 " + verified + " · 上次更新 " + lastText +
+                    (if (syncSnap.active && syncSnap.kind == "skin") " · 拉取中 " + syncSnap.percent + "%" else "") +
                     (if (q.isEmpty()) "" else " · 搜索「$q」") +
                     (if (partKey.isEmpty()) "" else " · 已索引 " + PartIndex.indexedCount(ctx) + " 套" +
                         (if (indexingAll) "（索引中…）" else "")),
@@ -2123,8 +2630,12 @@ internal object BeautySubMenus {
         )
 
         val all = LinkedHashMap<Long, String>()
-        for (item in SkinIndex.all(ctx)) all[item.id] = item.name
-        for (e in SkinMall.cached()) if (!all.containsKey(e.id)) all[e.id] = e.name
+        for (e in libAll) all[e.id] = e.name
+        if (all.isEmpty()) {
+            // 新库还没建好（迁移中）时不让页面空白：退回旧双源
+            for (item in SkinIndex.all(ctx)) all[item.id] = item.name
+            for (e in SkinMall.cached()) if (!all.containsKey(e.id)) all[e.id] = e.name
+        }
         val sortVal = com.bilipnp.app.feature.roam.CatalogSort.valueOf(
             Prefs.int(Prefs.K_SKINLIB_SORT, 0),
         )
@@ -2294,8 +2805,9 @@ internal object BeautySubMenus {
                 markBadId(id)
             }
             detailInflight.remove(id)
-            // ★ 只有抓到才刷新；失败不刷新（否则「刷新 → 还是空 → 再抓」无限循环）
-            if (ok) refresh()
+            // 成功失败都刷新：失败时页面要从「正在加载」切到「抓取失败 + 重新抓取」。
+            // 不会无限循环——fetchDetailOnce 遇到 detailFailed 里的 id 直接返回 false。
+            refresh()
         }.apply { isDaemon = true }.start()
         return true
     }
@@ -2679,15 +3191,14 @@ internal object BeautySubMenus {
             val msg = runCatching {
                 when (cat) {
                     "skin" -> {
+                        // ★★ 2026-12-06（用户：「我的主题里出现只有编号没有缩略图的条目」）：
+                        //   这里原来传空名字给 applyFromProps，然后再拿 Garb JSON 以
+                        //   `装扮#<id>` 为名**存第二次**。applyFromProps 内部已经
+                        //   saveToLibrary（带真名 + user_equip 形态，缩略图可算），
+                        //   这次二次入库只会造出一条「名字是编号、JSON 是 Garb 形态、
+                        //   取不到 properties 所以没有缩略图」的重复条目。
+                        //   现在名字由 applyFromProps 自己补全，这里不再重复入库。
                         ThemeApplyFeature.applyFromProps(ctx, id, "", props) { }
-                        // 2026-11-10 用户：「应用上肯定是保存本地啊」——应用即入库
-                        runCatching {
-                            val garbNow = Prefs.string(ThemeApplyFeature.K_ROAM_THEME_GARB)
-                            if (garbNow.isNotBlank()) {
-                                com.bilipnp.app.feature.roam.ThemeLibrary
-                                    .save(garbNow, "装扮#" + id)
-                            }
-                        }
                         "已应用并保存到本地"
                     }
                     "pendant" -> {

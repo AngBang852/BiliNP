@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bilinp.local/schema/skin.json",
+  "title": "装扮实体",
+  "description": "data/skins/entries/<id>.json。唯一真相；index.json 由 build 派生。",
+  "type": "object",
+  "required": ["id", "name", "verifiedAt"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "装扮 item_id，文件名同此值"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "装扮名，来自 suit/detail 的 name"
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["suit", "single"],
+      "description": "suit=整套（suit_items 非空）；single=单件（只有皮肤）"
+    },
+    "cover": {
+      "type": "string",
+      "description": "封面图 URL，可能为空（部分单件没有 image_cover）"
+    },
+    "parts": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "suit_items 的键（card/skin/pendant/emoji…），用于筛选"
+    },
+    "hasPkg": {
+      "type": "boolean",
+      "description": "properties.package_url 是否存在（决定能否取资源包）"
+    },
+    "saleTimeEnd": {
+      "type": "integer",
+      "description": "下架时间（秒），0=长期"
+    },
+    "verifiedAt": {
+      "type": "integer",
+      "description": "核验时间（毫秒时间戳），增量更新的依据"
+    }
+  }
+}

@@ -48,6 +48,25 @@ internal object SplashAdPaths {
     /** 活动闪屏存储（把 `EventSplashFragment` 挂进启动页容器）。 */
     const val EVENT_SPLASH_STORAGE = "tv.danmaku.bili.ui.splash.event.EventSplashStorage"
 
+    /**
+     * **开屏选片汇聚点**（9.21 新增，最有效的一条）。
+     *
+     * dex 证据（9.21.0 classes30）：
+     * - `MainActivitySplashComponentExtKt.e()` → `SplashManager.a(false, SplashSource.COLD)`；
+     * - `MainActivitySplashComponentExtKt` 内另有 `SplashManager.a(false, SplashSource.CALL_UP)`（deeplink）；
+     * - `ad/page/HotSplashActivity.java:123` → `SplashManager.a(false, SplashSource.HOT)`。
+     *
+     * 三条来源（冷启动 / 深链 / 热启动）全部经这一个静态方法选片，返回 `SplashOrder`。
+     * 调用方 `MainActivitySplashComponentExtKt.d()` 的结局判定：
+     * ```java
+     * BaseSplash baseSplashA = z1i2.a(splashOrder);
+     * if (splashOrder == null || baseSplashA == null) { …; return false; }  // 不展示开屏
+     * ```
+     * ⇒ **返回 null = 宿主走「无开屏」分支**，不崩、不黑屏（品牌启动页走
+     * `ColdSplashWrapper` / `SplashShellActivity` 的 `SplashContainerFragment`，不经过本方法）。
+     */
+    const val SPLASH_MANAGER = "tv.danmaku.bili.splash.ad.core.SplashManager"
+
     // ---- 方法 ---------------------------------------------------------------
 
     const val METHOD_IS_VALID = "isValid"
@@ -60,6 +79,9 @@ internal object SplashAdPaths {
 
     /** `g(Landroidx/appcompat/app/AppCompatActivity;)V` —— 活动闪屏唯一挂载口（9.20.0 由 r 改名 g）。 */
     const val METHOD_EVENT_ATTACH = "g"
+
+    /** `static a(Z, SplashSource) LSplashOrder;` —— 9.21 开屏选片汇聚点（返回 null = 不展示）。 */
+    const val METHOD_SELECT = "a"
 
     // ---- 站点号（adblock 号段，接在 site47-54 之后） -------------------------
 
@@ -75,14 +97,18 @@ internal object SplashAdPaths {
     /** 路径④：活动闪屏挂载。 */
     const val SITE_EVENT_SPLASH = 57
 
+    /** 路径⑤：9.21 开屏选片汇聚点（`SplashManager.a`，冷启动/深链/热启动三源合一）。 */
+    const val SITE_SPLASH_SELECT = 172
+
     // ---- 签名（用于 HookRegistry 诊断行） -----------------------------------
 
     const val SIG_VALID = "$SPLASH_CLASS#$METHOD_IS_VALID"
     const val SIG_STRATEGY = "$SHOW_STRATEGY_CLASS#$METHOD_STRATEGY_VALID"
     const val SIG_HOT_LAUNCH = "$HOT_SPLASH_ACTIVITY#onCreate(Bundle)"
     const val SIG_EVENT_SPLASH = "$EVENT_SPLASH_STORAGE#$METHOD_EVENT_ATTACH(AppCompatActivity)"
+    const val SIG_SELECT = "$SPLASH_MANAGER#$METHOD_SELECT(Z,SplashSource)"
 
-    val ALL_SIGS: List<String> = listOf(SIG_VALID, SIG_STRATEGY, SIG_HOT_LAUNCH, SIG_EVENT_SPLASH)
+    val ALL_SIGS: List<String> = listOf(SIG_VALID, SIG_STRATEGY, SIG_HOT_LAUNCH, SIG_EVENT_SPLASH, SIG_SELECT)
 
     /** 开关键的**字面量**副本：钩子在宿主进程里跑，`Prefs` 常量变了这里也不该悄悄漂移。 */
     const val SWITCH_KEY = "roam.purify_splash"

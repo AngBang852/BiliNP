@@ -1,0 +1,23 @@
+# 抓取断点：随时可删，删了下次重跑会重新抓
+_journal/
+
+# 导出产物：build 生成的，别进版本库（8MB+）
+dist/
+
+# ---- 媒体本体：不进 git ----
+#
+# 2026-12-06 实测：媒体合计 223.71 GB / 108814 文件，其中 41 个文件超过
+# GitHub 的 100 MiB 单文件硬限制（最大 252 MB），直接 push 会被拒。
+# 而且 GitHub 建议仓库 < 1 GB、强烈建议 < 5 GB；LFS 免费额度只有 10 GiB。
+#
+# 这些文件**可复现**：`python tools/npdata.py fetch-media` 按实体里的 URL
+# 重新下载即可。所以版本库只存「元数据 + 索引 + 脚本」。
+skins/covers/
+skins/assets/
+skins/pkg/
+dcards/covers/
+dcards/cards/
+dcards/videos/
+
+# 下载中断残留
+*.tmp

@@ -38,6 +38,9 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     private lateinit var dock: DockBar
     private var appearance: AppearanceScreen? = null
     private var logPage: NativeLogPage? = null
+    /** 「拉取数据」的全局进度条（2026-12-05）：跨页面可见，任务不活跃时自动隐藏。 */
+    private var syncBar: SyncStatusBar? = null
+    private var syncBarLp: FrameLayout.LayoutParams? = null
     private val handler = Handler(Looper.getMainLooper())
     private val refreshFrame = Runnable { if (!closed && tab == Tabs.Tab.FEATURE) render() }
     private val refreshHook: () -> Unit = { handler.removeCallbacks(refreshFrame); handler.postDelayed(refreshFrame, 80) }
@@ -127,6 +130,13 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         dock = DockBar(ctx, Tabs.Tab.entries.toList(), ::pick)
         val bar = dock.build(); val dockLp = FrameLayout.LayoutParams(-1, px(UiTheme.DOCK_HEIGHT), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         root.addView(bar, dockLp)
+        // 拉取数据的进度条：挂在 dock 上方，跨页面可见（点它打开进度面板）
+        syncBar = SyncStatusBar(ctx).also { sb ->
+            val lp = FrameLayout.LayoutParams(px(320), px(42), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            syncBarLp = lp
+            root.addView(sb, lp)
+            SyncStatusBar.attach(sb)
+        }
         fun geometry(width: Int, top: Int, bottom: Int) {
             if (width <= 0) return
             val pane = (width * .84f).toInt().coerceAtMost(px(400))
@@ -141,6 +151,15 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             val dockWidth = if (dockMode == StyleOptions.DOCKED) width else pane
             if (dockLp.width != dockWidth || dockLp.bottomMargin != dockBottom) {
                 dockLp.width = dockWidth; dockLp.bottomMargin = dockBottom; bar.layoutParams = dockLp
+            }
+            syncBarLp?.let { slp ->
+                // 展开态要放统计/当前条目，宽度跟内容列一致；收起态也保持同宽，
+                // 避免「展开时突然变宽」的跳变
+                val sbWidth = pane
+                val sbBottom = dockBottom + px(UiTheme.DOCK_HEIGHT) + px(8)
+                if (slp.width != sbWidth || slp.bottomMargin != sbBottom) {
+                    slp.width = sbWidth; slp.bottomMargin = sbBottom; syncBar?.layoutParams = slp
+                }
             }
         }
         fun layoutWindow() {
@@ -289,6 +308,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     private fun detail(n: UiNode): String = when(n) {
         is UiNode.Nav -> n.summary; is UiNode.Link -> n.summary; is UiNode.Switch -> n.summary; is UiNode.Action -> n.summary
         is UiNode.Cycle -> n.summary; is UiNode.Text -> n.summary.ifBlank { n.hint }; is UiNode.Range -> n.summary
+        is UiNode.TextArea -> n.summary.ifBlank { n.hint }
         is UiNode.Slider -> n.summary; is UiNode.Color -> n.summary; is UiNode.Radio -> n.summary; is UiNode.CheckList -> n.summary
         is UiNode.Info -> n.summary; is UiNode.Buttons -> n.summary; is UiNode.SearchBox -> n.hint; else -> ""
     }
@@ -338,6 +358,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     fun close() {
         if (closed) return
         closed = true; handler.removeCallbacksAndMessages(null)
+        syncBar?.let { SyncStatusBar.detach(it) }
         com.bilipnp.app.core.util.HostActivity.unwrap(ctx)?.let(MenuBackupActions::cancel)
         if (SponsorServerMenuRefresh.hook === refreshHook) SponsorServerMenuRefresh.hook = null
         if (BeautySubMenus.hook === refreshHook) BeautySubMenus.hook = null

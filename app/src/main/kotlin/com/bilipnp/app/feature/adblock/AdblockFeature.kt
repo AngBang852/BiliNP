@@ -83,6 +83,7 @@ object AdblockFeature {
         site55ShowStrategy(xp, cl)
         site56HotSplashLaunch(xp, cl)
         site57EventSplash(xp, cl)
+        site58SplashSelect(xp, cl)
     }
 
     /** 每次调用现查开关（早装时 Prefs 未 init，不能在装钩阶段判定）。 */
@@ -299,6 +300,60 @@ object AdblockFeature {
         HookRegistry.register(F, SplashAdPaths.SITE_EVENT_SPLASH, sig, resolved = true, armed = armed > 0,
             reason = if (armed > 0) "event-splash attach swallowed ($armed method(s))"
             else "EventSplashStorage#${SplashAdPaths.METHOD_EVENT_ATTACH}(AppCompatActivity) not found")
+    }
+
+    // ---- site 58：9.21 开屏选片汇聚点（路径⑤，**最有效的一条**）--------------------
+    //
+    // 2026-12-05 用户：「杂项里的净化开屏页面没有生效，有时启动还有开屏广告」。
+    //
+    // 为什么前面四条在 9.21 上都挡不住（真机日志 + 反编译双向确认）：
+    // - site0 钩的是 `ui.splash.brand.model.BrandShowInfo#isValid` —— 那是**品牌启动图**
+    //   （美化页的替换启动图走这条），不是广告；日志里它一直是 `0 ARMED`，也从没有
+    //   「Splash#isValid gate armed」这行；
+    // - site55 钩 `SplashShowStrategy#isEmptyAd` —— 9.21 的选片已不在这个类里做判定；
+    // - site56 只 finish 热启动落地页 Activity，冷启动链路完全不经过它；
+    // - site57 管活动/运营闪屏，与「启动广告」是两条数据源。
+    //
+    // 9.21 的真实汇聚点（classes30 反编译）：
+    //   `MainActivitySplashComponentExtKt.e()` → `SplashManager.a(false, SplashSource.COLD)`
+    //   `MainActivitySplashComponentExtKt`     → `SplashManager.a(false, SplashSource.CALL_UP)`
+    //   `ad/page/HotSplashActivity.java:123`   → `SplashManager.a(false, SplashSource.HOT)`
+    // 三条来源全部经这一个静态方法，返回 `SplashOrder`。
+    //
+    // 调用方（`MainActivitySplashComponentExtKt.d`）：
+    //   `BaseSplash p = z1i2.a(order); if (order == null || p == null) { …; return false; }`
+    // ⇒ 直接返回 null = 宿主走「这次没有开屏」分支，**不崩、不黑屏**，也不会误伤品牌启动页
+    //   （品牌启动页由 `ColdSplashWrapper` / `SplashShellActivity` 挂 `SplashContainerFragment`，
+    //     不经过 SplashManager）。
+
+    private fun site58SplashSelect(xp: XposedInterface, cl: ClassLoader) {
+        val sig = SplashAdPaths.SIG_SELECT
+        val ok = runCatching blk@{
+            val c = Class.forName(SplashAdPaths.SPLASH_MANAGER, false, cl)
+            // 只认签名 `a(Z, SplashSource)`：同名的还有 `a(boolean, …)` 若干重载，
+            // 按参数类型名匹配（宿主 ClassLoader 下取到的 Class 对象不可用于身份比较）。
+            val m = c.declaredMethods.firstOrNull {
+                it.name == SplashAdPaths.METHOD_SELECT &&
+                    java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                    it.parameterTypes.size == 2 &&
+                    it.parameterTypes[0] == java.lang.Boolean.TYPE &&
+                    it.parameterTypes[1].name.endsWith("SplashSource")
+            } ?: return@blk false
+            m.isAccessible = true
+            val id = HookRegistry.makeId(F, SplashAdPaths.SITE_SPLASH_SELECT, sig)
+            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                .intercept { chain ->
+                    if (SplashAdPaths.shouldBlock(purifySplashOn())) {
+                        Logger.i("adblock", "splash_select: blocked (order=null)")
+                        null
+                    } else chain.proceed()
+                }
+            true
+        }.getOrElse { false }
+        HookRegistry.register(F, SplashAdPaths.SITE_SPLASH_SELECT, sig, resolved = true, armed = ok,
+            reason = if (ok) "SplashManager#a(Z,SplashSource) -> null (cold/deeplink/hot splash all blocked)"
+            else "SplashManager#a(Z,SplashSource) not found")
+        Logger.i("adblock", "splash_select armed=$ok site=${SplashAdPaths.SITE_SPLASH_SELECT}")
     }
 
     // ---- site 1：ViewReply.getRelatesList 过滤 hasCm + 相关推广条目 ---------------

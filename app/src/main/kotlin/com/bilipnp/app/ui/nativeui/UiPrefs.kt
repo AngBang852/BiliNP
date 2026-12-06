@@ -62,6 +62,18 @@ internal object UiPrefs {
     fun reset() { values = AppearanceValues(); save() }
 
     /**
+     * 通用 UI 数值读写（与外观设置同库，**不进**模块配置/备份）。
+     *
+     * 2026-12-05：给「可拖动高度的输入框」记高度用 —— 纯界面尺寸偏好，
+     * 既不该写进宿主配置白名单，也不该跟着配置备份导出。
+     */
+    fun uiInt(key: String, def: Int): Int = sp?.getInt(key, def) ?: def
+
+    fun putUiInt(key: String, value: Int) {
+        sp?.edit()?.putInt(key, value)?.apply()
+    }
+
+    /**
      * 从备份导入外观设置（2026-10-29 用户：「备份是要备份模块本身的设置和功能页的设置」）。
      *
      * 走 [AppearanceValues.fromMap] —— 它自带 schema 迁移与值域钳制，

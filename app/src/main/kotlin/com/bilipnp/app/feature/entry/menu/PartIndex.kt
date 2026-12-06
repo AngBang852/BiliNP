@@ -75,6 +75,39 @@ internal object PartIndex {
         return cache[id].orEmpty()
     }
 
+    /**
+     * 直接记录部件键（2026-12-05）。
+     *
+     * 「拉取数据」在核验详情时已经解析出 `suit_items` 的键，没必要为了筛选
+     * 再抓一轮详情；这里收一份现成的 `card,skin,…`。
+     */
+    fun recordParts(ctx: Context, id: Long, parts: String) {
+        if (id <= 0L || parts.isBlank()) return
+        recordPartsBatch(ctx, mapOf(id to parts))
+    }
+
+    /**
+     * 批量记录（2026-12-05）。
+     *
+     * 逐条 [recordParts] 会在每条核验后把整个索引重写一遍（几千条 × 4000 次），
+     * 拉取场景必须一次落盘。
+     */
+    @Synchronized
+    fun recordPartsBatch(ctx: Context, parts: Map<Long, String>) {
+        if (parts.isEmpty()) return
+        load(ctx)
+        var changed = false
+        for ((id, raw) in parts) {
+            if (id <= 0L || raw.isBlank()) continue
+            val normalized = raw.split(',').map { it.trim() }
+                .filter { it.isNotBlank() }.distinct().joinToString(",")
+            if (normalized.isBlank() || cache[id] == normalized) continue
+            cache[id] = normalized
+            changed = true
+        }
+        if (changed) save(ctx)
+    }
+
     fun has(ctx: Context, id: Long, part: String): Boolean {
         if (part.isBlank()) return true
         return partsOf(ctx, id).split(',').any { it == part }

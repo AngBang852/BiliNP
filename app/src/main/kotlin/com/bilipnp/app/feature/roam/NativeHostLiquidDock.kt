@@ -40,10 +40,19 @@ internal object NativeHostLiquidDock {
     private const val HOST_ID = 0x7f09070d // bottom_navigation
     private const val ROW_ID = 0x7f090936 // container, under the divider's parent
     private const val DIVIDER_ID = 0x7f090722
-    private const val CUSTOM_BG_ID = 0x7f0941e3
+    private const val CUSTOM_BG_ID = 0x7f0941e3 // tab_background：宿主底栏背景，主题模式下换成 tail_bg
     private const val PUBLISH_ID = 0x7f091aa9
     private const val NUMBER_BADGE_ID = 0x7f090513 // bili_badge_view on the native bottom cell
     private const val CONTENT_ID = 0x7f090965 // direct sibling content hosts all five pages
+    private const val TEXT_ID = 0x7f094206 // tab_text（aapt2 核对；每个 tab 单元里的标题）
+    private const val BACKGROUND_ID = 0x7f0941e3 // tab_background：主题 tail_bg 的载体（TabHost.f）
+    private const val ICON_LAYOUT_ID = 0x7f091b28 // icon_layout：主题 tab_svg / tab_icon 的容器
+    private const val SVG_ID = 0x7f094205 // tab_svg：主题模式下真正画 tail_icon 的 SVGAImageView
+    private const val ICON_ID = 0x7f0941ed // tab_icon：默认模式下的 BiliImageView
+    /** 底栏图标缩放比例：210×158 → 约 160×120（0.76），比原版略小、不再挤文字。 */
+    private const val ICON_SCALE = 0.76f
+    /** 图标与文字之间的间隙（dp）；图标+文字作为整体在胶囊内垂直居中。 */
+    private const val ICON_TEXT_GAP = 1f
     private const val MALL_ROOT_ID = 0x7f0928d7 // mall_fragment_root_view
     private const val MALL_FEED_ID = 0x7f091bad // id_feeds_list_view
     private const val STOCK_DOCK_HEIGHT_RES = 0x7f07017a // bottom_navigation_height
@@ -165,6 +174,17 @@ internal object NativeHostLiquidDock {
         private val custom: View,
         private val currentItem: () -> Int,
     ) : View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
+        /** 主题底栏的全宽背景 `tab_background`（`TabHost.f`），主题模式下被整层透明化。 */
+        private val background: View get() = host.findViewById<View>(BACKGROUND_ID) ?: custom
+        private var backgroundAlpha: Float? = null
+        /** 液态底栏开启时被缩放的图标视图（恢复时归位）。 */
+        private val iconOriginal = java.util.IdentityHashMap<View, Unit>()
+        /** 液态底栏开启时被上提的 tab 文字（恢复时归位）。 */
+        private val textOriginal = java.util.IdentityHashMap<View, Unit>()
+        /** 主题模式下被改过的 tab 文字原色（切回默认底栏时还原）。 */
+        private val textColorOriginal = java.util.IdentityHashMap<android.widget.TextView, Int>()
+        /** 当前是否主题模式（`tab_background` 可见 = 主题底栏）。 */
+        private var themed = false
         private val store = Prefs.checkedBackupStore()
         private val preference = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == Prefs.K_MASTER || key == Prefs.K_FEAT_ROAM || key == Prefs.K_ROAM_BOTTOM_LIQUID_DOCK || key == Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT) {
@@ -226,9 +246,25 @@ internal object NativeHostLiquidDock {
 
         override fun onPreDraw(): Boolean {
             if (cleanBadges && host.isShown) updateBadges()
-            if (!glassEnabled || custom.visibility == View.VISIBLE) {
+            // ★ 2026-12-06 用户：「主题应用后底栏冲突，把原来设置的液态底栏顶掉了」
+            //   + 「更换主题后，底栏皮肤背景又出来了」
+            //   + 「关闭皮肤启用后液态底栏也没了，但液态底栏还是启用的状态」。
+            //   结论：**液态底栏与主题无关**，开关开着就必须应用。
+            //   `tab_background`（宿主主题底栏背景，本机与 `custom` 同一个 View）
+            //   只有在主题模式下才可见；可见时每帧把它的 alpha 压到 0（幂等），
+            //   不可见（默认底栏）时保持原样。主题图标缩放/预加载也只在主题模式下做。
+            themed = background.isShown
+            if (!glassEnabled) {
                 restore()
             } else if (host.isShown) {
+                if (themed) {
+                    if (backgroundAlpha == null) backgroundAlpha = background.alpha
+                    if (background.alpha != 0f) background.alpha = 0f
+                    if (divider.alpha != 0f) { dividerAlpha = divider.alpha; divider.alpha = 0f }
+                } else if (backgroundAlpha != null) {
+                    background.alpha = backgroundAlpha!!
+                    backgroundAlpha = null
+                }
                 val holder = row.parent as? View
                 if (holder != null && holder.layoutParams is FrameLayout.LayoutParams && row.layoutParams is LinearLayout.LayoutParams) {
                     val layout = railLayout ?: RailLayout(host, row, holder).also { railLayout = it }
@@ -237,10 +273,200 @@ internal object NativeHostLiquidDock {
                 updateMaterial()
                 updateMallFeedEdge()
                 quietPressFeedback()
+                if (themed) {
+                    scaleThemeIcons()
+                    preloadThemeIcons()
+                    applyThemeTextColors()
+                } else {
+                    restoreThemeIcons()
+                    restoreThemeTextColors()
+                }
                 if (!row.isLayoutRequested && !host.isLayoutRequested && row.width > 0 && row.height > 0) updateSelection()
             }
             return true
         }
+
+        /**
+         * 预加载主题图标（2026-12-06 用户：「点击一个图标变过去，图标会先消失再变成选中态」）。
+         *
+         * 根因（`TabHost.o` / `TabHost.m` 反编译 + 真机）：主题的**选中态图标**如果是 `.svga`
+         * 或远程 PNG，宿主第一次点它时才异步 `SVGAParser.parse` / `BiliImageLoader`；解析
+         * 完成前 `SVGAImageView` 没有新图、旧图又被 `clearAnimation` 清掉 → 视觉上先消失
+         * 再出现。只有「选中态图标不是静态 PNG」的主题才会这样，所以用户看到「部分主题」。
+         *
+         * 这里在底栏绑定时用**离屏临时 View** 把每个 tab 的普通/选中图标都走一遍宿主的
+         * `m()`（PNG）/ `o()`（SVGA）加载，把 drawable 填进 `TabHost.m` 缓存；真正点击时
+         * `o()`/`m()` 直接命中缓存，瞬时切到选中态。
+         * 临时 View 的 `isSelected` 必须与请求的 `z` 一致，否则宿主回调会提前 return。
+         */
+        private var preloadedKey = ""
+        private fun preloadThemeIcons() {
+            val tabs = runCatching {
+                host.javaClass.getMethod("getTabs").invoke(host) as? List<*>
+            }.getOrNull() ?: return
+            if (tabs.isEmpty()) return
+            val key = tabs.joinToString("|") { t ->
+                runCatching {
+                    val c = t!!.javaClass
+                    val f = { n: String -> c.getField(n).get(t) as? String ?: "" }
+                    f("m") + "," + f("l") + "," + f("d") + "," + f("e")
+                }.getOrDefault("")
+            }
+            if (key == preloadedKey) return
+            preloadedKey = key
+            val loader = host.javaClass.classLoader
+            val hCls = runCatching { Class.forName("com.bilibili.lib.homepage.widget.TabHost\$h", false, loader) }.getOrNull() ?: return
+            val svgaCls = runCatching { Class.forName("com.opensource.svgaplayer.SVGAImageView", false, loader) }.getOrNull() ?: return
+            val mMethod = runCatching {
+                host.javaClass.getMethod("m", android.widget.ImageView::class.java, hCls,
+                    Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            }.getOrNull()
+            val oMethod = runCatching {
+                host.javaClass.getMethod("o", svgaCls, Boolean::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType, hCls)
+            }.getOrNull()
+            if (mMethod == null && oMethod == null) return
+            val ctx = host.context
+            val normalImg = android.widget.ImageView(ctx).apply { isSelected = false }
+            val selectedImg = android.widget.ImageView(ctx).apply { isSelected = true }
+            val normalSvga = runCatching { svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx) }.getOrNull()
+            val selectedSvga = runCatching { svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx) }.getOrNull()
+            val color = com.bilipnp.app.ui.nativeui.UiTheme.primary(ctx)
+            for ((i, t) in tabs.withIndex()) {
+                if (t == null) continue
+                runCatching { mMethod?.invoke(host, normalImg, t, false, i, color) }
+                runCatching { mMethod?.invoke(host, selectedImg, t, true, i, color) }
+                runCatching { oMethod?.invoke(host, normalSvga, false, i, t) }
+                runCatching { oMethod?.invoke(host, selectedSvga, true, i, t) }
+            }
+            Logger.i("roam", "bottom liquid dock preloaded theme icons (${tabs.size} tabs)")
+        }
+
+        /**
+         * 底栏图标缩小（2026-12-06 用户：「图标太大了要小一点，不然和文字挤在一块」
+         * + 「改来改去的图标大小一点变化没有啊」）。
+         *
+         * 两轮没生效的原因（真机 dumpsys 实证）：
+         * 1. 改 `icon_layout` 的 LayoutParams：宿主每次重绑都恢复 210×158；
+         * 2. 对 `icon_layout` 做 scaleX/scaleY：宿主在 `TabHost.p()` 里给它设了
+         *    动画/变换（`..S.....` 标志位 = PFLAG3_...），且 `themed` 判定要求
+         *    `custom` 不可见——本机 9.21 上 `custom`（0x7f0941e3）与 `tab_background`
+         *    是**同一个 View**，`themed` 永远为 false，分支根本没进。
+         *
+         * 现在直接缩放**真正画图标的 `tab_svg`**（SVGAImageView）/ `tab_icon`（BiliImageView），
+         * 不再区分主题/默认模式：液态底栏开启就一律按 ICON_SCALE 缩小、垂直贴近文字。
+         */
+        private fun scaleThemeIcons() {
+            val density = row.resources.displayMetrics.density
+            for (i in 0 until row.childCount) {
+                val tab = row.getChildAt(i) as? ViewGroup ?: continue
+                val icon = tab.findViewById<View>(ICON_LAYOUT_ID) ?: continue
+                // 容器 210×158：以底边中线为锚点缩小 → 图标底边不动、顶边下移，
+                // 缩出的 ~57px 全部留给上方，文字（y=163）与图标之间自然拉开。
+                val target = icon.findViewById<View>(SVG_ID)?.takeIf { it.visibility == View.VISIBLE }
+                    ?: icon.findViewById<View>(ICON_ID)?.takeIf { it.visibility == View.VISIBLE }
+                    ?: icon
+                iconOriginal[target] = Unit
+                // 210×158 以中心为锚点缩放：图标实际占高 = 158×ICON_SCALE。
+                target.pivotX = target.width / 2f
+                target.pivotY = target.height / 2f
+                target.scaleX = ICON_SCALE
+                target.scaleY = ICON_SCALE
+                // ★ 2026-12-06 用户：「图标和文字之间的距离小一些，距离这么大，图标和文字都挤到边边了」。
+                //   布局事实（dumpsys）：胶囊内 row 高 224，icon_layout 0..158，文字 163..214。
+                //   现在把图标和文字当成一个整体在 224 内垂直居中，中间只留 ICON_TEXT_GAP：
+                //   整体高 = 158×s + ICON_TEXT_GAP + 文字高(51)；图标顶边 = (224 - 整体高)/2，
+                //   文字上移 = 163 - (图标顶边 + 158×s + ICON_TEXT_GAP)。
+                val scaled = target.height * ICON_SCALE
+                val text = tab.findViewById<View>(TEXT_ID)
+                val textH: Float = text?.height?.takeIf { it > 0 }?.toFloat() ?: (15f * density)
+                val gap = ICON_TEXT_GAP * density
+                val block = scaled + gap + textH
+                val top = ((row.height - block) / 2f).coerceAtLeast(0f)
+                target.translationY = top - (target.height - scaled) / 2f
+                if (text != null) {
+                    textOriginal[text] = Unit
+                    text.translationY = (top + scaled + gap) - text.top
+                }
+            }
+        }
+
+        private fun restoreThemeIcons() {
+            for (icon in iconOriginal.keys) {
+                icon.scaleX = 1f
+                icon.scaleY = 1f
+                icon.translationY = 0f
+            }
+            iconOriginal.clear()
+            for (text in textOriginal.keys) text.translationY = 0f
+            textOriginal.clear()
+        }
+
+        /** 主题底栏下 tab 文字的颜色：读当前 Garb 的 tailIconColor / tailIconColorSelected。 */
+        private fun applyThemeTextColors() {
+            // 只有主题模式才改文字色；默认底栏由宿主自己上色（`TabHost.i()`）。
+            // 旧判断 `custom.visibility == VISIBLE` 在本机永远成立不了（`custom` 与
+            // `tab_background` 是同一个 View，默认模式是 GONE），于是关闭皮肤后
+            // 仍拿上一套 `theme_garb` 的颜色去覆盖默认文字 —— 深色主题色落在默认底栏上
+            // 就是「只有图标没有文字」。改为由调用方按 `themed` 决定是否进入。
+            if (!themed) return
+            val garb = runCatching { org.json.JSONObject(Prefs.string(ThemeApplyFeature.K_ROAM_THEME_GARB)) }.getOrNull()
+            // ★ 2026-12-06 用户：「应用主题后，底栏文字又不见了」——
+            //   文字色用的是 `tailIconColor`（图标 tint），有些主题的图标色是透明/近背景色，
+            //   文字直接消失。宿主的文字色字段是 `tailColor`（普通）/ `tailSelectedColor`
+            //   （选中，`Garb.getTailSelectedColor()`），这里按 文字色 → 图标色 → 模块文字色
+            //   依次回落，保证文字始终可见。
+            val normal = argb(garb?.opt("tailColor"))?.takeIf { it != 0 }
+                ?: argb(garb?.opt("tailIconColor"))?.takeIf { it != 0 }
+                ?: com.bilipnp.app.ui.nativeui.UiTheme.text(host.context)
+            val selected = argb(garb?.opt("tailSelectedColor"))?.takeIf { it != 0 }
+                ?: argb(garb?.opt("tailColor"))?.takeIf { it != 0 }
+                ?: argb(garb?.opt("tailIconColorSelected"))?.takeIf { it != 0 }
+                ?: normal
+            val night = argb(garb?.opt("tailColorNight"))?.takeIf { it != 0 }
+                ?: argb(garb?.opt("tailIconColorNight"))?.takeIf { it != 0 }
+            val nightSelected = argb(garb?.opt("tailSelectedColorNight"))?.takeIf { it != 0 }
+                ?: argb(garb?.opt("tailColorNight"))?.takeIf { it != 0 }
+                ?: argb(garb?.opt("tailIconColorSelectedNight"))?.takeIf { it != 0 }
+                ?: selected
+            val current = runCatching(currentItem).getOrNull() ?: return
+            for (i in 0 until row.childCount) {
+                val text = row.getChildAt(i).findViewById<android.widget.TextView>(TEXT_ID) ?: continue
+                // 先记宿主原色，切回默认底栏时还原。
+                if (!textColorOriginal.containsKey(text)) textColorOriginal[text] = text.currentTextColor
+                // 夜间判定不直接引用宿主类（编译期不可见），用模块自己的 UiTheme 口径。
+                val isNight = com.bilipnp.app.ui.nativeui.UiTheme.isDark(text.context)
+                val sel = i == HostLiquidDockLayout.committedChildIndex(current, row.childCount)
+                text.setTextColor(
+                    when {
+                        sel && isNight && nightSelected != null -> nightSelected
+                        sel -> selected
+                        isNight && night != null -> night
+                        else -> normal
+                    },
+                )
+            }
+        }
+
+        /** 撤掉主题文字色，恢复宿主原来的默认色。 */
+        private fun restoreThemeTextColors() {
+            if (textColorOriginal.isEmpty()) return
+            for ((text, color) in textColorOriginal) text.setTextColor(color)
+            textColorOriginal.clear()
+        }
+
+        /** 主题 JSON 里的颜色可能是 int、"#RRGGBB" 或 `{"alpha","red","green","blue"}`。 */
+        private fun argb(v: Any?): Int? = runCatching {
+            when (v) {
+                is Number -> v.toInt()
+                is org.json.JSONObject -> android.graphics.Color.argb(
+                    (v.optDouble("alpha", 1.0) * 255).toInt(),
+                    v.optInt("red"), v.optInt("green"), v.optInt("blue"),
+                )
+                is String -> v.removePrefix("#").toLong(16).let { (0xFF000000L or it).toInt() }
+                else -> null
+            }
+        }.getOrNull()
 
         private fun updateBadges() {
             val iterator = hiddenBadges.entries.iterator()
@@ -541,6 +767,10 @@ internal object NativeHostLiquidDock {
             railLayout = null
             for ((tab, saved) in foregrounds) if (tab.foreground === saved.quiet) tab.foreground = saved.original
             foregrounds.clear()
+            restoreThemeIcons()
+            restoreThemeTextColors()
+            backgroundAlpha?.let { if (background.alpha == 0f) background.alpha = it }
+            backgroundAlpha = null
             val ours = glass ?: return
             if (row.background === ours) row.background = originalBg
             if (lens != null && row.foreground === lens) row.foreground = null

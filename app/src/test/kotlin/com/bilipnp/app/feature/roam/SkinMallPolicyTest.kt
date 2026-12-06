@@ -102,9 +102,9 @@ class SkinMallPolicyTest {
     }
 
     @Test
-    fun catalog_version_is_three() {
-        // v3：预置清单也过滤收藏集（v2 只处理在线目录）
-        assertEquals(3, SkinMallPolicy.CATALOG_VERSION)
+    fun catalog_version_is_four() {
+        // v4：旧缓存（3217 条）里有 7 个空壳 id，整份作废旧缓存（见 SkinMallPolicy 注释）
+        assertEquals(4, SkinMallPolicy.CATALOG_VERSION)
     }
 
     // ---- 预置清单过滤（2026-11-11 用户：「本地装扮库是不是混入收藏集了？」）----------

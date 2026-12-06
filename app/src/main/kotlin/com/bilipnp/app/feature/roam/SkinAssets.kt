@@ -173,10 +173,49 @@ internal object SkinAssets {
         else -> "image/png"
     }
 
-    private fun readBytes(url: String): ByteArray? = runCatching {
+    /**
+     * 把一段 mp4 存进相册（`Movies/BiliNP`）。
+     *
+     * 2026-12-05 用户：「点保存动图为什么没保存只保存了静图」——
+     * 收藏集动图卡的应用/保存一直传的是 `card_img`，mp4 从来没被保存过。
+     * 签名地址约 2 小时有效，所以是「点保存时立刻下」而不是缓存。
+     */
+    fun saveVideoToGallery(ctx: Context, itemName: String, url: String): Boolean {
+        if (url.isBlank()) return false
+        val safe = itemName.replace(Regex("[/\\\\:*?\"<>|]"), "_")
+        // 视频比图片大得多，超时放宽到 60s
+        val bytes = runCatching { readBytes(url, 60_000) }.getOrNull() ?: return false
+        if (bytes.size < 4096) return false
+        val name = if (safe.endsWith(".mp4", true)) safe else "$safe.mp4"
+        return runCatching {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, "BiliNP_$name")
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(
+                    MediaStore.Video.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_MOVIES + "/BiliNP",
+                )
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+            }
+            val uri = ctx.contentResolver.insert(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values,
+            ) ?: return@runCatching false
+            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return@runCatching false
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                ctx.contentResolver.update(uri, values, null, null)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun readBytes(url: String, timeoutMs: Int = TIMEOUT_MS): ByteArray? = runCatching {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) BiliApp/7040300")
             setRequestProperty("Referer", "https://www.bilibili.com/")
         }

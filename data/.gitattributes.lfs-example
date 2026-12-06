@@ -1,0 +1,24 @@
+# 可选：把媒体本体走 Git LFS（默认**未启用**，文件名故意带 .example 后缀）
+#
+# 启用步骤（确认要做才执行）：
+#   1. git lfs install
+#   2. 把本文件复制成 data/.gitattributes（去掉 .example 后缀）
+#   3. 从 data/.gitignore 里删掉对应的忽略行
+#   4. git add --renormalize data
+#
+# ⚠️ 容量账（2026-12-06 实测）：
+#   媒体合计 223.71 GB，GitHub Free 的 LFS 配额是 10 GiB 存储 + 10 GiB/月流量
+#   （来源：docs.github.com/en/billing/concepts/product-billing/git-lfs）
+#   → 差 22 倍，需要买超额容量；且 41 个单文件 >100 MiB，普通 git 直接被拒，
+#     走 LFS 才允许（LFS 单文件上限见计划说明，当前最大 252 MB 仍在限内）。
+#
+# 只想「能版本控制」而不花 LFS 钱，用下面第 2 种：外部对象存储 + 索引。
+
+* text=auto
+
+skins/covers/**  filter=lfs diff=lfs merge=lfs -text
+skins/assets/**  filter=lfs diff=lfs merge=lfs -text
+skins/pkg/**     filter=lfs diff=lfs merge=lfs -text
+dcards/covers/** filter=lfs diff=lfs merge=lfs -text
+dcards/cards/**  filter=lfs diff=lfs merge=lfs -text
+dcards/videos/** filter=lfs diff=lfs merge=lfs -text

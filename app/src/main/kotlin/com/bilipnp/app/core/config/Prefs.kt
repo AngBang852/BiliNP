@@ -1076,6 +1076,19 @@ object Prefs {
     /** 替换启动图的开关（同上）。 */
     const val K_ROAM_SPLASH_IMAGE_ON = "roam.splash_image_on"
 
+    /**
+     * 当前启动图是**动图（mp4）**（2026-12-06 用户：「动图应用启动图后，启动时显示的是静图」）。
+     *
+     * 值语义：
+     * - `false`（默认）= 启动图走 `splash/image.img` 静图，行为与历史版本完全一致；
+     * - `true` = `splash/image.mp4` 才是真正的启动图，`image.img` 只是它的首帧
+     *   （窗口背景 / 解码失败兜底 / 缩略图）。
+     *
+     * 只有 mp4 文件真的存在时才算生效（见 `SplashFeature.motionOn()`），
+     * 否则一律回落到静图 —— 不让一个坏标记把启动页变成黑屏。
+     */
+    const val K_ROAM_SPLASH_MOTION = "roam.splash_image_motion"
+
     const val K_ROAM_SPLASH_FORCE_FULL = "roam.splash_force_full"
     const val K_ROAM_SPLASH_DARK_BG = "roam.splash_dark_background"
     const val K_ROAM_SUBTITLE_SAVE = "roam.subtitle_save"
@@ -1551,7 +1564,7 @@ object Prefs {
         K_ROAM_UPOS_HOST, K_ROAM_UPOS_APPLY_ALL, K_ROAM_UPOS_STABLE_CDN, K_ROAM_UPOS_SPEED_RESULT,
         K_ROAM_REVERT_LIVE_ROOM_FEED, K_ROAM_BLOCK_COLORFUL_DM,
         K_ROAM_SPLASH_LOGO_URL, K_ROAM_SPLASH_IMAGE_URL, K_ROAM_SPLASH_FORCE_FULL, K_ROAM_SPLASH_DARK_BG,
-    K_ROAM_SPLASH_LOGO_ON, K_ROAM_SPLASH_IMAGE_ON,
+    K_ROAM_SPLASH_LOGO_ON, K_ROAM_SPLASH_IMAGE_ON, K_ROAM_SPLASH_MOTION,
         K_ROAM_SUBTITLE_SAVE, K_ROAM_HOME_FILTER,
         K_ROAM_FIX_REGION, K_ROAM_FIX_REGION_HOST, K_ROAM_FIX_REGION_ROUTE,
         K_ROAM_LIVE_FLOAT, K_ROAM_LIVE_QOE,
@@ -1864,6 +1877,7 @@ object Prefs {
         K_ROAM_SPLASH_IMAGE_URL to "",
         K_ROAM_SPLASH_LOGO_ON to false,
     K_ROAM_SPLASH_IMAGE_ON to false,
+    K_ROAM_SPLASH_MOTION to false,
     K_ROAM_SPLASH_FORCE_FULL to false,
         K_ROAM_SPLASH_DARK_BG to false,
         K_ROAM_SUBTITLE_SAVE to false,

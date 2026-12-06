@@ -30,6 +30,12 @@ internal object SplashFeature {
 
     private const val F = HookRegistry.FEATURE_ROAM
 
+    /** 启动图静图文件名（历史契约，不动）。 */
+    const val STILL_FILE = "image.img"
+
+    /** 启动图动图文件名（2026-12-06 新增；与静图同目录）。 */
+    const val MOTION_FILE = "image.mp4"
+
     /** 安装期抓的宿主 Resources（读 uiMode 判夜间模式；不持有 Activity）。 */
     @Volatile
     private var appResources: android.content.res.Resources? = null
@@ -55,7 +61,40 @@ internal object SplashFeature {
 
     fun darkBackgroundOn(): Boolean = Prefs.bool(Prefs.K_ROAM_SPLASH_DARK_BG)
 
+    /**
+     * 当前启动图是不是**动图**（2026-12-06 用户：「动图应用启动图后，启动时显示的是静图」）。
+     *
+     * 三个条件同时满足才算动图：
+     * 1. `roam.splash_image_motion` 打开；
+     * 2. 替换启动图开关打开（否则宿主原样，动图也不该出现）；
+     * 3. `splash/image.mp4` 真的存在且非空 —— 标记可能是旧数据 / 文件被清过，
+     *    只有文件在才认，否则静图兜底，绝不让启动页变黑。
+     */
+    fun motionOn(): Boolean =
+        Prefs.bool(Prefs.K_ROAM_SPLASH_MOTION) &&
+            Prefs.bool(Prefs.K_ROAM_SPLASH_IMAGE_ON) &&
+            localExisting(MOTION_FILE)?.length()?.let { it > 0L } == true
+
+    /** 动图（mp4）文件；没有就返回 null。 */
+    fun splashVideo(): java.io.File? = localExisting(MOTION_FILE)
+
+    /**
+     * 清掉动图状态（换回静图 / 恢复默认 / 重选本地图时调用）。
+     *
+     * 只关标记不删文件是不够的：下次用户重新打开「应用动图」时，旧 mp4 会被
+     * `motionOn()` 当成有效文件直接播 —— 于是「换成静图后又冒出上一张的动图」。
+     * 所以标记与文件一起清。
+     *
+     * @return true = 标记与文件都处理过（文件本来就不在也算成功）
+     */
+    fun clearMotion(): Boolean {
+        val ok = Prefs.putLocal(Prefs.K_ROAM_SPLASH_MOTION, false)
+        runCatching { localExisting(MOTION_FILE)?.delete() }
+        return ok
+    }
+
     private fun anyOn(): Boolean = forceFullOn() || darkBackgroundOn() || logoOn() || imageOn()
+
 
     fun summary(): String = SplashPolicy.describe(
         logoEnabled = logoOn(),
@@ -70,12 +109,24 @@ internal object SplashFeature {
     /** 当前是否处于深色模式（取不到当浅色）。 */
     fun isNightMode(): Boolean =
         runCatching {
-            val res = appResources ?: android.content.res.Resources.getSystem()
+            // ★ 2026-12-06：早装时 `appResources` 是 null（拿不到 Context）。
+            //   优先用运行时已经 init 好的 `Prefs.appContext`，再退系统 Resources。
+            val res = appResources
+                ?: Prefs.appContext?.resources
+                ?: android.content.res.Resources.getSystem()
             (res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
         }.getOrDefault(false)
 
-    fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+    /** 幂等守卫：早装（onPackageLoaded）+ 晚装（RoamFeature）只装一次。 */
+    @Volatile private var installed = false
+
+    /** 9.21 的位图钩是否挂上（挂上了就由它兼做「深色填充」，7.4 的 helper 钩可退休）。 */
+    @Volatile private var bitmap921Armed = false
+
+    fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context?) {
+        if (installed) return
+        installed = true
         // 2026-11-08 诊断：先确认进入 install、以及开关/键值到底读到什么。
         // （真机出现过「install-enter/leave 都有、但本函数一行日志都没有」的情况，
         //   说明它在 register() 之前就抛了，必须把入口和取值打出来。）
@@ -86,7 +137,7 @@ internal object SplashFeature {
                 " imgLen=" + Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL).length +
                 " logoLen=" + Prefs.string(Prefs.K_ROAM_SPLASH_LOGO_URL).length,
         )
-        appResources = runCatching { appContext.resources }.getOrNull()
+        appResources = runCatching { appContext?.resources }.getOrNull()
 
         // ★ 2026-11-12 用户：「启动图现在启用都不显示了」——
         //   日志实证：`local image src=https://i0.h ok=false dirs=ext=[logo.img] int=[]`。
@@ -141,7 +192,14 @@ internal object SplashFeature {
             }
         }
 
-        if (!enabled()) {
+        // ★★ 2026-12-06：**早装时不能按开关早退**。
+        //   entry-only 宿主（9.21）的启动图钩必须挂在 onPackageLoaded，而那时
+        //   `Prefs.init()` 还没跑（拿不到 Context）—— `Prefs.bool` 一律返回默认值 false，
+        //   于是这里会直接 `gate off`，表现就是「启动图替换从来没装上」。
+        //   现在：Prefs 未就绪时**一律挂上**，四个开关全部在拦截器里逐次现查
+        //   （`logoOverride()` / `imageUrlOverride()` / `forceFullOn()` / `darkBackgroundOn()`）。
+        //   Prefs 已就绪（晚装路径）时仍保留早退，避免全关状态下白挂 7 个钩。
+        if (Prefs.appContext != null && !enabled()) {
             // ★ 2026-11-08：原来这行把 `HookRegistry.report()` 拼进字符串模板，
             //   一旦 report() 抛异常，`Logger.i` 根本不会执行 —— 日志里就出现
             //   「install-enter/leave 都有、但没有任何 splash 行」的怪现象。
@@ -160,6 +218,7 @@ internal object SplashFeature {
             }
 
         var armed = 0
+        // ---- 7.4.x 锚点（9.21 仍在，但显示路径已不走它们；保留做旧宿主兜底）----
         if (armStringGetter(xp, splashClass, SplashPolicy.METHOD_GET_LOGO_URL, SplashPolicy.SIG_LOGO) {
                 logoOverride()
             }
@@ -174,11 +233,20 @@ internal object SplashFeature {
             }
         ) armed++
         if (armMode(xp, splashClass)) armed++
+
+        // ---- 9.21 锚点（2026-12-06 新增）----------------------------------------
+        // 9.21 的显示链路是 `BrandShowInfo`，不是 `BrandSplash`：
+        //   MainActivityV2#K9 → BrandSplashFragment → BaseBrandSplashFragment#onViewCreated
+        //   → `f7l.b(showInfo)` 取 Bitmap、`showInfo.getLogoUrl()` 取 Logo、`getMode()` 判满屏。
+        // 因此三件事都要在 BrandShowInfo / f7l 上做，7.4.x 那三个 getter 在 9.21 只影响
+        // 设置页预览，不影响真实开屏。
+        armed += armShowInfo921(xp, cl)
+
         if (armDarkBackground(xp, cl)) armed++
 
         // ★ 2026-11-08：原来这里拼了 `HookRegistry.report()`，它一抛异常整行就不打，
         //   日志里只看到 install-leave 却看不到 armed 数，误判成「没装上」。
-        Logger.i("roam", "splash armed $armed/4 imgLen=" + Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL).length +
+        Logger.i("roam", "splash armed $armed/7 imgLen=" + Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL).length +
             " logoLen=" + Prefs.string(Prefs.K_ROAM_SPLASH_LOGO_URL).length)
         // 2026-11-08：把本地图片能否真正解码也打出来 —— 「选了图但启动页没变」
         // 最常见的原因就是 file:// 指向的文件读不出来。
@@ -187,6 +255,117 @@ internal object SplashFeature {
             Logger.i("roam", "splash: local image decodable=" + (bmp != null) +
                 (if (bmp != null) " ${bmp.width}x${bmp.height}" else ""))
         }
+    }
+
+    /**
+     * **9.21 的三个显示钩点**（2026-12-06）。
+     *
+     * @return 实际挂上的条数（0..3）
+     */
+    private fun armShowInfo921(xp: XposedInterface, cl: ClassLoader): Int {
+        val showInfo = runCatching { Class.forName(SplashPolicy.BRAND_SHOW_INFO_CLASS, false, cl) }
+            .getOrNull()
+        if (showInfo == null) {
+            register(SplashPolicy.SIG_921_LOGO, false, false, "class not found: ${SplashPolicy.BRAND_SHOW_INFO_CLASS}")
+            register(SplashPolicy.SIG_921_MODE, false, false, "class not found: ${SplashPolicy.BRAND_SHOW_INFO_CLASS}")
+            register(SplashPolicy.SIG_921_BITMAP, false, false, "class not found: ${SplashPolicy.BRAND_SHOW_INFO_CLASS}")
+            return 0
+        }
+        var n = 0
+
+        // ① Logo：`BrandShowInfo#getLogoUrl()` → 我们的地址（BiliImageLoader 支持 file://）
+        val logoMethod = findZeroArgString(showInfo, SplashPolicy.METHOD_GET_LOGO_URL)
+        if (logoMethod == null) {
+            register(SplashPolicy.SIG_921_LOGO, false, false, "method not found: BrandShowInfo#getLogoUrl")
+        } else {
+            var failure: Throwable? = null
+            val ok = runCatching {
+                xp.hook(logoMethod)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SplashPolicy.SITE, SplashPolicy.SIG_921_LOGO))
+                    .intercept { chain ->
+                        val replacement = logoOverride()
+                        if (replacement != null) replacement else chain.proceed()
+                    }
+            }.onFailure { failure = it }.isSuccess
+            register(
+                SplashPolicy.SIG_921_LOGO, true, ok,
+                if (ok) "armed on BrandShowInfo#getLogoUrl" else hookFailed(failure),
+            )
+            if (ok) n++
+        }
+
+        // ② 强制满屏：`BrandShowInfo#getMode()` → "full"
+        val modeMethod = findZeroArgString(showInfo, SplashPolicy.METHOD_GET_MODE)
+        if (modeMethod == null) {
+            register(SplashPolicy.SIG_921_MODE, false, false, "method not found: BrandShowInfo#getMode")
+        } else {
+            var failure: Throwable? = null
+            val ok = runCatching {
+                xp.hook(modeMethod)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SplashPolicy.SITE, SplashPolicy.SIG_921_MODE))
+                    .intercept { chain ->
+                        if (SplashPolicy.forceFullMode(forceFullOn())) SplashPolicy.MODE_FULL
+                        else chain.proceed()
+                    }
+            }.onFailure { failure = it }.isSuccess
+            register(
+                SplashPolicy.SIG_921_MODE, true, ok,
+                if (ok) "armed on BrandShowInfo#getMode (returns ${SplashPolicy.MODE_FULL})" else hookFailed(failure),
+            )
+            if (ok) n++
+        }
+
+        // ③ 启动图：`f7l.b(BrandShowInfo)` 是**唯一**能换图的位置。
+        //    宿主自己按 thumbHash 去 ResManager 查文件，查不到就返回 null；
+        //    改 `getThumb()` 字符串不会影响这里，所以必须直接顶替返回值。
+        val loader = runCatching { Class.forName(SplashPolicy.BITMAP_LOADER_CLASS, false, cl) }.getOrNull()
+        val bitmapMethod = loader?.declaredMethods?.firstOrNull {
+            it.name == SplashPolicy.METHOD_BITMAP_921 &&
+                java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                it.parameterCount == 1 &&
+                it.parameterTypes[0].name.endsWith("BrandShowInfo") &&
+                Bitmap::class.java.isAssignableFrom(it.returnType)
+        }
+        if (bitmapMethod == null) {
+            register(
+                SplashPolicy.SIG_921_BITMAP, false, false,
+                "method not found: ${SplashPolicy.BITMAP_LOADER_CLASS}#${SplashPolicy.METHOD_BITMAP_921}(BrandShowInfo)Bitmap",
+            )
+        } else {
+            var failure: Throwable? = null
+            val ok = runCatching {
+                xp.hook(bitmapMethod)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SplashPolicy.SITE, SplashPolicy.SIG_921_BITMAP))
+                    .intercept { chain ->
+                        val mine = localSplashBitmap()
+                        if (mine != null) {
+                            Logger.i("roam", "splash: serving local bitmap " + mine.width + "x" + mine.height)
+                        }
+                        val original = chain.proceed()
+                        val bitmap = original as? Bitmap
+                        val dark = SplashPolicy.darkBackground(darkBackgroundOn(), isNightMode())
+                        when {
+                            mine != null && dark -> withDarkBackground(mine)
+                            mine != null -> mine
+                            bitmap == null || !dark -> original
+                            else -> withDarkBackground(bitmap)
+                        }
+                    }
+            }.onFailure { failure = it }.isSuccess
+            register(
+                SplashPolicy.SIG_921_BITMAP, true, ok,
+                if (ok) "armed on ${SplashPolicy.BITMAP_LOADER_CLASS}#b(BrandShowInfo) (local bitmap + dark fill)"
+                else hookFailed(failure),
+            )
+            if (ok) {
+                n++
+                bitmap921Armed = true
+            }
+        }
+        return n
     }
 
     /**
@@ -255,7 +434,15 @@ internal object SplashFeature {
         val sig = SplashPolicy.SIG_DARK
         val helperClass = runCatching { Class.forName(SplashPolicy.HELPER_CLASS, false, cl) }.getOrNull()
         if (helperClass == null) {
-            register(sig, resolved = false, armed = false, reason = "class not found: ${SplashPolicy.HELPER_CLASS}")
+            // ★ 2026-12-06：9.21 已删除 `BrandSplashHelper`，深色填充改由
+            //   `f7l.b(BrandShowInfo)` 那条钩子完成（同一个拦截器里先换图再填深色）。
+            //   这里如实登记成「已被 9.21 钩点取代」，不再报成 MISSED 噪音。
+            val covered = bitmap921Armed
+            register(
+                sig, resolved = false, armed = false,
+                reason = if (covered) "superseded by 9.21 hook (f7l.b does image + dark fill)"
+                else "class not found: ${SplashPolicy.HELPER_CLASS}",
+            )
             return false
         }
         val method = helperClass.declaredMethods.firstOrNull {
@@ -391,58 +578,69 @@ internal object SplashFeature {
         // ★ 2026-11-12 用户：「应用后第一次重启没显示，后面再重启才显示」——
         //   自愈是**异步**的：第一次冷启动时迁移线程还在下载，开屏已经画完了。
         //   这里在取图路径上**同步兜底**：文件不在就当场下载（本方法本来就在后台线程被调用）。
-        if (stored == "local" && localExisting("image.img") == null) {
-            rememberedSplashUrl()?.let { url ->
-                runCatching {
-                    val target = splashCandidates("image.img").firstOrNull() ?: return@runCatching
-                    target.parentFile?.mkdirs()
-                    val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 6000
-                        readTimeout = 6000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
-                        setRequestProperty("Referer", "https://www.bilibili.com/")
+        // ★ 2026-12-06：把「键里是 http URL」也纳入同步兜底 —— 旧版本「本地启动图库 →
+        //   应用」直接写了 http URL（真机日志 `src=https://i0.h ok=false`），
+        //   那条记录永远解不出图。这里当场下载并改写成 `local`，一次自愈。
+        val needFetch = when {
+            stored == "local" && localExisting("image.img") == null -> rememberedSplashUrl()
+            stored.startsWith("http") -> stored
+            else -> null
+        }
+        if (needFetch != null) {
+            runCatching {
+                val target = splashCandidates("image.img").firstOrNull() ?: return@runCatching
+                target.parentFile?.mkdirs()
+                val conn = (java.net.URL(needFetch).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                    setRequestProperty("Referer", "https://www.bilibili.com/")
+                }
+                try {
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
                     }
-                    try {
-                        if (conn.responseCode in 200..299) {
-                            conn.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
-                        }
-                    } finally {
-                        conn.disconnect()
-                    }
+                } finally {
+                    conn.disconnect()
+                }
+                if (target.length() > 0) {
+                    Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_URL, "local")
                     Logger.i("roam", "splash: sync fetched image.img len=" + target.length())
                 }
             }
         }
+        // 下载后重新读键（可能刚从 http 改写成 local）
+        val now = Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL)
         // ★ 2026-11-12 用户：「启动图怎么又不生效了，又重启一遍就不生效了」——
         //   缓存键只有 `stored`（`local` 这个哨兵永远不变），换了新图仍命中旧 Bitmap。
         //   这里把本地文件的 mtime 一起算进键里，换图必定失效。
-        val cacheKey = if (stored == "local") {
-            stored + "@" + (localExisting("image.img")?.lastModified() ?: 0L)
+        val cacheKey = if (now == "local") {
+            now + "@" + (localExisting("image.img")?.lastModified() ?: 0L)
         } else {
-            stored
+            now
         }
         cachedSplash?.let { if (it.first == cacheKey) return it.second }
         val bmp = runCatching {
             when {
-                stored.startsWith("data:image") -> {
-                    val b64 = stored.substringAfter("base64,", "")
+                now.startsWith("data:image") -> {
+                    val b64 = now.substringAfter("base64,", "")
                     if (b64.isEmpty()) null
                     else {
                         val raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
                         BitmapFactory.decodeByteArray(raw, 0, raw.size)
                     }
                 }
-                stored.startsWith("file://") ->
-                    BitmapFactory.decodeFile(stored.removePrefix("file://"))
-                stored == "local" ->
+                now.startsWith("file://") ->
+                    BitmapFactory.decodeFile(now.removePrefix("file://"))
+                now == "local" ->
                     localExisting("image.img")?.let { BitmapFactory.decodeFile(it.absolutePath) }
                 else -> null
             }
         }.getOrNull()
         val src = when {
-            stored.startsWith("data:") -> "dataUrl(" + stored.length + "ch)"
-            stored.startsWith("file://") -> "file"
-            else -> stored.take(12)
+            now.startsWith("data:") -> "dataUrl(" + now.length + "ch)"
+            now.startsWith("file://") -> "file"
+            else -> now.take(12)
         }
         Logger.i(
             "roam",

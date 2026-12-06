@@ -32,14 +32,34 @@ internal object SplashPolicy {
     /** 站点号（清单行 225–228 共用一段）。 */
     const val SITE = 54
 
+    /** 7.4.x 的装扮模型（9.21 仍存在，但**不再是显示路径**，只用于设置页预览与旧数据迁移）。 */
     const val BRAND_SPLASH_CLASS = "tv.danmaku.bili.ui.splash.brand.model.BrandSplash"
     const val BRAND_SHOW_INFO_CLASS = "tv.danmaku.bili.ui.splash.brand.model.BrandShowInfo"
     const val HELPER_CLASS = "tv.danmaku.bili.ui.splash.brand.BrandSplashHelper"
+
+    /**
+     * **9.21 的真实位图加载点**（2026-12-06 dex 实证，classes23）。
+     *
+     * `BrandSplashHelper` 在 9.21 已整个删除；`BaseBrandSplashFragment#onViewCreated`
+     * 改成直接调 `Lf7l;->b(BrandShowInfo)Bitmap`：
+     * ```
+     * isDefault() ? 预载资源 0x7f081544 : ResManager 按 thumbHash 查文件 → decodeFile
+     * ```
+     * 这是唯一能「换成我们自己的图」的位置 —— 只改 `getThumb()` 字符串没用，
+     * 因为 ResManager 按 **thumbHash** 查本地文件，查不到就返回 null（宿主显示兜底图）。
+     *
+     * 类名是混淆后的 `f7l`，与 `q8w2` / `nhi` / `nyd2` 同类做法：按 9.21.0 的
+     * classes23 反编译结果写死，找不到就 fail-soft 回落到 7.4.x 的 `BrandSplashHelper`。
+     */
+    const val BITMAP_LOADER_CLASS = "f7l"
 
     const val METHOD_GET_LOGO_URL = "getLogoUrl"
     const val METHOD_GET_THUMB = "getThumb"
     const val METHOD_GET_MODE = "getMode"
     const val METHOD_HELPER_BITMAP = "j"
+
+    /** 9.21 位图加载方法名（`static Bitmap b(BrandShowInfo)`）。 */
+    const val METHOD_BITMAP_921 = "b"
 
     /** 宿主真实的「满屏」取值（三处字符串池实证，见类注释）。 */
     const val MODE_FULL = "full"
@@ -52,8 +72,16 @@ internal object SplashPolicy {
     const val SIG_MODE = "roam.splash(BrandSplash.getMode)"
     const val SIG_DARK = "roam.splash(BrandSplashHelper.j)"
 
+    /** 9.21 的三个显示钩点（BrandShowInfo + f7l）。 */
+    const val SIG_921_LOGO = "roam.splash921(BrandShowInfo.getLogoUrl)"
+    const val SIG_921_MODE = "roam.splash921(BrandShowInfo.getMode)"
+    const val SIG_921_BITMAP = "roam.splash921(f7l.b bitmap)"
+
     /** 站点号占用清单（给 `HookRegistry.report()` 与测试看的单一来源）。 */
-    val ALL_SIGS: List<String> = listOf(SIG_LOGO, SIG_IMAGE, SIG_MODE, SIG_DARK)
+    val ALL_SIGS: List<String> = listOf(
+        SIG_LOGO, SIG_IMAGE, SIG_MODE, SIG_DARK,
+        SIG_921_LOGO, SIG_921_MODE, SIG_921_BITMAP,
+    )
 
     const val TITLE = "启动图与启动 Logo"
     const val SUMMARY =

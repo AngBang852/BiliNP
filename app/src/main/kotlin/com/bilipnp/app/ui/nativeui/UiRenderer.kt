@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -160,6 +161,7 @@ internal object UiRenderer {
                 is UiNode.Cycle -> row(ctx, node.title, node.summary, chip(ctx, node.currentLabel()),
                     onClick = { node.write(node.nextValue()); onChanged() })
                 is UiNode.Text -> textRow(ctx, node, onChanged)
+                is UiNode.TextArea -> textAreaRow(ctx, node, onChanged)
                 is UiNode.Range -> rangeRow(ctx, node, onChanged)
                 is UiNode.Slider -> sliderRow(ctx, node, onChanged)
                 is UiNode.Color -> colorRow(ctx, node, onChanged)
@@ -177,6 +179,13 @@ internal object UiRenderer {
                         }
                         val b = NativeUi.button(ctx, text, action = {})
                         b.setOnClickListener {
+                            // ★ 2026-12-05 修：`options` 为空 = 这是纯动作按钮（如「拉取数据」）。
+                            //   旧实现无条件弹 PopupMenu，空选项就弹出一个空菜单 ——
+                            //   表现是「点了完全没反应」，而实际是弹了个没有项的菜单。
+                            if (item.options.isEmpty()) {
+                                item.onPick("")
+                                return@setOnClickListener
+                            }
                             val popup = android.widget.PopupMenu(UiTheme.controlContext(ctx),b)
                             item.options.forEachIndexed { i, opt ->
                                 popup.menu.add(1, i+1, i, FeatureOverview.themedMenuLabel(ctx, opt.second))
@@ -295,6 +304,109 @@ internal object UiRenderer {
         wrap.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = NativeUi.px(ctx, 8) })
         return wrap
+    }
+
+    /**
+     * **可拖动高度的多行输入框**（2026-12-05 用户：「美化页的导入主题的输入框重写优化下，
+     * 要可以拖动高度」）。
+     *
+     * 与 [textRow] 同构（标题 + 小字 + 可选开关，下方输入框），区别是输入框换成
+     * [ResizableTextArea]：底部带拖拽手柄，上下拖动改变高度；高度按行数记忆在
+     * [TextAreaHeights]，换页/重渲染后恢复。失焦仍然即写，不需要「保存」按钮。
+     */
+    private fun textAreaRow(ctx: Context, node: UiNode.TextArea, onChanged: () -> Unit): View {
+        val wrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val py = UiTheme.dp(ctx, 11f * UiTheme.spacing()).toInt()
+            setPadding(NativeUi.px(ctx, 2), py, NativeUi.px(ctx, 2), py)
+        }
+        val top = NativeUi.row(ctx)
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        texts.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+        if (node.summary.isNotBlank()) {
+            texts.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+                setPadding(0, NativeUi.px(ctx, 4), 0, 0)
+            })
+        }
+        top.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val enabledKey = node.enabledKey
+        if (enabledKey != null) {
+            top.addView(FeatureOverview.toggle(ctx, "${node.title}开关", node.readEnabled()) { v -> node.writeEnabled(v); onChanged() },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = NativeUi.px(ctx, 12) })
+        }
+        wrap.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val input = FeatureOverview.themedInput(ctx).apply {
+            setText(node.read())
+            hint = node.hint
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setHorizontallyScrolling(false)
+            isVerticalScrollBarEnabled = true
+            scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+            // 框高由 ResizableTextArea 控制；这里放开行数上限，让长内容在框内滚动。
+            minLines = 1
+            maxLines = 512
+            textSize = XmarkTheme.FS_XS * UiTheme.fontScale()
+            typeface = UiTheme.bodyTypeface()
+            // 关掉字体上下留白：框高按「行数 × 行高 + 内边距」算，留白会让最后一行被裁。
+            includeFontPadding = false
+            // 文字/光标从框顶开始（2026-12-05 用户：「光标位置怎么上方有这么多空」）。
+            gravity = Gravity.TOP or Gravity.START
+            setTextColor(UiTheme.text(ctx))
+            setHintTextColor(UiTheme.textDim(ctx))
+            // 底部多留 24dp：右下角的拖拽角标是叠层，别让最后一行压在角标下面。
+            setPadding(NativeUi.px(ctx, 10), NativeUi.px(ctx, 8),
+                NativeUi.px(ctx, 10), NativeUi.px(ctx, 24))
+            backgroundTintList = null
+            background = null
+        }
+        val minLines = node.minLines.coerceAtLeast(1)
+        val maxLines = node.maxLines.coerceAtLeast(minLines)
+        val defaultLines = (if (node.initialLines > 0) node.initialLines else node.lines)
+            .coerceIn(minLines, maxLines)
+        val startLines = (TextAreaHeights.linesOf(node.key) ?: defaultLines).coerceIn(minLines, maxLines)
+
+        val box = ResizableTextArea(
+            ctx, input,
+            linesToPx(input, minLines), linesToPx(input, maxLines), linesToPx(input, startLines),
+        ) { px -> TextAreaHeights.remember(node.key, pxToLines(input, px)) }
+
+        input.setOnFocusChangeListener { _, hasFocus ->
+            // 聚焦描边挂在 box 上，需要手动把输入框的焦点态透传过去。
+            box.notifyFocusChanged()
+            if (!hasFocus) {
+                val v = input.text?.toString().orEmpty()
+                if (v != node.read()) { node.write(v); onChanged() }
+            }
+        }
+        wrap.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = NativeUi.px(ctx, 8) })
+        return wrap
+    }
+
+    /** 输入框单行高度（px）：画笔行高 × 行距倍率 + 额外行距。 */
+    private fun textLineHeightPx(edit: EditText): Int {
+        val fm = edit.paint.fontMetricsInt
+        val base = (fm.descent - fm.ascent).toFloat()
+        val lh = base * edit.lineSpacingMultiplier + edit.lineSpacingExtra
+        return lh.coerceAtLeast(1f).toInt()
+    }
+
+    /** 行数 → 输入框高度（含上下内边距）。 */
+    private fun linesToPx(edit: EditText, lines: Int): Int =
+        lines.coerceAtLeast(1) * textLineHeightPx(edit) +
+            edit.compoundPaddingTop + edit.compoundPaddingBottom
+
+    /** 输入框高度 → 行数（用于记忆）。 */
+    private fun pxToLines(edit: EditText, px: Int): Int {
+        val content = (px - edit.compoundPaddingTop - edit.compoundPaddingBottom).coerceAtLeast(0)
+        return (content / textLineHeightPx(edit)).coerceAtLeast(1)
     }
 
     /** 区间行：标题 + 开关 + 「下限 ～ 上限」两个输入框（与宿主版 RangeRowDecorator 同形）。 */
@@ -1207,11 +1319,16 @@ internal object UiRenderer {
         // ★ 2026-11-14 用户：「评论背景缩略图和预览图小」——横条素材用宽扁框，
         //   48×48 的方框会把 972×162 的横图压成一个点。
         // ★★ 05:56 用户反复「还是太小」—— 不再只信 node.wide，
-        //   只要 key 里带评论/卡片，或 url 是 data:（我们生成的预览图），也按横条渲染。
+        //   只要 key 里带评论/卡片，也按横条渲染。
+        // ★★★ 2026-12-06 用户：「头像挂件页显示的缩略图现在是一长条根本显示不全」——
+        //   **根因是这里第 4 个条件 `url.startsWith("data:image")`**：
+        //   头像挂件 / 皮肤 / 表情的缩略图都是 `ensureLocalThumb` 生成的 data URL，
+        //   一律被当成横条压进 176×29 的框里（方图裁成一条，当然看不清）。
+        //   data URL ≠ 横条，横条与否只该由 `wide` 或分类 key 决定 —— 删掉那条判据。
+        //   评论背景 / 动态卡片的 key 里本来就带 `comment` / `:card`，不受影响。
         val wideNow = node.wide ||
             node.key.contains("comment") ||
-            node.key.contains(":card") ||
-            node.url.startsWith("data:image")
+            node.key.contains(":card")
         val size = if (wideNow) NativeUi.px(ctx, 176) else NativeUi.px(ctx, 48)   // 11-16 用户：缩略图太小看不清 → 96→192
         val sizeH = if (wideNow) NativeUi.px(ctx, 29) else NativeUi.px(ctx, 48)
         val thumb = android.widget.ImageView(ctx).apply {
@@ -1224,6 +1341,12 @@ internal object UiRenderer {
             contentDescription = node.title
         }
         top.addView(thumb, LinearLayout.LayoutParams(size, sizeH))
+        // 2026-12-05 用户：「缩略图可点开显示全图」
+        if (node.preview != null) {
+            thumb.isClickable = true
+            thumb.isFocusable = true
+            thumb.setOnClickListener { runCatching { node.preview.invoke() } }
+        }
         val texts = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1234,25 +1357,25 @@ internal object UiRenderer {
             texts.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED))
         }
         top.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        wrap.addView(top)
-        loadThumbInto(thumb, node.url)
-
+        // ★ 2026-12-05 用户：「应用和保存按钮移到右边，不要放在缩略图下面」
+        //   + 「按钮小了点，而且要放一行，不要放两行」
         if (node.items.isNotEmpty()) {
-            val bar = LinearLayout(ctx).apply {
+            val actions = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, NativeUi.px(ctx, 8), 0, 0)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(NativeUi.px(ctx, 8), 0, 0, 0)
             }
             for (item in node.items) {
                 val fg = if (item.danger) XmarkTheme.danger(ctx) else UiTheme.primary(ctx)
-                val btn = NativeUi.text(ctx, item.label, XmarkTheme.FS_XS, NativeUi.Tone.ACCENT, true).apply {
+                val btn = NativeUi.text(ctx, item.label, XmarkTheme.FS_SM, NativeUi.Tone.ACCENT, true).apply {
                     gravity = Gravity.CENTER
                     setTextColor(fg)
                     isClickable = true
                     isFocusable = true
-                    setPadding(NativeUi.px(ctx, 10), NativeUi.px(ctx, 6),
-                        NativeUi.px(ctx, 10), NativeUi.px(ctx, 6))
+                    setPadding(NativeUi.px(ctx, 12), NativeUi.px(ctx, 7),
+                        NativeUi.px(ctx, 12), NativeUi.px(ctx, 7))
                     background = GradientDrawable().apply {
-                        cornerRadius = NativeUi.px(ctx, 9).toFloat()
+                        cornerRadius = NativeUi.px(ctx, 10).toFloat()
                         setColor(UiTheme.withAlpha(fg, if (UiTheme.isDark(ctx)) 26 else 18))
                     }
                     setOnClickListener {
@@ -1260,12 +1383,16 @@ internal object UiRenderer {
                         onChanged()
                     }
                 }
-                bar.addView(btn, LinearLayout.LayoutParams(
+                actions.addView(btn, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { marginEnd = NativeUi.px(ctx, 8) })
+                ).apply { if (actions.childCount > 0) marginStart = NativeUi.px(ctx, 6) })
             }
-            wrap.addView(bar)
+            top.addView(actions, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
         }
+        wrap.addView(top)
+        loadThumbInto(thumb, node.url)
         return wrap
     }
 

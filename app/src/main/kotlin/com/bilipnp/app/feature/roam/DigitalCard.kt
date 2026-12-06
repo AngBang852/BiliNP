@@ -30,7 +30,16 @@ internal object DigitalCard {
     }
 
     private fun get(path: String): JSONObject? = runCatching {
-        val conn = (URL(HOST + path).openConnection() as HttpURLConnection).apply { ua(this) }
+        val conn = (URL(HOST + path).openConnection() as HttpURLConnection).apply {
+            ua(this)
+            // 2026-12-05：卡面动图的 animation_video_urls 在登录态下才可能给出
+            // 已签名的 http 地址（未登录实测全是 null，只剩 upos:// 裸协议）。
+            // 宿主进程里能拿到 B 站自己的 WebView Cookie，带上试一次；拿不到就照旧。
+            val cookie = runCatching {
+                android.webkit.CookieManager.getInstance().getCookie(HOST)
+            }.getOrNull()
+            if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+        }
         try {
             if (conn.responseCode !in 200..299) return null
             val body = conn.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)
@@ -102,15 +111,54 @@ internal object DigitalCard {
         return ActsPage(out.values.toList(), pn, offset, hasMore)
     }
 
-    /** 某个活动下的全部卡面。 */
+    /**
+     * 某个活动下的全部卡面（2026-12-05 改用 `lottery_home_detail`）。
+     *
+     * 旧实现走 `lottery/detail/v2`，`animation_video_urls` 恒为 `null`，
+     * 动图只能拿到 `upos://` 裸协议（直链 403）。
+     * 新接口 `lottery_home_detail` 的 `item_list[].card_info.video_list`
+     * 是**服务端签好**的 mp4 地址，匿名可调、可直接播放。
+     *
+     * 拿不到（接口变更 / 老活动）时退回 `lottery/detail/v2`，至少还有静态卡面。
+     */
     fun cards(act: DigitalCardPolicy.Act): List<DigitalCardPolicy.Card> {
+        val name = act.name
+        val videos = homeVideos(act)
+        if (videos.isNotEmpty()) {
+            val out = videos.map { v ->
+                DigitalCardPolicy.Card(
+                    name = v.name,
+                    image = v.image,
+                    scarcity = v.scarcity,
+                    actName = name,
+                    animation = v.playable,
+                    firstFrame = v.image,
+                    isVideo = true,
+                )
+            }
+            Logger.i(TAG, "dcard act=" + act.actId + " homeVideos=" + out.size + " signed=" + out.count { it.animation.isNotBlank() })
+            return out
+        }
         val q = "?act_id=" + act.actId + "&lottery_id=" + act.lotteryId +
             "&user_info=" + URLEncoder.encode("{}", "UTF-8")
         val obj = get("/x/vas/dlc_act/lottery/detail/v2" + q) ?: return emptyList()
         val data = obj.optJSONObject("data")
-        val name = DigitalCardPolicy.actNameOf(data).ifBlank { act.name }
-        val list = DigitalCardPolicy.cardsOf(data, name)
-        Logger.i(TAG, "dcard act=" + act.actId + " cards=" + list.size)
+        val list = DigitalCardPolicy.cardsOf(data, DigitalCardPolicy.actNameOf(data).ifBlank { name })
+        Logger.i(TAG, "dcard act=" + act.actId + " fallback cards=" + list.size)
+        return list
+    }
+
+    /**
+     * `GET /x/vas/dlc_act/lottery_home_detail?act_id=&lottery_id=`
+     *
+     * 签名视频地址的来源。匿名可调（`mid=0&platform=html5`），`act_id` 必填。
+     */
+    fun homeVideos(act: DigitalCardPolicy.Act): List<DigitalCardPolicy.VideoCard> {
+        if (act.actId <= 0L) return emptyList()
+        val q = "?act_id=" + act.actId + "&lottery_id=" + act.lotteryId
+        val obj = get("/x/vas/dlc_act/lottery_home_detail" + q) ?: return emptyList()
+        val list = DigitalCardPolicy.videoCardsOf(obj.optJSONObject("data"))
+        Logger.i(TAG, "dcard home_detail act=" + act.actId + " videos=" + list.size)
         return list
     }
 }

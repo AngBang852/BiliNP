@@ -84,6 +84,36 @@ internal sealed class UiNode {
     ) : UiNode()
 
     /**
+     * **可拖动高度的多行输入框**（2026-12-05 用户：「美化页的导入主题的输入框重写优化下，要可以拖动高度」）。
+     *
+     * 与 [Text] 的区别：[Text] 的高度由 `lines` 固定，长内容只能在框内滚动；
+     * 本节点渲染成 [com.bilipnp.app.ui.nativeui.ResizableTextArea] —— 底部带一条拖拽手柄，
+     * 手指上下拖动即可改变框高（约束在 [minLines] ~ [maxLines] 之间），高度按行数记在
+     * UI-only 存储里，换页/重渲染/重启后恢复。用于粘贴整份 JSON 这类「内容长短不定、
+     * 需要一眼看全」的场景。
+     *
+     * @param minLines 最小行数（默认 3，避免拖成一条线没法用）
+     * @param maxLines 最大行数（默认 24，防止把整页拖没）
+     * @param initialLines 初始行数（默认取 [lines]）
+     */
+    data class TextArea(
+        override val title: String,
+        override val key: String,
+        val summary: String = "",
+        val hint: String = "",
+        val enabledKey: String? = null,
+        /** 初始/缺省行数。 */
+        val lines: Int = 6,
+        val minLines: Int = 3,
+        val maxLines: Int = 24,
+        val initialLines: Int = 0,
+        val read: () -> String,
+        val readEnabled: () -> Boolean = { true },
+        val write: (String) -> Unit,
+        val writeEnabled: (Boolean) -> Unit = {},
+    ) : UiNode()
+
+    /**
      * **开关 + 下限/上限两个输入框**（按时长 / 播放量 / 评论数 / 点赞数过滤）。
      *
      * 2026-10-28 用户两轮修正：
@@ -333,6 +363,11 @@ internal sealed class UiNode {
         /** 横条素材（评论背景 / 卡片背景）：页面用宽扁框显示，别把横图压成一点。 */
         val wide: Boolean = false,
         val items: List<Buttons.Item> = emptyList(),
+        /**
+         * 点缩略图时的动作（2026-12-05 用户：「缩略图可点开显示全图」）。
+         * null = 不响应点击。
+         */
+        val preview: (() -> Unit)? = null,
     ) : UiNode()
 
     data class Info(

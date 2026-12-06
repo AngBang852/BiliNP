@@ -193,12 +193,38 @@ internal object GarbImageKeys {
         //   `card` 才是动态卡片（180×102）。之前把 comment_bg 指到 card，导致评论背景
         //   拿到动态卡片的方图、宽高比全错。三个分类各自独立，取图键也要各用各的。
         val keyCat = if (cat == "comment_bg") "card_bg" else cat
+        // ★★ 2026-12-06（用户：「我的主题里的皮肤列表里出现只有编号没有缩略图的条目」）：
+        //   **本次事故的根因不在这里** —— 是入库的 JSON 形态（Garb 形态没有 properties），
+        //   见 `ThemeThumb`。这里只是顺手把 skin 的判定放宽，覆盖严格判定的两个盲区：
+        //   1. **查询串形式**：`…/x?imageView2/2/w/360` —— 结尾不是扩展名 → 判为无图；
+        //   2. **协议相对地址**：`//i0.hdslb.com/…` —— 旧 `isImage` 靠 `startsWith("http")`
+        //      判真，会当成"没有图片"（挂件那边踩过同一个坑，见 isLooseImage 的注释）。
+        //   另外严格判定会放过 `/bfs/face/` 的用户头像占位图，那绝不能当皮肤缩略图。
+        //   实测口径（2026-12-06，设备上的 np-skin-index.json）：
+        //   `image_preview` 共 3432 条，全部是干净的 `.png/.jpg`，**没有** `@`/`?` 后缀，
+        //   所以放宽对存量数据没有行为变化，纯属防御。
+        //   其余分类保持严格 —— 严格口径是给「横带 vs 方图」区分用的。
+        val loose = cat == "skin"
         for (k in THUMB_KEYS[keyCat].orEmpty()) {
             val v = props.optString(k)
-            if (isImageFor(cat, v)) return normalize(v)
+            if (if (loose) isLooseImage(v) else isImageFor(cat, v)) return normalize(v)
         }
         // 该分类没有专门的缩略图键：回落到保存用的那张
-        return images(cat, props).firstOrNull().orEmpty()
+        // ★ 2026-12-06：`images()` 走的是**严格**判定（`endsWith(".png")` 之类），
+        //   它认 `@360w_360h.webp` 这种后缀，但会放过 `/bfs/face/` 的用户头像占位图。
+        //   skin 走宽松口径时把头像剔掉，避免「皮肤缩略图变成一张陌生人的脸」。
+        val fallback = images(cat, props)
+        val usable = if (loose) fallback.filterNot { it.contains("/bfs/face/") } else fallback
+        usable.firstOrNull()?.let { return it }
+        if (loose) {
+            // skin 的兜底：properties 里任意一张宽松判定的图（排除头像/资源包/粉丝牌）
+            for (k in props.keys()) {
+                if (k in BAD_KEYS) continue
+                val v = props.optString(k)
+                if (isLooseImage(v)) return normalize(v)
+            }
+        }
+        return ""
     }
 
     /**

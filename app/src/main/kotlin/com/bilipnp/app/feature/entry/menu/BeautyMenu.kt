@@ -58,12 +58,8 @@ internal object BeautyMenu {
                     MenuKit.PAGE_MY_THEME,
                 ),
             )
-            // 2026-11-10 用户：「两个仓库呢？」——放回美化页顶层，一眼能看到
-            it(
-                MenuKit.nav(
-                    ctx, cl, "beauty:import", "导入主题", "", MenuKit.PAGE_THEME_IMPORT,
-                ),
-            )
+            // ★ 2026-12-06 用户：「把导入主题项目入口移到我的主题皮肤页里」
+            //   ⇒ 美化页顶层不再放「导入主题」，入口移到 `BeautySubMenus.skinHome`（皮肤页）。
             // 2026-12-04 用户：「历史主题仓库这个项目就不要了，删掉吧」。
             // 入口、页面（BeautySubMenus.themeRepo）、路由分派与 PAGE_THEME_REPO 一并移除。
             it(

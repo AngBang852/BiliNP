@@ -41,16 +41,23 @@ internal object GarbCrawler {
         return out.toList()
     }
 
-    /** 抓一份装扮 JSON（失败返回 null）。 */
+    /** 抓一份装扮 JSON（失败返回 null，失败原因写进日志）。 */
     fun fetch(itemId: Long): String? = runCatching {
+        val t0 = System.currentTimeMillis()
         val c = (URL(API + itemId).openConnection() as HttpURLConnection).apply {
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) BiliApp/7040300")
             setRequestProperty("Referer", "https://www.bilibili.com/")
+            setRequestProperty("Accept", "application/json, text/plain, */*")
+            setRequestProperty("Accept-Encoding", "identity")
         }
-        if (c.responseCode !in 200..299) {
+        val code = c.responseCode
+        if (code !in 200..299) {
+            // 2026-12-04 用户「很多都加载不出来」：以前这里静默 return null，
+            // 日志里只剩 ok=false，看不出是 403 还是 412。把状态码打出来。
+            Logger.w(TAG, "garb http=$code id=$itemId cost=" + (System.currentTimeMillis() - t0) + "ms")
             c.disconnect()
             return null
         }
@@ -58,11 +65,19 @@ internal object GarbCrawler {
         c.disconnect()
         val obj = runCatching { org.json.JSONObject(body) }.getOrNull()
         if (obj == null || obj.optInt("code", -1) != 0) {
-            Logger.w(TAG, "garb fetch code=" + (obj?.optInt("code", -1) ?: -1))
+            Logger.w(TAG, "garb fetch code=" + (obj?.optInt("code", -1) ?: -1) +
+                " msg=" + (obj?.optString("message") ?: "not-json") +
+                " len=" + body.length + " head=" + body.take(60).replace('\n', ' '))
             return null
         }
-        if (obj.optJSONObject("data") == null) return null
+        if (obj.optJSONObject("data") == null) {
+            Logger.w(TAG, "garb no-data id=$itemId keys=" + obj.keys().asSequence().joinToString(","))
+            return null
+        }
+        Logger.i(TAG, "garb ok id=$itemId len=${body.length} cost=" + (System.currentTimeMillis() - t0) + "ms")
         body
+    }.onFailure {
+        Logger.w(TAG, "garb exception id=$itemId " + it.javaClass.simpleName + ": " + it.message)
     }.getOrNull()
 
     /**

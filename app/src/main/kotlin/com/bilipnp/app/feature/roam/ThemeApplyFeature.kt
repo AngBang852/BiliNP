@@ -337,6 +337,11 @@ internal object ThemeApplyFeature {
         props: JSONObject,
         onResult: (String) -> Unit,
     ): String {
+        // ★★ 2026-12-06（用户：「我的主题里出现只有编号没有缩略图的条目」）：
+        //   调用方从「装扮库 → 皮肤」应用时传的是**空名字**，于是 Garb.name 为空，
+        //   主题库里那一行就退化成 `装扮#63784`。名字在入口处补全一次，
+        //   后面 Garb / 主题库 / 当前皮肤标题都跟着对。
+        val realName = resolveName(ctx, itemId, name)
         return runCatching {
             // ★ 2026-11-09 关键修正：skin.db 里 99.7% 的条目**带 package_url**（完整主题 zip），
             //   第一版索引漏掉了它，才被迫逐张下图。现在优先走 zip：解压后拿到 MP4/SVGA/动态图
@@ -353,15 +358,15 @@ internal object ThemeApplyFeature {
                 unzip(pkgFile, assetsDir)
                 pkgFile.delete()
                 val garb = convertToGarb(
-                    JSONObject().put("name", name).put("properties", props),
+                    JSONObject().put("name", realName).put("properties", props),
                     assetsDir, itemId, ver,
                 )
                 garbConf(ctx).writeText(garb.toString())
                 Prefs.putLocal(K_ROAM_THEME_GARB, garb.toString())
-                saveToLibrary(itemId, name, props)
+                saveToLibrary(itemId, realName, props)
                 sendGarbBroadcast(ctx, garb.toString())
-                Logger.i(TAG, "apply_from_props: zip ok id=$itemId nameLen=" + name.length)
-                val msg = "已应用「$name」，返回首页即可看到"
+                Logger.i(TAG, "apply_from_props: zip ok id=$itemId nameLen=" + realName.length)
+                val msg = "已应用「$realName」，返回首页即可看到"
                 onResult(msg)
                 return@runCatching msg
             }
@@ -371,18 +376,18 @@ internal object ThemeApplyFeature {
                 .apply { mkdirs() }
             val downloaded = downloadProps(props, assetsDir)
             Logger.i(TAG, "apply_from_props: downloaded " + downloaded + " resources")
-            val garb = buildGarbFromProps(itemId, name, props, assetsDir)
+            val garb = buildGarbFromProps(itemId, realName, props, assetsDir)
             garbConf(ctx).writeText(garb.toString())
             // 与 apply() 同样的双份存储：宿主会覆盖磁盘 garb.conf，钩子读这份
             Prefs.putLocal(K_ROAM_THEME_GARB, garb.toString())
             // ★ 2026-11-09 用户：「我的主题里也没有显示下载的新的项目」——
             //   applyFromProps 之前只写了 garb.conf，没进主题库，所以「我的主题」里看不到。
             //   这里补一份 user_equip 形态的条目入库（与仓库/爬取路径同一种格式）。
-            saveToLibrary(itemId, name, props)
+            saveToLibrary(itemId, realName, props)
             // 与 apply() 同一个广播（复用公共函数）
             sendGarbBroadcast(ctx, garb.toString())
-            Logger.i(TAG, "apply_from_props: ok id=$itemId nameLen=" + name.length)
-            val msg = "已应用「$name」"
+            Logger.i(TAG, "apply_from_props: ok id=$itemId nameLen=" + realName.length)
+            val msg = "已应用「$realName」"
             onResult(msg)
             msg
         }.getOrElse {
@@ -391,6 +396,28 @@ internal object ThemeApplyFeature {
             onResult(msg)
             msg
         }
+    }
+
+    /**
+     * 补全装扮名（2026-12-06）。
+     *
+     * 「装扮库 → 皮肤 → 应用」这条链路上 `applyFromProps` 收到的是空名字，
+     * 于是写进 Garb 的 `name` 为空、主题库里那条记录只剩 `装扮#<id>`。
+     * 这里按 id 回查本地库 → 离线索引 → 在线目录，实在拿不到才用编号占位。
+     */
+    internal fun resolveName(ctx: Context, itemId: Long, given: String): String {
+        val g = given.trim()
+        if (g.isNotEmpty()) return g
+        runCatching {
+            SkinLibraryStore.all(ctx).firstOrNull { it.id == itemId }?.name
+        }.getOrNull()?.trim()?.let { if (it.isNotEmpty()) return it }
+        runCatching {
+            SkinIndex.all(ctx).firstOrNull { it.id == itemId }?.name
+        }.getOrNull()?.trim()?.let { if (it.isNotEmpty()) return it }
+        runCatching {
+            SkinMall.cached().firstOrNull { it.id == itemId }?.name
+        }.getOrNull()?.trim()?.let { if (it.isNotEmpty()) return it }
+        return "装扮#$itemId"
     }
 
     /** 把这套装扮的资源图下载到本地（文件名 = 资源键），返回成功数量。 */
@@ -437,6 +464,8 @@ internal object ThemeApplyFeature {
         garb.put("sideBgColor", hexToInt(data.optString("side_bg_color")))
         garb.put("sideLineColor", hexToInt(data.optString("side_line_color")))
         garb.put("tailColor", hexToInt(data.optString("tail_color")))
+        // 宿主 TabHost 的文字选中色读的是 getTailSelectedColor（Garb 字段 tailSelectedColor）；
+        // 旧版只写了 tailColor，导致 rco2.b() 判定主题色不完整 → 文字回落到默认 Ga7（不可见）。
         garb.put("tailSelectedColor", hexToInt(data.optString("tail_color_selected")))
         garb.put("btnBgStartColor", hexToInt(data.optString("pub_btn_shade_color_top")))
         garb.put("btnBgEndColor", hexToInt(data.optString("pub_btn_shade_color_bottom")))
@@ -523,6 +552,8 @@ internal object ThemeApplyFeature {
             garb.put("sideBgColor", hexToInt(data.optString("side_bg_color")))
             garb.put("sideLineColor", hexToInt(data.optString("side_line_color")))
             garb.put("tailColor", hexToInt(data.optString("tail_color")))
+            // 宿主 TabHost 的文字选中色读的是 getTailSelectedColor（Garb 字段 tailSelectedColor）；
+            // 旧版只写了 tailColor，导致 rco2.b() 判定主题色不完整 → 文字回落到默认 Ga7（不可见）。
             garb.put("tailSelectedColor", hexToInt(data.optString("tail_color_selected")))
             garb.put("btnBgStartColor", hexToInt(data.optString("pub_btn_shade_color_top")))
             garb.put("btnBgEndColor", hexToInt(data.optString("pub_btn_shade_color_bottom")))

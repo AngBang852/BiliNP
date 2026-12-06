@@ -131,6 +131,49 @@ class Module : XposedModule() {
             // 首页首屏/缓存数据在 onHostReady 前就可能装配，过滤钩必须早挂。
             runCatching { HomeFeedFilterFeature.installEarly(this, cl) }
                 .onFailure { Logger.w("lifecycle", "entry-only home filter early failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-12-05：开屏净化必须**早于** onHostReady —— 9.21 的冷启动选片
+            //   `MainActivitySplashComponentExtKt.e() → SplashManager.a(false, COLD)`
+            //   可能在 entry-only 主线（真机实测 400~1100ms）跑完之前就发生。
+            //   installSplash 只用 Class.forName + 反射、零 DexKit 依赖；开关在拦截器里现查。
+            runCatching { com.bilipnp.app.feature.adblock.AdblockFeature.installSplash(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only splash early failed: ${it.javaClass.simpleName}") }
+            // 底栏 badge/cover 同属「首帧前就可能派发」：action 构造器钩也提前到这里装。
+            //   Prefs 此刻还没 init ⇒ install 只做反射预解析，开关在拦截器里现查。
+            runCatching { com.bilipnp.app.feature.roam.BottomTabLiveAvatarFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only bottom clean early failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-12-06：液态底栏的 Compose 钩必须早于底栏首帧 —— 主题应用后底栏会重建，
+            //   晚装会错过 setContent/row 的首次组合，表现就是「主题把液态底栏顶掉」。
+            runCatching { com.bilipnp.app.feature.roam.HostLiquidDockFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only liquid dock early failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-12-06：主题应用适配（9.21 entry-only 之前漏装这两条）。
+            //   - SkinJsonFeature：改写 `/x/resource/show/skin` + `/x/garb/` 响应里的
+            //     `data.user_equip`，这是「导入/应用主题后重启又被服务端覆盖」的根因修复；
+            //   - GarbHookFeature：9.21 的取装扮汇聚点已迁到 `GarbManager`（com.bilibili.lib.ui.garb），
+            //     旧 `ui.garb.core.g` / `ui.garb.j` 锚点已消失；feature 内部会补钩 GarbManager。
+            //   两者都只用 Class.forName + 反射，开关在拦截器里现查。
+            runCatching { com.bilipnp.app.feature.roam.SkinJsonFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only skin_json early failed: ${it.javaClass.simpleName}") }
+            runCatching { com.bilipnp.app.feature.roam.GarbHookFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only garb_hook early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-06：**启动图替换在 9.21 上从来没装过** ——
+            //   旧路径只在 `RoamFeature.install()` 里调 SplashFeature / SplashOverlayFeature，
+            //   而 entry-only 宿主不跑 RoamFeature.install（真机 hook 报告里 site 54 / 150
+            //   一条都没有，`BrandSplashHelper` 类在 9.21 也已删除）。
+            //   这里补装；两条都零 DexKit 依赖、开关在拦截器里现查。
+            //   ⚠️ 此刻 Prefs 还没 init（onPackageLoaded 阶段拿不到 Context），
+            //   所以 SplashFeature 的开关判定被设计成「Prefs 未就绪就一律先挂上」。
+            runCatching { com.bilipnp.app.feature.roam.SplashFeature.install(this, cl, null) }
+                .onFailure { Logger.w("lifecycle", "entry-only splash early failed: ${it.javaClass.simpleName}") }
+            runCatching { com.bilipnp.app.feature.roam.SplashOverlayFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only splash overlay early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-06 用户：「现在应用头像挂件没有生效」——**根因**：
+            //   `PendantFeature.install()` 只被 `RoamFeature.install()` 调用，而 entry-only
+            //   宿主（9.21）根本不跑 RoamFeature.install ⇒ site 151 两条钩子从来没装过，
+            //   写进配置的挂件 URL 没有任何代码去读。
+            //   它只用 Class.forName + 反射（零 DexKit 依赖），符合早装标准；
+            //   开关在拦截器里逐次现查（此刻 Prefs 还没 init）。
+            runCatching { com.bilipnp.app.feature.roam.PendantFeature.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only pendant early failed: ${it.javaClass.simpleName}") }
         }
         val earlyAllowed: Set<String> =
             if (entryOnlyHost) emptySet()
@@ -434,8 +477,8 @@ class Module : XposedModule() {
                 runCatching { HomeSearchTextFeature.installEarly(this, cl) }
                     .onFailure { Logger.e("hook", "home search text install failed", it) }
                 // ★ 2026-11-30：底栏「隐藏关注直播头像」（HomeFrameViewModel 状态动作）。
-                runCatching { com.bilipnp.app.feature.roam.BottomTabLiveAvatarFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "bottom live avatar install failed", it) }
+                //   2026-12-05：已提前到 `onPackageLoaded` 的 entry-only 早装块（首帧前就可能派发），
+                //   这里不再重复调用（feature 内部有 guard，重复调用也安全）。
                 if (HookRegistry.FEATURE_ROAM in allowed) {
                     runCatching { com.bilipnp.app.feature.roam.NativeHostLiquidDock.install(this, cl) }
                         .onFailure { Logger.e("hook", "native bottom liquid dock install failed", it) }

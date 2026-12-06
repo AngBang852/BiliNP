@@ -40,7 +40,12 @@ internal object SplashAction {
 
     /** 纯函数（只依赖 [Prefs]）：把输入落到指定键，返回给人看的一句话。 */
     fun submit(key: String, raw: String?): String = when (urlVerdict(raw)) {
-        Verdict.CLEAR -> if (Prefs.putLocal(key, "")) MSG_CLEARED else MSG_SAVE_FAILED
+        Verdict.CLEAR -> {
+            // ★ 2026-12-06：清空启动图时必须连动图一起清 —— 否则 `image.mp4` 还在，
+            //   下次重新「应用动图」会直接播上一次留下的那段视频。
+            if (key == Prefs.K_ROAM_SPLASH_IMAGE_URL) runCatching { SplashFeature.clearMotion() }
+            if (Prefs.putLocal(key, "")) MSG_CLEARED else MSG_SAVE_FAILED
+        }
         Verdict.BAD -> MSG_BAD_URL
         Verdict.OK -> if (Prefs.putLocal(key, SplashPolicy.normalizeUrl(raw))) MSG_SAVED
         else MSG_SAVE_FAILED
@@ -82,6 +87,9 @@ internal object SplashAction {
                             return@post
                         }
                         val ok = Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_URL, picked)
+                        // ★ 2026-12-06：重选本地静图 = 明确不要动图了，连 mp4 一起清，
+                        //   否则标记还在、文件还在，下次启动又播上一张动图。
+                        if (ok) runCatching { SplashFeature.clearMotion() }
                         Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_ON, true)
                         onResult(
                             ok,
@@ -123,6 +131,10 @@ internal object SplashAction {
                     val onKey = onKeyOf(key)
                     Prefs.putLocal(key, "")
                     Prefs.putLocal(onKey, false)
+                    // ★ 2026-12-06：恢复宿主默认 = 动图也不再播，连 mp4 一起清。
+                    if (key == Prefs.K_ROAM_SPLASH_IMAGE_URL) {
+                        runCatching { SplashFeature.clearMotion() }
+                    }
                     onResult("已恢复宿主默认（重启后生效）")
                 }
                 .setNegativeButton(BUTTON_CANCEL, null)
@@ -140,6 +152,9 @@ internal object SplashAction {
                         return@post
                     }
                     val ok = Prefs.putLocal(key, picked)
+                    if (ok && key == Prefs.K_ROAM_SPLASH_IMAGE_URL) {
+                        runCatching { SplashFeature.clearMotion() }
+                    }
                     Prefs.putLocal(onKeyOf(key), true)
                     onResult(
                         if (ok) "已选用本地图片，并已打开替换开关（重启后生效）"

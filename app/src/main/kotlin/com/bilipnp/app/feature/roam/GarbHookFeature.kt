@@ -62,6 +62,10 @@ internal object GarbHookFeature {
         var armed = 0
         armed += hookClass(xp, cl, CORE)
         armed += hookClass(xp, cl, STORE)
+        // ★ 2026-12-06：9.21 取装扮汇聚点迁到 `com.bilibili.lib.ui.garb.GarbManager`。
+        //   旧 `ui.garb.core.g` / `ui.garb.j` 已消失（9.21 classes30 反编译确认），
+        //   不补这条 = 应用主题后宿主仍读服务端 Garb，界面看起来「没生效/被还原」。
+        armed += hookGarbManager(xp, cl)
         // ★ 2026-11-08：**改写「设置当前装扮」的入参**。
         //   只钩读取不够 —— 日志显示 override ok 一直返回我们的对象，但界面还是复原，
         //   说明宿主在启动后用 j#F(Garb,ZZZ) 把服务端下发的 Garb 又写进了内存/文件。
@@ -74,7 +78,7 @@ internal object GarbHookFeature {
         //   唯一分发点。前面 setter/receiver 都拦了还闪，说明还有别的调用方；
         //   这里把分发的对象直接换掉，UI 收到的永远是我们的。
         armed += hookWatcher(xp, cl)
-        Logger.i(TAG, "garb_hook: armed=$armed (core+store+setters+receiver+watcher)")
+        Logger.i(TAG, "garb_hook: armed=$armed (core+store+manager+setters+receiver+watcher)")
     }
 
     /** 钩 `GarbWatcher.onChanged(Garb)`：把分发给界面的 Garb 换掉。 */
@@ -190,6 +194,40 @@ internal object GarbHookFeature {
         return n
     }
 
+    /**
+     * 9.21：钩 `com.bilibili.lib.ui.garb.GarbManager` 里所有**静态**、返回 `Garb` 的方法
+     * （`getCurGarb()` / `getGarbWithNightMode(Context)` / …）。
+     *
+     * 9.21 把取装扮的入口从 `tv.danmaku.bili.ui.garb.core.g` / `j` 迁到了
+     * `com.bilibili.lib.ui.garb.GarbManager`；旧钩点全部 MISS 时界面仍读服务端 Garb，
+     * 表现就是「应用主题后过一会儿又还原」。
+     */
+    private fun hookGarbManager(xp: XposedInterface, cl: ClassLoader): Int {
+        val cls = runCatching {
+            Class.forName("com.bilibili.lib.ui.garb.GarbManager", false, cl)
+        }.getOrNull() ?: return 0
+        val target = garbCls ?: return 0
+        var n = 0
+        for (m in runCatching { cls.declaredMethods }.getOrDefault(emptyArray())) {
+            if (m.returnType != target) continue
+            if (!java.lang.reflect.Modifier.isStatic(m.modifiers)) continue
+            val sig = "GarbManager#" + m.name + "/" + m.parameterCount
+            val ok = runCatching {
+                xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE + 4, sig))
+                    .intercept { chain ->
+                        val original = chain.proceed()
+                        val ctx = firstContext(chain.args)
+                        val replaced = runCatching { override(ctx) }.getOrNull()
+                        replaced ?: original
+                    }
+            }.isSuccess
+            if (ok) n++
+        }
+        return n
+    }
+
     /** 从参数里找 Context（有的方法只有 `()`）。 */
     private fun firstContext(args: List<Any?>?): Context? {
         args?.forEach { if (it is Context) return it }
@@ -263,7 +301,26 @@ internal object GarbHookFeature {
         if (base.isBlank()) return null
         // 自定义颜色注入 + 对比度兜底（顶栏/返回按钮不可见的问题由后者兜住）
         val injected = GarbColorOverride.apply(base)
-        val raw = GarbColorOverride.ensureContrast(injected)
+        val raw = GarbColorOverride.ensureContrast(injected).let { text ->
+            // ★ 2026-12-06 用户：「应用主题后，底栏文字又不见了」——
+            //   宿主的 TabHost 文字色读 `tailColor` / `tailSelectedColor`；旧版
+            //   `convertToGarb` 只写了 `tailColor`，`rco2.b()` 判定主题色不完整，
+            //   文字回落到默认 `Ga7`（在部分主题下不可见）。这里对**已应用**的
+            //   `theme_garb` 做运行时补齐：缺 `tailSelectedColor` 用 `tailColor`，
+            //   缺 `tailColor` 用 `tailIconColor`，缺选中色用选中图标色。
+            runCatching {
+                val o = JSONObject(text)
+                if (o.optInt("tailColor", 0) == 0) {
+                    o.optInt("tailIconColor", 0).takeIf { it != 0 }?.let { o.put("tailColor", it) }
+                }
+                if (o.optInt("tailSelectedColor", 0) == 0) {
+                    o.optInt("tailIconColorSelected", 0).takeIf { it != 0 }
+                        ?.let { o.put("tailSelectedColor", it) }
+                        ?: o.optInt("tailColor", 0).takeIf { it != 0 }?.let { o.put("tailSelectedColor", it) }
+                }
+                o.toString()
+            }.getOrDefault(text)
+        }
 
         val key = "c#" + raw.length + "#" + raw.hashCode() + "#" + colorOn
         cached?.let { if (key == cachedKey) return it }
