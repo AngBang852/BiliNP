@@ -407,6 +407,55 @@ object Prefs {
     const val K_DECODER_MODE = "decoder_mode"
 
     /**
+     * 视频补帧（2026-12-09）—— 默认 **关**。
+     *
+     * 三个键都走 `roam.` 前缀，[isAllowedKey] 已按前缀放行，不必再进 [KEY_WHITELIST]；
+     * 但**必须**在 [DEFAULTS] 里给默认值，否则 `Prefs.bool` / `Prefs.string` 的单参重载
+     * 读不到（bool 恒 false、string 恒空），设置页会显示成「关 / 空档」。
+     *
+     * - [K_ROAM_MEMC_ON]：总开关（菜单「视频补帧」子页里那一行）；
+     * - [K_ROAM_MEMC_ALPHA]：混合强度，字符串 `"0"` / `"25"` / `"35"` / `"50"`（百分比，
+     *   存字符串是为了与菜单圆点行（[UiNode.Cycle]）的取值口径一致）；
+     * - [K_ROAM_MEMC_FPS]：源帧率下限，字符串 `"0"` / `"20"` / `"24"` / `"30"`（0 = 不限制）；低于该值的片源
+     *   视为「本来就该卡」的老片，不补（避免把 12fps 手绘动画补成诡异的 60fps）。
+     *
+     * ⚠️ 本功能的实现口径见 `feature/video/FxMemcPolicy.kt` 文件头：
+     * 它是**宿主 IJK 滤镜链上的「重复一帧」混合**（`duplicateFrameReadyInGLThread`），
+     * 不是光流插帧 —— 名字叫补帧，实际效果是「把 24/30fps 的抖动抹平」。
+     */
+    const val K_ROAM_MEMC_ON = "roam.memc.on"
+    const val K_ROAM_MEMC_ALPHA = "roam.memc.alpha"
+    const val K_ROAM_MEMC_FPS = "roam.memc.fps"
+
+    /**
+     * 插帧方式（2026-12-09 用户：「设置里加下拉菜单选项可以选择用什么方式插帧」）。
+     *
+     * - `flow`：光流双向 warp（默认；拖影最小，1/4 分辨率块匹配 + 全分辨率合成）
+     * - `blend`：纯线性帧混合（最省 GPU；快速运动有重影，作为低功耗/兼容档保留）
+     *
+     * 两个都要在 [DEFAULTS] 里，见 [K_ROAM_MEMC_ON] 的注释。
+     */
+    const val K_ROAM_MEMC_MODE = "roam.memc.mode"
+
+    /**
+     * 视频超分（2026-12-09）。
+     *
+     * - [K_ROAM_SR_ON]：总开关；
+     * - [K_ROAM_SR_TARGET]：目标分辨率档，字符串 `native` / `1080` / `1440` / `2160`
+     *   （`native` = 跟随屏幕，默认）。
+     *
+     * ⚠️ 语义说明（实现见 `feature/video/SrPolicy.kt`）：这里的「目标分辨率」是
+     * **超分 pass 的工作分辨率**，不是最终上屏分辨率 —— 上屏永远是屏幕尺寸。
+     * 它的作用是决定「先放大到多大再降回来」的中间缓冲尺寸：越大 = 超采样越多、
+     * 边缘越干净，GPU 成本按面积线性涨。
+     *
+     * 本机横屏面板 3088×1440，`2K`(2560) 与 `1080`(1920) 都低于面板长边，
+     * 会被夹到面板尺寸（等于 `native`）；只有 `4K`(3840) 高于面板，才产生真实的超采样。
+     */
+    const val K_ROAM_SR_ON = "roam.sr.on"
+    const val K_ROAM_SR_TARGET = "roam.sr.target"
+
+    /**
      * 「同时应用于视频下方推荐」（哔哩漫游 B 类批1）：
      * 开启后 home 过滤器的标题关键词规则同时作用于视频下方推荐列表
      * （`ViewReply.getRelatesList` / `RelatesFeedReply.getListList`）。
@@ -1921,6 +1970,16 @@ object Prefs {
         K_ROAM_HIDE_PLAYER_FOLLOW to false,
         K_ROAM_HIDE_PLAYER_RECOMMEND to false,
         K_DECODER_MODE to "auto",
+        // 视频补帧（2026-12-09）：默认关、强度 35%（30% 太弱看不见，50% 在快速横摇镜头
+        // 会出现明显双重曝光，35% 是「能看出平滑、又不出鬼影」的折中）、源帧率下限 20。
+        K_ROAM_MEMC_ON to false,
+        K_ROAM_MEMC_ALPHA to "35",
+        K_ROAM_MEMC_FPS to "20",
+        // 插帧方式：默认光流（用户 2026-12-09 明确要升级到光流）
+        K_ROAM_MEMC_MODE to "flow",
+        // 视频超分：默认关、跟随屏幕分辨率
+        K_ROAM_SR_ON to false,
+        K_ROAM_SR_TARGET to "native",
         // 无限试用会员画质（上游 trial_vip_quality）：默认关（BLOCKER-3）
         K_ROAM_TRIAL_VIP_QUALITY to false,
         // 当前记住的会员档（0 = 没选；只在面板选档时写入，见 QualityFeature.remember）

@@ -43,6 +43,21 @@ internal object MenuKit {
     const val PAGE_MINE = "customize_mine"
     const val PAGE_LIVE = "customize_live_room"
     const val PAGE_VIDEO = "customize_video_detail"
+
+    /**
+     * 「播放器 → 视频补帧」子页（2026-12-09）。
+     *
+     * 不复用上游 key：BiliRoamingX 没有这一项，它是本模块自己的功能，
+     * 用独立 id 才不会与上游将来新增的同名 key 撞车。
+     */
+    const val PAGE_FX_MEMC = "fx_memc"
+
+    /**
+     * 「播放器 → 视频超分」子页（2026-12-09）。
+     *
+     * 与 [PAGE_FX_MEMC] 同样用独立 key：上游没有这两项，独立 id 才不会撞车。
+     */
+    const val PAGE_FX_SR = "fx_sr"
     const val PAGE_SPACE = "space"
     const val PAGE_SEARCH = "search"
 

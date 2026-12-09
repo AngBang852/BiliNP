@@ -82,6 +82,17 @@ internal object SpaceJsonPolicy {
         //   空间页头图来自这条响应的 URL 字段 —— 把本机渲染用的那些 URL 换成本地文件，
         //   就只影响这台设备；别人拉到的还是原图。服务端字段一个都不动。
         if (SpaceCoverOverride.apply(data)) changed = true
+        // ★ 2026-12-07：9.21 的 H5 空间页走同一条 okhttp（真机实证 `space json: hit`），
+        //   把 `header.imageUrl / archive.imageUrl` 换成哨兵 URL，页面请求它时由
+        //   `WebViewClient#shouldInterceptRequest` 回本地字节 —— H5 里 `file://` 进不去。
+        if (SpaceCoverOverride.applyForWeb(data)) changed = true
+        // ★ 2026-12-07：H5 的「装扮名称 / 编号」在
+        //   `images.collection_top_simple...title` 与 `fans_dress.item[].garb_title`，
+        //   两个开关（关闭 / 自定义）都在这里生效。
+        if (SpaceCoverOverride.applyNameForWeb(data)) changed = true
+        // ★ 2026-12-07：空间页头像挂件层（`PENDENT_LAYER`）换成哨兵 URL，
+        //   由 `shouldInterceptRequest` 回配置的挂件图 —— 让挂件在空间页也生效。
+        if (SpaceCoverOverride.applyPendantForWeb(data)) changed = true
         return if (changed) json.toString() else null
     }.getOrNull()
 

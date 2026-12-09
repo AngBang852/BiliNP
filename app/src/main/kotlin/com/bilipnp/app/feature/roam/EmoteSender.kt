@@ -54,9 +54,26 @@ internal object EmoteSender {
      */
     fun sendToDm(item: LocalEmotes.Item): Boolean {
         val input = lastImInput ?: return false
-        val file = download(item.url) ?: return false
+        return send(input.context, item)
+    }
+
+    /**
+     * **从 Activity 直接发**（2026-12-09）。
+     *
+     * 9.21 的私信页是 Compose 容器 `VertexActivity`，拿不到 `IMInputView`
+     * ⇒ `lastImInput` 恒为 null。这里直接从 Activity 调它的发图方法 `Bb(List, boolean)`。
+     */
+    fun sendToDm(act: android.app.Activity, item: LocalEmotes.Item): Boolean = send(act, item)
+
+    private fun send(ctx: android.content.Context, item: LocalEmotes.Item): Boolean {
+        Logger.i(TAG, "emote_send: start url=" + item.url.take(60) + " ctx=" + ctx.javaClass.simpleName)
+        val file = download(item.url)
+        if (file == null) {
+            Logger.w(TAG, "emote_send: download failed")
+            return false
+        }
         return runCatching {
-            val cl = input.javaClass.classLoader ?: return false
+            val cl = ctx.javaClass.classLoader ?: return false
             val modelCls = Class.forName(IMAGE_MODEL, false, cl) ?: return false
             val model = modelCls.getDeclaredConstructor().also { it.isAccessible = true }.newInstance()
             // 先用宿主自己的辅助类按文件填字段（比自己猜可靠）：image/a.a(File, c)
@@ -100,7 +117,7 @@ internal object EmoteSender {
                     " d=" + getField(model, "d") + " e=" + getField(model, "e") +
                     " f=" + getField(model, "f"),
             )
-            val ok = callActivitySend(input, model)
+            val ok = callActivitySend(ctx, model)
             Logger.i(TAG, "emote_send: dm attempt file=${file.name} filled=$filled ok=$ok")
             ok
         }.getOrElse {
@@ -110,8 +127,8 @@ internal object EmoteSender {
     }
 
     /** 从输入框的 Context 找到会话 Activity，调它的发图方法。 */
-    private fun callActivitySend(input: View, model: Any): Boolean {
-        val act = findActivity(input.context) ?: run {
+    private fun callActivitySend(ctx: android.content.Context, model: Any): Boolean {
+        val act = findActivity(ctx) ?: run {
             Logger.i(TAG, "emote_send: no activity from context")
             return false
         }

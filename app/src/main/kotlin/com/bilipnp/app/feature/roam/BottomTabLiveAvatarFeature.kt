@@ -63,18 +63,115 @@ internal object BottomTabLiveAvatarFeature {
         //   而且开关是运行时可切换的，装钩阶段就该无条件挂上，由拦截器逐次现查。
         val ctorArmed = installActionCtor(xp, cl)
         val dispatchArmed = installDispatch(xp, cl)
-        val armed = ctorArmed || dispatchArmed
+        // ★★ 2026-12-08 用户：「底栏的清除头像和红点没有生效，现在又出现了」——
+        //   真机 `mine_tree` 实证：9.21 的底栏是 **View 版 TabHost**
+        //   （`TabHost#bottom_navigation` → `tab_icon_cover` / `bili_badge_view`），
+        //   不读上面那个 Compose `q8w2` action ⇒ 那两条钩子在本机永远不命中。
+        //   这里补一条 View 层剥离：挂 `TabHost#onAttachedToWindow`，之后每次全局布局
+        //   都把这两个子 View 置 GONE（开关逐次现查）。
+        val viewArmed = installViewStrip(xp, cl)
+        val armed = ctorArmed || dispatchArmed || viewArmed
         HookRegistry.register(
             F, SITE, SIG, resolved = true, armed = armed,
             reason = when {
                 ctorArmed && dispatchArmed -> "strip badge/cover on $ACTION_CLASS.<init> + $VIEW_MODEL_CLASS#$VIEW_MODEL_DISPATCH"
                 ctorArmed -> "strip badge/cover on $ACTION_CLASS.<init>"
                 dispatchArmed -> "strip badge/cover on $VIEW_MODEL_CLASS#$VIEW_MODEL_DISPATCH"
+                viewArmed -> "strip tab_icon_cover / bili_badge_view on TabHost (view layer)"
                 else -> "$ACTION_CLASS.<init> / $VIEW_MODEL_CLASS#$VIEW_MODEL_DISPATCH not found"
             },
         )
-        Logger.i("roam", "bottom_clean armed=$armed ctor=$ctorArmed dispatch=$dispatchArmed site=$SITE")
+        Logger.i("roam", "bottom_clean armed=$armed ctor=$ctorArmed dispatch=$dispatchArmed view=$viewArmed site=$SITE")
     }
+
+    // ---- View 层剥离（9.21 底栏是 TabHost，不是 Compose） --------------------------
+
+    /** 宿主底栏容器（真机 `mine_tree`：`TabHost#bottom_navigation`）。 */
+    private const val TAB_HOST_CLASS = "com.bilibili.lib.homepage.widget.TabHost"
+
+    /** 直播 UP 头像 / 数字红点 的资源名（按名字查，规避 R8 改 id 与版本差异）。 */
+    private const val ID_COVER = "tab_icon_cover"
+    private const val ID_BADGE = "bili_badge_view"
+
+    /** 已经挂过全局布局监听的宿主（Weak，不会泄漏 Activity）。 */
+    private val watched = java.util.Collections.synchronizedMap(
+        java.util.WeakHashMap<android.view.View, Boolean>(),
+    )
+
+    /** 资源 id → 名字缓存（getResourceEntryName 每次都查表，别在布局回调里反复调）。 */
+    private val idNames = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    @Volatile
+    private var lastStrip = 0L
+
+    private fun installViewStrip(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val cls = Class.forName(TAB_HOST_CLASS, false, cl)
+        val m = cls.getDeclaredMethod("onAttachedToWindow")
+        xp.hook(m)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId(HookRegistry.makeId(F, SITE, "bottom_clean#view"))
+            .intercept { chain ->
+                val ret = chain.proceed()
+                val host = chain.thisObject as? android.view.View
+                if (host != null) runCatching { watch(host) }
+                ret
+            }
+        true
+    }.getOrElse {
+        Logger.w("roam", "bottom_clean view hook failed: ${it.javaClass.simpleName}")
+        false
+    }
+
+    /** 给底栏容器挂一个全局布局监听：每次重排（含角标/头像出现）都重新剥一遍。 */
+    private fun watch(host: android.view.View) {
+        if (watched.put(host, true) != null) return
+        host.viewTreeObserver.addOnGlobalLayoutListener {
+            runCatching { stripOnce(host) }
+        }
+        host.post { runCatching { stripOnce(host) } }
+        Logger.i("roam", "bottom_clean: view watcher attached")
+    }
+
+    /**
+     * 把底栏里的「直播头像封面」与「数字红点」置 GONE。
+     *
+     * 只在开关开启时动手；250ms 节流，避免布局回调里反复扫描。
+     */
+    private fun stripOnce(host: android.view.View) {
+        val stripDot = Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT)
+        val stripCover = Prefs.bool(Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR)
+        if (!stripDot && !stripCover) return
+        val now = System.currentTimeMillis()
+        if (now - lastStrip < 250L) return
+        lastStrip = now
+        val res = host.resources
+        var hidden = 0
+        fun walk(v: android.view.View) {
+            val id = v.id
+            if (id != android.view.View.NO_ID) {
+                val name = idNames.getOrPut(id) {
+                    runCatching { res.getResourceEntryName(id) }.getOrDefault("")
+                }
+                if (stripCover && name == ID_COVER && v.visibility != android.view.View.GONE) {
+                    v.visibility = android.view.View.GONE
+                    hidden++
+                }
+                if (stripDot && name == ID_BADGE && v.visibility != android.view.View.GONE) {
+                    v.visibility = android.view.View.GONE
+                    hidden++
+                }
+            }
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(host)
+        if (hidden > 0 && dbgView.incrementAndGet() <= 6) {
+            Logger.i("roam", "bottom_clean: view stripped n=$hidden dot=$stripDot cover=$stripCover")
+        }
+    }
+
+    private val dbgView = java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
      * 首选钩点：`q8w2` 的 `(String key, ldd badge, tlp0 cover)` 构造器。

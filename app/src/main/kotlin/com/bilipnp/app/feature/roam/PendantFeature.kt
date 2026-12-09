@@ -109,6 +109,20 @@ internal object PendantFeature {
      */
     private const val LAYER_VIEW = "com.bilibili.lib.avatar.layers.LayerAvatarView"
     private const val SIG_LAYER = "roam.pendant(LayerAvatarView#show)"
+
+    /**
+     * **最稳的挂件替换入口**（2026-12-07 定案，替代走不通的「改图层模型」）。
+     *
+     * 钩 `LayerAvatarView#onDraw(Canvas)`：宿主按图层模型画完头像与各插件后，
+     * 拦截器里 `chain.proceed()` 返回，再把我们的挂件位图（从 `roam.pendant_url`
+     * 下载并缓存）按头像区等比缩放、居中叠画在最上层。
+     *
+     * 为什么放弃「改图层模型」：`gdb` 里挂件图层的资源字段 `bo8.a`（`fst0`）是
+     * **空占位**，官方模型里没有 URL 可改；而 `defpackage.k0x2` 的 Class 在 LSPosed
+     * 下模块 ClassLoader 看不到，`Class.forName` 三种方式全部 ClassNotFoundException，
+     * 模型里也扫不到现成 `k0x2` 实例可借类。叠画完全不碰这些，稳。
+     */
+    private const val SIG_LAYER_DRAW = "roam.pendant(LayerAvatarView#onDraw)"
     /** 挂件图层标签键（`ConfigKey.Pendant.getKey()`，宿主拼写 PENDENT）。 */
     private const val LAYER_TAG_PENDANT = "PENDENT_LAYER"
 
@@ -132,22 +146,6 @@ internal object PendantFeature {
      * `setter not found` 直接 return，钩子根本没装上。
      */
     private const val SHOW_PARAMS_921 = "tv.danmaku.bili.widget.PendantAvatarFrameLayout\$ShowParams"
-
-    /** 安装时的宿主 ClassLoader（供钩子内反射加载模型类用）。 */
-    @Volatile
-    private var installLoader: ClassLoader? = null
-
-    /**
-     * 缓存的 `defpackage.k0x2` Class。
-     *
-     * LSPosed 下模块的 ClassLoader **看不到**宿主已加载的类，
-     * `Class.forName("defpackage.k0x2")` 实测全部 ClassNotFoundException。
-     * 但 `k0x2` 在进程里确实已加载（图层渲染时用过）。所以改为**从宿主对象上取类**：
-     * 安装时先试探性构造一个 `LayerAvatarView` 的临时实例不现实，
-     * 改成**在钩子触发时从模型里扫一个现成 `k0x2` 实例借类**，缓存到这个字段。
-     */
-    @Volatile
-    private var k0x2Cls: Class<*>? = null
 
     /** 可配置的键：挂件图 URL。 */
     const val K_PENDANT_URL = "roam.pendant_url"
@@ -186,8 +184,195 @@ internal object PendantFeature {
     private val hitCount = AtomicInteger(0)
     private val missCount = AtomicInteger(0)
 
+    /**
+     * **挂件位图缓存**（URL → Bitmap），供 [drawPendantOverlay] 叠画用。
+     *
+     * `onDraw` 每帧都可能被调，绝不能每帧都去下载；同一 URL 只下一次，
+     * 下载完缓存进这张表，后续帧直接取。
+     */
+    private val pendantBitmaps = java.util.concurrent.ConcurrentHashMap<String, android.graphics.Bitmap>()
+
+    /**
+     * **挂件 Drawable 缓存**（URL → Drawable），动图优先用这张。
+     *
+     * `BitmapFactory.decodeStream` 只取首帧，动图（WebP/GIF/APNG）会变静帧。
+     * API 28+ 用 `ImageDecoder.decodeDrawable` 解出 `AnimatedImageDrawable`，
+     * 才能播动效；解不出来（或 API < 28）再回落到 [pendantBitmaps] 的静帧。
+     */
+    private val pendantDrawables = java.util.concurrent.ConcurrentHashMap<String, android.graphics.drawable.Drawable>()
+
+    /** 正在下载的 URL 集合：`onDraw` 高频触发时用 `putIfAbsent` 去重，避免重复下载。 */
+    private val pendantLoading = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** 叠画挂件位图用的 Paint：抗锯齿 + 位图过滤，缩放时不发糊。 */
+    private val pendantPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        isFilterBitmap = true
+    }
+
     /** 幂等守卫：早装 / 晚装只装一次（见 [install] 里的说明）。 */
     private val installGuard = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 配置的挂件 URL（归一化后）；无效返回 null。
+     *
+     * 供 [CommentPendantJson] 等外部通道复用，避免各处重复归一化逻辑。
+     */
+    /**
+     * **「刚刚合成的是我这条评论」时间戳**（2026-12-08）。
+     *
+     * 评论区的卡片背景（1080×146）和头像挂件在同一次 Compose 合成里加载，
+     * 但卡片数据来自 protobuf 且 getter 被 R8 内联，模型层钩不到。
+     * 于是用挂件做**身份信号**：挂件一旦换成本地图，说明当前正在合成我那条评论，
+     * 紧随其后的卡图请求就是我的卡面（见 `CommentBgLocalHook`）。
+     */
+    @Volatile
+    internal var selfAvatarSignalAt: Long = 0L
+
+    internal fun pendantUrlOrNull(): String? {
+        val u = GarbImageKeys.normalize(Prefs.string(K_PENDANT_URL))
+        if (!u.startsWith("http")) return null
+        if (u.contains("/bfs/face/")) return null
+        return u
+    }
+
+    /**
+     * **官方挂件 URL（你自己那套）** —— 2026-12-07 新增。
+     *
+     * 为什么需要它：评论区是 **Compose** 渲染（`allviews.txt` 只有 ComposeView），
+     * `LayerAvatarView` / `PendantAvatarView` / `BiliComment` 全部零命中，
+     * 图片由 `kntr.compose.avatar` 的 `BiliImagePainter` 加载（实证：
+     * `UtilsKt$getPainter$1$1` 持有 `$biliImagePainter`）。
+     *
+     * 于是改在**图片请求层**做精确替换：先记下你自己那份官方挂件 URL
+     * （从空间接口的 `PENDENT_LAYER` 原始值来，见 [SpaceCoverOverride]），
+     * 之后任何指向它的图片请求都换成本地挂件。
+     * 该 URL 是**账号唯一**的，只会出现在你自己的头像上 ⇒ 不会影响别人。
+     */
+    const val K_OFFICIAL = "roam.pendant_official_url"
+
+    /** 记录官方挂件 URL（只记第一次非空值；已是本地图则忽略）。 */
+    internal fun recordOfficialPendant(url: String?) {
+        if (url.isNullOrBlank()) return
+        if (!url.startsWith("http")) return
+        if (url.contains("bilipnp_")) return
+        if (url.contains("/bfs/face/")) return
+        if (Prefs.string(K_OFFICIAL) == url) return
+        runCatching { Prefs.putLocal(K_OFFICIAL, url) }
+    }
+
+    /** 官方挂件 URL；没记到返回 null。 */
+    internal fun officialPendantUrl(): String? =
+        Prefs.string(K_OFFICIAL).takeIf { it.startsWith("http") }
+
+    /**
+     * **Compose 图片层**（2026-12-07 评论区定案）。
+     *
+     * 反编译实证：
+     * ```
+     * kntr.compose.avatar.internal.LayerScopeImpl#rememberPainter
+     *   → kntr.base.imageloader.BiliImagePainterKt.rememberBiliImagePainter(ImmutableImageRequest,…)
+     * kntr.base.imageloader.ImmutableImageRequest#takeImageUrl(): String   ← 最终 URL
+     * ```
+     * 钩 `takeImageUrl()`：
+     * 1. 把所有 `/bfs/garb/` 图片 URL 记到 `garburls.txt`（找出「自己那份官方挂件」）；
+     * 2. 命中官方挂件 URL 时返回本地挂件 URL（Compose 头像就换掉了）。
+     */
+    private fun installComposeImageHook(xp: XposedInterface, cl: ClassLoader) {
+        val cls = runCatching {
+            Class.forName("kntr.base.imageloader.ImmutableImageRequest", false, cl)
+        }.getOrNull()
+        if (cls == null) {
+            Logger.w(TAG, "pendant: ImmutableImageRequest not found")
+            return
+        }
+        val m = runCatching { cls.getMethod("takeImageUrl") }.getOrNull()
+        if (m == null) {
+            Logger.w(TAG, "pendant: takeImageUrl not found")
+            return
+        }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#takeurl"))
+                .intercept { chain ->
+                    val ret = chain.proceed() as? String
+                    if (ret != null && ret.contains("/bfs/garb/") &&
+                        probeSeen.add("ct:" + ret)
+                    ) {
+                        probeFile("garburls.txt", ret + "\n")
+                    }
+                    if (!enabled() || ret == null) return@intercept ret
+                    val official = officialPendantUrl() ?: return@intercept ret
+                    // ★ 2026-12-07：图片 URL 会带处理后缀（`@144w_144h_85q_!widget-layer-avatar.avif`），
+                    //   所以用**前缀**匹配，不能用全等。
+                    val base = official.substringBefore('@')
+                    if (!ret.startsWith(base)) return@intercept ret
+                    val mine = pendantUrlOrNull() ?: return@intercept ret
+                    probeFile("imgwap.txt", "compose swap -> local\n")
+                    // ★ 2026-12-08：**「这条评论是我的」信号**。
+                    //   评论区的卡片背景和头像在同一次 Compose 里加载，
+                    //   这里一旦换掉自己的挂件，就说明当前正在合成「我那条评论」——
+                    //   紧随其后请求的 1080×146 卡图就是我的卡面
+                    //   （见 CommentBgLocalHook 的 pair 逻辑）。
+                    selfAvatarSignalAt = System.currentTimeMillis()
+                    mine
+                }
+        }.isSuccess
+        Logger.i(TAG, "pendant: compose image hook armed=" + ok)
+    }
+
+    /**
+     * **图片层精确替换**（2026-12-07 评论区定案）。
+     *
+     * 钩 `com.bilibili.lib.image2.ImageRequestBuilder#url(String)` /
+     * `#uri(Uri)`：请求的是**你自己那份官方挂件**时，改成本地挂件 URL。
+     *
+     * 这一层同时覆盖 View 与 Compose（`BiliImagePainter` 内部也走它），
+     * 所以评论区、动态、空间页、我的页会一起生效。
+     */
+    private fun installImageUrlHook(xp: XposedInterface, cl: ClassLoader) {
+        val cls = runCatching {
+            Class.forName("com.bilibili.lib.image2.ImageRequestBuilder", false, cl)
+        }.getOrNull()
+        if (cls == null) {
+            Logger.w(TAG, "pendant: ImageRequestBuilder not found")
+            return
+        }
+        var n = 0
+        for (m in cls.declaredMethods) {
+            val isUrl = m.name == "url" && m.parameterCount == 1 &&
+                m.parameterTypes[0] == String::class.java
+            val isUri = m.name == "uri" && m.parameterCount == 1 &&
+                m.parameterTypes[0] == android.net.Uri::class.java
+            if (!isUrl && !isUri) continue
+            runCatching {
+                m.isAccessible = true
+                xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#img" + m.name + m.parameterCount))
+                    .intercept { chain ->
+                        if (!enabled()) return@intercept chain.proceed()
+                        val mine = pendantUrlOrNull()
+                        val official = officialPendantUrl()
+                        if (mine == null) return@intercept chain.proceed()
+                        val arg = chain.getArg(0)
+                        val s = if (isUrl) arg as? String else (arg as? android.net.Uri)?.toString()
+                        // ★ 诊断：把见过的 `/bfs/garb/item/` 图片 URL 全记下来（去重），
+                        //   用来找出「你自己那份官方挂件」到底是哪一条。
+                        if (s != null && s.contains("/bfs/garb/") && probeSeen.add("img:" + s)) {
+                            probeFile("garburls.txt", s + "\n")
+                        }
+                        if (official == null) return@intercept chain.proceed()
+                        if (s != official) return@intercept chain.proceed()
+                        probeFile("imgwap.txt", "swap " + official.take(60) + " -> local\n")
+                        if (isUrl) chain.proceed(arrayOf<Any?>(mine))
+                        else chain.proceed(arrayOf<Any?>(android.net.Uri.parse(mine)))
+                    }
+                n++
+            }
+        }
+        Logger.i(TAG, "pendant: image url hook armed=" + n)
+    }
 
     fun enabled(): Boolean {
         val u = GarbImageKeys.normalize(Prefs.string(K_PENDANT_URL))
@@ -198,6 +383,8 @@ internal object PendantFeature {
     }
 
     fun install(xp: XposedInterface, cl: ClassLoader) {
+        // ★ 2026-12-07：叠画前要判断「是不是自己的头像」，需要 selfMid。
+        SelfMid.install(cl)
         // ★ 2026-12-06：早装（entry-only 的 onPackageLoaded）+ 晚装（RoamFeature）会各调一次，
         //   没有守卫就会把同一个 ArtMethod 挂两遍，触发 `DUPLICATE hook id=roam.151…`
         //   并被 HookRegistry 丢弃登记（报告里看不出真实状态）。
@@ -205,9 +392,7 @@ internal object PendantFeature {
             Logger.i(TAG, "pendant: install() re-entered, skipped")
             return
         }
-        installLoader = cl
-        // k0x2 的 Class 不在安装期拿（宿主类此时可能还没加载），
-        // 改在钩子触发时从模型里扫描现成实例借类（见 [scanForK0x2Class]）。
+        // 挂件叠画不依赖任何宿主模型 Class（见 [installLayerDraw]），安装期无需保留 ClassLoader。
 
         val cls = runCatching { Class.forName(LAYOUT, false, cl) }.getOrNull()
         if (cls == null) {
@@ -277,6 +462,53 @@ internal object PendantFeature {
         Logger.i(TAG, "pendant: armed=" + ok + " fields=" + p.urlFields.size)
 
         installAvatarView(xp, cl)
+        // ★ 2026-12-07：评论区走 `CommentWrapAvatarWidget#t0(ps22)`，它**显式**调用
+        //   `AvatarShowParam#setPendantImgUrl(官方URL)` —— 这是评论头像挂件的唯一入口，
+        //   而且 `setPendantImgUrl` 是公开 setter，钩它最稳（不依赖 show/z 的混淆名）。
+        installPendantUrlSetter(xp, cl)
+        // ★★ 2026-12-07：评论区**真正显示**头像的是 `CommentWrapAvatarWidget` 内部的
+        //   `LayerAvatarView`（真机实证 189×189，走 `show(gdb,Map)`）。
+        //   它不在「我的」页那条 `LayerAvatarView#show` 钩子的覆盖范围内（那条只按
+        //   类名钩一次，`onDraw` 里 `isMyAvatar` 又因为 mid 读不到而放行），
+        //   所以这里**额外挂 `CommentWrapAvatarWidget#t0(ps22)`**：
+        //   进入时直接读 `ps22.d.d.O`（gdb 模型），把挂件图层的资源换成哨兵。
+        installCommentWidget(xp, cl)
+        // ★★ 2026-12-07 **评论区挂件的真正链路**（反编译实证）：
+        //   评论列表是 Compose 渲染（`viewProbe` 只看到 `ComposeView`/`AndroidComposeView`），
+        //   头像数据来自 protobuf：`MemberV2$Garb#getPendantImage()`。
+        //   钩这个 getter，只对自己的评论（`MemberV2#getMid`）换成配置的挂件 URL。
+        installCommentProtoPendant(xp, cl)
+        // ★★ 2026-12-07 **评论绑定入口**：`viewmodel/l#e(BiliComment)`。
+        //   反编译实证（`comments/viewmodel/l.java:678`）：
+        //   ```java
+        //   public final void e(BiliComment biliComment) {
+        //       ...
+        //       UserPendant pendant = biliComment.getPendant();
+        //       if (pendant != null) mVar.e.set(pendant.f16333image);
+        //       ...
+        //   }
+        //   ```
+        //   这是「评论 → 视图模型」的绑定方法，评论渲染必然经过。
+        //   在这里**补一个 UserPendant**（用户没戴官方挂件时 `getPendant()` 返回 null，
+        //   原代码 `if (pendant != null)` 直接跳过 ⇒ 挂件层永远不出现）。
+        installCommentBindHook(xp, cl)
+        // ★★ 2026-12-07 **通用探针**：不再猜具体类，直接把「评论模型的所有 getter」
+        //   都挂上，命中时记录**完整调用栈**到文件 —— 一次看清真实渲染链路。
+        installCommentStackProbe(xp, cl)
+        // ★★ 2026-12-07 **评论区的最终方案**：图片层精确替换。
+        //   评论区是 Compose（`allviews.txt` 只有 ComposeView），所有 View/模型钩子全冷；
+        //   图片由 `kntr.compose.avatar` 的 `BiliImagePainter` 加载。
+        //   这里钩 `ImageRequestBuilder#url/uri`：请求「你自己那份官方挂件」时换成本地挂件。
+        installImageUrlHook(xp, cl)
+        // ★★ 2026-12-07 **Compose 图片的真正入口**（反编译实证）：
+        //   `kntr.compose.avatar.internal.LayerScopeImpl.rememberPainter`
+        //   → `BiliImagePainterKt.rememberBiliImagePainter(ImmutableImageRequest, …)`
+        //   → `ImmutableImageRequest#takeImageUrl(): String` 就是最终 URL。
+        //   View 层的 `ImageRequestBuilder` 与 Compose 层是两套，所以钩这里才能覆盖评论区。
+        installComposeImageHook(xp, cl)
+        // ★ 2026-12-07：评论区头像链路未知（两个现有钩子都零命中），
+        //   先挂 View 挂载探针把真实类名抓出来。
+        installViewProbe(xp, cl)
         installLayerAvatar(xp, cl)
     }
 
@@ -355,6 +587,17 @@ internal object PendantFeature {
                 .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR))
                 .intercept { chain ->
                     val param = chain.getArg(0)
+                    val v = chain.thisObject as? android.view.View
+                    val n = avatarHookProbe.incrementAndGet()
+                    if (n <= 20) {
+                        Logger.i(
+                            TAG,
+                            "pendant: avatarHook #" + n + " cls=" +
+                                (chain.thisObject?.javaClass?.name ?: "null") +
+                                " size=" + (v?.width ?: -1) + "x" + (v?.height ?: -1) +
+                                " param=" + (param?.javaClass?.name ?: "null"),
+                        )
+                    }
                     if (param != null) {
                         runCatching { rewriteAvatarParam(param) }
                             .onFailure { Logger.w(TAG, "pendant: avatar rewrite failed ${it.javaClass.simpleName}") }
@@ -380,6 +623,641 @@ internal object PendantFeature {
         )
         Logger.i(TAG, "pendant: avatar armed=" + ok + " field=" + pendantField.name)
     }
+
+    /**
+     * **钩 `AvatarShowParam#setPendantImgUrl(String)`** —— 评论区挂件的关键入口。
+     *
+     * 反编译实证（`CommentWrapAvatarWidget#t0(ps22)`，9.21）：
+     * ```java
+     * AvatarShowParam avatarShowParam = new AvatarShowParam(mVar.f16289c.getValue());
+     * avatarShowParam.setNFTBadge(...);
+     * String value = mVar.e.getValue();          // 官方挂件 URL
+     * avatarShowParam.setPendantImgUrl(value);   // ← 就这里
+     * this.a.f92657c.show(avatarShowParam);
+     * ```
+     * `setPendantImgUrl` 是**公开 setter**（不像 `show`/`z` 会随版本改名），
+     * 钩它比钩 `show` 稳得多，而且能拿到「刚被设置成官方 URL」的那一刻。
+     */
+    private fun installPendantUrlSetter(xp: XposedInterface, cl: ClassLoader) {
+        val cls = runCatching { Class.forName(AVATAR_PARAM_921, false, cl) }.getOrNull()
+        if (cls == null) {
+            Logger.w(TAG, "pendant: setter param class not found")
+            return
+        }
+        val m = runCatching {
+            cls.getDeclaredMethod("setPendantImgUrl", String::class.java)
+                .also { it.isAccessible = true }
+        }.getOrNull()
+        if (m == null) {
+            Logger.w(TAG, "pendant: setPendantImgUrl not found")
+            return
+        }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#setter"))
+                .intercept { chain ->
+                    val n = setterProbe.incrementAndGet()
+                    if (n <= 20) {
+                        Logger.i(TAG, "pendant: setPendantImgUrl #" + n)
+                    }
+                    if (!enabled()) return@intercept chain.proceed()
+                    val url = GarbImageKeys.normalize(Prefs.string(K_PENDANT_URL))
+                    if (!url.startsWith("http")) return@intercept chain.proceed()
+                    // 直接把参数换成本地挂件（原来传进来的是官方 URL）。
+                    chain.proceed(arrayOf<Any?>(url))
+                }
+        }.isSuccess
+        HookRegistry.register(
+            F, SITE, SIG_AVATAR + "#setter", true, ok,
+            if (ok) "armed on $AVATAR_PARAM_921#setPendantImgUrl" else "hook() failed",
+        )
+        Logger.i(TAG, "pendant: setter armed=" + ok)
+    }
+
+    /**
+     * **诊断：找出评论区头像的真实 View 类名**（2026-12-07）。
+     *
+     * 现状：评论区的挂件没换，而 `LayerAvatarView#show` 与
+     * `PendantAvatarView#setAvatarShowParam` 两个钩子**都不命中** ⇒
+     * 评论区头像走的是第三条链路，必须先知道类名才能下手。
+     *
+     * 钩 `android.view.View#onAttachedToWindow`：只在视图挂到窗口时触发一次，
+     * 开销可接受；过滤类名含 avatar/pendant/face 的，写文件（日志会脱敏）。
+     */
+    private fun installViewProbe(xp: XposedInterface, cl: ClassLoader) {
+        // ★★ 2026-12-07：评论区实证是 **Compose**（`allviews.txt` 只有
+        //   `ComposeView` / `AndroidComposeView`），所以先在 Compose 的
+        //   `AndroidComposeView#onDraw` 之外找数据层。
+        //   这里改挂「评论 ViewHolder 构造器」探针：
+        //   `com.bilibili.app.comment3.ui.holder.d` 是唯一使用 `gdb` 的 holder，
+        //   构造器是否触发能直接判定它到底用不用。
+        probeHolderCtor(xp, cl, "com.bilibili.app.comment3.ui.holder.d")
+        probeHolderCtor(xp, cl, "com.bilibili.app.comm.comment2.phoenix.view.CommentWrapAvatarWidget")
+        // ★ 钩 `ViewGroup#addView(View, int, LayoutParams)` 而不是 `View#onAttachedToWindow`：
+        //   大量 View 子类**重写了 onAttachedToWindow 却不调 super**，基类钩子会漏；
+        //   而任何视图要进入界面都必须经过某个 ViewGroup 的 addView。
+        val cls = runCatching { Class.forName("android.view.ViewGroup", false, cl) }.getOrNull()
+            ?: return
+        val m = runCatching {
+            cls.getDeclaredMethod(
+                "addView",
+                android.view.View::class.java,
+                Int::class.javaPrimitiveType,
+                android.view.ViewGroup.LayoutParams::class.java,
+            ).also { it.isAccessible = true }
+        }.getOrNull() ?: run {
+            Logger.w(TAG, "pendant: addView not found")
+            return
+        }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#probe"))
+                .intercept { chain ->
+                    val ret = chain.proceed()
+                    runCatching {
+                        val v = chain.getArg(0) as? android.view.View ?: return@runCatching
+                        val n = v.javaClass.name
+                        // ★★ 2026-12-07：**不再按关键字过滤** —— 评论区既不是
+                        //   `LayerAvatarView` 也不是 `BiliComment`（两者全零命中），
+                        //   必须看清这一页到底挂了哪些 View（可能是 WebView / Compose）。
+                        //   每个类名只记一次，避免刷屏。
+                        if (probeSeen.add("all:" + n)) {
+                            probeFile("allviews.txt", n + "\n")
+                        }
+                    }
+                    ret
+                }
+        }.isSuccess
+        Logger.i(TAG, "pendant: view probe armed=" + ok)
+    }
+
+    /** 已打印过的视图类名（每个类只打一次，避免刷屏）。 */
+    private val probeSeen = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
+    )
+
+    /**
+     * 探针：某个类的**构造器**是否被调用（判定该类到底用不用）。
+     *
+     * 2026-12-07：评论区的渲染者始终找不到 —— `LayerAvatarView#show`、
+     * `BiliComment#getPendant`、`viewmodel/l#e` 全部零命中，
+     * 而 `allviews.txt` 显示评论区只有 Compose。
+     * 用构造器探针能一次性判定「某个候选类到底实例化没有」。
+     */
+    private fun probeHolderCtor(xp: XposedInterface, cl: ClassLoader, className: String) {
+        val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: return
+        for (ctor in cls.declaredConstructors) {
+            runCatching {
+                ctor.isAccessible = true
+                xp.hook(ctor)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#ctor" + ctor.parameterCount))
+                    .intercept { chain ->
+                        if (probeSeen.add("ctor:" + className)) {
+                            probeFile("ctor.txt", "ctor called: " + className + "\n")
+                        }
+                        chain.proceed()
+                    }
+            }
+        }
+    }
+
+    /**
+     * **评论区头像挂件**：钩 protobuf getter `MemberV2$Garb#getPendantImage()`。
+     *
+     * 反编译实证（9.21，`_scratch/host921-search`）：
+     * ```
+     * com.bapis.bilibili.main.community.reply.v1.MemberV2$Garb
+     *   PENDANT_IMAGE_FIELD_NUMBER = 1
+     *   public String getPendantImage()          ← 评论头像挂件 URL
+     * ```
+     * 评论列表是 **Compose** 渲染（`viewProbe` 只见到 `ComposeView`），没有可钩的
+     * 头像 View；数据源头就是这条 protobuf，改它最直接。
+     *
+     * 只改**自己的评论**：`MemberV2#getMid()` 与登录 mid 比对。
+     */
+    private fun installCommentProtoPendant(xp: XposedInterface, cl: ClassLoader) {
+        // ★★ 2026-12-07 **最终链路**（反编译实证）：
+        //   评论列表是 gRPC（`/x/v2/reply` 走 okhttp 的是另一套，实测零命中），
+        //   头像数据在 protobuf `MemberV2`：
+        //   ```
+        //   MemberV2
+        //     USER_SAILING_FIELD_NUMBER = 9 → getUserSailing(): UserSailing
+        //   UserSailing
+        //     PENDANT_FIELD_NUMBER = 1 → getPendant(): UserPendant
+        //   UserPendant
+        //     IMAGE_FIELD_NUMBER = 3 → getImage(): String   ← 挂件图 URL
+        //   ```
+        //   钩 `UserSailing#getPendant()`：调用时若 pendant 为空**新建一个**
+        //   （只带 image），塞回 `MemberV2.userSailing`；非空则只改 image。
+        val sailingCls = runCatching {
+            Class.forName("com.bapis.bilibili.vas.garb.model.UserSailing", false, cl)
+        }.getOrNull()
+        val pendantCls = runCatching {
+            Class.forName("com.bapis.bilibili.vas.garb.model.UserPendant", false, cl)
+        }.getOrNull()
+        if (sailingCls == null || pendantCls == null) {
+            Logger.w(TAG, "pendant: UserSailing/UserPendant not found")
+            return
+        }
+        val m = runCatching { sailingCls.getMethod("getPendant") }.getOrNull()
+        if (m == null) {
+            Logger.w(TAG, "pendant: UserSailing#getPendant not found")
+            return
+        }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#sailing"))
+                .intercept { chain ->
+                    val ret = chain.proceed()
+                    // ★ 2026-12-07：`Logger` 会去重/脱敏，命中证据落文件。
+                    runCatching {
+                        val d = Prefs.appContext?.getExternalFilesDir("probe")
+                        if (d != null && sailingProbe < 200) {
+                            sailingProbe++
+                            java.io.File(d, "sailing.txt").appendText(
+                                "getPendant ret=" + (ret != null) + "\n",
+                            )
+                        }
+                    }
+                    if (!enabled()) return@intercept ret
+                    val url = pendantUrlOrNull() ?: return@intercept ret
+                    val sailing = chain.thisObject ?: return@intercept ret
+                    // 已有 pendant：只改 image（protobuf 不可变，走 toBuilder）
+                    if (ret != null) {
+                        val old = runCatching {
+                            ret.javaClass.getMethod("getImage").invoke(ret) as? String
+                        }.getOrNull()
+                        if (old == url) return@intercept ret
+                        val fresh = runCatching {
+                            val b = ret.javaClass.getMethod("toBuilder").invoke(ret)
+                            b.javaClass.getMethod("setImage", String::class.java).invoke(b, url)
+                            b.javaClass.getMethod("build").invoke(b)
+                        }.getOrNull()
+                        if (fresh != null) {
+                            runCatching { setSailingPendant(sailing, fresh) }
+                            return@intercept fresh
+                        }
+                        return@intercept ret
+                    }
+                    // pendant 为空：造一个只带 image 的
+                    val fresh = runCatching {
+                        val b = pendantCls.getMethod("newBuilder").invoke(null)
+                        b.javaClass.getMethod("setImage", String::class.java).invoke(b, url)
+                        b.javaClass.getMethod("build").invoke(b)
+                    }.getOrNull() ?: return@intercept ret
+                    runCatching { setSailingPendant(sailing, fresh) }
+                    fresh
+                }
+        }.isSuccess
+        HookRegistry.register(
+            F, SITE, SIG_AVATAR + "#sailing", true, ok,
+            if (ok) "armed on UserSailing#getPendant" else "hook() failed",
+        )
+        Logger.i(TAG, "pendant: comment sailing armed=" + ok)
+    }
+
+    /** 把新的 `UserPendant` 写回 `UserSailing`（protobuf 走 toBuilder）。
+     *
+     * `UserSailing` 是不可变 protobuf，没有 `setPendant` 的实例方法；
+     * 只能 `toBuilder().setPendant(x).build()` —— 但 `getPendant()` 的返回值
+     * 已经交出去了，改不了持有者。所以这里**同时**尝试反射写私有字段
+     * （`userSailing_` 之外的 `pendant_`），失败也不影响返回值路径。
+     */
+    private fun setSailingPendant(sailing: Any, pendant: Any) {
+        runCatching {
+            val f = sailing.javaClass.declaredFields.firstOrNull {
+                it.type.name == "com.bapis.bilibili.vas.garb.model.UserPendant"
+            }?.also { it.isAccessible = true }
+            f?.set(sailing, pendant)
+        }
+    }
+
+    /** `UserSailing#getPendant` 命中计数（诊断用）。 */
+    @Volatile
+    private var sailingProbe = 0
+
+    /**
+     * **评论绑定入口**：钩 `com.bilibili.app.comm.comment2.comments.viewmodel.l#e(BiliComment)`。
+     *
+     * 反编译实证（`l.java:678`）：
+     * ```java
+     * public final void e(BiliComment biliComment) {
+     *     ...
+     *     UserPendant pendant = biliComment.getPendant();
+     *     if (pendant != null) mVar.e.set(pendant.f16333image);   // ← 只有非 null 才设
+     * }
+     * ```
+     * 用户没戴官方挂件时 `getPendant()` 返回 **null**，这行直接跳过 ⇒
+     * `mVar.e`（`ObservableField<String>` 挂件 URL）永远是空 ⇒ 不渲染挂件层。
+     *
+     * 所以这里在 `proceed()` **之后**，若发现自己的评论且 `mVar.e` 为空，
+     * 直接把它设成本地挂件 URL —— 不依赖任何 protobuf 构造。
+     */
+    private fun installCommentBindHook(xp: XposedInterface, cl: ClassLoader) {
+        val cls = runCatching {
+            Class.forName(
+                "com.bilibili.app.comm.comment2.comments.viewmodel.l", false, cl,
+            )
+        }.getOrNull()
+        if (cls == null) {
+            Logger.w(TAG, "pendant: comment viewmodel l not found")
+            return
+        }
+        val m = runCatching {
+            cls.declaredMethods.firstOrNull {
+                it.name == "e" && it.parameterCount == 1 &&
+                    it.parameterTypes[0].name == "com.bilibili.app.comm.comment2.model.BiliComment"
+            }?.also { it.isAccessible = true }
+        }.getOrNull()
+        if (m == null) {
+            Logger.w(TAG, "pendant: comment viewmodel l#e not found")
+            return
+        }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#bind"))
+                .intercept { chain ->
+                    val ret = chain.proceed()
+                    val n = bindProbe
+                    if (n < 50) {
+                        bindProbe = n + 1
+                        runCatching {
+                            val d = Prefs.appContext?.getExternalFilesDir("probe")
+                            if (d != null) {
+                                java.io.File(d, "bind.txt").appendText("bind #" + (n + 1) + "\n")
+                            }
+                        }
+                    }
+                    if (!enabled()) return@intercept ret
+                    val url = pendantUrlOrNull() ?: return@intercept ret
+                    runCatching {
+                        val comment = chain.getArg(0) ?: return@runCatching
+                        val self = SelfMid.get()
+                        if (self.isBlank()) return@runCatching
+                        val mid = runCatching {
+                            val f = comment.javaClass.getField("mMid")
+                                .also { it.isAccessible = true }
+                            f.get(comment)?.toString()
+                        }.getOrNull()
+                        if (mid != self) return@runCatching
+                        // `this.d` 是 viewmodel/m，其字段 `e` 是 ObservableField<String>
+                        val vm = chain.thisObject ?: return@runCatching
+                        val mField = vm.javaClass.declaredFields.firstOrNull {
+                            !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                                it.type.simpleName == "m"
+                        }?.also { it.isAccessible = true } ?: return@runCatching
+                        val mObj = mField.get(vm) ?: return@runCatching
+                        val urlField = mObj.javaClass.declaredFields.firstOrNull {
+                            !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                                it.name == "e"
+                        }?.also { it.isAccessible = true } ?: return@runCatching
+                        val obs = urlField.get(mObj) ?: return@runCatching
+                        obs.javaClass.getMethod("set", Any::class.java).invoke(obs, url)
+                        runCatching {
+                            val d = Prefs.appContext?.getExternalFilesDir("probe")
+                            if (d != null) {
+                                java.io.File(d, "bind_hit.txt").appendText("set url ok\n")
+                            }
+                        }
+                    }
+                    ret
+                }
+        }.isSuccess
+        HookRegistry.register(
+            F, SITE, SIG_AVATAR + "#bind", true, ok,
+            if (ok) "armed on comment viewmodel l#e(BiliComment)" else "hook() failed",
+        )
+        Logger.i(TAG, "pendant: comment bind armed=" + ok)
+    }
+
+    /** `l#e(BiliComment)` 命中计数。 */
+    @Volatile
+    private var bindProbe = 0
+
+    /**
+     * **通用调用栈探针**（2026-12-07）。
+     *
+     * 前几轮把「评论头像挂件」的可能入口逐个试过，全部零命中：
+     * `LayerAvatarView#onDraw`、`PendantAvatarView#setAvatarShowParam`、
+     * `CommentWrapAvatarWidget#t0`、`BiliComment#getPendant` / `#getFace`、
+     * `MemberV2$Garb#getPendantImage`、`Member#getGarbPendantImage`、
+     * `viewmodel/l#e`、`okhttp3.OkHttpClient#newCall`（210 个 path 里没有 `/x/v2/reply`）。
+     *
+     * 说明评论列表**既不读这些 getter，也不走 okhttp**。
+     * 这里改策略：把 `BiliComment` 的**所有公开 getter** 全挂上，
+     * 命中时把**完整调用栈**写文件 —— 一次就能看到真实渲染链路。
+     *
+     * 每个方法只记一次（`stackSeen`），避免刷屏。
+     */
+    private fun installCommentStackProbe(xp: XposedInterface, cl: ClassLoader) {
+        val cls = runCatching {
+            Class.forName("com.bilibili.app.comm.comment2.model.BiliComment", false, cl)
+        }.getOrNull()
+        if (cls == null) {
+            Logger.w(TAG, "pendant: BiliComment not found for stack probe")
+            return
+        }
+        var n = 0
+        for (gm in cls.declaredMethods) {
+            if (!gm.name.startsWith("get") || gm.parameterCount != 0) continue
+            if (java.lang.reflect.Modifier.isStatic(gm.modifiers)) continue
+            if (gm.returnType == Void.TYPE) continue
+            runCatching {
+                gm.isAccessible = true
+                xp.hook(gm)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#stk" + gm.name))
+                    .intercept { chain ->
+                        val key = "bili:" + gm.name
+                        if (stackSeen.add(key)) {
+                            runCatching {
+                                val d = Prefs.appContext?.getExternalFilesDir("probe")
+                                if (d != null) {
+                                    val sb = StringBuilder()
+                                    sb.append("=== ").append(gm.name).append(" ===\n")
+                                    for (e in Throwable().stackTrace.take(14)) {
+                                        sb.append("  at ").append(e.className)
+                                            .append("#").append(e.methodName)
+                                            .append(":").append(e.lineNumber).append("\n")
+                                    }
+                                    java.io.File(d, "stack_comment.txt")
+                                        .appendText(sb.toString())
+                                }
+                            }
+                        }
+                        chain.proceed()
+                    }
+                n++
+            }
+        }
+        Logger.i(TAG, "pendant: comment stack probe armed=" + n)
+    }
+
+    /** 已记录过调用栈的 getter 名。 */
+    private val stackSeen = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
+    )
+
+    /** `setPendantImgUrl` 命中计数。 */
+    private val setterProbe = AtomicInteger(0)
+
+    /**
+     * **评论区头像挂件**：钩 `CommentWrapAvatarWidget#t0(ps22)`。
+     *
+     * 反编译实证（9.21，`_scratch/host921-search`）：
+     * ```java
+     * public final void t0(ps22 ps22Var) {
+     *     this.f16342c = ps22Var;
+     *     if (this.b && ps22Var.d.d.O != null) {          // 分层模型分支
+     *         this.a.b.show(ps22Var.d.d.O, map);          // ← LayerAvatarView#show(gdb,Map)
+     *         return;
+     *     }
+     *     AvatarShowParam p = new AvatarShowParam(mVar.f16289c.getValue());
+     *     p.setPendantImgUrl(mVar.e.getValue());          // ← 老参数分支
+     *     this.a.f92657c.show(p);                         // ← PendantAvatarView#show
+     * }
+     * ```
+     *
+     * 两条分支都要覆盖：
+     * - 分层分支：`ps22.d.d.O` 是 `gdb`，直接改它的挂件图层资源；
+     * - 老参数分支：`setPendantImgUrl` 钩子已在 [installPendantUrlSetter] 里处理。
+     *
+     * 只处理**自己的评论**（`ps22` 里有 mid）；判断不出来就放行，不糊到别人头像上。
+     */
+    private fun installCommentWidget(xp: XposedInterface, cl: ClassLoader) {
+        val cls = runCatching {
+            Class.forName("com.bilibili.app.comm.comment2.phoenix.view.CommentWrapAvatarWidget", false, cl)
+        }.getOrNull()
+        if (cls == null) {
+            Logger.w(TAG, "pendant: comment widget class not found")
+            return
+        }
+        val m = runCatching {
+            cls.declaredMethods.firstOrNull {
+                it.name == "t0" && it.parameterCount == 1
+            }?.also { it.isAccessible = true }
+        }.getOrNull()
+        if (m == null) {
+            Logger.w(TAG, "pendant: comment widget t0() not found")
+            return
+        }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#comment"))
+                .intercept { chain ->
+                    val n = commentProbe.incrementAndGet()
+                    if (n <= 20) {
+                        android.util.Log.e(
+                            "BiliNP-DIAG",
+                            "commentWidget t0 #" + n + " param=" +
+                                (chain.getArg(0)?.javaClass?.name ?: "null"),
+                        )
+                    }
+                    val ret = chain.proceed()
+                    if (enabled()) {
+                        runCatching { patchCommentModel(chain.getArg(0)) }
+                            .onFailure {
+                                android.util.Log.e(
+                                    "BiliNP-DIAG",
+                                    "commentWidget patch fail " + it.javaClass.simpleName,
+                                )
+                            }
+                    }
+                    ret
+                }
+        }.isSuccess
+        HookRegistry.register(
+            F, SITE, SIG_AVATAR + "#comment", true, ok,
+            if (ok) "armed on CommentWrapAvatarWidget#t0" else "hook() failed",
+        )
+        Logger.i(TAG, "pendant: comment widget armed=" + ok)
+    }
+
+    /** 评论 `t0` 命中计数。 */
+    private val commentProbe = AtomicInteger(0)
+
+    /**
+     * 从 `ps22` 里取出 `gdb` 模型并改挂件图层资源。
+     *
+     * `ps22` 的结构（反编译）：`ps22.d` → `l.m` → `.d` → `O`（`gdb`）。
+     * 逐层按字段类型找，找不到就放弃（不猜）。
+     */
+    private fun patchCommentModel(param: Any?) {
+        if (param == null) return
+        // 深挖到 gdb：逐层反射，最多 4 层
+        var cur: Any? = param
+        var gdb: Any? = null
+        var depth = 0
+        while (cur != null && depth < 4 && gdb == null) {
+            for (f in cur.javaClass.declaredFields) {
+                if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                runCatching { f.isAccessible = true }
+                val v = runCatching { f.get(cur) }.getOrNull() ?: continue
+                if (v.javaClass.simpleName == "gdb") {
+                    gdb = v
+                    break
+                }
+            }
+            if (gdb != null) break
+            // 没找到：往第一个「非基础类型」字段钻一层
+            cur = cur.javaClass.declaredFields
+                .firstOrNull {
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                        !it.type.isPrimitive && !it.type.isArray &&
+                        it.type.name.startsWith("defpackage") || it.type.name.startsWith("com.bilibili")
+                }?.also { runCatching { it.isAccessible = true } }
+                ?.let { runCatching { it.get(cur) }.getOrNull() }
+            depth++
+        }
+        if (gdb == null) {
+            android.util.Log.e("BiliNP-DIAG", "commentWidget no gdb found")
+            return
+        }
+        val changed = replacePendantLayerUrl(gdb)
+        android.util.Log.e("BiliNP-DIAG", "commentWidget gdb pendant replaced=" + changed)
+    }
+
+    /**
+     * 把 `gdb` 里 `PENDENT_LAYER` 图层的资源换成**静态图片资源**（`res_image`）。
+     *
+     * 与空间页 H5 同一个思路：挂件层原本是 `res_type:4 / res_animation`（动图解码器），
+     * 供给静态图会解不出来 ⇒ 什么都不画。所以整个 `resource` 换成静态结构。
+     *
+     * 但原生模型里资源是 `gw01` 接口实现（`rvu0`/`bo8`），**构造不了**（`k0x2` 拿不到）。
+     * 所以这里走**另一条路**：把图层对象的 `visible` 置 false（宿主不再画官方挂件），
+     * 再由 `LayerAvatarView#onDraw` 的叠画补上我们的挂件 —— 与「我的」页同一套。
+     *
+     * @return 是否处理了（true = 该评论是自己的，已交给叠画）
+     */
+    private fun replacePendantLayerUrl(gdb: Any): Boolean {
+        // 1) 先判是不是自己的头像（gdb.a = mid）
+        val self = SelfMid.get()
+        val mid = runCatching {
+            gdb.javaClass.declaredFields.firstOrNull {
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                    it.type == java.lang.Long.TYPE
+            }?.also { it.isAccessible = true }?.getLong(gdb)
+        }.getOrNull() ?: 0L
+        android.util.Log.e(
+            "BiliNP-DIAG",
+            "commentWidget gdb mid=" + mid + " self=" + self,
+        )
+        if (self.isBlank() || mid.toString() != self) return false
+        // 2) 是自己的：把模型登记进「允许叠画」集合，onDraw 里就会画
+        allowOverlay.add(gdb)
+        return true
+    }
+
+    /** `LayerAvatarView#show` 命中计数（诊断用）。 */
+    @Volatile
+    private var showProbe = 0
+
+    /**
+     * 诊断写文件（绕开 `Logger` 的脱敏/去重，也不依赖 `Prefs.appContext`）。
+     *
+     * 2026-12-07：多次出现「改了但 probe 文件没生成」，根因是
+     * `Prefs.appContext?.getExternalFilesDir("probe")` 在该进程为 null。
+     * 这里直接写宿主外部目录（同 uid 可写），并保留模块目录兜底。
+     */
+    private fun probeFile(name: String, text: String) {
+        runCatching {
+            val dirs = ArrayList<java.io.File>()
+            runCatching { Prefs.appContext?.getExternalFilesDir("probe") }
+                .getOrNull()?.let { dirs.add(it) }
+            dirs.add(java.io.File("/sdcard/Android/data/tv.danmaku.bili/files/probe"))
+            dirs.add(java.io.File("/storage/emulated/0/Android/data/tv.danmaku.bili/files/probe"))
+            for (d in dirs) {
+                val ok = runCatching {
+                    d.mkdirs()
+                    java.io.File(d, name).appendText(text)
+                    true
+                }.getOrDefault(false)
+                if (ok) return
+            }
+        }
+    }
+
+    /** 允许叠画的 `gdb` 模型（评论区的自己的头像）。 */
+    private val allowOverlay = java.util.Collections.newSetFromMap(
+        java.util.WeakHashMap<Any, Boolean>(),
+    )
+
+    /**
+     * `LayerAvatarView#show(gdb, Map)` 当下判断「这个模型是不是自己的」，
+     * 是就登记进 [allowOverlay]，供 `onDraw` 叠画。
+     *
+     * 为什么不在 `onDraw` 里读：`show()` 里 `avatar = gdb` 之后 `loadAvatarItem`
+     * 是**协程异步**的，`onDraw` 首次触发时字段可能还没稳定；
+     * 而且评论列表复用视图时 `avatar` 会被反复改写。在 `show` 里判最准。
+     */
+    private fun registerIfMine(model: Any) {
+        if (!enabled()) return
+        val self = SelfMid.get()
+        val mid = runCatching {
+            model.javaClass.declaredFields.firstOrNull {
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                    it.type == java.lang.Long.TYPE
+            }?.also { it.isAccessible = true }?.getLong(model)
+        }.getOrNull() ?: 0L
+        val mine = self.isNotBlank() && mid.toString() == self
+        val n = registerProbe.incrementAndGet()
+        if (n <= 30) {
+            android.util.Log.e(
+                "BiliNP-DIAG",
+                "registerIfMine #" + n + " mid=" + mid + " self=" + self + " mine=" + mine,
+            )
+        }
+        if (mine) allowOverlay.add(model)
+    }
+
+    /** `registerIfMine` 计数。 */
+    private val registerProbe = AtomicInteger(0)
 
     /**
      * **9.21「我的」页的第三个入口：分层渲染引擎**（2026-12-06 实证）。
@@ -420,9 +1298,43 @@ internal object PendantFeature {
                 .setId(HookRegistry.makeId(F, SITE, SIG_LAYER))
                 .intercept { chain ->
                     val model = chain.getArg(0)
+                    val v = chain.thisObject as? android.view.View
+                    val n = layerShowProbe.incrementAndGet()
+                    if (n <= 20) {
+                        Logger.i(
+                            TAG,
+                            "pendant: layerShow #" + n + " cls=" +
+                                (chain.thisObject?.javaClass?.name ?: "null") +
+                                " size=" + (v?.width ?: -1) + "x" + (v?.height ?: -1),
+                        )
+                    }
                     if (model != null) {
                         runCatching { rewriteLayerModel(model) }
                             .onFailure { Logger.w(TAG, "pendant: layer rewrite failed ${it.javaClass.simpleName}") }
+                        // ★★ 2026-12-07 **评论区挂件的正确入口**：
+                        //   真机实证（13:43）评论区头像走 `LayerAvatarView#show(gdb,Map)`
+                        //   （189×189），而 `onDraw` 里读 `avatar` 字段经常是 null
+                        //   （`show` 里先赋值、`loadAvatarItem` 是协程异步），
+                        //   所以 `isMyAvatar` 在那里恒 false。
+                        //   这里**在 show 的当下**就判 mid 并登记，onDraw 直接查登记表。
+                        runCatching { registerIfMine(model) }
+                        // ★ 诊断：show 命中证据落文件（Logger 会脱敏/去重）。
+                        runCatching {
+                            if (showProbe < 60) {
+                                showProbe++
+                                val mid = runCatching {
+                                    model.javaClass.declaredFields.firstOrNull {
+                                        !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                                            it.type == java.lang.Long.TYPE
+                                    }?.also { it.isAccessible = true }?.getLong(model)
+                                }.getOrNull() ?: 0L
+                                probeFile(
+                                    "show.txt",
+                                    "show #" + showProbe + " mid=" + mid +
+                                        " self=" + SelfMid.get() + "\n",
+                                )
+                            }
+                        }
                     }
                     chain.proceed()
                 }
@@ -432,74 +1344,457 @@ internal object PendantFeature {
             if (ok) "armed on $LAYER_VIEW#show(gdb,Map)" else "hook() failed",
         )
         Logger.i(TAG, "pendant: layer armed=" + ok)
+
+        // ★ 2026-12-07：真正生效的入口。`show()` 钩只保留诊断（统计模型里有几个挂件图层），
+        //   换图本身改由 `onDraw` 叠画完成（见 [installLayerDraw]）。
+        installLayerDraw(xp, cls)
     }
 
     /**
-     * 遍历 `gdb` 图层模型，把**挂件图层**（标签含 `PENDENT_LAYER`）的图片 URL
-     * 换成配置里的挂件 URL。
+     * **挂件叠画入口**（2026-12-07 定案，替代走不通的「改图层模型」）。
      *
-     * 模型结构（`defpackage` 下的 Kotlin 数据类，字段都是 `public final`，
-     * 运行时用 `setAccessible(true)` 可以写）：
-     * ```
-     * gdb  →  List<zv01> layers  +  zv01 fallbackLayers
-     * zv01 →  List<rv01> layers
-     * rv01 →  tv01 config  +  gw01 resource
-     * tv01 →  Map<String, LayerTagConfig> tags   ← 含 "PENDENT_LAYER" 的就是挂件层
-     * gw01 →  rvu0(fst0) / bo8(fst0) / jo90 / …   ← 挂件图是 rvu0 → k0x2(url)
-     * ```
-     */
-    /**
-     * 从模型里扫描一个现成的 `defpackage.k0x2` 实例，缓存其 Class。
+     * 钩 `LayerAvatarView#onDraw(Canvas)`，拦截器里先 `chain.proceed()` 让宿主按图层模型
+     * 画完头像，再把我们的挂件位图按挂件图层（或整视图）等比缩放、居中叠画在最上层。
      *
-     * LSPosed 下模块 loader 看不到宿主已加载的类，`Class.forName` 三种方式全部失败；
-     * 但图层渲染时 `k0x2` 必然被构造过（挂件图层 `bo8.a` 或头像图层的 `rvu0.a`），
-     * 所以**从模型对象上借类**是唯一可靠路径。
+     * 为什么这样最稳：9.21 的挂件图层资源字段 `bo8.a`（`fst0`）是空占位，官方模型里没有
+     * URL 可改；`defpackage.k0x2` 的 Class 在 LSPosed 下模块 ClassLoader 看不到。叠画
+     * 完全不碰模型类与 ClassLoader，只依赖一个公开的 `onDraw(Canvas)` 方法签名。
      */
-    private fun scanForK0x2Class(model: Any) {
-        if (k0x2Cls != null) return
-        runCatching {
-            // gdb.layers（List<zv01>）+ gdb.fallback（zv01）
-            val layersField = model.javaClass.declaredFields.firstOrNull {
-                !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == List::class.java
-            }?.also { it.isAccessible = true }
-            val groups = (layersField?.get(model) as? List<*>)?.plus(
-                model.javaClass.declaredFields.firstOrNull {
-                    !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type.simpleName == "zv01"
-                }?.get(model),
-            ) ?: return@runCatching
-
-            for (g in groups) {
-                if (g == null) continue
-                // zv01.layers（List<rv01>）
-                val rvList = (g.javaClass.declaredFields.firstOrNull {
-                    !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == List::class.java
-                }?.also { it.isAccessible = true }?.get(g)) as? List<*> ?: continue
-                for (rv in rvList) {
-                    if (rv == null) continue
-                    // rv01.resource（gw01）→ fst0 字段
-                    val resField = rv.javaClass.declaredFields.firstOrNull {
-                        !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type.simpleName == "gw01"
-                    }?.also { it.isAccessible = true } ?: continue
-                    val res = resField.get(rv) ?: continue
-                    val fst0Field = res.javaClass.declaredFields.firstOrNull {
-                        !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type.simpleName == "fst0"
-                    }?.also { it.isAccessible = true } ?: continue
-                    val fst0 = fst0Field.get(res) ?: continue
-                    if (fst0.javaClass.name == "defpackage.k0x2") {
-                        k0x2Cls = fst0.javaClass
-                        Logger.i(TAG, "pendant: layer borrowed k0x2 class from model scan")
-                        return@runCatching
+    private fun installLayerDraw(xp: XposedInterface, cls: Class<*>) {
+        val m = cls.declaredMethods.firstOrNull {
+            it.name == "onDraw" && it.parameterCount == 1 &&
+                it.parameterTypes[0] == android.graphics.Canvas::class.java
+        }
+        if (m == null) {
+            HookRegistry.register(
+                F, SITE, SIG_LAYER_DRAW, false, false, "method not found: onDraw(Canvas)",
+            )
+            Logger.w(TAG, "pendant: layer onDraw() not found")
+            return
+        }
+        runCatching { m.isAccessible = true }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG_LAYER_DRAW))
+                .intercept { chain ->
+                    val view = chain.thisObject as? android.view.View
+                    // ★★★ 2026-12-07 **严重 bug 修复**：叠画原来对所有头像生效 ——
+                    //   动态流/评论区的**别人**头像也被画上了我的挂件（用户实测）。
+                    //   `LayerAvatarView#avatar`（`gdb`）的 `a` 字段就是 mid，
+                    //   只有等于当前登录用户才处理；别人的头像原样放行、绝不干预。
+                    val mine = view != null && isMyAvatar(view)
+                    val n = drawHookProbe.incrementAndGet()
+                    if (n <= 40) {
+                        // ★ 2026-12-07：`Logger` 会去重/脱敏，诊断走原生 Log。
+                        android.util.Log.e(
+                            "BiliNP-DIAG",
+                            "onDraw #" + n + " mine=" + mine +
+                                " cls=" + (view?.javaClass?.name ?: "null") +
+                                " size=" + (view?.width ?: -1) + "x" + (view?.height ?: -1),
+                        )
+                    }
+                    if (!mine) {
+                        // 别人的头像：原样放行，一个像素都不动（不抑制、不叠画）。
+                        return@intercept chain.proceed()
+                    }
+                    // ★ 先抑制宿主自己的挂件层：宿主 `onDraw` 会按图层模型把官方挂件画出来，
+                    //   不压掉的话原框会和我们的叠画叠在一起（用户看到的就是「原框还在」）。
+                    //   把挂件层的可见标志 `f21545c` 置 false，宿主就跳过该层，只留我们的叠画。
+                    runCatching { suppressPendantLayers(view) }
+                        .onFailure { Logger.w(TAG, "pendant: suppress failed ${it.javaClass.simpleName}") }
+                    // 再让宿主画完头像与其余图层，最后叠我们的挂件。
+                    chain.proceed()
+                    runCatching {
+                        val canvas = chain.getArg(0) as? android.graphics.Canvas ?: return@runCatching
+                        drawPendantOverlay(view, canvas)
+                    }.onFailure {
+                        Logger.w(TAG, "pendant: layer overlay failed ${it.javaClass.simpleName}")
                     }
                 }
+        }.isSuccess
+        HookRegistry.register(
+            F, SITE, SIG_LAYER_DRAW, true, ok,
+            if (ok) "armed on $LAYER_VIEW#onDraw(Canvas)" else "hook() failed",
+        )
+        Logger.i(TAG, "pendant: layer draw armed=" + ok)
+    }
+
+    /**
+     * 这个 `LayerAvatarView` 显示的是**不是自己的头像**。
+     *
+     * `LayerAvatarView#avatar` 是 `gdb`，其 `a` 字段为 mid（`public final long a`）。
+     * 读不到就当作「不是自己的」，宁可不画也不要把挂件糊到别人头像上。
+     *
+     * ★ 2026-12-07：读不到时**落文件诊断** —— 日志会被脱敏（含 mid 长数字），
+     *   必须看文件才知道 `gdb` 到底有没有、`a` 读到了什么。
+     */
+    private fun isMyAvatar(view: android.view.View): Boolean {
+        val self = SelfMid.get()
+        val r = runCatching {
+            val f = view.javaClass.declaredFields.firstOrNull {
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                    it.type.simpleName == "gdb"
+            }?.also { it.isAccessible = true }
+            if (f == null) return@runCatching "no gdb field"
+            val model = f.get(view)
+            if (model == null) return@runCatching "avatar=null self=" + self
+            // ★ 2026-12-07：评论区那条路已把 `gdb` 登记进 [allowOverlay]，
+            //   这里优先看登记表（mid 读不到也能正确判断）。
+            if (allowOverlay.contains(model)) return@runCatching "allow-list hit"
+            val longField = model.javaClass.declaredFields.firstOrNull {
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == java.lang.Long.TYPE
+            }?.also { it.isAccessible = true }
+            if (longField == null) return@runCatching "no long field"
+            val mid = longField.getLong(model)
+            "mid=" + mid + " field=" + longField.name + " self=" + self
+        }.getOrElse { "err=" + it.javaClass.simpleName }
+        val probe = mineProbe.incrementAndGet()
+        if (probe <= 20) {
+            // ★ 2026-12-07：`Logger` 会脱敏，且 `Prefs.appContext` 可能为 null；
+            //   用 [probeFile] 写宿主外部目录最可靠。
+            probeFile("ismine.txt", "isMyAvatar: $r\n")
+            android.util.Log.e("BiliNP-DIAG", "isMyAvatar: $r")
+        }
+        if (r == "allow-list hit") return true
+        val mid = Regex("""mid=(\d+)""").find(r)?.groupValues?.get(1)
+        return mid != null && self.isNotBlank() && mid == self
+    }
+
+    /** `isMyAvatar` 诊断计数。 */
+    private val mineProbe = AtomicInteger(0)
+
+    /** `PendantAvatarView` 钩子命中计数。 */
+    private val avatarHookProbe = AtomicInteger(0)
+
+    /** `LayerAvatarView#show` 命中计数（诊断评论区用）。 */
+    private val layerShowProbe = AtomicInteger(0)
+
+    /** `onDraw` 命中计数（诊断：确认评论/动态页的 LayerAvatarView 是否走到这里）。 */
+    private val drawHookProbe = AtomicInteger(0)
+
+    /**
+     * **叠画挂件**（[installLayerDraw] 的拦截器调用）。
+     *
+     * 宿主在 `onDraw` 里已按图层模型画完头像与各插件，这里把配置的挂件图
+     * （`roam.pendant_url`）等比缩放、居中叠画在最上层。
+     *
+     * 动图优先：先取 [pendantDrawables]（`ImageDecoder` 解出的 `AnimatedImageDrawable`），
+     * 画出来能播动效；没有（或 API < 28）再回落到 [pendantBitmaps] 的静帧。
+     *
+     * 目标矩形优先取**挂件图层**（`rv01` 带 `PENDENT_LAYER` 标签）在视图里的实际绘制区
+     * （`a.k`，由 `rv01.f76410c` 按 normalSize 缩放得到）；找不到或为空时回落到整个视图，
+     * 保证任何情况下都能画上去。
+     */
+    private fun drawPendantOverlay(view: android.view.View, canvas: android.graphics.Canvas) {
+        val probe = drawProbe.incrementAndGet()
+        if (!enabled()) {
+            if (probe <= 3) Logger.i(TAG, "pendant: overlay skip enabled=false")
+            return
+        }
+        val url = GarbImageKeys.normalize(Prefs.string(K_PENDANT_URL))
+        if (!url.startsWith("http")) return
+
+        val w = view.width
+        val h = view.height
+        if (w <= 0 || h <= 0) return
+        val target = pendantLayerRect(view) ?: android.graphics.Rect(0, 0, w, h)
+
+        // 动图优先：Drawable 画出来能播动效。
+        val d = pendantDrawables[url]
+        if (d != null) {
+            if (probe <= 3) Logger.i(TAG, "pendant: overlay draw(anim) probe=" + probe)
+            val f = fitRect(d, target)
+            d.bounds = android.graphics.Rect(
+                f.left.toInt(), f.top.toInt(), f.right.toInt(), f.bottom.toInt(),
+            )
+            d.draw(canvas)
+            return
+        }
+        // 回落静帧。
+        val bmp = pendantBitmaps[url]
+        if (bmp != null) {
+            if (probe <= 5 || probe % 500 == 0) {
+                Logger.i(
+                    TAG,
+                    "pendant: overlay draw probe=" + probe + " view=" + w + "x" + h +
+                        " target=" + target.width() + "x" + target.height() +
+                        " bmp=" + bmp.width + "x" + bmp.height,
+                )
+            }
+            canvas.drawBitmap(bmp, null, fitRect(bmp, target), pendantPaint)
+            return
+        }
+        // 还没下下来：触发异步下载，本帧不画（下完会 post invalidate 重绘）。
+        if (probe <= 3) Logger.i(TAG, "pendant: overlay trigger load")
+        waiters.add(view)
+        triggerPendantLoad(url, view)
+    }
+
+    /**
+     * 等这个挂件位图的视图集合。
+     *
+     * ★★ 2026-12-07 用户：「动态、评论的挂件还是原来的」——**根因**：
+     *   动态流里头像视图是**回收复用**的，`onDraw` 只在那一次绑定后被调几次；
+     *   位图下载完（几百毫秒）时，发起请求的那个 View 实例早就被回收/换绑了，
+     *   `view.post { invalidate() }` 落在一个不再绘制的实例上 ⇒ 永远画不出来。
+     *   改成记下所有等过这张图的视图，下载完成后**逐个** invalidate。
+     */
+    private val waiters = java.util.Collections.newSetFromMap(
+        java.util.WeakHashMap<android.view.View, Boolean>(),
+    )
+
+    /** 下载完成后唤醒所有等图的视图。 */
+    private fun wakeWaiters() {
+        val list = ArrayList(waiters)
+        waiters.clear()
+        for (v in list) {
+            runCatching { v.post { v.invalidate() } }
+        }
+    }
+
+    /** 叠画调用计数（诊断用：确认 `onDraw` 钩子在动态/评论页也被调到）。 */
+    private val drawProbe = AtomicInteger(0)
+
+    /**
+     * **抑制宿主自己的挂件层**，避免原框和我们的叠画叠在一起。
+     *
+     * 宿主 `LayerAvatarView#onDraw` 按图层模型绘制，挂件层的可见标志是
+     * `com.bilibili.lib.avatar.layers.a#f21545c`（`onDraw` 里 `if (... aVar.f21545c ...)`
+     * 才画）。把它置 false，宿主就跳过该层，只留我们的叠画。
+     *
+     * 图层对象分布在三处：`layers`（ArrayList&lt;a&gt;，groups 的扁平化）、
+     * `groups`（ArrayList&lt;rdb&gt;，每个 rdb 有 `f75305c` = List&lt;a&gt;）、
+     * `fallbackGroup`（单个 rdb）。这里把三处都扫到，逐个找标签含 `PENDENT_LAYER`
+     * 的 `a`，置其 `f21545c = false`。
+     */
+    private fun suppressPendantLayers(view: android.view.View) {
+        runCatching {
+            val seen = java.util.HashSet<Any?>()
+            val queue = ArrayDeque<Any?>()
+            // 视图的所有字段值都入队（List 与单个对象都收）。
+            for (f in view.javaClass.declaredFields) {
+                if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                runCatching { f.isAccessible = true }
+                val v = runCatching { f.get(view) }.getOrNull() ?: continue
+                queue.addLast(v)
+            }
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                if (cur == null || !seen.add(cur)) continue
+                if (cur is List<*>) {
+                    for (item in cur) queue.addLast(item)
+                    continue
+                }
+                // 对象：把它的 List 字段入队（`rdb.f75305c` 这种）。
+                for (g in cur.javaClass.declaredFields) {
+                    if (java.lang.reflect.Modifier.isStatic(g.modifiers)) continue
+                    if (!List::class.java.isAssignableFrom(g.type)) continue
+                    runCatching { g.isAccessible = true }
+                    val list = runCatching { g.get(cur) as? List<*> }.getOrNull() ?: continue
+                    queue.addLast(list)
+                }
+            }
+            // 队列里剩下的对象里，找带 `rv01` 的（就是 `a` 图层对象）。
+            for (layer in seen) {
+                if (layer == null) continue
+                val rvField = layer.javaClass.declaredFields.firstOrNull {
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                        it.type.simpleName == "rv01"
+                }?.also { it.isAccessible = true } ?: continue
+                val rv = rvField.get(layer) ?: continue
+                if (!layerIsPendant(rv)) continue
+                // 可见标志：先按 9.21 的明文名 `f21545c`，再按「boolean 类型」兜底。
+                val visField = layer.javaClass.declaredFields.firstOrNull {
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                        it.type == java.lang.Boolean.TYPE && it.name == "f21545c"
+                }?.also { it.isAccessible = true }
+                    ?: layer.javaClass.declaredFields.firstOrNull {
+                        !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                            it.type == java.lang.Boolean.TYPE
+                    }?.also { it.isAccessible = true }
+                    ?: continue
+                runCatching { visField.setBoolean(layer, false) }
+            }
+        }
+    }
+
+    /**
+     * 找到视图里**挂件图层**的实际绘制矩形（`com.bilibili.lib.avatar.layers.a#k`）。
+     *
+     * `LayerAvatarView` 的 `layers` 是 `ArrayList<a>`，每个 `a` 持有 `rv01`（图层数据）
+     * 与 `k`（已按 normalSize 缩放好的绘制矩形）。遍历找出标签含 `PENDENT_LAYER` 的那个，
+     * 返回它的 `k`；找不到或矩形为空则返回 null（由调用方回落到整视图）。
+     */
+    private fun pendantLayerRect(view: android.view.View): android.graphics.Rect? {
+        return runCatching {
+            // ★ 注意：`LayerAvatarView` 里 `groups`（ArrayList<rdb>）声明在 `layers`
+            //   （ArrayList<a>）之前，不能只取第一个 List 字段 —— 那会拿到 `groups`，
+            //   其元素 `rdb` 没有 `rv01` 字段，永远找不到挂件层。这里遍历**所有** List
+            //   字段，逐个看元素里有没有 `rv01`，命中挂件层的那个才用。
+            for (f in view.javaClass.declaredFields) {
+                if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                if (!List::class.java.isAssignableFrom(f.type)) continue
+                runCatching { f.isAccessible = true }
+                val layers = runCatching { f.get(view) as? List<*> }.getOrNull() ?: continue
+                for (layer in layers) {
+                    if (layer == null) continue
+                    val rvField = layer.javaClass.declaredFields.firstOrNull {
+                        !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                            it.type.simpleName == "rv01"
+                    }?.also { it.isAccessible = true } ?: continue
+                    val rv = rvField.get(layer) ?: continue
+                    if (!layerIsPendant(rv)) continue
+                    val rectField = layer.javaClass.declaredFields.firstOrNull {
+                        !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                            it.type == android.graphics.Rect::class.java
+                    }?.also { it.isAccessible = true } ?: continue
+                    val rect = rectField.get(layer) as? android.graphics.Rect ?: continue
+                    if (rect.width() > 0 && rect.height() > 0) return rect
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    /** 把位图**等比缩放、居中**放进目标矩形（contain），返回绘制用的目标 RectF。 */
+    private fun fitRect(bmp: android.graphics.Bitmap, target: android.graphics.Rect): android.graphics.RectF =
+        fitRect(bmp.width, bmp.height, target)
+
+    /** 把 Drawable**等比缩放、居中**放进目标矩形（contain），返回绘制用的目标 RectF。 */
+    private fun fitRect(
+        d: android.graphics.drawable.Drawable,
+        target: android.graphics.Rect,
+    ): android.graphics.RectF =
+        fitRect(d.intrinsicWidth, d.intrinsicHeight, target)
+
+    /** 按源宽高**等比缩放、居中**放进目标矩形（contain），返回绘制用的目标 RectF。 */
+    private fun fitRect(sw: Int, sh: Int, target: android.graphics.Rect): android.graphics.RectF {
+        val bw = sw.toFloat()
+        val bh = sh.toFloat()
+        val tw = target.width().toFloat()
+        val th = target.height().toFloat()
+        val scale = if (bw > 0f && bh > 0f) minOf(tw / bw, th / bh) else 1f
+        val dw = bw * scale
+        val dh = bh * scale
+        val left = target.left + (tw - dw) / 2f
+        val top = target.top + (th - dh) / 2f
+        return android.graphics.RectF(left, top, left + dw, top + dh)
+    }
+
+    /**
+     * 异步下载挂件素材并缓存，下完 `post { invalidate() }` 触发重绘。
+     *
+     * 用 `putIfAbsent` 去重：`onDraw` 每帧都可能触发，同一 URL 只下一次。
+     * 请求头带 UA + Referer，与「保存到相册」同一套 —— 裸 `openStream()` 会被图床拒。
+     *
+     * **先下原始字节**，再解码：API 28+ 用 `ImageDecoder.decodeDrawable` 解动图
+     * （`AnimatedImageDrawable`，能播动效）；解不出来或 API < 28 再回落 `BitmapFactory` 静帧。
+     */
+    private fun triggerPendantLoad(url: String, view: android.view.View) {
+        // `putIfAbsent` 返回旧值（非 null）说明已在下载中，直接返回；返回 null 说明本帧抢到下载权。
+        if (pendantLoading.putIfAbsent(url, true) != null) return
+        Thread {
+            val bytes = runCatching {
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+                    setRequestProperty("Referer", "https://www.bilibili.com/")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) return@runCatching null
+                    conn.inputStream.use { it.readBytes() }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            pendantLoading.remove(url)
+            if (bytes == null || bytes.isEmpty()) {
+                Logger.w(TAG, "pendant: layer load failed url=" + url.take(80))
+                return@Thread
+            }
+
+            // 动图优先：ImageDecoder 解 Drawable（API 28+）。
+            val drawable = decodeDrawable(bytes)
+            if (drawable != null) {
+                pendantDrawables[url] = drawable
+                startAnimated(drawable, view)
+                Logger.i(TAG, "pendant: layer loaded(anim) " + bytes.size + "B")
+                wakeWaiters()
+                return@Thread
+            }
+
+            // 回落静帧。
+            val bmp = runCatching {
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+            if (bmp != null) {
+                pendantBitmaps[url] = bmp
+                Logger.i(TAG, "pendant: layer loaded(still) " + bmp.width + "x" + bmp.height)
+                wakeWaiters()
+            } else {
+                Logger.w(TAG, "pendant: layer decode failed url=" + url.take(80))
+            }
+        }.apply {
+            isDaemon = true
+            name = "roam-pendant-load"
+        }.start()
+    }
+
+    /**
+     * API 28+ 用 `ImageDecoder` 把字节解成 Drawable。
+     *
+     * 动图 WebP/GIF/APNG 会解出 `AnimatedImageDrawable`（能播动效），静态图解出普通 Drawable。
+     * API < 28 或解失败返回 null，由调用方回落 `BitmapFactory` 静帧。
+     */
+    private fun decodeDrawable(bytes: ByteArray): android.graphics.drawable.Drawable? {
+        if (android.os.Build.VERSION.SDK_INT < 28) return null
+        // `ImageDecoder.Source` 的 stub 不暴露 `close()`，且字节数组源是短生命周期，
+        // 解码完即由 GC 回收，这里直接解码不显式关闭。
+        return runCatching {
+            android.graphics.ImageDecoder.decodeDrawable(
+                android.graphics.ImageDecoder.createSource(bytes),
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * 启动动图并挂上回调，让视图每帧重绘以推进动画。
+     *
+     * `AnimatedImageDrawable` 内部用 `ValueAnimator` 驱动，每帧调 `invalidateSelf()`，
+     * 经 [android.graphics.drawable.Drawable.Callback] 转成 `view.postInvalidateOnAnimation()`，
+     * 视图才会持续重绘、动画才走得动。
+     */
+    private fun startAnimated(d: android.graphics.drawable.Drawable, view: android.view.View) {
+        if (d !is android.graphics.drawable.Animatable) return
+        runCatching { d.start() }
+        d.callback = object : android.graphics.drawable.Drawable.Callback {
+            override fun invalidateDrawable(drawable: android.graphics.drawable.Drawable) {
+                view.postInvalidateOnAnimation()
+            }
+
+            override fun scheduleDrawable(
+                drawable: android.graphics.drawable.Drawable,
+                who: Runnable,
+                what: Long,
+            ) {
+                view.postDelayed(who, what)
+            }
+
+            override fun unscheduleDrawable(
+                drawable: android.graphics.drawable.Drawable,
+                who: Runnable,
+            ) {
+                view.removeCallbacks(who)
             }
         }
     }
 
     private fun rewriteLayerModel(model: Any) {
-        // ★ 2026-12-06 诊断：先确认 `show()` 真的被调到、模型里到底有没有图层、
-        //   有没有 `PENDENT_LAYER` 标签 —— 「钩子 armed 但没有 layer hit」有两种可能：
-        //   ① 我的页压根没走 `show()`；② 走了但模型里没有挂件图层（用户没戴官方挂件）。
-        //   两种的修法完全不同（前者换入口 / 后者要**注入**图层），必须先分清。
+        // ★ 诊断钩（2026-12-07 起不再负责换图）：确认 `show()` 真的被调到、模型里到底有没有
+        //   图层、有没有 `PENDENT_LAYER` 标签。换图本身改由 [installLayerDraw] 的 `onDraw`
+        //   叠画完成，这里只统计「模型里有几个挂件图层」用于日志核对。
         val on = enabled()
         val url = GarbImageKeys.normalize(Prefs.string(K_PENDANT_URL))
         val n = hitCount.incrementAndGet()
@@ -513,11 +1808,9 @@ internal object PendantFeature {
         if (!on) return
         if (!url.startsWith("http")) return
 
-        // ★ 2026-12-07：先从模型里扫一个现成的 k0x2 实例借类，缓存到 [k0x2Cls]。
-        //   LSPosed 下模块 loader 看不到宿主已加载的类，`Class.forName` 全部失败；
-        //   但挂件/头像图层渲染时 `k0x2` 必然被构造过，从模型对象上取类是唯一可靠路径。
-        scanForK0x2Class(model)
-
+        // ★ 2026-12-07：本钩只保留**诊断**——统计模型里有几个挂件图层。
+        //   换图本身改由 `onDraw` 叠画完成（见 [drawPendantOverlay]），不再尝试改图层资源 URL：
+        //   挂件图层的 `bo8.a`（fst0）是空占位，且 `defpackage.k0x2` 的 Class 在 LSPosed 下拿不到。
         val gdbCls = model.javaClass
         // gdb 里按类型找：List 字段 = layers，zv01 字段 = fallback
         val layersField = gdbCls.declaredFields.firstOrNull {
@@ -528,7 +1821,6 @@ internal object PendantFeature {
                 it.type.simpleName == "zv01"
         }?.also { runCatching { it.isAccessible = true } }
 
-        var replaced = 0
         var groups = 0
         var layers = 0
         var pendantLayers = 0
@@ -537,48 +1829,41 @@ internal object PendantFeature {
             for (g in groupsList) {
                 if (g == null) continue
                 groups++
-                val r = walkLayerGroup(g, url) { total, pd -> layers += total; pendantLayers += pd }
-                replaced += r
+                walkLayerGroup(g) { total, pd -> layers += total; pendantLayers += pd }
             }
             val fb = fallbackField?.get(model)
             if (fb != null) {
                 groups++
-                val r = walkLayerGroup(fb, url) { total, pd -> layers += total; pendantLayers += pd }
-                replaced += r
+                walkLayerGroup(fb) { total, pd -> layers += total; pendantLayers += pd }
             }
         }
-        if (n <= 8 || n % 200 == 0 || replaced > 0) {
+        if (n <= 8 || n % 200 == 0) {
             Logger.i(
                 TAG,
-                "pendant: layer scan groups=$groups layers=$layers pendant=$pendantLayers replaced=$replaced",
+                "pendant: layer scan groups=$groups layers=$layers pendant=$pendantLayers",
             )
         }
     }
 
-    /** 遍历一个 `zv01` 图层组，找到挂件图层并换 URL；返回替换个数。 */
+    /** 遍历一个 `zv01` 图层组，统计挂件图层个数（仅诊断，不做替换）。 */
     private fun walkLayerGroup(
         group: Any,
-        url: String,
         onCount: (total: Int, pendant: Int) -> Unit,
-    ): Int {
-        var n = 0
+    ) {
         var total = 0
         var pendant = 0
         val zvCls = group.javaClass
         val layersField = zvCls.declaredFields.firstOrNull {
             !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == List::class.java
-        }?.also { runCatching { it.isAccessible = true } } ?: return 0
-        val list = runCatching { layersField.get(group) as? List<*> }.getOrNull() ?: return 0
+        }?.also { runCatching { it.isAccessible = true } } ?: return
+        val list = runCatching { layersField.get(group) as? List<*> }.getOrNull() ?: return
 
         for (layer in list) {
             if (layer == null) continue
             total++
-            if (!layerIsPendant(layer)) continue
-            pendant++
-            if (replaceResourceUrl(layer, url)) n++
+            if (layerIsPendant(layer)) pendant++
         }
         onCount(total, pendant)
-        return n
     }
 
     /** 该图层是不是挂件层：`tv01.tags` 里含 `"PENDENT_LAYER"`。 */
@@ -601,177 +1886,6 @@ internal object PendantFeature {
         }?.also { runCatching { it.isAccessible = true } } ?: return false
         val tags = runCatching { tagsField.get(tv01) as? Map<*, *> }.getOrNull() ?: return false
         return tags.keys.any { it == LAYER_TAG_PENDANT }
-    }
-
-    /**
-     * 把图层资源里的图片 URL 换成 [url]。
-     *
-     * **核心难点：`k0x2` 的字段全是 `final`（`a`/`b`/`c`），`bo8.a` 也是 `final`**。
-     * Android 上对 `final` 字段 `Field.set` 会抛 `IllegalAccessException`（即使
-     * `setAccessible(true)`），所以「原地改 URL」这条路必然失败（日志实证：
-     * `deep enter cls=k0x2` 但 `replaced=0`，`field` 行根本没打出来）。
-     *
-     * 唯一可行的做法是**构造一个全新的 `k0x2`，整体替换 `bo8.a`**：
-     * `new k0x2(url, "widget-layer-avatar", LocalSourceEnum.Invalid)`。
-     * `bo8.a` 是非静态 final，`setAccessible(true)` 后 `Field.set` 可以写入
-     * （Android 只禁止写 **static** final，非静态 final 可写）。
-     *
-     * 两条路径：
-     * 1. `fst0` 为 null 或不是 `k0x2` → 构造新 `k0x2` 注入；
-     * 2. `fst0` 已是 `k0x2` → 同样构造新 `k0x2` 整体替换（不能原地改 final 字段）。
-     */
-    private fun replaceResourceUrl(layer: Any, url: String): Boolean {
-        val rvCls = layer.javaClass
-        val resourceField = rvCls.declaredFields.firstOrNull {
-            !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                it.type.simpleName == "gw01"
-        }?.also { runCatching { it.isAccessible = true } } ?: return false
-        val resource = runCatching { resourceField.get(layer) }.getOrNull() ?: return false
-
-        // 资源对象里唯一的 fst0 字段（`bo8.a` / `rvu0.a`）
-        val fst0Field = resource.javaClass.declaredFields.firstOrNull {
-            !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                it.type.simpleName == "fst0"
-        }?.also { runCatching { it.isAccessible = true } } ?: return false
-
-        // ★ 拿 k0x2 类，优先用 [rewriteLayerModel] 里从模型扫到并缓存的 [k0x2Cls]。
-        //   LSPosed 下模块 loader 看不到宿主已加载的类，`Class.forName` 全部失败；
-        //   缓存的类是从宿主对象上借来的，绝对可靠。
-        val localK0x2Cls: Class<*>? = k0x2Cls
-            ?: runCatching { Class.forName("defpackage.k0x2") }.getOrNull()
-            ?: runCatching { fst0Field.get(resource) }.getOrNull()
-                ?.takeIf { it.javaClass.name == "defpackage.k0x2" }?.javaClass
-        if (localK0x2Cls == null) {
-            Logger.w(TAG, "pendant: layer k0x2 class still not found cls=" + resource.javaClass.name)
-            return false
-        }
-
-        // 构造全新的 k0x2（带我们配置的 URL），用这个现成类反射构造
-        val fresh = newUrlResource(url, localK0x2Cls)
-        if (fresh == null) {
-            Logger.w(TAG, "pendant: layer newUrlResource failed cls=" + resource.javaClass.name)
-            return false
-        }
-        // 整体替换 fst0 字段（非静态 final，setAccessible 后可写）
-        if (runCatching { fst0Field.set(resource, fresh) }.isSuccess) {
-            Logger.i(
-                TAG,
-                "pendant: layer swapped " + resource.javaClass.name + " fst0 -> new k0x2(" +
-                    url.take(60) + ")",
-            )
-            return true
-        }
-        Logger.w(
-            TAG,
-            "pendant: layer swap fst0 failed on " + resource.javaClass.name + " (final?)",
-        )
-        return false
-    }
-
-    /**
-     * 反射构造 `defpackage.k0x2(url, style, LocalSourceEnum.Invalid)`。
-     *
-     * [k0x2Cls] 是**从现有 fst0 值上取到的类**（运行时 `Class.forName("defpackage.k0x2")`
-     * 实测 ClassNotFoundException，宿主 loader 在运行时可能找不到该类）。
-     * 用现成类构造，其内部引用的 `LocalSourceEnum` 也能从它的类加载器解析到。
-     */
-    private fun newUrlResource(url: String, k0x2Cls: Class<*>): Any? {
-        val localEnumCls = runCatching {
-            // k0x2 的构造器签名里第三个参是 LocalSourceEnum，
-            // 直接从 k0x2Cls 的构造器参数类型里拿，避免再 Class.forName。
-            k0x2Cls.declaredConstructors.firstOrNull {
-                it.parameterCount == 3 &&
-                    it.parameterTypes[0] == String::class.java &&
-                    it.parameterTypes[1] == String::class.java
-            }?.parameterTypes[2]
-        }.onFailure {
-            Logger.w(TAG, "pendant: layer find LocalSourceEnum type failed: ${it.javaClass.simpleName}")
-            return null
-        }.getOrNull()
-
-        if (localEnumCls == null || !localEnumCls.isEnum) {
-            Logger.w(TAG, "pendant: layer LocalSourceEnum type not enum: " + (localEnumCls?.name ?: "null"))
-            return null
-        }
-
-        val invalid = runCatching { localEnumCls.getField("Invalid").get(null) }.getOrNull()
-            ?: runCatching { localEnumCls.getEnumConstants()?.firstOrNull() }.getOrNull()
-        if (invalid == null) {
-            Logger.w(TAG, "pendant: layer LocalSourceEnum.Invalid not found")
-            return null
-        }
-
-        val ctor = runCatching {
-            k0x2Cls.getConstructor(String::class.java, String::class.java, localEnumCls)
-        }.onFailure {
-            Logger.w(TAG, "pendant: layer k0x2 ctor failed: ${it.javaClass.simpleName}")
-            return null
-        }.getOrNull() ?: return null
-
-        return runCatching {
-            // style 用宿主默认值 `widget-layer-avatar`（与 lc82.c() 的合成构造器一致）
-            ctor.newInstance(url, "widget-layer-avatar", invalid)
-        }.onFailure {
-            Logger.w(TAG, "pendant: layer k0x2.newInstance failed: ${it.javaClass.simpleName}")
-            null
-        }.getOrNull()
-    }
-
-    /**
-     * 递归在 [obj]（及其最多 [maxDepth] 层内层对象）里，把**看起来像图片地址**的
-     * String 字段改成 [url]。
-     *
-     * 挂件资源 `rvu0.a` 的声明类型是**接口** `fst0`（实际是 `k0x2`），
-     * 所以这里**不能**因为「字段类型是接口」就跳过 —— 否则永远钻不进 `k0x2`，
-     * URL 改不了，表现就是 `pendant=2` 但 `replaced=0`。
-     * 判据改为：字段值是普通对象（非 primitive、非数组）就继续往里钻。
-     */
-    private fun setUrlDeep(obj: Any, url: String, depth: Int): Boolean {
-        if (obj == null || depth > 2) return false
-        val cls = obj.javaClass
-        // ★ 2026-12-07 诊断：入口先打一行，确认 setUrlDeep 真的被调、钻到了哪一层。
-        Logger.i(
-            TAG,
-            "pendant: layer deep enter cls=" + cls.name + " depth=" + depth +
-                " fields=" + cls.declaredFields.filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
-                    .joinToString(",") { it.name + ":" + it.type.simpleName },
-        )
-        // 只处理宿主模型类（`defpackage` 或 `com.bilibili.lib.avatar`），
-        // 避免误改 String/Integer 等基础包装里的内容。
-        if (!cls.name.startsWith("defpackage.") && !cls.name.startsWith("com.bilibili.lib.avatar")) {
-            return false
-        }
-        for (f in cls.declaredFields) {
-            if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
-            runCatching { f.isAccessible = true }
-            if (f.type == String::class.java) {
-                val old = runCatching { f.get(obj) as? String }.getOrNull()
-                // ★ 2026-12-07 诊断：打印每个 String 字段的旧值，看清是空占位还是真实 URL。
-                Logger.i(
-                    TAG,
-                    "pendant: layer field cls=" + cls.name + " name=" + f.name +
-                        " depth=" + depth + " old=" + (old?.take(60) ?: "null") +
-                        " urlLike=" + (old != null && looksLikeImageUrl(old)),
-                )
-                // 只改「当前是图片地址」的字段，避免把 style / groupId 之类的字符串也覆盖掉
-                if (old != null && looksLikeImageUrl(old)) {
-                    if (runCatching { f.set(obj, url) }.isSuccess) return true
-                }
-            } else if (depth < 2 && !f.type.isPrimitive && !f.type.isArray) {
-                val inner = runCatching { f.get(obj) }.getOrNull()
-                // ★ 允许接口类型的字段（`fst0` 是接口，实际值是 `k0x2`）：
-                //   只要拿到的对象不是基础包装类，就继续往里钻。
-                if (inner != null && setUrlDeep(inner, url, depth + 1)) return true
-            }
-        }
-        return false
-    }
-
-    /** 看起来像图片地址：http 开头，或带 bfs 目录（B 站素材）。 */
-    private fun looksLikeImageUrl(v: String): Boolean {
-        if (v.startsWith("http")) return true
-        val l = v.lowercase()
-        return l.contains("/bfs/") || l.contains("hdslb") || l.contains("bilivideo")
     }
 
     /** 只换挂件图字段（`c` / pendantImgUrl），头像与各类徽章原样保留。 */

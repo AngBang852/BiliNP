@@ -93,11 +93,46 @@ internal object LocalEmotes {
 
     // ---- 面板用：排序 / 移除 / 最近使用 / 分组 ---------------------------------
 
+    /**
+     * **按包顺序重排**（2026-12-08 用户：「排序要改成长按拖动排序」）。
+     *
+     * @param order 包的显示顺序（`Item.pack` 列表）
+     */
+    fun reorderPacks(order: List<String>) {
+        if (order.isEmpty()) return
+        val all = all()
+        val byPack = LinkedHashMap<String, MutableList<Item>>()
+        for (it in all) {
+            byPack.getOrPut(it.pack.ifBlank { "本地表情" }) { ArrayList() }.add(it)
+        }
+        val out = ArrayList<Item>(all.size)
+        for (p in order) {
+            byPack.remove(p)?.let { out.addAll(it) }
+        }
+        // 未在 order 里的包追加到末尾（避免丢数据）
+        for (list in byPack.values) out.addAll(list)
+        write(out)
+    }
+
     /** 按 URL 移除一条（面板「设置」页的「移除」）。 */
     fun remove(url: String) {
         val keep = all().filterNot { it.url == url }
         write(keep)
         Prefs.putLocal(K_RECENT, recent().filterNot { it == url }.joinToString("\n"))
+    }
+
+    /**
+     * **移除整套表情包**（2026-12-08 用户：「已应用按钮再点一次变回应用，表情包从表情界面去掉」）。
+     *
+     * 按 [Item.pack] 整组删除，并清理「最近使用」里已失效的 URL。
+     * 如果被删的是当前「已应用」那套，调用方还要清 `roam.emoji_applied_pack`。
+     */
+    fun removePack(pack: String) {
+        if (pack.isBlank()) return
+        val keep = all().filterNot { it.pack == pack }
+        write(keep)
+        val remain = keep.map { it.url }.toSet()
+        Prefs.putLocal(K_RECENT, recent().filter { it in remain }.joinToString("\n"))
     }
 
     /**

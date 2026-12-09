@@ -3,7 +3,7 @@
   "skin": 1,
   "dcard": 1
  },
- "generatedAt": 1796492289090,
+ "generatedAt": 1796674512759,
  "counts": {
   "skins": 3282,
   "skinsWithCover": 3282,
@@ -45,11 +45,11 @@
   },
   "cardVideos": {
    "files": 10437,
-   "bytes": 163465180532
+   "bytes": 65961920522
   },
   "total": {
    "files": 103842,
-   "bytes": 240138836932
+   "bytes": 142635576922
   }
  },
  "skinParts": {

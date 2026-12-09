@@ -33,6 +33,112 @@ internal object SpaceCoverOverride {
     const val K_ON = "roam.space_bg_local_on"
     const val K_FILE = "roam.space_bg_local_file"
 
+    /**
+     * 菜单页「启用空间头图」开关写的键。
+     *
+     * ★★ 2026-12-07 用户：「我开关关了怎么还替换头图呢？」——**根因**：
+     *   菜单开关（`BeautySubMenus.itemHome` 的通用「启用 + 标签」行）对 `space_bg`
+     *   写的是 `roam.on.space_bg`（因为它不是 `LocalGarbAssets` 的装扮分类），
+     *   而本功能读的是 `K_ON = roam.space_bg_local_on` —— **两个键互不相干**，
+     *   所以关开关只改了前者，功能照样按后者为 true 去替换。
+     *
+     *   现在两键都要为 true 才算开（任一为 false 即关），并且关开关时立即生效。
+     */
+    const val K_PAGE_ON = "roam.on.space_bg"
+
+    /** 功能是否启用：页面开关与本地开关**都为真**才启用。 */
+    internal fun switchOn(): Boolean = Prefs.bool(K_PAGE_ON) && Prefs.bool(K_ON)
+
+    /**
+     * **官方原头图 URL**（改写前记下来）。
+     *
+     * ★ 2026-12-07 用户：「开关关了怎么还替换头图」「关掉后头图加载失败」——
+     *   关掉开关后 JSON 不再改写，但页面/图片加载器**缓存着哨兵 URL** 还会来请求；
+     *   返回 null 会 404（加载失败），返回本地字节又还是本地图。
+     *   所以关掉时改为**代理官方原图**：把当初被替换掉的那个 URL 记下来，
+     *   关掉后拿它的字节返回，页面就恢复成官方头图。
+     */
+    const val K_ORIGIN = "roam.space_bg_origin_url"
+
+    internal fun originUrl(): String? =
+        Prefs.string(K_ORIGIN).takeIf { it.startsWith("http") }
+
+    internal fun rememberOrigin(url: String?) {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return
+        if (url.contains("bilipnp_space_header")) return
+        if (Prefs.string(K_ORIGIN) == url) return
+        runCatching { Prefs.putLocal(K_ORIGIN, url) }
+    }
+
+    /** 动图（签名 mp4）：开关 + 文件路径。 */
+    const val K_MOTION_ON = "roam.space_bg_motion_on"
+    const val K_MOTION_FILE = "roam.space_bg_motion_file"
+
+    /** 本地动图文件（签名 mp4），没开或没文件返回 null。 */
+    internal fun localMotionFile(): File? {
+        // 总开关关掉时也不再提供动图（否则关开关后仍在播）。
+        if (!switchOn()) return null
+        if (!Prefs.bool(K_MOTION_ON)) return null
+        val path = Prefs.string(K_MOTION_FILE)
+        if (path.isBlank()) return null
+        val f = File(path)
+        if (!f.isFile || f.length() == 0L) return null
+        return f
+    }
+
+    /**
+     * 本地头图文件（不看宿主版本）。
+     *
+     * 9.21 的空间页是 H5（`HiloWebView`），`file://` 进不去网页，
+     * 由 [SpaceHeaderWebHook] 把页面里的头图换成哨兵 URL、再在
+     * `shouldInterceptRequest` 里回本地字节 —— 那边要的是**文件本身**。
+     */
+    internal fun localFile(): File? {
+        val on = switchOn()
+        val path = Prefs.string(K_FILE)
+        val f = if (path.isBlank()) null else File(path)
+        val ok = on && f != null && f.isFile && f.length() > 0L
+        // ★ 诊断：`/x/v2/space` 在 `:web` 进程被拦（`space json: hit`），
+        //   而配置是主进程写的 —— 必须确认子进程能不能读到同一份配置。
+        if (probe++ < 6 || !ok) {
+            Logger.i(
+                TAG,
+                "space_cover: localFile on=" + on + " path=" + path.take(90) +
+                    " exists=" + (f?.isFile ?: false) + " len=" + (f?.length() ?: -1L) +
+                    " proc=" + android.app.Application.getProcessName().substringAfterLast(':'),
+            )
+        }
+        if (!ok) return null
+        return f
+    }
+
+    @Volatile
+    private var probe = 0
+
+    /**
+     * **本机渲染头图时该用的 URL**。
+     *
+     * - 9.20+（含 9.21 H5）：H5 页面是 https 源，`file://` 会被混合内容拦掉 ⇒
+     *   返回哨兵 URL，由 `WebViewClient#shouldInterceptRequest` 回本地字节；
+     * - 更早的宿主：直接返回 `file://`（原生图片加载器认）。
+     *
+     * 返回 null = 没开或没文件。
+     */
+    internal fun serveUrl(): String? {
+        val f = localFile() ?: return null
+        if (modernHost()) return SpaceHeaderWebHook.SENTINEL_IMAGE
+        val ext = f.extension.lowercase()
+        if (ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "webp" || ext == "gif") {
+            return "file://" + f.absolutePath
+        }
+        val copy = File(f.parentFile, "space_bg_override.jpg")
+        val needCopy = !copy.isFile || copy.length() == 0L || copy.lastModified() < f.lastModified()
+        if (needCopy) {
+            runCatching { f.copyTo(copy, overwrite = true) }.getOrNull() ?: return null
+        }
+        return "file://" + copy.absolutePath
+    }
+
     /** 本地文件存在时返回 `file://` URL，否则 null。 */
     internal fun localUrl(): String? {
         // 9.21 的 Compose 图片加载器不接受 file:// 头图；继续替换会让空间背景空白。
@@ -57,8 +163,313 @@ internal object SpaceCoverOverride {
         return "file://" + copy.absolutePath
     }
 
+    @Volatile
+    private var nameProbe = 0
+
+    /**
+     * **9.21 H5 空间页：替换头像挂件层**（2026-12-07 用户：
+     * 「头像挂件启用替换，只我的页替换了，空间页…都还是原来的」）。
+     *
+     * 真机 dump 实证：空间页头像也是分层模型，挂件层长这样 ——
+     * ```json
+     * {"visible":true,
+     *  "layer_config":{"tags":{"PENDENT_LAYER":{}}},
+     *  "resource":{"res_type":4,"res_animation":{
+     *      "webp_src":{"remote":{"url":"https://i2.hdslb.com/bfs/garb/item/xxx.webp"}}}}}
+     * ```
+     * 把 `remote.url` 换成哨兵，页面请求它时由 `shouldInterceptRequest` 回本地字节。
+     */
+    internal fun applyPendantForWeb(data: JSONObject): Boolean {
+        // 挂件开关由 PendantFeature 自己管（与空间头图开关无关）。
+        if (!PendantFeature.enabled()) return false
+        val url = Prefs.string(PendantFeature.K_PENDANT_URL)
+        if (!url.startsWith("http")) return false
+
+        var changed = false
+        fun walk(obj: Any?, depth: Int) {
+            if (depth > 6 || obj == null) return
+            when (obj) {
+                is JSONObject -> {
+                    val tags = obj.optJSONObject("layer_config")?.optJSONObject("tags")
+                    // ★ 2026-12-08：顺手记下**我自己的头像地址**（`AVATAR_LAYER`）。
+                    //   它是账号唯一的，评论区靠它判定「这条评论是我的」
+                    //   （挂件地址是套装共享的，拿它当身份会把别人的卡片一起换掉）。
+                    if (tags != null && tags.has("AVATAR_LAYER")) {
+                        runCatching {
+                            val res1 = obj.optJSONObject("resource")
+                            val r1 = res1?.optJSONObject("res_image")
+                            val src1 = r1?.optJSONObject("image_src")
+                            val old1 = src1?.optJSONObject("remote")?.optString("url")
+                            if (!old1.isNullOrBlank()) SelfFace.record(old1)
+                        }
+                    }
+                    if (tags != null && tags.has("PENDENT_LAYER")) {
+                        // ★★ 2026-12-07：替换前**记下官方挂件 URL** ——
+                        //   评论区/动态是 Compose 渲染，只能在图片层按这个
+                        //   「账号唯一 URL」精确替换（见 PendantFeature.installImageUrlHook）。
+                        runCatching {
+                            val res0 = obj.optJSONObject("resource")
+                            val r0 = res0?.optJSONObject("res_animation")
+                                ?: res0?.optJSONObject("res_image")
+                            val src0 = r0?.optJSONObject("webp_src")
+                                ?: r0?.optJSONObject("image_src")
+                            val old0 = src0?.optJSONObject("remote")?.optString("url")
+                            if (!old0.isNullOrBlank()) {
+                                PendantFeature.recordOfficialPendant(old0)
+                            }
+                        }
+                        // ★★ 2026-12-07 用户：「原来的挂件没有了但也没有替换新的挂件」——
+                        //   **根因**：挂件层原本是 `res_type:4 / res_animation.webp_src`，
+                        //   走的是**动图解码器**；我们供给的是静态图（PNG/静态 WebP），
+                        //   解码器拿不到动画帧就什么都不画 ⇒ 原图没了、新图也不显示。
+                        //
+                        //   修法：把整个 `resource` 换成**静态图片资源**结构，
+                        //   与头像本体那一层（`res_image.image_src`）完全一致 ——
+                        //   那一层是页面自己正常渲染的，照它写就一定画得出来。
+                        val fresh = org.json.JSONObject().apply {
+                            put("res_type", 3)
+                            put(
+                                "res_image",
+                                org.json.JSONObject().apply {
+                                    put(
+                                        "image_src",
+                                        org.json.JSONObject().apply {
+                                            put("src_type", 1)
+                                            put("placeholder", 6)
+                                            put(
+                                                "remote",
+                                                org.json.JSONObject().apply {
+                                                    put("url", SpaceHeaderWebHook.SENTINEL_PENDANT)
+                                                    put("bfs_style", "widget-layer-avatar")
+                                                },
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                        obj.put("resource", fresh)
+                        changed = true
+                    }
+                    for (k in obj.keys().asSequence().toList()) {
+                        walk(obj.opt(k), depth + 1)
+                    }
+                }
+                is org.json.JSONArray -> for (i in 0 until minOf(obj.length(), 40)) {
+                    walk(obj.opt(i), depth + 1)
+                }
+            }
+        }
+        walk(data, 0)
+        if (changed) Logger.i(TAG, "space_cover: pendant layer -> res_image sentinel (web)")
+        return changed
+    }
+
+    /**
+     * **9.21 H5 空间页：改「装扮名称 + 编号」**（2026-12-07 用户：
+     * 「装扮名称、装扮编号没有跟着修改」「做关闭装扮名称编号、增加装扮名称编号两个功能开关」）。
+     *
+     * 真机 dump 实证，这两处是 H5 显示名称编号的数据源：
+     * - `data.images.collection_top_simple.top.result[i].title`
+     *   → `title`（名称）/ `sub_title`（`NO.xxxxxx`）
+     * - `data.fans_dress.item[i]`
+     *   → `garb_title` / `fans_number`
+     *
+     * - 开「关闭装扮名称编号」→ 全部置空（页面就不显示了）；
+     * - 开「增加装扮名称编号」→ 写用户填的名称/编号（留空则回落到原值）。
+     *
+     * 只改这两处；**不再处理全屏**（头图下拉全屏已按用户要求删除）。
+     */
+    internal fun applyNameForWeb(data: JSONObject): Boolean {
+        // ★★ 2026-12-07 用户：「增加装扮名称编号没生效」——**根因**：
+        //   这里原来第一行是 `if (!switchOn()) return false`，即「必须先启用空间头图
+        //   才能改名称编号」。但名称编号是**独立功能**（用户可能只想改名、不换图）。
+        //   现在只按两个名称开关判断，与头图开关解耦。
+        val off = Prefs.bool(SpaceCoverImageHook.K_NAME_OFF)
+        val custom = Prefs.bool(SpaceCoverImageHook.K_NAME_CUSTOM)
+        // 诊断：每次 rewrite 都打一行（前 20 次），确认开关与输入值到底读到了什么。
+        if (nameProbe++ < 20) {
+            Logger.i(
+                TAG,
+                "space_cover: nameProbe off=" + off + " custom=" + custom +
+                    " name=" + Prefs.string(SpaceCoverImageHook.K_NAME).take(20) +
+                    " num=" + Prefs.string(SpaceCoverImageHook.K_NUMBER).take(20),
+            )
+        }
+        if (!off && !custom) return false
+
+        val name = if (custom) {
+            Prefs.string(SpaceCoverImageHook.K_NAME)
+                .takeIf { it.isNotBlank() && it != "本地图片" }
+                ?: Prefs.string(SpaceCoverImageHook.K_APPLIED_NAME).ifBlank { null }
+        } else null
+        val number = if (custom) {
+            Prefs.string(SpaceCoverImageHook.K_NUMBER).ifBlank { null }
+        } else null
+
+        var changed = false
+
+        // ---- 1) collection_top_simple.top.result[i].title ----
+        data.optJSONObject("images")?.optJSONObject("collection_top_simple")
+            ?.optJSONObject("top")?.optJSONArray("result")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val t = arr.optJSONObject(i)?.optJSONObject("title") ?: continue
+                    if (off) {
+                        if (t.optString("title").isNotEmpty()) { t.put("title", ""); changed = true }
+                        if (t.optString("sub_title").isNotEmpty()) { t.put("sub_title", ""); changed = true }
+                        // 标题图标/背景也一起清，否则会剩一个孤零零的图标。
+                        if (t.optString("title_icon").isNotEmpty()) { t.put("title_icon", ""); changed = true }
+                    } else {
+                        if (name != null && t.optString("title") != name) {
+                            t.put("title", name); changed = true
+                        }
+                        if (number != null && t.optString("sub_title") != number) {
+                            t.put("sub_title", number); changed = true
+                        }
+                    }
+                }
+            }
+
+        // ---- 2) fans_dress.item[i].garb_title / fans_number ----
+        data.optJSONObject("fans_dress")?.optJSONArray("item")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val it0 = arr.optJSONObject(i) ?: continue
+                if (off) {
+                    if (it0.optString("garb_title").isNotEmpty()) { it0.put("garb_title", ""); changed = true }
+                    if (it0.optString("fans_number").isNotEmpty()) { it0.put("fans_number", ""); changed = true }
+                } else {
+                    if (name != null && it0.optString("garb_title") != name) {
+                        it0.put("garb_title", name); changed = true
+                    }
+                    if (number != null && it0.optString("fans_number") != number) {
+                        it0.put("fans_number", number); changed = true
+                    }
+                }
+            }
+        }
+
+        // ---- 3) 关闭时还要**把"粉丝装扮"整体伪装成没有** ----
+        // ★ 2026-12-07 用户：「关闭编号启用后，更换头图装扮按钮都还在，只编号去掉了」——
+        //   H5 的「更换头图装扮」按钮（T 恤图标）由 `images.has_garb` 与
+        //   `fans_dress.count/item` 决定，只清 title 当然还在。
+        //   关掉时把 has_garb 置 false、fans_dress 清空，页面就按"普通用户"渲染，
+        //   按钮与名称编号一起消失（与官方未挂装扮时一致）。
+        if (off) {
+            // `images` 里三个"有装扮"标记全关：真机 dump 实测 key 列表为
+            // `imgUrl,night_imgurl,has_garb,show_reset,goods_available,digital_info,collection_top_simple`
+            // —— 只关 `has_garb` 时 T 恤按钮仍在（用户实测），所以三个一起关。
+            data.optJSONObject("images")?.let { imgs ->
+                for (k in listOf("has_garb", "show_reset", "goods_available")) {
+                    if (imgs.optBoolean(k, false)) {
+                        imgs.put(k, false)
+                        changed = true
+                    }
+                }
+            }
+            data.optJSONObject("fans_dress")?.let { fd ->
+                if (fd.optInt("count", 0) != 0) { fd.put("count", 0); changed = true }
+                val items = fd.optJSONArray("item")
+                if (items != null && items.length() > 0) {
+                    fd.put("item", org.json.JSONArray())
+                    changed = true
+                }
+                if (fd.optString("more_url").isNotEmpty()) {
+                    fd.put("more_url", "")
+                    changed = true
+                }
+            }
+        }
+
+        if (changed) {
+            Logger.i(
+                TAG,
+                "space_cover: name/number web off=" + off + " custom=" + custom +
+                    " name.len=" + (name?.length ?: -1) + " num.len=" + (number?.length ?: -1),
+            )
+        }
+        return changed
+    }
+
     /** 开关 + 文件都就绪（决定 `/x/v2/space` 改写钩子要不要挂）。 */
-    fun enabled(): Boolean = localUrl() != null
+    fun enabled(): Boolean = localFile() != null
+
+    /**
+     * 9.21 的 H5 空间页专用：把 `header.imageUrl / nightImageUrl / archive.imageUrl`
+     * 换成哨兵 URL（[SpaceHeaderWebHook.SENTINEL_IMAGE]），页面请求它时
+     * 由 `WebViewClient#shouldInterceptRequest` 回本地字节。
+     *
+     * 为什么不能直接用 `file://`：H5 是 https 页面，`file://` 会被混合内容拦掉。
+     *
+     * @return 有改动返回 true。
+     */
+    internal fun applyForWeb(data: JSONObject): Boolean {
+        // 开关关掉就不动（同 [apply] 的运行时判定）。
+        if (!switchOn()) return false
+        if (localFile() == null) return false
+        val header = data.optJSONObject("header")
+        if (header == null) {
+            Logger.i(TAG, "space_cover: web no header, data keys=" + data.keys().asSequence().joinToString(","))
+            return false
+        }
+        // 诊断：把 header 的字段结构与「像图片的 URL」全打出来 —— 9.21 H5 用哪个字段
+        // 渲染头图还没确认，不能靠猜。
+        runCatching {
+            val sb = StringBuilder()
+            for (k in header.keys().asSequence().toList()) {
+                val v = header.opt(k)
+                when (v) {
+                    is String -> if (v.startsWith("http")) sb.append(k).append("=IMG;") else sb.append(k).append("=s;")
+                    is org.json.JSONObject -> {
+                        val inner = v.keys().asSequence().toList().joinToString(",") { ik ->
+                            val iv = v.opt(ik)
+                            if (iv is String && iv.startsWith("http")) "$ik:IMG" else ik
+                        }
+                        sb.append(k).append("{").append(inner).append("};")
+                    }
+                    else -> sb.append(k).append("=?").append(";")
+                }
+            }
+            Logger.i(TAG, "space_cover: web header " + sb.toString().take(700))
+        }
+        var changed = false
+        for (k in listOf("imageUrl", "nightImageUrl")) {
+            if (header.optString(k).startsWith("http")) {
+                header.put(k, SpaceHeaderWebHook.SENTINEL_IMAGE)
+                changed = true
+            }
+        }
+        val archive = header.optJSONObject("archive")
+        if (archive != null && archive.optString("imageUrl").startsWith("http")) {
+            archive.put("imageUrl", SpaceHeaderWebHook.SENTINEL_IMAGE)
+            changed = true
+        }
+        // `header.garb`：装扮的图（9.21 H5 很可能用这个渲染头图）。
+        val garb = header.optJSONObject("garb")
+        if (garb != null) {
+            for (k in listOf("largeImage", "image", "previewImage", "mp4Vertical")) {
+                val v = garb.optString(k)
+                if (v.startsWith("http")) {
+                    garb.put(k, SpaceHeaderWebHook.SENTINEL_IMAGE)
+                    changed = true
+                }
+            }
+        }
+        if (changed) Logger.i(TAG, "space_cover: header -> sentinel (web)")
+        return changed
+    }
+
+    /** 本地头图的真实像素尺寸（`0 to 0` = 读不到）。缓存，只解一次 bounds。 */
+    private var sizeCache: Pair<Int, Int>? = null
+
+    private fun localSize(): Pair<Int, Int> {
+        sizeCache?.let { return it }
+        val f = localFile() ?: return 0 to 0
+        val opt = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { android.graphics.BitmapFactory.decodeFile(f.absolutePath, opt) }
+        val r = opt.outWidth to opt.outHeight
+        if (r.first > 0 && r.second > 0) sizeCache = r
+        return r
+    }
 
     /** 9.20+ 的空间页实现（Compose 图片加载器不接受 file:// 头图）。 */
     private fun modernHost(): Boolean {
@@ -70,18 +481,126 @@ internal object SpaceCoverOverride {
         return code >= 9200000
     }
 
+    /**
+     * **诊断：把 `data` 里所有 `/bfs/` URL 的路径全打出来**（只打前 40 条）。
+     *
+     * 9.21 的 `/x/v2/space` 没有 `header` 字段，头图到底来自哪个键必须实测确认，
+     * 不能靠猜 —— 猜错的表现就是「改了 JSON 但页面还是原图」。
+     */
+    internal fun dumpImagePaths(data: JSONObject) {
+        if (dumpDone) return
+        dumpDone = true
+        // ★ 日志会被脱敏（JSON 里有长数字/URL），所以直接落文件。
+        runCatching {
+            val ctx = Prefs.appContext ?: return@runCatching
+            val dir = ctx.getExternalFilesDir("space") ?: return@runCatching
+            val sb = StringBuilder()
+            sb.append("keys=").append(data.keys().asSequence().joinToString(",")).append("\n\n")
+            for (k in listOf(
+                "fans_dress", "card", "images", "setting", "vip_space_label", "fans_effect",
+            )) {
+                val v = data.opt(k)
+                if (v != null && v != JSONObject.NULL) {
+                    sb.append("=== ").append(k).append(" ===\n").append(v.toString()).append("\n\n")
+                }
+            }
+            File(dir, "dump.json").writeText(sb.toString())
+        }
+    }
+
+    @Volatile
+    private var dumpDone = false
+
+    private fun walkUrls(obj: Any?, path: String, out: MutableList<String>) {
+        if (out.size >= 40) return
+        when (obj) {
+            is JSONObject -> for (k in obj.keys().asSequence().toList()) {
+                walkUrls(obj.opt(k), if (path.isEmpty()) k else "$path.$k", out)
+            }
+            is JSONArray -> for (i in 0 until minOf(obj.length(), 4)) {
+                walkUrls(obj.opt(i), "$path[$i]", out)
+            }
+            is String -> if (obj.contains("/bfs/") && out.size < 40) {
+                out.add(path + "=" + obj.substringAfterLast('/').take(28))
+            }
+        }
+    }
+
     /** 递归替换 `data` 里的头图 URL；有改动返回 true。 */
     internal fun apply(data: JSONObject): Boolean {
-        val local = localUrl() ?: return false
+        // ★★ 2026-12-07 用户：「我开关关了怎么还替换头图呢？」
+        //   根因：`SpaceJsonFeature.needSpaceRewrite()` 只在**装钩时**判断一次，
+        //   关闭开关后钩子仍在跑，而 `apply()` / `applyForWeb()` 里没有二次检查。
+        //   这里补上运行时判定：开关关掉就一律不动。
+        if (!switchOn()) return false
+        dumpImagePaths(data)
+        val local = serveUrl() ?: return false
         var changed = false
         // ★ 显式命中旧空间接口的结构：`data.images.img_url`（7.4.0 空间页头图）。
         //   通用 walk 的键名白名单命中不了 `img_url` 这种写法，所以先按结构点掉。
+        // `data.images.imgUrl`：默认头图。用户戴了粉丝装扮时页面不看它，
+        // 但不戴装扮的用户要靠它 —— 两处都换才能覆盖两种情况。
         data.optJSONObject("images")?.let { imgs ->
-            for (k in imgs.keys().asSequence().toList()) {
-                val v = imgs.optString(k)
-                if (v.startsWith("http") && looksLikeImage(v)) {
+            for (k in listOf("imgUrl", "night_imgurl")) {
+                if (imgs.optString(k).startsWith("http")) {
                     imgs.put(k, local)
                     changed = true
+                }
+            }
+        }
+        // ★★ 2026-12-07 **9.21 H5 空间头图的真实来源**（真机 dump 实证）：
+        //   `data.images.collection_top_simple.top.result[i].item.image.long_image`
+        //   （以及同级的 `cover` / `item.cover` / `image.default_image`）。
+        //   截图里的「初音未来周年纪念 NO.101139」就出自这里 —— 只改 `images.imgUrl`
+        //   没用，那个是**默认头图**，用户戴了粉丝装扮时页面根本不看它。
+        data.optJSONObject("images")?.optJSONObject("collection_top_simple")?.let { cts ->
+            val arr = cts.optJSONObject("top")?.optJSONArray("result")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONObject(i) ?: continue
+                    // ★ 只换 `item.image`（页面渲染头图用的就是这里的 long_image /
+                    //   default_image）。**不动 `cover`**：那是列表/缩略图用的，
+                    //   一起换会让页面拿不到可用图而变空白（真机实证）。
+                    r.optJSONObject("item")?.optJSONObject("image")?.let { img ->
+                        for (k in listOf("default_image", "long_image")) {
+                            val old = img.optString(k)
+                            if (old.startsWith("http")) {
+                                // ★ 记下官方原图，供「关掉开关」时还原（见 [originUrl]）。
+                                rememberOrigin(old)
+                                img.put(k, local)
+                                changed = true
+                            }
+                        }
+                        // ★★ 2026-12-07 用户：「头图上面没有显示出来，应该和官方一样上面
+                        //   显示是全的」—— 页面按 `width/height` 算展示区，声明尺寸与实际
+                        //   文件不一致就会裁掉顶部。这里把尺寸改成**本地文件的真实尺寸**。
+                        val (w, h) = localSize()
+                        if (w > 0 && h > 0 && changed) {
+                            img.put("width", w)
+                            img.put("height", h)
+                            Logger.i(TAG, "space_cover: image size -> " + w + "x" + h)
+                        }
+                    }
+                }
+            }
+            if (changed) Logger.i(TAG, "space_cover: collection_top_simple image -> local")
+        }
+        // `data.card`（9.21 H5 空间页实测：没有 header，头图在 card/space 里）
+        data.optJSONObject("card")?.let { card ->
+            for (k in listOf("face", "space", "cover", "img", "banner", "top_photo", "back")) {
+                val v = card.optString(k)
+                if (v.startsWith("http") && looksLikeImage(v)) {
+                    card.put(k, local)
+                    changed = true
+                }
+            }
+            card.optJSONObject("space")?.let { sp ->
+                for (k in listOf("s_img", "l_img", "cover", "img")) {
+                    val v = sp.optString(k)
+                    if (v.startsWith("http") && looksLikeImage(v)) {
+                        sp.put(k, local)
+                        changed = true
+                    }
                 }
             }
         }

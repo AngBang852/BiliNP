@@ -73,47 +73,272 @@ internal object LocalEmotePanel {
     /** 格子边长（dp）。 */
     private const val CELL_DP = 56
 
-    private var popup: PopupWindow? = null
+    /** 面板根 View + 承载它的 WindowManager（系统悬浮窗，层级高于评论区 PopupWindow）。 */
+    private var panelRoot: View? = null
+    private var panelWm: android.view.WindowManager? = null
+
+    /** 全屏透明遮罩：点面板以外的任何地方关闭。 */
+    private var maskView: View? = null
+
+    /** 弹出面板的宿主 Activity（由 [EmoteFloatButton] 直接传入，不靠 Context 链推断）。 */
+    @Volatile
+    private var hostActivity: android.app.Activity? = null
 
     /** 在 [anchor] 下方弹出面板。已在显示就先收起来（再长按 = 关闭）。 */
-    fun toggle(anchor: View) {
-        if (popup?.isShowing == true) {
+    fun toggle(
+        anchor: View,
+        ax: Int = -1,
+        ay: Int = -1,
+        aw: Int = -1,
+        act: android.app.Activity? = null,
+    ) {
+        if (panelRoot != null) {
             dismiss()
             return
         }
-        show(anchor)
+        hostActivity = act
+        show(anchor, ax, ay, aw)
     }
 
     fun dismiss() {
-        runCatching { popup?.dismiss() }
-        popup = null
+        val panel = panelRoot
+        val mask = maskView
+        val wm = panelWm
+        panelRoot = null
+        maskView = null
+        panelWm = null
+        if (panel != null && wm != null) {
+            // 回收：缩回按钮位置（和展开对称，不淡出）
+            panel.animate().scaleX(0.12f).scaleY(0.12f).setDuration(160)
+                .withEndAction {
+                    runCatching { wm.removeView(panel) }
+                    runCatching { if (mask != null) wm.removeView(mask) }
+                }
+                .start()
+        } else {
+            runCatching { if (mask != null) wm?.removeView(mask) }
+        }
     }
 
-    private fun show(anchor: View) {
-        val ctx = anchor.context ?: return
-        // 2026-11-11 用户：「就算又没表情包，面板要依然能弹出显示！」
-        //   ⇒ 空库也照常弹面板，只是内容区给一句引导，不再用 toast 挡掉。
-        val root = buildRoot(ctx)
-        val win = PopupWindow(
-            root,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            true,
-        ).apply {
-            isOutsideTouchable = true
-            setBackgroundDrawable(null)
-            elevation = dp(ctx, 12).toFloat()
+    /**
+     * **对话气泡背景**（2026-12-09 用户：「菜单做成人物对话框的不规则样式，尖角指向按钮」）。
+     *
+     * 圆角矩形 + 一个三角形尖角；尖角水平位置由 [tailX] 指定（相对面板左边），
+     * [tailUp] = true 时尖角在顶部（面板在按钮下方），否则在底部。
+     */
+    private class BubbleDrawable(
+        private val fill: Int,
+        private val radius: Float,
+        private val tailX: Float,
+        private val tailUp: Boolean,
+        private val tailW: Float,
+        private val tailH: Float,
+    ) : android.graphics.drawable.Drawable() {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = fill
+            style = android.graphics.Paint.Style.FILL
         }
-        popup = win
-        render(ctx, root)
-        // 贴底弹出（盖住键盘上沿 / 输入框上方），不挡输入框本身
-        runCatching {
-            win.showAtLocation(anchor, Gravity.BOTTOM, 0, 0)
-        }.onFailure {
-            Logger.w(TAG, "emote panel show failed: ${it.javaClass.simpleName}")
+        private val path = android.graphics.Path()
+
+        override fun draw(canvas: android.graphics.Canvas) {
+            val b = bounds
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+            if (w <= 0f || h <= 0f) return
+            val bodyTop = if (tailUp) tailH else 0f
+            val bodyBottom = if (tailUp) h else h - tailH
+            val tx = tailX.coerceIn(radius + tailW / 2, w - radius - tailW / 2)
+            val r = radius.coerceAtMost((bodyBottom - bodyTop) / 2f).coerceAtMost(w / 2f)
+            // ★ 2026-12-09 用户：「尖角要和菜单画成一体，不要拼接」——
+            //   整条轮廓**一次成形**：圆角用 arcTo、尖角在轮廓里直接凸出，
+            //   不再「矩形 + 三角」两段拼接（那样怎么调都有接缝）。
+            path.reset()
+            path.moveTo(r, bodyTop)
+            if (tailUp) {
+                path.lineTo(tx - tailW / 2, bodyTop)
+                path.lineTo(tx, bodyTop - tailH)
+                path.lineTo(tx + tailW / 2, bodyTop)
+            }
+            path.lineTo(w - r, bodyTop)
+            path.arcTo(
+                android.graphics.RectF(w - 2 * r, bodyTop, w, bodyTop + 2 * r),
+                -90f, 90f, false,
+            )
+            path.lineTo(w, bodyBottom - r)
+            path.arcTo(
+                android.graphics.RectF(w - 2 * r, bodyBottom - 2 * r, w, bodyBottom),
+                0f, 90f, false,
+            )
+            if (!tailUp) {
+                path.lineTo(tx + tailW / 2, bodyBottom)
+                path.lineTo(tx, bodyBottom + tailH)
+                path.lineTo(tx - tailW / 2, bodyBottom)
+            }
+            path.lineTo(r, bodyBottom)
+            path.arcTo(
+                android.graphics.RectF(0f, bodyBottom - 2 * r, 2 * r, bodyBottom),
+                90f, 90f, false,
+            )
+            path.lineTo(0f, bodyTop + r)
+            path.arcTo(
+                android.graphics.RectF(0f, bodyTop, 2 * r, bodyTop + 2 * r),
+                180f, 90f, false,
+            )
+            path.close()
+            canvas.drawPath(path, paint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            // ★ 2026-12-09：View 在动画/attach 过程中会调 `setAlpha(0)`，
+            //   导致背景整块透明（真机现象：面板只有表情、没有底色）⇒ 固定不透明。
+            paint.alpha = 255
+        }
+
+        override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+            paint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
+    private fun show(anchor: View, ax: Int, ay: Int, aw: Int) {
+        val ctx = anchor.context ?: return
+        // ★ 2026-12-08 用户：面板要**从按钮位置展开**、下方不够就向上弹、点外部关闭。
+        val canOverlay = runCatching {
+            android.provider.Settings.canDrawOverlays(ctx)
+        }.getOrDefault(false)
+        if (!canOverlay) {
+            Logger.w(TAG, "emote panel: no overlay permission")
             return
         }
-        win.setOnDismissListener { popup = null }
+        val wm = runCatching {
+            ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+        }.getOrNull() ?: return
+        val dm = ctx.resources.displayMetrics
+        val screenW = dm.widthPixels
+        val screenH = dm.heightPixels
+        val margin = dp(ctx, 12).toInt()
+
+        // 先建面板并**填内容**再测量 —— 否则测到的是空壳高度（0），
+        // 位置计算会退化成「贴屏幕顶部」。
+        val panel = buildRoot(ctx)
+        // ★ 2026-12-09 用户：240dp 太窄、表情显示不全 —— 放宽到 340dp（约 82% 屏宽）。
+        val panelW = (screenW - margin * 2).coerceAtMost(dp(ctx, 340).toInt())
+        render(ctx, panel)
+        panel.measure(
+            View.MeasureSpec.makeMeasureSpec(panelW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val panelH = panel.measuredHeight.coerceAtLeast(dp(ctx, 120).toInt())
+
+        // ★ 2026-12-09 修复：悬浮窗里的 `getLocationOnScreen` 真机返回 (0,0)
+        //   （没有父容器、mAttachInfo 的窗口坐标不可靠）⇒ 由调用方直接传按钮的
+        //   窗口坐标与尺寸（`EmoteFloatButton` 的 `WindowManager.LayoutParams.x/y`）。
+        val loc = IntArray(2)
+        if (ax >= 0 && ay >= 0) {
+            loc[0] = ax
+            loc[1] = ay
+        } else {
+            anchor.getLocationOnScreen(loc)
+        }
+        val aW = if (aw > 0) aw else anchor.width.coerceAtLeast(1)
+        val aH = if (aw > 0) aw else anchor.height.coerceAtLeast(1)
+        val anchorCx = loc[0] + aW / 2
+        val anchorCy = loc[1] + aH / 2
+        val anchorBottom = loc[1] + aH
+        Logger.i(
+            TAG,
+            "emote panel: anchor loc=" + loc[0] + "," + loc[1] + " size=" + aW + "x" + aH +
+                " panel=" + panelW + "x" + panelH,
+        )
+        val spaceBelow = screenH - anchorBottom
+        val below = spaceBelow >= panelH + margin
+        // ★ 2026-12-09 用户：「菜单和按钮融为一体，按钮在哪菜单就从哪弹出」——
+        //   面板**紧贴按钮边缘**（不再留间距），缩放原点直接落在按钮中心。
+        // ★ 2026-12-09 用户：「尖角不要和按钮重合」——尖角顶点和按钮边缘留 6dp 间距
+        val tailH = dp(ctx, 10).toInt()
+        val gap = dp(ctx, 6).toInt()
+        val y = if (below) {
+            anchorBottom + gap
+        } else {
+            (loc[1] - panelH - gap).coerceAtLeast(margin)
+        }
+        val anchorRight = loc[0] + aW
+        // 右边缘对齐按钮右边缘（按钮在屏幕右侧时，面板从按钮位置向左下展开）
+        val x = (anchorRight - panelW).coerceIn(margin, screenW - panelW - margin)
+
+        // 对话气泡背景：圆角矩形 + 指向按钮的尖角
+        panel.background = BubbleDrawable(
+            0xF21C1C1E.toInt(),
+            dp(ctx, 16).toFloat(),
+            (anchorCx - x).toFloat(),
+            below,
+            dp(ctx, 18).toFloat(),
+            tailH.toFloat(),
+        )
+
+        val type = if (android.os.Build.VERSION.SDK_INT >= 26) {
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            android.view.WindowManager.LayoutParams.TYPE_PHONE
+        }
+        // ★ 2026-12-09：面板窗口需要 `FLAG_NOT_TOUCH_MODAL`，否则即使可见也收不到触摸
+        //   （遮罩窗口和面板同层级，触摸会被遮罩吃掉）。
+        val flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+
+        // 遮罩：点面板外任何地方 = 关闭
+        val mask = View(ctx).apply {
+            setBackgroundColor(0x33000000)
+            setOnClickListener { dismiss() }
+        }
+        val maskParams = android.view.WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            type,
+            flags,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        )
+        runCatching { wm.addView(mask, maskParams) }
+            .onFailure {
+                Logger.w(TAG, "emote panel mask failed: ${it.javaClass.simpleName}")
+                return
+            }
+
+        val panelParams = android.view.WindowManager.LayoutParams(
+            panelW,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            type,
+            flags,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x
+            this.y = y
+        }
+        runCatching { wm.addView(panel, panelParams) }
+            .onFailure {
+                Logger.w(TAG, "emote panel show failed: ${it.javaClass.simpleName}")
+                runCatching { wm.removeView(mask) }
+                return
+            }
+        panelRoot = panel
+        panelWm = wm
+        maskView = mask
+        render(ctx, panel)
+
+        // ★ 2026-12-09 修复：`addView` 之后 View 还没完成布局，直接 animate 不生效，
+        //   面板会停在 scale=0.12（几乎看不见）⇒ post 到下一帧再启动动画。
+        panel.pivotX = (anchorCx - x).toFloat()
+        panel.pivotY = (anchorCy - y).toFloat()
+        panel.scaleX = 0.12f
+        panel.scaleY = 0.12f
+        panel.post {
+            panel.animate().scaleX(1f).scaleY(1f).setDuration(200).start()
+        }
     }
 
     // ---- 骨架 ---------------------------------------------------------------
@@ -125,12 +350,9 @@ internal object LocalEmotePanel {
 
     private fun buildRoot(ctx: Context): View {
         val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val bg = GradientDrawable().apply {
-            setColor(0xF21C1C1E.toInt())
-            cornerRadius = dp(ctx, 18).toFloat()
-        }
-        column.background = bg
-        column.setPadding(dp(ctx, 6), dp(ctx, 8), dp(ctx, 6), dp(ctx, 6))
+        // ★ 2026-12-09：背景改由 `BubbleDrawable` 画在**面板根 View** 上
+        //   （带指向按钮的尖角），这里不再设 `column.background`，否则会把气泡盖掉。
+        column.setPadding(dp(ctx, 6), dp(ctx, 14), dp(ctx, 6), dp(ctx, 10))
 
         val content = FrameLayout(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -159,14 +381,10 @@ internal object LocalEmotePanel {
 
     private fun render(ctx: Context, root: View) {
         val holder = root.tag as? Holder ?: return
-        val applied = com.bilipnp.app.core.config.Prefs
-            .string("roam.emoji_applied_pack").trim()
-        val packs0 = LocalEmotes.packs()
-        // 2026-11-12：「应用」过的那套排到第一个（用户点应用就是为了用它）
-        val packs = if (applied.isBlank()) packs0 else {
-            val hit = packs0.firstOrNull { it.first == applied }
-            if (hit == null) packs0 else listOf(hit) + packs0.filterNot { it.first == applied }
-        }
+        // ★ 2026-12-08 用户：「拖动顺序后实际下面的表情包顺序没有跟着变化」——
+        //   根因：这里原本把「已应用」那套强制排到第一个，把用户拖出来的顺序覆盖了。
+        //   现在**完全按存储顺序**（`LocalEmotes.reorderPacks` 写进去的顺序）。
+        val packs = LocalEmotes.packs()
         // 选中的包已经不在了 → 回落到「最近使用」
         if (selected.startsWith("pack:") && packs.none { it.first == selected.removePrefix("pack:") }) {
             selected = "recent"
@@ -204,7 +422,7 @@ internal object LocalEmotePanel {
     }
 
     private fun rerender(ctx: Context) {
-        popup?.contentView?.let { render(ctx, it) }
+        panelRoot?.let { render(ctx, it) }
     }
 
     private fun renderContent(
@@ -231,6 +449,10 @@ internal object LocalEmotePanel {
     // ---- 设置页 -------------------------------------------------------------
 
     private fun settingsPage(ctx: Context): View {
+        // ★ 2026-12-08 崩溃修复：`ItemTouchHelper.attachToRecyclerView` 会读
+        //   `R.dimen.item_touch_helper_*`，而模块的 `res` 在宿主进程里 id 对不上
+        //   （Resources$NotFoundException）。改回 LinearLayout + 自己实现拖动：
+        //   条目 `translationY` 跟手、松手按位移交换并写回顺序。
         val scroll = ScrollView(ctx).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
@@ -238,24 +460,30 @@ internal object LocalEmotePanel {
         }
         val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(column)
-        val items = LocalEmotes.all()
-        if (items.isEmpty()) {
-            // 2026-11-12 用户：「表情列表不要文字提示」——空就是空白
-            return scroll
-        }
-        for ((index, item) in items.withIndex()) {
+        val packs = LocalEmotes.packs().toMutableList()
+        if (packs.isEmpty()) return scroll
+        for ((index, pair) in packs.withIndex()) {
+            val pack = pair.first
+            val items = pair.second
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(ctx, 6), dp(ctx, 4), dp(ctx, 6), dp(ctx, 4))
+                setPadding(dp(ctx, 6), dp(ctx, 8), dp(ctx, 6), dp(ctx, 8))
+            }
+            val handle = TextView(ctx).apply {
+                text = "≡"
+                textSize = 18f
+                setTextColor(0xFF8A8A8E.toInt())
+                gravity = Gravity.CENTER
+                setPadding(dp(ctx, 2), 0, dp(ctx, 10), 0)
             }
             val thumb = ImageView(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 36), dp(ctx, 36))
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 40))
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
-            EmoteImages.load(thumb, item.url)
+            items.firstOrNull()?.let { EmoteImages.load(thumb, it.url) }
             val name = TextView(ctx).apply {
-                text = "${index + 1}. ${item.name}"
+                text = pack + "（" + items.size + "）"
                 setTextColor(0xFFEAEAEA.toInt())
                 textSize = 13f
                 maxLines = 1
@@ -263,20 +491,63 @@ internal object LocalEmotePanel {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     .apply { marginStart = dp(ctx, 8) }
             }
+            val remove = smallButton(ctx, "移除", danger = true) {
+                LocalEmotes.removePack(pack)
+                // ★ 2026-12-08 崩溃修复：点击时正在派发触摸事件，直接重建 View 树会让
+                //   `FrameLayout.onMeasure` 读到 null 子 View（NPE）。延迟到下一帧。
+                row.post { rerender(ctx) }
+            }
+            row.addView(handle)
             row.addView(thumb)
             row.addView(name)
-            row.addView(smallButton(ctx, "↑") {
-                LocalEmotes.move(item.url, -1)
-                rerender(ctx)
-            })
-            row.addView(smallButton(ctx, "↓") {
-                LocalEmotes.move(item.url, 1)
-                rerender(ctx)
-            })
-            row.addView(smallButton(ctx, "移除", danger = true) {
-                LocalEmotes.remove(item.url)
-                rerender(ctx)
-            })
+            row.addView(remove)
+
+            var downY = 0f
+            var dragging = false
+            handle.setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downY = ev.rawY
+                        dragging = false
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val dy = ev.rawY - downY
+                        if (!dragging && Math.abs(dy) > 16) dragging = true
+                        if (dragging) {
+                            row.translationY = dy
+                            row.elevation = dp(ctx, 8).toFloat()
+                            row.alpha = 0.9f
+                        }
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL,
+                    -> {
+                        if (dragging) {
+                            val rowH = row.height.coerceAtLeast(dp(ctx, 56))
+                            val steps = Math.round((ev.rawY - downY) / rowH)
+                            // ★ 2026-12-08 修复：用**当前**位置算目标，不能用循环时的旧 index
+                            //   （拖动过一次后 packs 已经变了，旧 index 会错位）。
+                            val curIndex = packs.indexOfFirst { it.first == pack }
+                            if (curIndex >= 0) {
+                                val target = (curIndex + steps).coerceIn(0, packs.size - 1)
+                                if (target != curIndex) {
+                                    val item = packs.removeAt(curIndex)
+                                    packs.add(target, item)
+                                    LocalEmotes.reorderPacks(packs.map { it.first })
+                                    Logger.i(TAG, "emote panel: reorder -> " + packs.map { it.first })
+                                }
+                            }
+                            // ★ 同上：触摸事件还在派发，延迟重建，否则 onMeasure 读 null 子 View。
+                            row.post { rerender(ctx) }
+                        }
+                        dragging = false
+                        true
+                    }
+                    else -> false
+                }
+            }
             column.addView(row)
         }
         return scroll
@@ -317,8 +588,33 @@ internal object LocalEmotePanel {
                 //   ⇒ 私信里点 = 直接发出去；不能发（评论/发送失败）就**什么都不做**。
                 setOnClickListener {
                     LocalEmotes.markUsed(item.url)
-                    if (EmoteSender.dmAvailable()) {
-                        Thread { EmoteSender.sendToDm(item) }.apply { isDaemon = true }.start()
+                    val act = hostActivity ?: findActivity(ctx)
+                    // ★ 2026-12-09：评论区 = 插进输入框图片列表（用户再点「发布」）；
+                    //   私信 = 直接调宿主的发图方法发出去。
+                    val inComment = act != null && EmoteCommentHelper.available()
+                    Logger.i(
+                        TAG,
+                        "emote panel: click url=" + item.url.take(40) +
+                            " act=" + (act?.javaClass?.simpleName ?: "null") +
+                            " comment=" + inComment,
+                    )
+                    if (inComment) {
+                        val ok = EmoteCommentHelper.insert(act, item)
+                        toast(ctx, if (ok) "已插入输入框，点发布发送" else "插入失败")
+                    } else if (act != null) {
+                        Thread { EmoteSender.sendToDm(act, item) }.apply { isDaemon = true }.start()
+                    } else {
+                        // ★ 2026-12-09：9.21 评论区输入栏是 Compose，拿不到图片槽位
+                        //   ⇒ 退化成「存相册」，用户用输入框旁的「+」自己选。
+                        Thread {
+                            val n = runCatching {
+                                SkinAssets.saveImagesToGallery(
+                                    ctx, "表情_" + item.name,
+                                    listOf(item.name + ".png" to item.url),
+                                )
+                            }.getOrDefault(0)
+                            toast(ctx, if (n > 0) "已存到相册，用输入框 + 选图发送" else "保存失败")
+                        }.apply { isDaemon = true }.start()
                     }
                     rerender(ctx)
                 }
@@ -335,6 +631,18 @@ internal object LocalEmotePanel {
         }
         scroll.addView(column)
         return scroll
+    }
+
+    /** 从任意 Context 里找出承载面板的 Activity（发私信图片要用）。 */
+    private fun findActivity(ctx: android.content.Context?): android.app.Activity? {
+        var c = ctx
+        var depth = 0
+        while (c != null && depth < 8) {
+            if (c is android.app.Activity) return c
+            c = (c as? android.content.ContextWrapper)?.baseContext
+            depth++
+        }
+        return null
     }
 
     private fun saveToGalleryUnused(ctx: Context, item: LocalEmotes.Item) {

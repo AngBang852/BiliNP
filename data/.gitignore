@@ -19,5 +19,13 @@ dcards/covers/
 dcards/cards/
 dcards/videos/
 
+# 2026-12-09：带水印导出的视频副本（videos.watermarked-<时间戳>/）——
+# 实测单个目录 155 GB / 10437 文件，和 videos/ 同样是可复现产物，
+# 原来的 `dcards/videos/` 规则覆盖不到这个带后缀的目录名。
+dcards/videos.watermarked-*/
+# 数据备份目录（entries.bak-<时间戳>），同理不进版本库。
+# 注意：根 .gitignore 的 `*.bak-*` 只匹配文件名，匹配不到目录，所以这里要单列。
+dcards/entries.bak-*/
+
 # 下载中断残留
 *.tmp

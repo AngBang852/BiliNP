@@ -83,6 +83,20 @@ internal object CommentBgLocalHook {
 
     fun install(xp: XposedInterface, cl: ClassLoader) {
         hostCl = cl
+        // ★ 2026-12-08：**不写死卡号**（换手机/换账号会失效）。
+        //   旧版本曾预填过随机占位 `146616`，与真实卡号对不上 ⇒ 卡面映射永远不命中。
+        //   这里只清理旧占位；真实卡号由 [installProtoCardRecorder] 从自己评论的
+        //   `ReplyInfo#getMemberV2().getGarb().getCardNumber()` **自动学习**写回。
+        runCatching {
+            val cur = Prefs.string(K_CARD_NUMBER).trim()
+            if (cur == "146616") {
+                Prefs.putLocal(K_CARD_NUMBER, "")
+                Logger.i(TAG, "comment_bg: cleared legacy placeholder card number")
+            }
+        }
+        // ★ 2026-12-07：`SelfMid` 是统一实现的 mid 取法（空间头图也在用），
+        //   这里同步宿主 ClassLoader，`selfMid()` 取不到时兜底走它。
+        runCatching { SelfMid.install(cl) }
         val cls = runCatching { Class.forName(MEMBER, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "class not found: $MEMBER")
@@ -234,7 +248,12 @@ internal object CommentBgLocalHook {
                         .setId(HookRegistry.makeId(F, SITE, SIG + "#pb" + mn))
                         .intercept { chain ->
                             val ret = chain.proceed()
-                            val f = if (isSelfProto(chain.getThisObject())) {
+                            // ★ 2026-12-08 诊断：确认这条 protobuf getter 到底有没有被调到。
+                            val self0 = isSelfProto(chain.getThisObject())
+                            if (pbProbe.incrementAndGet() <= 3) {
+                                probe("comment_bg.txt", "pb " + mn + " hit self=" + self0)
+                            }
+                            val f = if (self0) {
                                 // ★ 2026-11-22：只用自己的评论背景素材；绝不再回落到动态卡片。
                                 commentCard()
                             } else null
@@ -408,6 +427,40 @@ internal object CommentBgLocalHook {
             if (armed > 0) "armed=" + armed + " " + methods.map { it.name } else "hook() failed",
         )
         Logger.i(TAG, "comment_bg_local: armed=" + armed)
+        // ★★ 2026-12-07 评论头像挂件：钩 `BiliComment#getPendant()`（渲染唯一入口）。
+        runCatching { installCommentPendantGetter(xp, cl) }
+            .onFailure { Logger.w(TAG, "comment_bg pendant getter failed " + it.javaClass.simpleName) }
+        // ★★ 2026-12-08 评论卡片绑定入口：`viewmodel/l#e(BiliComment)` 是 9.21 里
+        //   唯一读 `Member#getUserCardBg()` 并写 data-binding 字段的地方 ⇒ 在它之前改模型。
+        runCatching { installBinderHook(xp, cl) }
+            .onFailure { Logger.w(TAG, "comment_bg binder failed " + it.javaClass.simpleName) }
+        // ★★ 2026-12-08 Compose 图片层：与头像挂件同一套（takeImageUrl 精确命中）。
+        runCatching { installComposeImageHook(xp, cl) }
+            .onFailure { Logger.w(TAG, "comment_bg compose hook failed " + it.javaClass.simpleName) }
+        // ★★ 2026-12-08 `isNet()`：让 `file://` 走本地分支（否则被当网络地址请求，必然失败）
+        runCatching { installIsNetHook(xp, cl) }
+            .onFailure { Logger.w(TAG, "comment_bg isNet hook failed " + it.javaClass.simpleName) }
+        // ★★★ 2026-12-08 **数据层替换**（定案）：`kt50.C` 是 protobuf → Compose 的唯一转换点。
+        //   在这里改 `MemberV2.userSailing.cardBg.image`，下游拿到的就是本地图 ——
+        //   不依赖图片层、不依赖 URL 学习、不会误伤别人。
+        runCatching { installConverterHook(xp, cl) }
+            .onFailure { Logger.w(TAG, "comment_bg converter hook failed " + it.javaClass.simpleName) }
+        // ★★★ 2026-12-08 **卡面数据反序列化入口**（编号即身份，最精确）：
+        //   `DigitalDecorationData_JsonDescriptor#constructWith` 每张卡必过，
+        //   参数里带 `Fan.numDesc`（编号）——只有自己的卡编号才匹配。
+        runCatching { installDecorationHook(xp, cl) }
+            .onFailure { Logger.w(TAG, "comment_bg decoration hook failed " + it.javaClass.simpleName) }
+        // ★★★ 2026-12-08 **主评论列表的数字装扮卡映射入口**（`b880.a`）：
+        //   参数里带卡面图与编号，按编号匹配 —— 这是最终能精确命中自己那张卡的入口。
+        runCatching { installCardMapperHook(xp, cl) }
+            .onFailure { Logger.w(TAG, "comment_bg card mapper hook failed " + it.javaClass.simpleName) }
+        // ★★ 2026-12-08 protobuf 回包识别：9.21 评论区是 comment3 Compose，
+        //   模型层（getUserCardBg / getFace / viewmodel.l#e）全部零命中，
+        //   只能从 MemberV2 的 protobuf 里认出「我自己的卡面 URL」。
+        runCatching { installProtoCardRecorder(xp, cl) }
+            .onFailure { Logger.w(TAG, "comment_bg proto recorder failed " + it.javaClass.simpleName) }
+        // 预先把「自己的官方卡面 URL」记进来（装扮 JSON 里就有）。
+        runCatching { refreshSelfCardUrls() }
         // 预热合成卡片：日志会打印源图尺寸与图案尺寸，便于确认对齐参数。
         if (LocalGarbAssets.isOn("comment_bg")) runCatching { commentCard() }
     }
@@ -635,6 +688,9 @@ internal object CommentBgLocalHook {
     @Volatile
     private var pbHits = 0
 
+    /** protobuf getter 命中次数（诊断，2026-12-08）。 */
+    private val pbProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
     /** 诊断计数（2026-11-17）。 */
     @Volatile
     private var probeN = 0
@@ -656,7 +712,28 @@ internal object CommentBgLocalHook {
      */
     val selfCardUrls: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
-    fun isSelfCardUrl(url: String): Boolean = selfCardUrls.contains(url)
+    /**
+     * 图片请求的 URL 是不是**自己那张评论卡片**的官方地址。
+     *
+     * ★ 2026-12-07：宿主加载图片时会带缩放后缀（`@144w_144h_85q…`）或查询串，
+     *   精确 `contains` 必然落空（头像挂件那边踩过同一个坑），这里按
+     *   「去掉 `?` 与 `@` 后缀后的基址」比对。
+     */
+    fun isSelfCardUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        if (selfCardUrls.contains(url)) return true
+        val base = url.substringBefore('?').substringBefore('@')
+        if (base.isBlank()) return false
+        // ★ 2026-12-08：同一张素材在套装接口里可能出现在 `/bfs/garb/item/` 与
+        //   `/bfs/garb/open/` 两种路径下 —— 只比文件名（hash.ext）才不会漏。
+        val name = base.substringAfterLast('/')
+        for (u in selfCardUrls) {
+            if (u == base) return true
+            if (u.substringBefore('?').substringBefore('@') == base) return true
+            if (name.isNotBlank() && u.substringAfterLast('/') == name) return true
+        }
+        return false
+    }
 
     /**
      * **遍历评论列表，只改自己那条**（2026-11-14 23:25）。
@@ -842,7 +919,10 @@ internal object CommentBgLocalHook {
         val src = LocalGarbAssets.ensureLocalFile("comment_bg")
             ?: LocalGarbAssets.ensureLocalFile("card_bg")
             ?: return null
-        val out = File(src.parentFile, "comment_bg_fit.img")
+        // ★ 2026-12-07：合成图文件名**跟着源文件走**（源文件是每次应用新生成的带时间戳文件）。
+        //   原来固定叫 `comment_bg_fit.img`，换一条评论背景后路径不变、内容变了，
+        //   Compose / 图片缓存按 URI 直接命中旧图 ⇒「换了素材评论区还是上一张」。
+        val out = File(src.parentFile, "comment_bg_fit_" + src.nameWithoutExtension + ".img")
         if (out.isFile && out.length() > 0L && out.lastModified() >= src.lastModified()) return out
         return runCatching {
             val bmp = android.graphics.BitmapFactory.decodeFile(src.absolutePath)
@@ -902,6 +982,14 @@ internal object CommentBgLocalHook {
             }
             canvas.recycle()
             out.setLastModified(src.lastModified())
+            // 清掉旧的合成图（每次应用源文件名都变，老的留着只会占空间）
+            runCatching {
+                src.parentFile?.listFiles()?.forEach { f ->
+                    if (f.absolutePath != out.absolutePath && f.name.startsWith("comment_bg_fit")) {
+                        f.delete()
+                    }
+                }
+            }
             Logger.i(TAG, "comment_bg card composed " + outW + "x" + outH + " pattern=" + sw + "x" + sh)
             out
         }.getOrNull() ?: src
@@ -909,22 +997,38 @@ internal object CommentBgLocalHook {
 
     /** 在 MemberV2 → BiliComment$Member 转换完成后立刻改 userCardBg（官方时机）。 */
     private fun patchBuiltMember(member: Any?) {
-        // ★★★ 2026-11-17 02:50 诊断：这条链路一直没命中过，把每次调用的真实值写文件（绕开日志脱敏）
+        // ★★★ 2026-12-07 诊断：只记**自己**那条（原来的 probeN<40 上限会把自己的漏掉，
+        //   因为评论列表里别人的评论远多于 40 条）。写文件绕开日志脱敏。
         runCatching {
-            val ctx0 = runCatching {
-                Class.forName("android.app.ActivityThread")
-                    .getMethod("currentApplication").invoke(null) as? android.content.Context
-            }.getOrNull()
-            if (ctx0 != null && probeN++ < 40) {
-                val d = ctx0.getExternalFilesDir("probe")
-                if (d != null) {
-                    val mid0 = runCatching {
-                        member?.javaClass?.getField("mMid")?.get(member)?.toString()
+            if (member != null) {
+                val mid0 = runCatching {
+                    member.javaClass.getField("mMid").get(member)?.toString()
+                }.getOrNull()
+                val self0 = selfMid()
+                if (self0.isNotBlank() && mid0 == self0) {
+                    val ctx0 = runCatching {
+                        Class.forName("android.app.ActivityThread")
+                            .getMethod("currentApplication").invoke(null) as? android.content.Context
                     }.getOrNull()
-                    java.io.File(d, "cbm.txt").appendText(
-                        "call member=" + (member != null) + " self=" + selfMid() +
-                            " mMid=" + mid0 + "\n",
-                    )
+                    val d = ctx0?.getExternalFilesDir("probe")
+                    if (d != null) {
+                        val sailing0 = runCatching {
+                            member.javaClass.getField("userSailing").get(member)
+                        }.getOrNull()
+                        val p0 = sailing0?.let {
+                            runCatching { it.javaClass.getField("pendant").get(it) }.getOrNull()
+                        }
+                        val img0 = p0?.let {
+                            runCatching { it.javaClass.getField("f16333image").get(it) as? String }
+                                .getOrNull()
+                        }
+                        java.io.File(d, "self_cmt.txt").appendText(
+                            "self hit mid=" + mid0 +
+                                " sailing=" + (sailing0 != null) +
+                                " pendant=" + (p0 != null) +
+                                " img.len=" + (img0?.length ?: -1) + "\n",
+                        )
+                    }
                 }
             }
         }
@@ -946,11 +1050,1288 @@ internal object CommentBgLocalHook {
                     patch(c)
                 }
             }
+            // ★★ 2026-12-07 **评论头像挂件**（用户：「评论还没改」）：
+            //   评论列表是 Compose 渲染（`viewProbe` 只见到 ComposeView），
+            //   protobuf 的 `getPendantImage` / `getGarbPendantImage` 零命中 ——
+            //   说明渲染读的是**转换后的模型** `BiliComment$Member#userSailing`。
+            //   `UserSailing` / `UserPendant` 都是 protobuf 生成类，只能用
+            //   `toBuilder()/setPendant()/build()` 造新对象，再写回 `Member.userSailing`。
+            runCatching { patchPendant(sailing) }
+            runCatching {
+                val fresh = pendingSailing ?: return@runCatching
+                member.javaClass.getField("userSailing")
+                    .also { it.isAccessible = true }
+                    .set(member, fresh)
+                pendingSailing = null
+                if (pendantHits++ < 5) {
+                    Logger.i(TAG, "comment_bg pendant -> written back to Member")
+                }
+            }
         }.onFailure { Logger.w(TAG, "patchBuiltMember failed " + it.javaClass.simpleName) }
     }
 
-    /** 打印评论 item 里 card_pendant / fans_id 的屏幕坐标（一次即可）。 */
-    private fun dumpCardGeometry(holder: Any?) {
+    /**
+     * **从 protobuf 回包里认出「我自己那张评论卡片」的官方 URL**（2026-12-08）。
+     *
+     * ## 为什么必须在这一层
+     *
+     * 真机实证（`probe/comment_bg.txt` 只有 `self card urls +2`，再无其他）：
+     * `viewmodel/l#e(BiliComment)` / `Member#getUserCardBg()` / `getFace()`
+     * **全部零命中** —— 9.21 的评论区是 `comment3` 的 Compose 实现，
+     * 直接用 protobuf `ReplyInfo` 渲染，根本不走 `comment2` 的 fastjson 模型。
+     *
+     * 而 `theme_json` 里的 `card_bg` 是**本机装扮配置**，跟服务端回包里的
+     * `user_sailing.cardbg.image` 不是同一个地址（实测两个 hash 都对不上），
+     * 所以只靠 theme_json 猜 URL 永远换不掉。
+     *
+     * ## 做法
+     *
+     * 钩 `MemberV2#getGarb()` 与 `#getUserSailing()`：
+     * - 用 `getBasic().getMid()` 判身份，只认自己；
+     * - 取出卡片官方 URL，**记进 [selfCardUrls]**；
+     * - 真正换图交给图片层（`takeImageUrl`，和头像挂件同一条路，已验证可用）。
+     *
+     * 只记录、不改 protobuf —— 避免重建消息带来的兼容风险。
+     */
+    private fun installProtoCardRecorder(xp: XposedInterface, cl: ClassLoader): Boolean {
+        val mv2 = runCatching {
+            Class.forName("com.bapis.bilibili.main.community.reply.v1.MemberV2", false, cl)
+        }.getOrNull() ?: return false
+        var armed = 0
+
+        fun midOf(target: Any?): String? = runCatching {
+            if (target == null) return@runCatching null
+            val basic = mv2.getMethod("getBasic").invoke(target) ?: return@runCatching null
+            basic.javaClass.getMethod("getMid").invoke(basic)?.toString()
+        }.getOrNull()
+
+        // ① MemberV2#getGarb() → Garb.getCardImage()（评论卡片图）
+        runCatching {
+            val m = mv2.getMethod("getGarb")
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG + "#mv2garb"))
+                .intercept { chain ->
+                    val ret = chain.proceed()
+                    runCatching {
+                        val self = selfMid()
+                        val mine = self.isNotBlank() && midOf(chain.thisObject) == self
+                        if (protoProbe.incrementAndGet() <= 3) {
+                            probe("comment_bg.txt", "mv2.getGarb mine=" + mine)
+                        }
+                        if (!mine || !LocalGarbAssets.isOn("comment_bg")) return@runCatching
+                        val img = ret?.javaClass?.getMethod("getCardImage")
+                            ?.invoke(ret) as? String
+                        noteSelfCardUrl(img, "garb")
+                        // ★ 直接替换 protobuf：返回一张卡片图已改成本地文件的副本。
+                        val local = localCardUrl() ?: return@runCatching
+                        val b = ret.javaClass.getMethod("toBuilder").invoke(ret)
+                        b.javaClass.getMethod("setCardImage", String::class.java)
+                            .invoke(b, local)
+                        val rebuilt = b.javaClass.getMethod("build").invoke(b)
+                        if (protoHits.incrementAndGet() <= 3) {
+                            probe("comment_bg.txt", "garb replaced -> local")
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        return@intercept rebuilt
+                    }
+                    ret
+                }
+            armed++
+        }.onFailure { Logger.w(TAG, "proto recorder garb failed " + it.javaClass.simpleName) }
+
+        // ② MemberV2#getUserSailing() → UserSailing.cardBg.image（新版卡片）
+        runCatching {
+            val m = mv2.getMethod("getUserSailing")
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG + "#mv2sailing"))
+                .intercept { chain ->
+                    val ret = chain.proceed()
+                    runCatching {
+                        val self = selfMid()
+                        val mine = self.isNotBlank() && midOf(chain.thisObject) == self
+                        if (sailProbe.incrementAndGet() <= 3) {
+                            probe("comment_bg.txt", "mv2.getUserSailing mine=" + mine)
+                        }
+                        if (!mine || !LocalGarbAssets.isOn("comment_bg")) return@runCatching
+                        val cardBg = ret?.javaClass?.getMethod("getCardBg")?.invoke(ret)
+                        val img = cardBg?.javaClass?.getMethod("getImage")
+                            ?.invoke(cardBg) as? String
+                        noteSelfCardUrl(img, "sailing")
+                        val local = localCardUrl() ?: return@runCatching
+                        if (cardBg == null) return@runCatching
+                        val cbB = cardBg.javaClass.getMethod("toBuilder").invoke(cardBg)
+                        cbB.javaClass.getMethod("setImage", String::class.java).invoke(cbB, local)
+                        val sB = ret.javaClass.getMethod("toBuilder").invoke(ret)
+                        // ★ 反编译实证：`UserSailing.b#setCardBg` 收的是 **UserCardBG.b（builder）**，
+                        //   不是已 build 的 message（见 UserSailing.java:301）。
+                        sB.javaClass.getMethod("setCardBg", cbB.javaClass).invoke(sB, cbB)
+                        val rebuilt = sB.javaClass.getMethod("build").invoke(sB)
+                        if (protoHits.incrementAndGet() <= 3) {
+                            probe("comment_bg.txt", "sailing replaced -> local")
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        return@intercept rebuilt
+                    }
+                    ret
+                }
+            armed++
+        }.onFailure { Logger.w(TAG, "proto recorder sailing failed " + it.javaClass.simpleName) }
+
+        // ③ 皮肤编号：`UserFanShow#getNumDesc()`（宿主画 "NO." + 这里返回的文本）
+        runCatching {
+            val fanCls = Class.forName(
+                "com.bapis.bilibili.vas.garb.model.UserFanShow", false, cl,
+            )
+            val numM = fanCls.getMethod("getNumDesc")
+            xp.hook(numM)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG + "#numdesc"))
+                .intercept { chain ->
+                    val ret = chain.proceed()
+                    runCatching {
+                        val n0 = numProbe.incrementAndGet()
+                        if (n0 <= 5) {
+                            probe(
+                                "comment_bg.txt",
+                                "numDesc called #" + n0 + " badge=" + Prefs.bool(K_BADGE) +
+                                    " win=" + selfWindowOpen() + " raw=" + ret,
+                            )
+                        }
+                        if (!Prefs.bool(K_BADGE)) return@runCatching
+                        if (!selfWindowOpen()) return@runCatching
+                        val n = number()
+                        if (n.isBlank()) return@runCatching
+                        if (n0 <= 5) probe("comment_bg.txt", "badge numDesc -> " + n)
+                        @Suppress("UNCHECKED_CAST")
+                        return@intercept n
+                    }
+                    ret
+                }
+            armed++
+        }.onFailure { Logger.w(TAG, "proto badge hook failed " + it.javaClass.simpleName) }
+
+        // ④ ★ 2026-12-08 **自适应学习真实卡号**（换手机 / 换账号自动适配，不写死）。
+        //   反编译实证（`kntr/common/comment/card/parser/comment/a.java`）：
+        //   评论解析器对每条评论都调 **`KReplyInfo#getMemberV2()`**（Kotlin 包装类，
+        //   不是 protobuf 的 `ReplyInfo`）—— 钩错类会零命中，这是上一版的坑。
+        //   `KReplyInfo#getMid()` 是作者 mid、
+        //   `KMemberV2#getGarb().getCardNumber()` 是**服务端下发的真实卡号**。
+        //   解析发生在渲染之前 ⇒ 第一次进评论区就能学到，随后的 `b880.a` 精确命中。
+        runCatching {
+            val kriCls = Class.forName(
+                "com.bapis.bilibili.main.community.reply.v1.KReplyInfo", false, cl,
+            )
+            val m = kriCls.getMethod("getMemberV2")
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG + "#learn"))
+                .intercept { chain ->
+                    val ret = chain.proceed()
+                    runCatching {
+                        val self = selfMid()
+                        if (self.isBlank()) return@runCatching
+                        val kri = chain.getThisObject() ?: return@runCatching
+                        val mid = runCatching {
+                            kri.javaClass.getMethod("getMid").invoke(kri)?.toString()
+                        }.getOrNull() ?: return@runCatching
+                        if (mid != self) return@runCatching
+                        val mv2 = ret ?: return@runCatching
+                        val garb = runCatching {
+                            mv2.javaClass.getMethod("getGarb").invoke(mv2)
+                        }.getOrNull() ?: return@runCatching
+                        val num = runCatching {
+                            garb.javaClass.getMethod("getCardNumber").invoke(garb) as? String
+                        }.getOrNull()
+                        if (num.isNullOrBlank()) return@runCatching
+                        val learned = stripNo(num)
+                        val cur = Prefs.string(K_CARD_NUMBER).trim()
+                        if (stripNo(cur) != learned) {
+                            Prefs.putLocal(K_CARD_NUMBER, learned)
+                            probe("comment_bg.txt", "learned card number=" + learned + " (was=" + cur + ")")
+                        }
+                    }
+                    ret
+                }
+            armed++
+            Logger.i(TAG, "comment_bg learn hook armed (KReplyInfo#getMemberV2)")
+        }.onFailure { Logger.w(TAG, "comment_bg learn hook failed " + it.javaClass.simpleName) }
+
+        Logger.i(TAG, "comment_bg proto recorder armed=" + armed)
+        return armed > 0
+    }
+
+    private val numProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * 本地卡片图的 URL。
+     *
+     * ★★★ 2026-12-08 **「只剩编号、图没了」的根因**：
+     *   这里原来返回 `file://…`，而 `ImmutableImageRequest#isNet()` 是**构造期**按原始
+     *   http 地址算好的（`takeImageUrl` 只是返回值，改不了这个判定）⇒ 加载器仍然走
+     *   **网络分支**去请求一个 `file://` 地址 ⇒ 必然失败 ⇒ 图片空白，只剩宿主自己画的编号。
+     *
+     *   头像挂件之所以一直好用，正是因为它换的是**另一个 http 地址**（CDN 上的挂件图）。
+     *
+     * 所以这里改成：**优先返回该素材的官方 CDN 地址**（装扮库素材本来就有，
+     * 972×162 官方版式，编号由宿主画在上面）；只有本地自选图片才退回本地文件服务。
+     */
+    private fun localCardUrl(): String? {
+        // ★★★ 2026-12-08 **实测结论：只有 http 地址能真正显示**。
+        //   - 返回 `file://` → 探针显示 `isNet -> false` 且加载器走了本地分支，
+        //     但界面依旧显示原图（Compose 的 painter 按 URL 记忆，本地分支的失败被吞掉）；
+        //   - 返回 **官方 CDN 地址**（http）→ 界面确实变了（用户实测「有了」）。
+        //
+        //   所以这里优先给「该素材自己的官方 CDN 地址」——
+        //   装扮库素材本来就有，972×162 官方版式，编号由宿主画在上面。
+        for (cat in listOf("comment_bg", "card_bg")) {
+            val src = GarbImageKeys.normalize(LocalGarbAssets.debugSrc(cat))
+            if (src.startsWith("http")) {
+                if (localProbe.incrementAndGet() <= 6) {
+                    probe("comment_bg.txt", "local card -> cdn src " + src.substringAfterLast('/').take(12))
+                }
+                return src
+            }
+        }
+        // 本地自选图片（没有 CDN 地址）才退回 file://
+        val f = commentCard()
+            ?: LocalGarbAssets.ensureLocalFile("comment_bg")
+            ?: LocalGarbAssets.ensureLocalFile("card_bg")
+            ?: return null
+        if (localProbe.incrementAndGet() <= 8) {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            runCatching { android.graphics.BitmapFactory.decodeFile(f.absolutePath, o) }
+            probe(
+                "comment_bg.txt",
+                "local card file=" + f.name + " size=" + f.length() +
+                    " decoded=" + o.outWidth + "x" + o.outHeight,
+            )
+        }
+        runCatching {
+            val d = Prefs.appContext?.getExternalFilesDir("probe") ?: return@runCatching
+            val out = java.io.File(d, "card_preview.png")
+            if (!out.exists() || out.length() != f.length()) f.copyTo(out, overwrite = true)
+        }
+        return "file://" + f.absolutePath
+    }
+
+    /**
+     * 让 `isNet()` 对 `file://` 返回 false —— 加载器才会走本地分支读字节。
+     *
+     * 不这么做的话，`takeImageUrl` 返回 `file://` 会被当成网络地址请求，必然失败
+     * （探针实证：本地 HTTP 服务一次请求都没收到）。
+     */
+    private fun installIsNetHook(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val cls = Class.forName("kntr.base.imageloader.ImmutableImageRequest", false, cl)
+        val m = cls.getMethod("isNet")
+        val takeM = cls.getMethod("takeImageUrl")
+        xp.hook(m)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId(HookRegistry.makeId(F, SITE, SIG + "#isnet"))
+            .intercept { chain ->
+                val ret = chain.proceed()
+                val url = runCatching { takeM.invoke(chain.thisObject) as? String }.getOrNull()
+                if (url != null && url.startsWith("file://")) {
+                    if (isNetProbe.incrementAndGet() <= 3) {
+                        probe("comment_bg.txt", "isNet -> false (local file)")
+                    }
+                    return@intercept false
+                }
+                ret
+            }
+        Logger.i(TAG, "comment_bg isNet hook armed")
+        true
+    }.getOrElse {
+        Logger.w(TAG, "comment_bg isNet hook failed " + it.javaClass.simpleName)
+        false
+    }
+
+    /**
+     * **评论数据转换入口**（2026-12-08 定案）。
+     *
+     * 反编译实证（`defpackage/kt50.java:767`）：
+     * ```java
+     * public static final CommentItem.f C(MemberV2 memberV2, long j,
+     *                                     ReplyControl replyControl, SubjectControl subjectControl) {
+     *     ...
+     *     } else if (memberV2.hasUserSailing()) {
+     *         UserCardBG cardBg = memberV2.getUserSailing().getCardBg();
+     *         String image2 = cardBg.getImage();          // ← 卡面图
+     * ```
+     *
+     * 这是 **protobuf → Compose 模型**的唯一转换点，每条评论必过。
+     * 在这里把 `MemberV2.userSailing.cardBg.image` 换成本地图，
+     * 下游拿到的就是我们的图 —— 不依赖图片层、不依赖 URL 学习、不会误伤别人。
+     */
+    private fun installConverterHook(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        // ★ jadx 的 `defpackage` 是**默认包**的伪包名，运行时类名就是 `kt50`。
+        val cls = Class.forName("kt50", false, cl)
+        // ★★★ 2026-12-08：**主评论列表走的是 `kt50.B(ReplyInfo, …)`**，
+        //   而不是 `kt50.C(MemberV2, …)` —— 后者被 R8 内联进了 `B`，
+        //   所以挂 `C` 一次都不命中（真机 `conv.C` 探针为空就是这么回事）。
+        //   挂 `B` 才是真正每条评论必过的入口。
+        val m = cls.declaredMethods.firstOrNull {
+            it.name == "B" && it.parameterCount == 5 &&
+                it.parameterTypes[0].name == "com.bapis.bilibili.main.community.reply.v1.ReplyInfo"
+        } ?: return false
+        m.isAccessible = true
+        xp.hook(m)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId(HookRegistry.makeId(F, SITE, SIG + "#convB"))
+            .intercept { chain ->
+                val patched = runCatching {
+                    val replyInfo = chain.getArg(0) ?: return@runCatching null
+                    val memberV2 = replyInfo.javaClass.getMethod("getMemberV2").invoke(replyInfo)
+                        ?: return@runCatching null
+                    val basic = memberV2.javaClass.getMethod("getBasic").invoke(memberV2)
+                        ?: return@runCatching null
+                    val mid = basic.javaClass.getMethod("getMid").invoke(basic)?.toString()
+                        ?: return@runCatching null
+                    val self = selfMid()
+                    val hasSailing = memberV2.javaClass.getMethod("hasUserSailing")
+                        .invoke(memberV2) as? Boolean ?: false
+                    if (convProbe.incrementAndGet() <= 8) {
+                        probe(
+                            "comment_bg.txt",
+                            "conv.B mid=" + mid + " self=" + self + " sailing=" + hasSailing,
+                        )
+                    }
+                    if (!LocalGarbAssets.isOn("comment_bg")) return@runCatching null
+                    if (self.isBlank() || mid != self) return@runCatching null
+                    if (!hasSailing) return@runCatching null
+                    val local = localCardUrl() ?: return@runCatching null
+                    val sailing = memberV2.javaClass.getMethod("getUserSailing").invoke(memberV2)
+                        ?: return@runCatching null
+                    val cardBg = sailing.javaClass.getMethod("getCardBg").invoke(sailing)
+                        ?: return@runCatching null
+                    // UserCardBG.b.setImage(String)
+                    val cbB = cardBg.javaClass.getMethod("toBuilder").invoke(cardBg)
+                    cbB.javaClass.getMethod("setImage", String::class.java).invoke(cbB, local)
+                    // UserSailing.b.setCardBg(UserCardBG.b)
+                    val sB = sailing.javaClass.getMethod("toBuilder").invoke(sailing)
+                    sB.javaClass.getMethod("setCardBg", cbB.javaClass).invoke(sB, cbB)
+                    // MemberV2.c.setUserSailing(UserSailing.b)
+                    val mB = memberV2.javaClass.getMethod("toBuilder").invoke(memberV2)
+                    mB.javaClass.getMethod("setUserSailing", sB.javaClass).invoke(mB, sB)
+                    // ReplyInfo.b.setMemberV2(MemberV2.c)
+                    val rB = replyInfo.javaClass.getMethod("toBuilder").invoke(replyInfo)
+                    rB.javaClass.getMethod("setMemberV2", mB.javaClass).invoke(rB, mB)
+                    val rebuilt = rB.javaClass.getMethod("build").invoke(rB)
+                    if (convHits.incrementAndGet() <= 5) {
+                        probe("comment_bg.txt", "converter patch mid=" + mid + " -> local")
+                    }
+                    rebuilt
+                }.getOrNull() ?: return@intercept chain.proceed()
+                val rest = chain.getArgs().drop(1)
+                chain.proceed(arrayOf(patched, *rest.toTypedArray()))
+            }
+        HookRegistry.register(
+            F, SITE, SIG + "#convB", true, true, "armed on kt50.B(ReplyInfo,…)",
+        )
+        Logger.i(TAG, "comment_bg converter hook armed (B)")
+        true
+    }.getOrElse {
+        Logger.w(TAG, "comment_bg converter hook failed " + it.javaClass.simpleName)
+        false
+    }
+
+    private val convHits = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 转换入口调用计数（诊断）。 */
+    private val convProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * **卡面数据反序列化入口**（2026-12-08 最终定案）。
+     *
+     * 反编译 + DEX 调用图实证：
+     * - 主评论列表的卡面数据**不走** `kt50.C`（`CommentItem` 那条路），
+     *   而是走 `com.bili.digital.common.component.DigitalDecorationData`；
+     * - `DigitalDecorationData` 由 `DigitalDecorationData_JsonDescriptor#constructWith(Object[])` 构造，
+     *   参数顺序 = `[jump_url, fan, image, image_group]`；
+     * - `fan` 是 `com.bili.digital.common.component.Fan`，字段 `e` = `numDesc`（编号数字）。
+     *
+     * 所以：**编号就是身份**。只有自己的卡片才带自己的编号，
+     * 别人的编号不同 ⇒ 绝不会误伤。这里在构造前把 `image` 换成本地图即可。
+     */
+    private fun installDecorationHook(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val cls = Class.forName(
+            "com.bili.digital.common.component.DigitalDecorationData_JsonDescriptor", false, cl,
+        )
+        val m = cls.getMethod("constructWith", Array<Any>::class.java)
+        xp.hook(m)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId(HookRegistry.makeId(F, SITE, SIG + "#dec"))
+            .intercept { chain ->
+                val args = chain.getArg(0) as? Array<Any?>
+                if (args != null && args.size >= 4 && LocalGarbAssets.isOn("comment_bg")) {
+                    val patched = runCatching {
+                        val fan = args[1] ?: return@runCatching false
+                        val num = fan.javaClass.getField("e").get(fan) as? String
+                        // ★ 2026-12-08：用**自适应学到的真实卡号**（不是空间头图的随机占位）
+                        val mine = cardNumber()
+                        if (decProbe.incrementAndGet() <= 8) {
+                            probe("comment_bg.txt", "dec num=" + num + " mine=" + mine)
+                        }
+                        if (num.isNullOrBlank() || mine.isBlank() || num != mine) {
+                            return@runCatching false
+                        }
+                        val local = localCardUrl() ?: return@runCatching false
+                        args[2] = local
+                        probe("comment_bg.txt", "decoration patch num=" + num + " -> local")
+                        true
+                    }.getOrDefault(false)
+                    if (patched) return@intercept chain.proceed(arrayOf(args))
+                }
+                chain.proceed()
+            }
+        HookRegistry.register(
+            F, SITE, SIG + "#dec", true, true,
+            "armed on DigitalDecorationData_JsonDescriptor#constructWith",
+        )
+        Logger.i(TAG, "comment_bg decoration hook armed")
+        true
+    }.getOrElse {
+        Logger.w(TAG, "comment_bg decoration hook failed " + it.javaClass.simpleName)
+        false
+    }
+
+    /**
+     * **评论区数字装扮卡的真实映射入口**（2026-12-08 定案，主评论列表）。
+     *
+     * 反编译实证（`defpackage/b880.java:11`）：
+     * ```java
+     * public static final c a(CommentUserInfoRendererModel.e eVar) {
+     *     CommentUserInfoRendererModel.g gVar = eVar.d;      // 卡面信息
+     *     String str3 = eVar.a;                              // 卡面图 URL
+     *     ...
+     *     strB = kqg1.b(gVar.d, "\n", gVar.b);               // 编号文本（前缀 + 数字）
+     *     return new c(new u780(str4, strB, str, ycoVar, ...));
+     * }
+     * ```
+     *
+     * 所以：**`eVar.a` 是卡面图，`eVar.d.b` 是编号**。
+     * 按编号匹配（账号 + 装扮唯一）→ 只改自己那张，绝不动别人。
+     */
+    private fun installCardMapperHook(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val cls = Class.forName("b880", false, cl)
+        val m = cls.declaredMethods.firstOrNull {
+            it.name == "a" && it.parameterCount == 1 &&
+                it.parameterTypes[0].name ==
+                "kntr.common.comment.card.model.comment.CommentUserInfoRendererModel\$e"
+        } ?: return false
+        m.isAccessible = true
+        xp.hook(m)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId(HookRegistry.makeId(F, SITE, SIG + "#cardmap"))
+            .intercept { chain ->
+                runCatching {
+                    if (!LocalGarbAssets.isOn("comment_bg")) return@runCatching
+                    val eVar = chain.getArg(0) ?: return@runCatching
+                    val g = eVar.javaClass.getField("d").get(eVar)
+                    val num = g?.javaClass?.getField("b")?.get(g) as? String
+                    val mine = cardNumber()
+                    val img = runCatching {
+                        eVar.javaClass.getField("a").get(eVar) as? String
+                    }.getOrNull()
+                    val hash = img?.substringBefore('?')?.substringBefore('@')
+                        ?.substringAfterLast('/')?.take(10)
+                    // ★ 2026-12-08 **学习必须每次都记**（原来被包在探针计数里，
+                    //   超过 20 条后就不再记录 ⇒ 自己的卡排在后面时永远学不到）。
+                    if (!num.isNullOrBlank() && !hash.isNullOrBlank()) {
+                        cardNumByHash[hash] = num
+                    }
+                    if (mapProbe.incrementAndGet() <= 20) {
+                        probe(
+                            "comment_bg.txt",
+                            "cardmap num=" + num + " mine=" + mine + " img=" + hash,
+                        )
+                    }
+                    if (num.isNullOrBlank() || mine.isBlank()) return@runCatching
+                    if (stripNo(num) != mine) return@runCatching
+                    val local = localCardUrl() ?: return@runCatching
+                    val f = eVar.javaClass.getField("a")
+                    f.isAccessible = true
+                    f.set(eVar, local)
+                    // ★ 2026-12-08 **imageGroup 覆盖主图**：
+                    //   `b880.a` 里 `eVar.e != null && eVar.e.a == 1` 时用的是
+                    //   `eVar.e.b`（动图首帧），只改 `eVar.a` 等于没改。
+                    //   这里把 imageGroup 置 null，让它回落到已替换的 `eVar.a`。
+                    runCatching {
+                        val j = eVar.javaClass.getField("e").get(eVar)
+                        if (j != null) {
+                            val ja = j.javaClass.getField("a").getInt(j)
+                            if (ja == 1) {
+                                val jf = eVar.javaClass.getField("e")
+                                jf.isAccessible = true
+                                jf.set(eVar, null)
+                                probe("comment_bg.txt", "CARD MAP null imageGroup num=" + num)
+                            }
+                        }
+                    }
+                    // ★ 2026-12-08 **编号也要一起换**：
+                    //   图是 `eVar.a`，编号是 `eVar.d.b`（服务端下发的真实卡号 101139）。
+                    //   用户设置的是「空间头图编号」⇒ 这里把它覆盖成 `number()`，
+                    //   否则卡面换了、编号还是服务端那个。
+                    runCatching {
+                        val gField = eVar.javaClass.getField("d")
+                        gField.isAccessible = true
+                        val gObj = gField.get(eVar)
+                        if (gObj != null) {
+                            val bf = gObj.javaClass.getField("b")
+                            bf.isAccessible = true
+                            val want = number()
+                            if (!want.isBlank() && bf.get(gObj) != want) {
+                                bf.set(gObj, want)
+                                probe("comment_bg.txt", "CARD MAP set num=" + want)
+                            }
+                        }
+                    }
+                    probe("comment_bg.txt", "CARD MAP patch num=" + num + " -> local")
+                }
+                chain.proceed()
+            }
+        HookRegistry.register(
+            F, SITE, SIG + "#cardmap", true, true,
+            "armed on b880.a(CommentUserInfoRendererModel\$e)",
+        )
+        Logger.i(TAG, "comment_bg card mapper hook armed")
+        true
+    }.getOrElse {
+        Logger.w(TAG, "comment_bg card mapper hook failed " + it.javaClass.simpleName)
+        false
+    }
+
+    private val mapProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 卡图 hash → 编号（自动学习用）。 */
+    private val cardNumByHash = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 最近一次卡图 hash（用来和头像配对）。 */
+    @Volatile
+    private var lastCardHash: String? = null
+
+    private val decProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private val isNetProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private val localProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private val protoHits = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Compose 图片层卡片栈采样计数（2026-12-08 诊断）。 */
+    private val composeStackN = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private val protoProbe = java.util.concurrent.atomic.AtomicInteger(0)
+    private val sailProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 记一条「自己的卡面官方 URL」（去掉 `@缩放` / `?参数`，图片层按基址匹配）。 */
+    private fun noteSelfCardUrl(url: String?, from: String) {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return
+        val base = GarbImageKeys.normalize(url).substringBefore('?').substringBefore('@')
+        if (base.isBlank()) return
+        if (selfCardUrls.add(base)) {
+            probe("comment_bg.txt", "self card url(" + from + "): " + base.substringAfterLast('/').take(12))
+            // ★ 2026-12-08：**持久化**。评论区那张小卡往往在「认出我的头像」之前
+            //   就已经请求过一次，本次换不掉；存下来后，下次进评论区/切 tab 重排就能命中。
+            runCatching {
+                val set = Prefs.string(K_SELF_CARDS).split('\n')
+                    .filter { it.isNotBlank() }.toMutableSet()
+                set.add(base)
+                Prefs.putLocal(K_SELF_CARDS, set.toList().takeLast(24).joinToString("\n"))
+            }
+        }
+    }
+
+    /** 从本地恢复上次学到的「我的卡面 URL」。 */
+    private fun restoreSelfCardUrls() {
+        if (restored) return
+        restored = true
+        // ★★★ 2026-12-08 **旧数据全部作废**（v3）。
+        //   之前的版本用 URL 学习 + 对称窗口，学到的是**别人**的卡（`4600b06962bc`），
+        //   导致 `isSelfCardUrl` 匹配后把别人那条也换了 ⇒ 「很多都变成一样的」。
+        //   现在只认「头像之后第一张」这个身份信号，不靠 URL 匹配任何人。
+        runCatching {
+            val ver = Prefs.string(K_SELF_CARDS_VER)
+            if (ver != "3") {
+                Prefs.putLocal(K_SELF_CARDS, "")
+                Prefs.putLocal(K_SELF_CARDS_VER, "3")
+                selfCardUrls.clear()
+            }
+        }
+    }
+
+    private var restored = false
+
+    private const val K_SELF_CARDS = "roam.comment_bg.self_cards"
+    private const val K_SELF_CARDS_VER = "roam.comment_bg.self_cards_ver"
+
+    /** 一次性诊断：把所有 garb 图都换成本地图（已验证通过，保持关闭）。 */
+    private const val DEBUG_SWAP_ALL = false
+
+    /**
+     * **评论卡片绑定入口**（2026-12-08）。
+     *
+     * 反编译实证（9.21.0，`_scratch/host921-search/.../comments/viewmodel/l.java:678`）：
+     * ```java
+     * public final void e(BiliComment biliComment) {
+     *     ...
+     *     UserCardBg userCardBg = member.getUserCardBg();
+     *     if (member.userSailing != null && userCardBg != null) {
+     *         mVar.l.set(userCardBg.f16332image);          // ← 卡面图
+     *         if (userCardBg.fan.isFans()) mVar.n.set("NO.\n" + userCardBg.fan.numDesc);
+     * ```
+     * 这是 9.21 里**唯一**读取 `userCardBg` 并把图/编号写进 data-binding 的地方。
+     * 在 `proceed()` **之前**改模型，绑定读到的就是本地图与我们的编号。
+     *
+     * 为什么不再依赖 `getFace()`：真机日志里 `probe/getface.txt` 从未生成，
+     * 说明 9.21 的 Compose 评论根本不调这个 getter。
+     */
+    private fun installBinderHook(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val cls = Class.forName(
+            "com.bilibili.app.comm.comment2.comments.viewmodel.l", false, cl,
+        )
+        val m = cls.declaredMethods.firstOrNull {
+            it.name == "e" && it.parameterCount == 1 &&
+                it.parameterTypes[0].name == "com.bilibili.app.comm.comment2.model.BiliComment"
+        } ?: return false
+        m.isAccessible = true
+        xp.hook(m)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId(HookRegistry.makeId(F, SITE, SIG + "#bind9"))
+            .intercept { chain ->
+                val n = bindHits.incrementAndGet()
+                if (n <= 3) probe("comment_bg.txt", "binder hit #" + n)
+                val c = chain.getArg(0)
+                if (c != null) {
+                    runCatching { applySelfCardBg(c) }
+                        .onFailure { Logger.w(TAG, "binder apply failed " + it.javaClass.simpleName) }
+                }
+                chain.proceed()
+            }
+        HookRegistry.register(
+            F, SITE, SIG + "#bind9", true, true,
+            "armed on comments/viewmodel/l#e(BiliComment)",
+        )
+        Logger.i(TAG, "comment_bg binder armed (" + m.name + ")")
+        true
+    }.getOrElse {
+        Logger.w(TAG, "comment_bg binder failed " + it.javaClass.simpleName)
+        false
+    }
+
+    /** 绑定入口命中次数（诊断）。 */
+    private val bindHits = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** `getUserCardBg()` 调到的次数（诊断）。 */
+    private val getterHits = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Compose 图片层命中次数（诊断）。 */
+    private val composeHits = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 上次刷新「自己的卡面官方 URL」的时间。 */
+    @Volatile
+    private var lastUrlRefresh = 0L
+
+    /**
+     * **把自己「官方卡面 URL」补进 [selfCardUrls]**（2026-12-08）。
+     *
+     * 思路与头像挂件一致：评论区的图是 Compose 加载的，只要知道"自己那张卡的官方地址"，
+     * 就能在图片层精确替换。挂件是从空间页 H5 的 `PENDENT_LAYER` 记下来的；
+     * 卡面没有对应图层，改从**宿主当前装扮**里取：
+     * `theme_json.user_equip.suit_items.card_bg[*].properties.image`（972×162 原图）。
+     *
+     * 只收 `card_bg`（评论背景），绝不收 `card`（动态卡片）—— 否则会误伤别人的卡。
+     */
+    private fun refreshSelfCardUrls() {
+        val now = System.currentTimeMillis()
+        if (now - lastUrlRefresh < 5000L) return
+        lastUrlRefresh = now
+        runCatching {
+            val roots = ArrayList<org.json.JSONObject>(2)
+            // ① theme_json（宿主分部件读的那份）
+            runCatching {
+                org.json.JSONObject(Prefs.string(Prefs.K_ROAM_THEME_JSON))
+                    .optJSONObject("user_equip")?.let { roots.add(it) }
+            }
+            // ② theme_garb（模块自己写的那份，结构与 ① 同层）
+            runCatching { roots.add(org.json.JSONObject(Prefs.string(ThemeApplyFeature.K_ROAM_THEME_GARB))) }
+            var added = 0
+            for (root in roots) {
+                val suit = root.optJSONObject("suit_items") ?: continue
+                val arr = suit.optJSONArray("card_bg") ?: continue
+                for (i in 0 until arr.length()) {
+                    val props = arr.optJSONObject(i)?.optJSONObject("properties") ?: continue
+                    for (k in listOf("image", "image_preview_small")) {
+                        val v = GarbImageKeys.normalize(props.optString(k))
+                        if (!v.startsWith("http")) continue
+                        val base = v.substringBefore('?').substringBefore('@')
+                        if (selfCardUrls.add(base)) {
+                            added++
+                            // 只记 hash 段，便于和设备上抓到的 URL 对照（不落完整地址）。
+                            probe("comment_bg.txt", "self card url: " + base.substringAfterLast('/').take(12))
+                        }
+                    }
+                }
+            }
+            if (added > 0) probe("comment_bg.txt", "self card urls +" + added + " total=" + selfCardUrls.size)
+        }
+    }
+
+    /**
+     * **Compose 图片层替换**（2026-12-08，与头像挂件同一套）。
+     *
+     * 钩 `kntr.base.imageloader.ImmutableImageRequest#takeImageUrl()`：
+     * 返回值命中"自己那张卡的官方地址"时换成本地合成图。
+     * 这是评论区真正走的那条图路（`garburls.txt` 里 `@1080w_146h` 就是卡面尺寸）。
+     */
+    private fun installComposeImageHook(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val cls = Class.forName("kntr.base.imageloader.ImmutableImageRequest", false, cl)
+        val m = cls.getMethod("takeImageUrl")
+        xp.hook(m)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setId(HookRegistry.makeId(F, SITE, SIG + "#takeurl"))
+            .intercept { chain ->
+                val ret = chain.proceed() as? String ?: return@intercept null
+                // ★★★ 2026-12-08 **必须放在 /bfs/garb/ 过滤之前**：
+                //   头像地址是 `/bfs/face/…`，之前被那句过滤直接 return 掉，
+                //   于是「看到自己头像 → 打开窗口」这一步从来没执行过
+                //   （探针里 `self face seen` 一次都没出现就是这个原因）。
+                SelfFace.refreshForAccount()
+                SelfFace.restore()
+                restoreSelfCardUrls()
+                val nowMs = System.currentTimeMillis()
+                if (SelfFace.isMine(ret)) {
+                    selfFaceSignalAt = nowMs
+                    selfNextCardArmed = true
+                    if (seqProbe.incrementAndGet() <= 80) {
+                        probe("comment_bg.txt", "SEQ FACE-MINE")
+                    }
+                    return@intercept ret
+                }
+                if (SelfFace.isFaceUrl(ret)) {
+                    if (seqProbe.incrementAndGet() <= 80) {
+                        probe("comment_bg.txt", "SEQ FACE " + ret.substringAfterLast('/').take(10))
+                    }
+                    return@intercept ret
+                }
+                if (!ret.contains("/bfs/garb/")) return@intercept ret
+                // ★ 2026-12-08：**卡面不一定是 `1080w_146h`**（那是大图变体）。
+                //   评论区右上角那张小卡可能是别的尺寸后缀，所以改成
+                //   「garb 图 且 不是头像挂件层」都算候选，并把后缀记下来核对。
+                val isPendant = ret.contains("widget-layer-avatar")
+                val isCardCandidate = !isPendant
+                if (isCardCandidate) {
+                    val suffix = ret.substringAfter('@', "(none)")
+                    if (cardSuffixSeen.add(suffix) && cardSuffixSeen.size <= 20) {
+                        probe("comment_bg.txt", "garb suffix: " + suffix)
+                    }
+                    // ★ 2026-12-08：记下最近一次卡图 hash（与头像配对学习卡号用）。
+                    lastCardHash = ret.substringBefore('?').substringBefore('@')
+                        .substringAfterLast('/').take(10)
+                    if (seqProbe.incrementAndGet() <= 80) {
+                        val small = ret.contains("@1e_1c_85q.avif") && !ret.contains("@1080w")
+                        probe(
+                            "comment_bg.txt",
+                            "SEQ CARD " + (if (small) "SMALL " else "BIG   ") + lastCardHash,
+                        )
+                    }
+                }
+                // ★★★ 2026-12-08 诊断：卡片尺寸（1080×146）的图到底由谁发起加载。
+                //   模型层全部零命中，必须靠调用栈定位真实数据源。
+                if (ret.contains("1080w_146h") && composeStackN.incrementAndGet() <= 8) {
+                    runCatching {
+                        val d = Prefs.appContext?.getExternalFilesDir("probe")
+                        if (d != null) {
+                            val sb = StringBuilder()
+                            sb.append("== ").append(ret.substringAfterLast('/')).append('\n')
+                            for (e in Thread.currentThread().stackTrace.drop(2).take(20)) {
+                                val cn = e.className
+                                if (cn.startsWith("java.") || cn.startsWith("android.os.") ||
+                                    cn.startsWith("kotlin.") || cn.startsWith("com.opensource")
+                                ) continue
+                                sb.append("   ").append(cn).append('.').append(e.methodName).append('\n')
+                            }
+                            java.io.File(d, "cardstack.txt").appendText(sb.toString())
+                        }
+                    }
+                }
+                if (!LocalGarbAssets.isOn("comment_bg")) return@intercept ret
+                // ★★★ 2026-12-08 **一次性诊断开关**：把所有非挂件的 garb 图都换成本地图。
+                //   目的：确认「评论区右上角那张卡」到底有没有走 takeImageUrl。
+                //   验证完立刻改回 false（会误伤别人，只用于定位）。
+                if (DEBUG_SWAP_ALL && !ret.contains("widget-layer-avatar")) {
+                    val local = localCardUrl()
+                    if (local != null) {
+                        if (composeHits.incrementAndGet() <= 20) {
+                            probe(
+                                "comment_bg.txt",
+                                "DEBUG swap-all from=" + ret.substringAfterLast('/').take(12) +
+                                    " @" + ret.substringAfter('@', "(none)"),
+                            )
+                        }
+                        return@intercept local
+                    }
+                }
+                // ★★★ 2026-12-08 **已验证：小卡确实走 takeImageUrl**（DEBUG_SWAP_ALL 全换成功）。
+                //   身份判定分两条：
+                //   1) **主路径：按卡号精确匹配** —— cardmap 在数据层记录了 `hash → 编号`，
+                //      这里查映射，编号 == 自己的卡号才换 ⇒ 绝不误伤别人。
+                //   2) 兜底：映射还没建立时，用「看到自己头像 → 之后第一张小卡」——
+                //      探针实证这个兜底会误伤（头像后第一张可能是别人的卡），
+                //      所以只在 `cardNumByHash` 为空时启用。
+                if (ret.contains("/bfs/garb/") && !ret.contains("widget-layer-avatar")) {
+                    // ---- 主路径：卡号精确匹配 ----
+                    if (ret.contains("@1e_1c_85q.avif") && !ret.contains("@1080w_146h")) {
+                        val hash = ret.substringBefore('?').substringBefore('@')
+                            .substringAfterLast('/').take(10)
+                        val learnedNum = cardNumByHash[hash]
+                        val mine = cardNumber()
+                        if (!learnedNum.isNullOrBlank() && mine.isNotBlank() &&
+                            stripNo(learnedNum) == mine
+                        ) {
+                            val local = localCardUrl()
+                            if (local != null) {
+                                if (composeHits.incrementAndGet() <= 3) {
+                                    probe(
+                                        "comment_bg.txt",
+                                        "compose swap -> local (num=" + learnedNum +
+                                            ") from=" + hash,
+                                    )
+                                }
+                                return@intercept local
+                            }
+                        }
+                    }
+                    // ---- 兜底：头像信号（仅在映射未建立时） ----
+                    if (selfNextCardArmed && cardNumByHash.isEmpty()) {
+                        if (ret.contains("@1e_1c_85q.avif") && !ret.contains("@1080w_146h")) {
+                            selfNextCardArmed = false
+                            val local = localCardUrl()
+                            if (local != null) {
+                                if (composeHits.incrementAndGet() <= 3) {
+                                    probe(
+                                        "comment_bg.txt",
+                                        "compose swap -> local (fallback) from=" +
+                                            ret.substringAfterLast('/').take(12),
+                                    )
+                                }
+                                return@intercept local
+                            }
+                        }
+                    }
+                }
+                return@intercept ret
+            }
+        Logger.i(TAG, "comment_bg compose image hook armed")
+        true
+    }.getOrElse {
+        Logger.w(TAG, "comment_bg compose image hook failed " + it.javaClass.simpleName)
+        false
+    }
+
+    /** 已经处理过的挂件信号（保证一次合成只换一张卡）。 */
+    @Volatile
+    private var lastSwapSignal = 0L
+
+    /** 「正在合成我这条评论」的窗口（看到自己头像后 1.2 秒内）。 */
+    fun selfWindowOpen(): Boolean {
+        val sig = selfFaceSignalAt
+        return sig != 0L && System.currentTimeMillis() - sig <= 1200L
+    }
+
+    /** 看到自己头像后，「下一张卡图」是否待换。 */
+    @Volatile
+    private var selfNextCardArmed = false
+
+    /** 看到自己头像的时间戳（身份信号，账号唯一）。 */
+    @Volatile
+    private var selfFaceSignalAt = 0L
+
+    private val faceProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 顺序采样计数（诊断：卡图与头像的先后关系）。 */
+    private val seqProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 看到「别人的头像」的采样计数（诊断）。 */
+    private val faceMissProbe = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 最近见到的卡图 URL 与时间戳（对称学习用）。 */
+    private val recentCards = ArrayList<Pair<String, Long>>()
+
+    /** 见过的 garb 图后缀（诊断：确认评论区那张小卡用的是哪个尺寸变体）。 */
+    private val cardSuffixSeen = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+    /** 通过身份判定、真正进入替换的次数（诊断）。 */
+    private val applyLog = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * 诊断落盘：日志通道在本进程里常被脱敏 / 去重，排查一律写文件
+     * （`/sdcard/Android/data/tv.danmaku.bili/files/probe/`，adb 可直接 pull）。
+     */
+    private fun probe(name: String, line: String) {
+        runCatching {
+            val d = Prefs.appContext?.getExternalFilesDir("probe") ?: return@runCatching
+            java.io.File(d, name).appendText(line + "\n")
+        }
+    }
+
+    /**
+     * **评论头像挂件（2026-12-07 定案）**：钩 `BiliComment#getPendant()`。
+     *
+     * 反编译实证（9.21，`_scratch/host921-search/.../model/BiliComment.java:397`）：
+     * ```java
+     * public UserPendant getPendant() {
+     *     Member member = this.mMember;
+     *     if (member == null || (userSailing = member.userSailing) == null) return null;
+     *     return userSailing.pendant;
+     * }
+     * ```
+     * 这是 Compose 渲染读挂件的**唯一入口**（`UserPendant` 是 Parcelable，
+     * 字段 `f16333image` 是普通 public String，可直接写）。
+     *
+     * 为什么不钩转换函数：9.21 的 `CommentRpcKt` 已不存在（反编译目录里搜不到），
+     * 所以 `patchBuiltMember` 那条链路 `protobuf Member not found`，从未生效。
+     *
+     * 只改自己的评论：`chain.thisObject` 是 `BiliComment`，读 `mMember.mMid` 比对。
+     */
+    private fun installCommentPendantGetter(xp: XposedInterface, cl: ClassLoader) {
+        val cls = runCatching {
+            Class.forName("com.bilibili.app.comm.comment2.model.BiliComment", false, cl)
+        }.getOrNull()
+        if (cls == null) {
+            Logger.w(TAG, "comment_bg pendant: BiliComment not found")
+            return
+        }
+        val m = runCatching { cls.getMethod("getFace") }.getOrNull()
+        if (m == null) {
+            Logger.w(TAG, "comment_bg pendant: getFace() not found")
+            return
+        }
+        val ok = runCatching {
+            xp.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(F, SITE, SIG + "#faceget"))
+                .intercept { chain ->
+                    val ret = chain.proceed()
+                    pendGetProbe += 1
+                    if (pendGetProbe <= 20) {
+                        // ★ 2026-12-07：Log 通道在本进程里不可靠（多次零输出），
+                        //   诊断一律落文件。
+                        runCatching {
+                            val d = com.bilipnp.app.core.config.Prefs.appContext
+                                ?.getExternalFilesDir("probe") ?: return@runCatching
+                            java.io.File(d, "getface.txt").appendText("hit " + pendGetProbe + "\n")
+                        }
+                    }
+                    // ★★ 2026-12-07 用户：「评论背景页的启用评论背景、启用皮肤编号实现」——
+                    //   **根因**：这两个开关原本只挂在 `getUserCardBg()` / `CommentRpcKt.k()`
+                    //   上，而 9.21 评论区是 **Compose 渲染**，那两条入口命中 0 次
+                    //   （见 docs/2026-12-07_评论区头像挂件排查.md）。
+                    //   `getFace()` 是每条评论必调的唯一切口，背景 / 编号 / 挂件都在这里做。
+                    //   ⚠ 不能再像原来那样「挂件没开就整条 return」——那会把背景一起挡掉。
+                    val comment = chain.thisObject ?: return@intercept ret
+                    val self = selfMid()
+                    if (self.isBlank()) return@intercept ret
+                    val mid = runCatching {
+                        val member = comment.javaClass.getField("mMember")
+                            .also { it.isAccessible = true }.get(comment)
+                        member?.javaClass?.getField("mMid")
+                            ?.also { it.isAccessible = true }?.get(member)?.toString()
+                    }.getOrNull()
+                    if (mid != self) return@intercept ret
+
+                    // ① 评论背景（本地图）+ 皮肤编号
+                    runCatching { applySelfCardBg(comment) }.onFailure {
+                        Logger.w(TAG, "applySelfCardBg fail " + it.javaClass.simpleName)
+                    }
+
+                    // ② 头像挂件（独立判断，不再抢占整条链路）
+                    if (com.bilipnp.app.feature.roam.PendantFeature.enabled()) {
+                        val url = GarbImageKeys.normalize(
+                            Prefs.string(com.bilipnp.app.feature.roam.PendantFeature.K_PENDANT_URL),
+                        )
+                        if (url.startsWith("http")) {
+                            runCatching { ensureSelfPendant(comment, cl, url) }
+                                .onFailure {
+                                    android.util.Log.e(
+                                        "BiliNP-DIAG",
+                                        "ensureSelfPendant fail " + it.javaClass.simpleName,
+                                    )
+                                }
+                        }
+                    }
+                    ret
+                }
+        }.isSuccess
+        HookRegistry.register(
+            F, SITE, SIG + "#faceget", true, ok,
+            if (ok) "armed on BiliComment#getFace" else "hook() failed",
+        )
+        Logger.i(TAG, "comment_bg pendant getter armed=" + ok)
+    }
+
+    /**
+     * 确保这条评论的模型里有 `UserPendant`，且挂件 URL 是本地那张。
+     *
+     * 结构（反编译实证）：`BiliComment.mMember` → `Member.userSailing`
+     * → `UserSailing.pendant`（`UserPendant`，字段 `f16333image`）。
+     * 三者都是 **Parcelable 普通类**（不是 protobuf），可直接 new + 反射写字段。
+     */
+    private fun ensureSelfPendant(comment: Any, cl: ClassLoader, url: String) {
+        val member = runCatching {
+            comment.javaClass.getField("mMember").also { it.isAccessible = true }.get(comment)
+        }.getOrNull() ?: return
+        val sailingField = runCatching {
+            member.javaClass.getField("userSailing").also { it.isAccessible = true }
+        }.getOrNull() ?: return
+        var sailing = runCatching { sailingField.get(member) }.getOrNull()
+        if (sailing == null) {
+            val sailingCls = runCatching {
+                Class.forName(
+                    "com.bilibili.app.comm.comment2.model.BiliComment\$UserSailing", false, cl,
+                )
+            }.getOrNull() ?: return
+            sailing = runCatching { sailingCls.getDeclaredConstructor().newInstance() }.getOrNull()
+                ?: return
+            runCatching { sailingField.set(member, sailing) }
+        }
+        val pendantField = runCatching {
+            sailing.javaClass.getField("pendant").also { it.isAccessible = true }
+        }.getOrNull() ?: return
+        var pendant = runCatching { pendantField.get(sailing) }.getOrNull()
+        if (pendant == null) {
+            val pendantCls = runCatching {
+                Class.forName(
+                    "com.bilipnp.app.feature.roam".let {
+                        "com.bilibili.app.comm.comment2.model.UserPendant"
+                    },
+                    false, cl,
+                )
+            }.getOrNull() ?: return
+            pendant = runCatching { pendantCls.getDeclaredConstructor().newInstance() }.getOrNull()
+                ?: return
+            runCatching { pendantField.set(sailing, pendant) }
+        }
+        val imgField = runCatching {
+            pendant.javaClass.getField("f16333image").also { it.isAccessible = true }
+        }.getOrNull() ?: return
+        val old = runCatching { imgField.get(pendant) as? String }.getOrNull()
+        if (old == url) return
+        if (runCatching { imgField.set(pendant, url) }.isSuccess) {
+            if (pendGetHits++ < 5) {
+                android.util.Log.e(
+                    "BiliNP-DIAG",
+                    "pendant set ok old.len=" + (old?.length ?: -1),
+                )
+            }
+        }
+    }
+
+    /**
+     * **自己那条评论的卡片背景 + 皮肤编号**（2026-12-07 实现）。
+     *
+     * 调用点：`BiliComment#getFace()` —— 9.21 评论区是 Compose 渲染，
+     * `getUserCardBg()` / `CommentRpcKt` 全部零命中；`getFace()` 是每条评论必调的切口
+     * （挂件也是在同一处打通的，见 12-07 排查文档）。
+     *
+     * 两件事一起做：
+     * 1. `userSailing.userCardBg.image` 换成本地图（[commentCard] 合成的官方 972×162 版式）；
+     * 2. 把**官方原始 URL** 记进 [selfCardUrls] —— 图片层
+     *    （`LocalGarbImageHook`）靠它精确识别"自己那张卡"，
+     *    接上原来依赖 `CommentRpcKt`（9.21 已不存在）的断链；别人的卡一律不碰。
+     *
+     * 开关只认分类自己的键：`roam.local.comment_bg.on` / `roam.local.comment_bg.badge`。
+     */
+    private fun applySelfCardBg(comment: Any) {
+        val localOn = LocalGarbAssets.isOn("comment_bg")
+        val badgeOn = Prefs.bool(K_BADGE)
+        if (!localOn && !badgeOn) return
+        // ★★ 2026-12-08：本函数现在还会从 `viewmodel/l#e(BiliComment)` 调用（**每条**评论都过），
+        //   所以身份判定必须放在这里：只改自己的评论，别人的一个字节都不碰。
+        val mid = runCatching {
+            comment.javaClass.getField("mMid").getLong(comment)
+        }.getOrDefault(-1L)
+        val self = selfMid()
+        if (self.isBlank() || mid.toString() != self) return
+        if (applyLog.incrementAndGet() <= 5) {
+            probe(
+                "comment_bg.txt",
+                "pass mid=" + mid + " localOn=" + localOn + " badgeOn=" + badgeOn +
+                    " file=" + (LocalGarbAssets.localFile("comment_bg")?.name ?: "null"),
+            )
+        }
+        val member = runCatching {
+            comment.javaClass.getField("mMember").also { it.isAccessible = true }.get(comment)
+        }.getOrNull() ?: return
+        val sailing = runCatching {
+            member.javaClass.getField("userSailing").also { it.isAccessible = true }.get(member)
+        }.getOrNull() ?: return
+        val card = runCatching {
+            sailing.javaClass.getField("userCardBg").also { it.isAccessible = true }.get(sailing)
+        }.getOrNull() ?: return
+        // 字段名双保险：dex 里是 `image`，jadx 因命名冲突把它显示成 `f16332image`。
+        val imgField = runCatching { card.javaClass.getField("image") }
+            .recoverCatching { card.javaClass.getField("f16332image") }
+            .getOrNull() ?: return
+        runCatching { imgField.isAccessible = true }
+
+        val raw = runCatching { imgField.get(card) as? String }.getOrNull()
+        if (!raw.isNullOrBlank() && raw.startsWith("http")) {
+            // 只存基址（去掉 `@缩放` / `?参数`），图片层比对才命中
+            selfCardUrls.add(GarbImageKeys.normalize(raw).substringBefore('?').substringBefore('@'))
+            // 防无限增长；清空后下一帧会重新记回来（只影响极短的一瞬）。
+            if (selfCardUrls.size > 200) selfCardUrls.clear()
+        }
+
+        if (localOn) {
+            val f = commentCard()
+                ?: LocalGarbAssets.ensureLocalFile("comment_bg")
+                ?: LocalGarbAssets.ensureLocalFile("card_bg")
+            if (f != null) {
+                val want = "file://" + f.absolutePath
+                if (raw != want) {
+                    runCatching { imgField.set(card, want) }.onSuccess {
+                        if (cardSetHits++ < 5) Logger.i(TAG, "comment_bg model set ok")
+                    }
+                }
+            }
+        }
+        if (badgeOn) patchFan(card)
+    }
+
+    /**
+     * 皮肤编号：`UserCardBg.Fan.numDesc` + `isFan`。
+     *
+     * ★ 2026-12-07 反编译实证（`_scratch/host921-search/.../model/UserCardBg.java`）：
+     *   `Fan.isFan` 在 dex 里是 **int**（`public int isFan;` / `@JSONField(name="is_fan")`），
+     *   不是 boolean。旧的 `setBoolean` 每次都抛 IllegalArgumentException 被 runCatching
+     *   吞掉 ⇒「启用皮肤编号」看起来打开了却永远没有编号。
+     *   这里按字段**真实类型**写，boolean / int 两种宿主都能覆盖。
+     */
+    private fun patchFan(card: Any) {
+        val num = number()
+        if (num.isBlank()) return
+        runCatching {
+            val fanField = card.javaClass.getField("fan").also { it.isAccessible = true }
+            var fan = fanField.get(card)
+            if (fan == null) {
+                val fanCls = Class.forName(CARD + "\$Fan", false, card.javaClass.classLoader)
+                fan = fanCls.getDeclaredConstructor().newInstance()
+                fanField.set(card, fan)
+            }
+            val fc = fan!!.javaClass
+            runCatching {
+                fc.getField("numDesc").also { it.isAccessible = true }.set(fan, num)
+            }
+            runCatching {
+                val f = fc.getField("isFan").also { it.isAccessible = true }
+                when (f.type) {
+                    Int::class.javaPrimitiveType, Integer::class.java -> f.setInt(fan, 1)
+                    java.lang.Boolean.TYPE, java.lang.Boolean::class.java -> f.setBoolean(fan, true)
+                }
+            }
+            runCatching {
+                val colorField = fc.getField("color").also { it.isAccessible = true }
+                if ((colorField.get(fan) as? String).isNullOrBlank()) {
+                    colorField.set(fan, DEFAULT_FAN_COLOR)
+                }
+            }
+            if (badgeHits++ < 5) Logger.i(TAG, "comment_bg badge set num=" + num)
+        }.onFailure { Logger.w(TAG, "comment_bg badge failed " + it.javaClass.simpleName) }
+    }
+
+    /** 模型层换图成功次数（诊断）。 */
+    @Volatile
+    private var cardSetHits = 0
+
+    /** 编号写入次数（诊断）。 */
+    @Volatile
+    private var badgeHits = 0
+
+    /** `getPendant` 命中计数。 */
+    @Volatile
+    private var pendGetProbe = 0
+
+    /** 挂件替换成功次数。 */
+    @Volatile
+    private var pendGetHits = 0
+
+    /**
+     * **评论头像挂件**：改 `BiliComment$Member.userSailing.pendant`（`UserPendant`）。
+     *
+     * 反编译实证（9.21）：
+     * ```
+     * BiliComment$Member
+     *   public UserSailing userSailing;        // JSONField "user_sailing"
+     * UserSailing
+     *   @JSONField(name="pendant") public UserPendant pendant;
+     * UserPendant
+     *   public String f16333image;             // ← 挂件图 URL
+     * ```
+     * 评论列表是 Compose 渲染，protobuf getter 零命中，渲染读的就是这里。
+     *
+     * 只改自己那条（调用方已按 `mMid` 判过身份）。
+     */
+    private fun patchPendant(sailing: Any?) {
+        if (sailing == null) return
+        val url = com.bilipnp.app.feature.roam.GarbImageKeys
+            .normalize(Prefs.string(com.bilipnp.app.feature.roam.PendantFeature.K_PENDANT_URL))
+        if (!url.startsWith("http")) return
+        if (!Prefs.bool(com.bilipnp.app.feature.roam.PendantFeature.K_PENDANT_ON) &&
+            !Prefs.bool("roam.on.pendant")
+        ) {
+            return
+        }
+        // ★★ 2026-12-07：模型里的 `UserSailing` 是 **protobuf 生成类**
+        //   （`com.bapis.bilibili.vas.garb.model.UserSailing`，extends GeneratedMessageLite），
+        //   字段不可直接反射写；protobuf 的正确改法是
+        //   `toBuilder()` → `setPendant(...)` → `build()`，再把新对象写回
+        //   `BiliComment$Member.userSailing`（该字段是普通 public 字段，可写）。
+        val curP = runCatching { sailing.javaClass.getMethod("getPendant").invoke(sailing) }
+            .getOrNull()
+        val curImg = curP?.let {
+            runCatching { it.javaClass.getMethod("getImage").invoke(it) as? String }.getOrNull()
+        }
+        if (curImg == url) return
+
+        val pendantCls = runCatching {
+            Class.forName(
+                "com.bapis.bilibili.vas.garb.model.UserPendant", false,
+                sailing.javaClass.classLoader,
+            )
+        }.getOrNull() ?: return
+
+        val newPendant = runCatching {
+            val builder = if (curP != null) {
+                curP.javaClass.getMethod("toBuilder").invoke(curP)
+            } else {
+                pendantCls.getMethod("newBuilder").invoke(null)
+            }
+            builder.javaClass.getMethod("setImage", String::class.java).invoke(builder, url)
+            builder.javaClass.getMethod("build").invoke(builder)
+        }.getOrNull() ?: return
+
+        val freshSailing = runCatching {
+            val sb = sailing.javaClass.getMethod("toBuilder").invoke(sailing)
+            sb.javaClass.getMethod("setPendant", pendantCls).invoke(sb, newPendant)
+            sb.javaClass.getMethod("build").invoke(sb)
+        }.getOrNull() ?: return
+
+        pendingSailing = freshSailing
+        if (pendantHits++ < 5) {
+            Logger.i(TAG, "comment_bg pendant built (cur.len=" + (curImg?.length ?: -1) + ")")
+        }
+    }
+
+    /** 待写回 `Member.userSailing` 的新对象（[patchPendant] 产出）。 */
+    @Volatile
+    private var pendingSailing: Any? = null
+
+    @Volatile
+    private var pendantHits = 0
+
+    /** 打印评论 item 里 card_pendant / fans_id 的屏幕坐标（一次即可）。 */    private fun dumpCardGeometry(holder: Any?) {
         if (holder == null) return
         if (geomLogged) return
         geomLogged = true
@@ -991,6 +2372,15 @@ internal object CommentBgLocalHook {
     /** 自己的 mid（缓存）。 */
     private fun selfMid(): String {
         if (selfMidCache.isNotBlank()) return selfMidCache
+        // ★★ 2026-12-08：**先走统一实现**（BiliAccounts.get(ctx).mid()）——
+        //   原来的 BiliAccountInfo 三条路径在 9.21 全部抛异常（真机日志实证
+        //   `InvocationTargetException`），mid 恒空 ⇒ 评论背景 / 编号整条静默失效。
+        runCatching { SelfMid.get() }.getOrNull()
+            ?.takeIf { it.isNotBlank() && it != "0" }
+            ?.let {
+                selfMidCache = it
+                return it
+            }
         for (name in listOf(
             // ★ 2026-11-14 14:20 用 smali 核实过的真实包名（原来的猜法全错）：
             //   类 = com.bilibili.lib.accountinfo.BiliAccountInfo
@@ -1013,6 +2403,14 @@ internal object CommentBgLocalHook {
             if (selfProbe++ < 6) Logger.i(TAG, "comment_bg selfMid " + step)
             if (selfMidCache.isNotBlank()) return selfMidCache
         }
+        // ★ 2026-12-07：兜底走统一实现（空间头图同款），避免这里取不到 mid
+        //   时整条「评论背景 / 皮肤编号」链路静默失效。
+        runCatching { SelfMid.get() }.getOrNull()
+            ?.takeIf { it.isNotBlank() && it != "0" }
+            ?.let {
+                selfMidCache = it
+                Logger.i(TAG, "comment_bg selfMid via SelfMid=" + it.length)
+            }
         return selfMidCache
     }
 
@@ -1029,6 +2427,14 @@ internal object CommentBgLocalHook {
     private fun patch(card: Any?) {
         if (card == null) return
         if (card.javaClass.name != CARD) return
+        val callNo = getterHits.incrementAndGet()
+        if (callNo <= 3) {
+            probe(
+                "comment_bg.txt",
+                "getUserCardBg #" + callNo + " on=" + LocalGarbAssets.isOn("comment_bg") +
+                    " badge=" + Prefs.bool(K_BADGE),
+            )
+        }
 
         // ★★★ 2026-11-17 03:20 **「评论区不替换」的根因就是这一行**：
         //   原来只认 `card` 的开关，而「评论背景」页应用时写的是 `comment_bg` 的开关
@@ -1044,6 +2450,12 @@ internal object CommentBgLocalHook {
         val rawImage = runCatching {
             card.javaClass.getField("image").get(card) as? String
         }.getOrNull().orEmpty()
+        // ★ 2026-12-07：把官方原始地址记下来，图片层（LocalGarbImageHook）靠它
+        //   精确识别「自己那张卡」，别人的卡一律不碰。
+        if (rawImage.startsWith("http")) {
+            selfCardUrls.add(GarbImageKeys.normalize(rawImage).substringBefore('?').substringBefore('@'))
+            if (selfCardUrls.size > 200) selfCardUrls.clear()
+        }
         // 自己的评论：即使官方那条 image 为空也给他加上（用户要的是
         // 「自己的评论背景被修改」——没有就补上）
         if (rawImage.isBlank()) {
@@ -1098,29 +2510,31 @@ internal object CommentBgLocalHook {
                 }.onFailure { Logger.w(TAG, "comment_bg set image failed " + it.javaClass.simpleName) }
             }
         }
-        if (badgeOn) {   // 2026-11-15 06:30 用户：「改编号启用了」—— 改在 k() 的 after（官方时机），不碰 Observable，不会再崩
-            val num = number()
-            if (num.isNotBlank()) {
-                runCatching {
-                    val fanField = card.javaClass.getField("fan")
-                    var fan = fanField.get(card)
-                    if (fan == null) {
-                        val fanCls = Class.forName(CARD + "\$Fan", false, card.javaClass.classLoader)
-                        fan = fanCls.getDeclaredConstructor().newInstance()
-                        fanField.set(card, fan)
-                    }
-                    val fc = fan!!.javaClass
-                    runCatching { fc.getField("numDesc").set(fan, num) }
-                    runCatching { fc.getField("isFan").setBoolean(fan, true) }
-                    runCatching {
-                        val colorField = fc.getField("color")
-                        val cur = colorField.get(fan) as? String
-                        if (cur.isNullOrBlank()) colorField.set(fan, DEFAULT_FAN_COLOR)
-                    }
-                }.onFailure { Logger.w(TAG, "comment_bg badge failed " + it.javaClass.simpleName) }
-            }
+        if (badgeOn) {
+            // ★ 2026-12-07：编号写入统一走 [patchFan]。
+            //   原来是内联的一段 `setBoolean("isFan")`，而 9.21 的 `Fan.isFan` 是 **int**
+            //   ⇒ 每次抛 IllegalArgumentException 被吞，「启用皮肤编号」等于没实现。
+            patchFan(card)
         }
     }
+
+    /**
+     * 卡片编号（用于识别「自己那张卡」）。
+     *
+     * ★ 2026-12-08 **自适应**：真实卡号由 [installProtoCardRecorder] 从
+     *   `ReplyInfo#getMemberV2().getGarb().getCardNumber()` 自动学习写回，
+     *   换手机 / 换账号都会重新学到，**不写死任何值**。
+     *
+     * 配置为空时返回空串（而不是回落到空间头图那个随机编号）——
+     * 空串会让调用方跳过替换，等学到真实卡号后自然命中。
+     */
+    private fun cardNumber(): String {
+        val own = Prefs.string(K_CARD_NUMBER).trim()
+        return if (own.isNotBlank()) stripNo(own) else ""
+    }
+
+    /** 「评论背景 → 卡片编号」配置键（留空 = 用空间头图那个编号）。 */
+    const val K_CARD_NUMBER = "roam.comment_bg.card_number"
 
     /** 编号：和空间头图用同一个值（留空就随机一个并存回，保证两处一致）。 */
     private fun number(): String {

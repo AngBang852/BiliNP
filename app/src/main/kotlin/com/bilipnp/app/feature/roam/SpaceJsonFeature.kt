@@ -36,17 +36,28 @@ internal object SpaceJsonFeature {
      */
     internal fun needSpaceRewrite(): Boolean =
         ignoreBlacklistOn() || SpaceCoverOverride.enabled() || SpaceCleanPolicy.enabled() ||
-            CopyGuardFeature.enabledForSpace() || FestivalThemePolicy.enabled()
+            CopyGuardFeature.enabledForSpace() || FestivalThemePolicy.enabled() ||
+            // ★ 2026-12-07：装扮名称/编号两个开关也需要这条通道
+            //   （关掉头图但只想改名称编号时，钩子也必须装上）。
+            com.bilipnp.app.core.config.Prefs.bool(SpaceCoverImageHook.K_NAME_OFF) ||
+            com.bilipnp.app.core.config.Prefs.bool(SpaceCoverImageHook.K_NAME_CUSTOM) ||
+            // ★ 2026-12-07：头像挂件在空间页也要生效（用户：「空间页、动态、评论区
+            //   都还是原来的」），这条通道必须为它挂上。
+            PendantFeature.enabled()
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: XposedInterface, cl: ClassLoader, forceOn: Boolean = false) {
         statuses.clear()
+        // ★★ 2026-12-07：entry-only 宿主（9.21）的早装发生在 `onPackageLoaded`，
+        //   此刻 Prefs 还没 init ⇒ `needSpaceRewrite()` 恒 false ⇒ 钩子不装，
+        //   空间 JSON 从不改写（连带「官方挂件 URL」也记不到）。
+        //   `forceOn=true` 时**无条件挂上**，各分支在 rewrite 里逐次现查开关。
         var outcome = OkHttpJsonRewrite.arm(
             xp = xp,
             cl = cl,
             feature = F,
             site = SpaceJsonPolicy.SITE,
             sig = SpaceJsonPolicy.SIG,
-            on = needSpaceRewrite(),
+            on = forceOn || needSpaceRewrite(),
             path = SpaceJsonPolicy.PATH_SPACE,
             tag = "space json",
             isTarget = SpaceJsonPolicy::isSpace,
@@ -54,7 +65,7 @@ internal object SpaceJsonFeature {
         )
         // 9.20+：旧的 moss okhttp interceptor 类已消失，改挂 RuntimeHelper#getOkhttpWrapper 的
         // MossOkHttpBridge；这里只在旧路径没装上时补，避免同一响应被改写两次。
-        if (!outcome.armed && needSpaceRewrite()) {
+        if (!outcome.armed && (forceOn || needSpaceRewrite())) {
             val bridge = runCatching { MossOkHttpBridge.install(xp, cl) }.getOrDefault(false)
             if (bridge) {
                 MossOkHttpBridge.add("space_json") { response ->
@@ -84,6 +95,8 @@ internal object SpaceJsonFeature {
         // 2026-12-04：顺手缓存空间页昵称/签名，供「长按自由复制」在纯 Compose 空间页使用。
         // 只读，不改响应；字段解析见 [SpaceIdentity]。
         SpaceIdentity.observe(text)
+        // 2026-12-07：顺手判定「这是不是自己的空间」——空间头图只替换自己的空间。
+        runCatching { SpaceHeaderWebHook.observeSpaceJson(text) }
         return SpaceJsonPolicy.rewrite(text)
     }
 

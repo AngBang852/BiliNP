@@ -185,6 +185,10 @@ object RoamFeature {
         runCatching { SpaceCoverImageHook.install(xp, cl) }
             .onFailure { Logger.w("roam", "space_cover install failed: " + it.javaClass.simpleName) }
 
+        // ---- 2026-12-07：9.21 空间页是 H5（HiloWebView），原生锚点不存在，改网页层替换 ----
+        runCatching { SpaceHeaderWebHook.install(xp, cl) }
+            .onFailure { Logger.w("roam", "space_cover_web install failed: " + it.javaClass.simpleName) }
+
         // ---- 2026-11-14：五类部件的本地替换（评论背景/动态卡片/点赞/加载/进度条） ----
         runCatching { LocalGarbImageHook.install(xp, cl) }
             .onFailure { Logger.w("roam", "local_garb_img install failed: " + it.javaClass.simpleName) }

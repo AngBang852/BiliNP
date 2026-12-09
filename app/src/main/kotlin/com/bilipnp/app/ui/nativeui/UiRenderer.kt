@@ -1329,10 +1329,24 @@ internal object UiRenderer {
         val wideNow = node.wide ||
             node.key.contains("comment") ||
             node.key.contains(":card")
-        val size = if (wideNow) NativeUi.px(ctx, 176) else NativeUi.px(ctx, 48)   // 11-16 用户：缩略图太小看不清 → 96→192
-        val sizeH = if (wideNow) NativeUi.px(ctx, 29) else NativeUi.px(ctx, 48)
+        // ★★★ 2026-12-07 用户：「缩略图变成长条了缩略图都显示不全」——
+        //   **根因**：宽条框只有 176×29（约 6:1），而 `ensureLocalThumb` 输出的缩略图
+        //   是 160×90（16:9）或 96×96 方图，再叠加 CENTER_CROP ⇒ 上下被裁掉，
+        //   只剩中间一条，图案当然显示不全。
+        //   现在：宽条框按 16:9 给足高度（176×99），并改用 FIT_CENTER
+        //   —— 任何比例的图都**完整装入**，绝不裁切。
+        // ★★★ 2026-12-08 用户：「评论背景缩略图还是太宽了」——
+        //   直接**对齐头像挂件那一行**：方框 48×48，`FIT_CENTER` 完整装入。
+        //   评论背景是 6:1 横条，装进方框后是居中一条（完整、不裁），
+        //   行高与挂件页完全一致，不再顶宽列表。
+        val size = NativeUi.px(ctx, 48)
+        val sizeH = NativeUi.px(ctx, 48)
         val thumb = android.widget.ImageView(ctx).apply {
-            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            scaleType = if (wideNow) {
+                android.widget.ImageView.ScaleType.FIT_CENTER
+            } else {
+                android.widget.ImageView.ScaleType.CENTER_CROP
+            }
             background = GradientDrawable().apply {
                 cornerRadius = NativeUi.px(ctx, 8).toFloat()
                 setColor(UiTheme.blend(UiTheme.container(ctx), UiTheme.text(ctx), .10f))

@@ -41,6 +41,11 @@ object Logger {
     private val PLAIN_TAGS = setOf(
         "gate", "lifecycle", "resolve", "config", "hook",
         "entry", "sponsor", "quality", "adblock", "roam", "compat", "ui", "unlock", "unlock.proxy", "unlock.parse", "webui",
+        // 2026-12-09 视频补帧：不在这里的话 `fx memc` 会被降级成 `<redacted len=.. sha=..>`，
+        // 真机上就看不出装没装上、为什么停 —— 这条通道必须能读原文。
+        "fx memc",
+        // 2026-12-09 视频超分：理由同上，不白名单化会被降级成 <redacted>
+        "fx sr",
     )
 
     /** ≥15 位连续数字：疑似 UID / cid / 手机号 / 时间戳串，禁止明文。 */

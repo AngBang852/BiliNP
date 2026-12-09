@@ -13,6 +13,7 @@ import com.bilipnp.app.feature.entry.menu.BottomBarMenu
 import com.bilipnp.app.feature.entry.menu.DynamicMenu
 import com.bilipnp.app.feature.entry.menu.HomeFilterKeywordMenu
 import com.bilipnp.app.feature.entry.menu.HomeFilterMenu
+import com.bilipnp.app.feature.entry.menu.FxMemcMenu
 import com.bilipnp.app.feature.entry.menu.HomeMenu
 import com.bilipnp.app.feature.entry.menu.HomeTabMenu
 import com.bilipnp.app.feature.entry.menu.LiveMenu
@@ -25,6 +26,7 @@ import com.bilipnp.app.feature.entry.menu.RootMenu
 import com.bilipnp.app.feature.entry.menu.SearchMenu
 import com.bilipnp.app.feature.entry.menu.SpaceMenu
 import com.bilipnp.app.feature.entry.menu.SponsorMenu
+import com.bilipnp.app.feature.entry.menu.SrMenu
 import com.bilipnp.app.feature.entry.menu.SponsorServerMenu
 import com.bilipnp.app.feature.entry.menu.VideoMenu
 
@@ -116,6 +118,10 @@ internal object ModuleMenu {
         when (featureId) {
             null -> block("root") { RootMenu.addRootNav(screen, ctx, cl) }
             MenuKit.PAGE_PLAYER -> block(MenuKit.PAGE_PLAYER) { PlayerMenu.fill(screen, ctx, cl) }
+            // 「播放器 → 视频补帧」子页（2026-12-09）
+            MenuKit.PAGE_FX_MEMC -> block(MenuKit.PAGE_FX_MEMC) { FxMemcMenu.fill(screen, ctx, cl) }
+            // 「播放器 → 视频超分」子页（2026-12-09）
+            MenuKit.PAGE_FX_SR -> block(MenuKit.PAGE_FX_SR) { SrMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_HOME -> block(MenuKit.PAGE_HOME) { HomeMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_BOTTOM_ITEMS -> block(MenuKit.PAGE_BOTTOM_ITEMS) {
                 BottomBarMenu.fill(screen, ctx, cl)

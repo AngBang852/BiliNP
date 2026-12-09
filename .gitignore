@@ -39,6 +39,9 @@ tools/fonts/
 # ---- One-off local probe scripts ----
 tools/_*
 
+# 2026-12-09：根目录的一次性取证截图（_scratch_crop_bottom.jpg / _scratch_delogo_bottom.jpg）
+_scratch_*
+
 # ---- OS metadata ----
 .DS_Store
 Thumbs.db

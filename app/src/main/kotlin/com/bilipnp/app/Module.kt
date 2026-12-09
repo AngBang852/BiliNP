@@ -174,6 +174,45 @@ class Module : XposedModule() {
             //   开关在拦截器里逐次现查（此刻 Prefs 还没 init）。
             runCatching { com.bilipnp.app.feature.roam.PendantFeature.install(this, cl) }
                 .onFailure { Logger.w("lifecycle", "entry-only pendant early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-07 用户：「空间头图应用还未生效」——同挂件的根因：
+            //   9.21 的空间页是 H5（`LocalAuthorSpaceActivity` + `HiloWebView`），
+            //   头图替换走 `HiloClient#shouldInterceptRequest` + `onPageFinished` 注入 JS；
+            //   而这条只挂在 `RoamFeature.install()` 里，entry-only 宿主不跑它 ⇒ 从来没装过。
+            //   只用 Class.forName + 反射（零 DexKit 依赖），开关在拦截器里现查。
+            runCatching { com.bilipnp.app.feature.roam.SpaceHeaderWebHook.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only space header web early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-07 用户：「评论还没改」——**同挂件的根因**：
+            //   `CommentBgLocalHook.install()` 只被 `RoamFeature.install()` 调用，
+            //   而 entry-only 宿主（9.21）不跑它 ⇒ 评论区的钩子（含评论头像挂件
+            //   `patchBuiltMember` 里的 `patchPendant`）从来没装过。
+            //   它只用 Class.forName + 反射，符合早装标准。
+            runCatching { com.bilipnp.app.feature.roam.CommentBgLocalHook.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only comment bg early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-07 评论头像挂件：评论列表是 Compose 渲染，所有 View/getter 钩子
+            //   实测零命中 ⇒ 改在 **okhttp 响应 JSON** 层（与空间头图同一条通道）。
+            runCatching { com.bilipnp.app.feature.roam.CommentPendantJson.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only comment pendant early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-07：空间 JSON 改写必须**早装且强制挂上** ——
+            //   早装时 Prefs 还没 init，`needSpaceRewrite()` 恒 false 会导致钩子不装；
+            //   而这条通道还负责「记下你自己那份官方挂件 URL」
+            //   （评论区 Compose 渲染只能按该 URL 精确替换，见 PendantFeature）。
+            runCatching { com.bilipnp.app.feature.roam.SpaceJsonFeature.install(this, cl, forceOn = true) }
+                .onFailure { Logger.w("lifecycle", "entry-only space json early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-08 用户：「长按私信界面、评论界面的表情按钮没有弹出表情界面」——**根因**：
+            //   `EmotePanelHook.install()` 只被 `RoamFeature.install()` 调用，
+            //   而 entry-only 宿主（9.21）不跑它 ⇒ 长按钩子从来没装过。
+            //   它只用 Class.forName + 反射（零 DexKit 依赖），
+            //   「启用表情」开关在长按回调里逐次现查（此刻 Prefs 可能还没 init）。
+            runCatching { com.bilipnp.app.feature.roam.EmotePanelHook.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only emote panel early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-08 用户方案：评论 / 私信界面挂**可拖动浮动按钮**。
+            //   9.21 评论区是 Compose，原生表情按钮所有 View 钩子零命中；
+            //   浮动按钮直接挂 decorView，不依赖宿主任何控件。
+            runCatching { com.bilipnp.app.feature.roam.EmoteFloatButton.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only emote float early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-09：评论区插入图片（`CommentImageSetLayout#t0` 拿输入框模型 `l.k`）。
+            runCatching { com.bilipnp.app.feature.roam.EmoteCommentHelper.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only emote comment early failed: ${it.javaClass.simpleName}") }
         }
         val earlyAllowed: Set<String> =
             if (entryOnlyHost) emptySet()
@@ -432,6 +471,13 @@ class Module : XposedModule() {
                             .onFailure { Logger.e("hook", "live qn field 9.21 install failed", it) }
                         runCatching { com.bilipnp.app.feature.roam.DynGoodsViewFeature.install(this, cl) }
                             .onFailure { Logger.e("hook", "dyn goods view install failed", it) }
+                        // ★ 2026-12-09：视频补帧（IJKPlayerExternalRender.drawFrame 后置帧混合）。
+                        //   常装钩、开关在拦截器里现查，所以这里不判 Prefs（装钩期它还没 init）。
+                        runCatching { com.bilipnp.app.feature.video.FxMemcFeature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "fx memc install failed", it) }
+                        // ★ 2026-12-09：视频超分（同一锚点 drawFrame 的后置重采样）。
+                        runCatching { com.bilipnp.app.feature.video.FxSrFeature.install(this, cl) }
+                            .onFailure { Logger.e("hook", "fx sr install failed", it) }
                     }
                     if (HookRegistry.FEATURE_COMPAT in allowed) {
                         runCatching { CompatFeature.installDecoder921(this, cl) }
@@ -692,6 +738,10 @@ class Module : XposedModule() {
 
         if (HookRegistry.FEATURE_ROAM in allowed) {
             install("roam") { RoamFeature.install(this, cl, ctx) }
+            // 2026-12-09：视频补帧（7.4.0 ~ 9.20 主线）。
+            install("roam.memc") { com.bilipnp.app.feature.video.FxMemcFeature.install(this, cl) }
+            // 2026-12-09：视频超分（7.4.0 ~ 9.20 主线）。
+            install("roam.sr") { com.bilipnp.app.feature.video.FxSrFeature.install(this, cl) }
             // 2026-11-05：节日主题
             install("roam.festival") { FestivalThemeFeature.install(this, cl) }
             // 2026-11-06：宿主内菜单的选图/选字体结果回收（B 站进程没有我们的 Activity）

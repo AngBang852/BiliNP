@@ -243,14 +243,47 @@ internal object BeautySubMenus {
         // ★ 2026-11-13：挂件有两个开关键（页面写 `roam.on.pendant`、功能读
         //   `roam.pendant_on`），以前各写各的 → 开关是假的。这里统一读写功能真正认的键；
         //   `key` 仍用页面寻址键（WebUI 靠它找节点调 read/write）。
-        val onKey = if (cat == "pendant") PendantFeature.K_PENDANT_ON else com.bilipnp.app.feature.roam.LocalGarbAssets.ifGarbCat(cat)
+        // ★★ 2026-12-07 用户：「我开关关了怎么还替换头图呢？」——**根因**：
+        //   这一行对 `space_bg` 写的是通用键 `roam.on.space_bg`，而功能读的是
+        //   `roam.space_bg_local_on`，两键互不相干 ⇒ 关开关不生效。
+        //   现在 `space_bg` 的开关**同时写两个键**（页面键 + 功能键），
+        //   保证关掉即停、打开即用。
+        val onKey = when (cat) {
+            "pendant" -> PendantFeature.K_PENDANT_ON
+            "space_bg" -> com.bilipnp.app.feature.roam.SpaceCoverOverride.K_ON
+            else -> com.bilipnp.app.feature.roam.LocalGarbAssets.ifGarbCat(cat)
+        }
+        // ★★ 2026-12-07 用户：「评论背景页的启用评论背景实现」——
+        //   这行原来 `read` 只读功能键、`write` 只写功能键，于是：
+        //   ① 本地键不存在而历史键 `roam.on.comment_bg=true` 时，界面显示「关」、
+        //      `LocalGarbAssets.isOn()` 却回落到 true ⇒ 看着关了其实还在替换；
+        //   ② 关掉后 `roam.on.<cat>` 仍留着 true，深浅两份键各说各话。
+        //   现在：`read` 走 `isOn()`（它优先认显式本地键），`write` 两键同写。
+        val garbCat = com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(
+            com.bilipnp.app.feature.roam.LocalGarbAssets.canonCat(cat),
+        )
         nodes.add(
             UiNode.Switch(
                 title = "启用" + label,
                 key = "roam.on." + cat,
-                summary = "",
-                read = { Prefs.bool(onKey) },
-                write = { Prefs.putLocal(onKey, it) },
+                summary = when (cat) {
+                    "comment_bg" -> "只替换自己评论的卡片背景，别人的评论不受影响"
+                    "card" -> "只替换自己的动态卡片"
+                    else -> ""
+                },
+                read = {
+                    if (garbCat) com.bilipnp.app.feature.roam.LocalGarbAssets.isOn(cat)
+                    else Prefs.bool(onKey)
+                },
+                write = {
+                    Prefs.putLocal(onKey, it)
+                    // 页面键与功能键同步：关掉就是真停，不会被人读错
+                    if (garbCat) Prefs.putLocal("roam.on." + cat, it)
+                    // space_bg 专用键
+                    if (cat == "space_bg") {
+                        Prefs.putLocal(com.bilipnp.app.feature.roam.SpaceCoverOverride.K_PAGE_ON, it)
+                    }
+                },
             ),
         )
         // ★ 2026-11-23：评论背景 / 动态卡片都有「启用皮肤编号」——
@@ -268,6 +301,30 @@ internal object BeautySubMenus {
                     summary = "",
                     read = { Prefs.bool(badgeKey) },
                     write = { Prefs.putLocal(badgeKey, it) },
+                ),
+            )
+        }
+        // ★ 2026-12-08 用户：「评论背景还是没变」——
+        //   **根因**：模块里那个编号是随机占位（`roam.space_cover_number`），
+        //   和真实卡片编号（如 `101139`）对不上，卡面映射永远不命中。
+        //   这里给评论背景单独一个「卡片编号」：填你自己评论卡片上的数字即可
+        //   （留空 = 沿用空间头图那个编号）。
+        if (cat == "comment_bg") {
+            nodes.add(
+                UiNode.Text(
+                    title = "卡片编号",
+                    key = "beauty:comment_bg_number",
+                    summary = "填你自己评论卡片上的数字（如 101139），用于只替换自己那张卡",
+                    hint = "101139",
+                    enabledKey = null,
+                    lines = 1,
+                    read = { Prefs.string(com.bilipnp.app.feature.roam.CommentBgLocalHook.K_CARD_NUMBER) },
+                    write = {
+                        Prefs.putLocal(
+                            com.bilipnp.app.feature.roam.CommentBgLocalHook.K_CARD_NUMBER,
+                            it.trim(),
+                        )
+                    },
                 ),
             )
         }
@@ -297,7 +354,10 @@ internal object BeautySubMenus {
         val curSrc = Prefs.string("roam.local." + canonCat(cat) + ".src")
         val curEntry = curList.firstOrNull { sameLocalSrc(it.optString("url"), curSrc) }
             ?: curList.firstOrNull()
-        if (current.isNotBlank() || curEntry != null) {
+        // ★ 2026-12-08 用户：「启用表情下面不用出现当前表情了」——
+        //   表情页只保留「启用表情」开关 + 本地表情包列表，不再显示「当前表情」缩略图。
+        if (cat != "emoji") {
+            if (current.isNotBlank() || curEntry != null) {
             // ★ 2026-11-22：状态必须读功能真正认的键（`roam.local.<cat>.on`）。
             //   原来读 `roam.on.<cat>`，而开关写的是 local 键 ⇒ 永远显示「开关未开」。
             val onNow = if (com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(canonCat(cat))) {
@@ -326,26 +386,32 @@ internal object BeautySubMenus {
                     // ensureLocalThumb（那一步会把它再裁成 160×90，宽图就变形了）。
                     url = if (current.startsWith("data:")) current
                     else ensureLocalThumb(ctx, com.bilipnp.app.feature.roam.GarbImageKeys.normalize(current)),
+                    // ★ 2026-12-07 用户：「点缩略图要能一样显示大图」——
+                    //   空间头图的当前项接 previewMedia：静图看大图、动图（本地 mp4）循环播放。
+                    preview = if (cat == "space_bg") {
+                        val motion = com.bilipnp.app.feature.roam.SpaceCoverOverride.localMotionFile()
+                        val fn: () -> Unit = {
+                            previewMedia(
+                                ctx,
+                                "当前" + label,
+                                current,
+                                motion?.let { "file://" + it.absolutePath }.orEmpty(),
+                            )
+                        }
+                        fn
+                    } else null,
                     items = emptyList(),
                 ),
             )
         } else {
             nodes.add(UiNode.Note("当前" + label + "：未设置"))
         }
-        // ★ 2026-11-13 用户三项需求（只对「空间头图」子页）：
-        //   1) 普通头图也能下拉全屏（宿主要求 gagrb != null，见 SpaceCoverImageHook#enablePull）
-        //   2) 关闭装扮名称编号 / 3) 自定义装扮名称编号（两者互斥，可同时关闭）
+        }
+        // ★ 2026-12-07 用户：「把里面的头图下拉全屏删了，这个不要了不做全屏了」——
+        //   「头图下拉全屏」开关已删除，SpaceCoverImageHook 里的下拉/全屏代码也一并移除。
+        //   只保留「装扮名称编号」两项。
         if (cat == "space_bg") {
             val hook = com.bilipnp.app.feature.roam.SpaceCoverImageHook
-            nodes.add(
-                UiNode.Switch(
-                    title = "头图下拉全屏",
-                    key = "beauty:space_pull",
-                    summary = "没买粉丝头图装扮时，普通头图也能下拉全屏",
-                    read = { Prefs.bool(hook.K_PULL) },
-                    write = { Prefs.putLocal(hook.K_PULL, it) },
-                ),
-            )
             nodes.add(
                 UiNode.Switch(
                     title = "关闭装扮名称编号",
@@ -445,25 +511,105 @@ internal object BeautySubMenus {
                                     .normalize(url)
                             },
                         )),
-                        items = listOf(
-                            UiNode.Buttons.Item(label = "应用") {
-                                applySavedItem(ctx, cat, name, url, entry.optString("thumb"))
-                            },
-                            UiNode.Buttons.Item(label = "删除", danger = true) {
-                                confirmDelete(ctx, name) { _ ->
-                                    // ★★ 2026-12-04 修（审核 P1-61）：原来用**渲染时捕获的下标 `i`**
-                                    //   去 `list.removeAt(i)`。而 `rememberCat` / `applyLocalGarb`
-                                    //   会 `add(0, …)` 置顶插入 —— 渲染之后只要应用过新条目，
-                                    //   同一个下标就指向**另一条记录**，删掉的是别人的主题。
-                                    //   改成按 url 精确匹配（重复 url 一并清掉更安全）。
-                                    val list = catList(canonCat(cat)).toMutableList()
-                                    val removed = list.removeAll { it.optString("url") == url }
-                                    saveCatList(canonCat(cat), list)
-                                    MenuKit.toast(ctx, if (removed) "已移除" else "这条已不在列表里")
-                                    refresh()
-                                }
-                            },
-                        ),
+                        // ★ 2026-12-07：空间头图列表项也能点开看大图。
+                        //   **用记录自己的源文件（`url`，file://…/src/xxx.img）**，
+                        //   不要用 `thumb` —— 那是 256px 缩略图，放大就是糊的。
+                        //   动图：只有文件真的在才播，否则退回静图（不播错的视频）。
+                        preview = if (cat == "space_bg") {
+                            val fn: () -> Unit = {
+                                previewMedia(
+                                    ctx,
+                                    name,
+                                    url,
+                                    entry.optString("anim")
+                                        .takeIf { motionFileExists(it) }.orEmpty(),
+                                )
+                            }
+                            fn
+                        } else null,
+                        items = buildList {
+                            // ★★ 2026-12-07 用户：「空间头图是点应用后弹对话框选静图还是动图，
+                            //   启动图页又是直接分开点。能不能统一？」
+                            //   ⇒ 统一成**启动图页那套**：动图记录直接给两个按钮
+                            //   「应用动图 / 应用静图」，不再弹对话框。
+                            val recAnim = entry.optString("anim")
+                            if (cat == "space_bg" && hasMotionRecord(recAnim)) {
+                                add(
+                                    UiNode.Buttons.Item(label = "应用动图") {
+                                        if (!motionFileExists(recAnim)) {
+                                            MenuKit.toast(
+                                                ctx,
+                                                "这条记录的动图文件已不在，请回收藏集重新应用一次",
+                                            )
+                                        } else {
+                                            Thread {
+                                                val msg = applySpaceBgNow(
+                                                    ctx, url, name, recAnim,
+                                                )
+                                                MenuKit.toast(ctx, msg)
+                                                refresh()
+                                            }.apply { isDaemon = true }.start()
+                                        }
+                                    },
+                                )
+                                add(
+                                    UiNode.Buttons.Item(label = "应用静图") {
+                                        Thread {
+                                            val msg = applySpaceBgNow(ctx, url, name, "")
+                                            MenuKit.toast(ctx, msg)
+                                            refresh()
+                                        }.apply { isDaemon = true }.start()
+                                    },
+                                )
+                            } else if (cat == "emoji") {
+                                // ★ 2026-12-08 用户：「应用按钮点击就把表情包加入到表情界面，
+                                //   应用按钮就变成已应用，再次点击已应用按钮就变成应用，
+                                //   加入表情界面的表情包就去掉」。
+                                //   已应用 = 本地表情库里有这个包名的整组。
+                                val appliedPacks = com.bilipnp.app.feature.roam.LocalEmotes
+                                    .packs().map { it.first }.toSet()
+                                val isApplied = name in appliedPacks
+                                add(
+                                    UiNode.Buttons.Item(
+                                        label = if (isApplied) "已应用" else "应用",
+                                    ) {
+                                        if (isApplied) {
+                                            com.bilipnp.app.feature.roam.LocalEmotes
+                                                .removePack(name)
+                                            if (Prefs.string("roam.emoji_applied_pack") == name) {
+                                                Prefs.putLocal("roam.emoji_applied_pack", "")
+                                            }
+                                            MenuKit.toast(ctx, "已取消应用「" + name + "」")
+                                            refresh()
+                                        } else {
+                                            applySavedItem(ctx, cat, name, url, entry.optString("thumb"))
+                                        }
+                                    },
+                                )
+                            } else {
+                                add(
+                                    UiNode.Buttons.Item(label = "应用") {
+                                        applySavedItem(ctx, cat, name, url, entry.optString("thumb"))
+                                    },
+                                )
+                            }
+                            add(
+                                UiNode.Buttons.Item(label = "删除", danger = true) {
+                                    confirmDelete(ctx, name) { _ ->
+                                        // ★★ 2026-12-04 修（审核 P1-61）：原来用**渲染时捕获的下标 `i`**
+                                        //   去 `list.removeAt(i)`。而 `rememberCat` / `applyLocalGarb`
+                                        //   会 `add(0, …)` 置顶插入 —— 渲染之后只要应用过新条目，
+                                        //   同一个下标就指向**另一条记录**，删掉的是别人的主题。
+                                        //   改成按 url 精确匹配（重复 url 一并清掉更安全）。
+                                        val list = catList(canonCat(cat)).toMutableList()
+                                        val removed = list.removeAll { it.optString("url") == url }
+                                        saveCatList(canonCat(cat), list)
+                                        MenuKit.toast(ctx, if (removed) "已移除" else "这条已不在列表里")
+                                        refresh()
+                                    }
+                                },
+                            )
+                        },
                     ),
                 )
             }
@@ -555,8 +701,15 @@ internal object BeautySubMenus {
                 Prefs.putLocal(PendantFeature.K_PENDANT_URL, target)
                 Prefs.putLocal(PendantFeature.K_PENDANT_ON, true)
             } else if (cat == "space_bg") {
-                // 空间头图必须落成本地文件（SpaceCoverOverride 只认 file://）
-                MenuKit.toast(ctx, applySpaceBgNow(ctx, url, name))
+                // 空间头图必须落成本地文件（SpaceCoverOverride 只认本地文件）
+                val rec = catList("space_bg").firstOrNull { it.optString("url") == url }
+                // ★★ 2026-12-07 用户：「应用后，空间头图显示的都一样」——**根因**：
+                //   旧记录的 `anim` 全指向共享的 `space_bg.motion.mp4`，应用任何一条
+                //   都会把同一份视频写成"当前生效" ⇒ 头图永远是同一个。
+                //   现在只认记录自己的 `src/<hash>.mp4`；文件不在就不带动图（静图应用）。
+                val anim = rec?.optString("anim").orEmpty()
+                    .takeIf { motionFileExists(it) }.orEmpty()
+                MenuKit.toast(ctx, applySpaceBgNow(ctx, url, name, anim))
                 refresh()
                 return@Thread
             } else if (com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(canonCat(cat))) {
@@ -810,7 +963,12 @@ internal object BeautySubMenus {
             // ★ 2026-11-24 用户：「加载动画缩略图是一长串图，看不清」——
             //   `loading_frame_url` 是**雪碧图/帧条**（宽高比极大），整条塞进缩略图必然糊。
             //   宽高比 > 4 的一律只取**第一帧方形**再走后面的透明裁切。
-            val bmp = if (decoded.height > 0 && decoded.width > decoded.height * 4) {
+            // ★★★ 2026-12-07 用户：「评论背景缩略图都显示不全」——
+            //   阈值 4 把**评论背景 972×162（6:1）也当成帧条**，只截了最左边的
+            //   162×162 方块：那块通常是透明留白（图案在右侧编号左边），
+            //   于是缩略图要么空白、要么只剩图案的一角。
+            //   真正的帧条宽高比远大于 8，这里把阈值提到 8，评论背景/动态卡片不再被切。
+            val bmp = if (decoded.height > 0 && decoded.width > decoded.height * 8) {
                 val sq = android.graphics.Bitmap.createBitmap(
                     decoded, 0, 0, decoded.height, decoded.height,
                 )
@@ -865,31 +1023,50 @@ internal object BeautySubMenus {
             //   仍用 160×90；方图素材（头像挂件 / 皮肤 / 表情）用 96×96，两者都**完整装入不裁切**。
             val cw = right - left + 1
             val ch = bottom - top + 1
-            val boxW: Int
-            val boxH: Int
-            if (cw.toFloat() / ch >= 1.5f) {
-                boxW = 160; boxH = 90
+            // ★★★ 2026-12-08 用户：「评论背景的缩略图还是太宽了，看看头像挂件缩略图对齐一下」——
+            //   **根因**：评论背景素材是 972×162（6:1），整条塞进 48dp 方框后
+            //   只剩一根细横线（48×8），看着就是"一条太宽的东西"，跟头像挂件的方图完全不像。
+            //   改法：**横条素材取内容中心的方形裁切**（边长 = 内容高度），
+            //   输出 96×96 方图 —— 与头像挂件同尺寸同形状，图案清晰可见；
+            //   要看完整卡片仍可点缩略图开大图（`preview`）。
+            val wideContent = cw.toFloat() / ch >= 1.5f
+            val srcL: Int
+            val srcT: Int
+            val srcW: Int
+            val srcH: Int
+            if (wideContent) {
+                val side = ch
+                val cx = left + cw / 2
+                srcL = (cx - side / 2).coerceIn(left, right - side + 1)
+                srcT = top
+                srcW = side
+                srcH = side
             } else {
-                boxW = 96; boxH = 96
+                srcL = left; srcT = top; srcW = cw; srcH = ch
             }
+            val boxW = 96
+            val boxH = 96
             // ★★★ 12:40 用户：「被裁切显示不全」—— 这里用 maxOf 是「放大到盖满再裁」，
             //   所以图案两头被切掉（CSS 改 contain 也救不回来，因为图本身已经被裁了）。
             //   改成 minOf：整张图**完整装进**画布并居中，绝不裁切。
-            val scale = minOf(boxW.toFloat() / cw, boxH.toFloat() / ch)
-            val sw = (cw * scale).toInt().coerceIn(1, boxW)
-            val sh = (ch * scale).toInt().coerceIn(1, boxH)
+            val scale = minOf(boxW.toFloat() / srcW, boxH.toFloat() / srcH)
+            val sw = (srcW * scale).toInt().coerceIn(1, boxW)
+            val sh = (srcH * scale).toInt().coerceIn(1, boxH)
             val cropped0 = android.graphics.Bitmap.createBitmap(
-                bmp, left, top, cw, ch,
+                bmp, srcL, srcT, srcW, srcH,
             )
             val small = android.graphics.Bitmap.createScaledBitmap(cropped0, sw, sh, true)
-            if (cropped0 !== small) cropped0.recycle()
-            val out = android.graphics.Bitmap.createBitmap(boxW, boxH, android.graphics.Bitmap.Config.ARGB_8888)
-            android.graphics.Canvas(out).drawBitmap(
-                small, (boxW - sw) / 2f, (boxH - sh) / 2f, null,
-            )
-            small.recycle()
-            bmp.recycle()
-            out
+            // ★ 防自回收：Android 的 `createBitmap` / `createScaledBitmap` 在
+            //   「裁剪范围 = 整张图」「目标尺寸 = 原尺寸」时会**直接返回源对象**，
+            //   无脑 recycle 会把马上要返回的那张图也回收掉（表现为缩略图空白）。
+            if (cropped0 !== small && cropped0 !== bmp) cropped0.recycle()
+            // ★★★ 2026-12-07 用户：「缩略图都显示不全」——
+            //   原来还要再画一张固定 160×90（或 96×96）的**带透明边**画布，
+            //   横条素材只占画布中间一条，UI 再按框缩放时图案被压得很小、还容易裁。
+            //   现在**画布贴着内容走**（sw×sh），ImageView 用 FIT_CENTER 就能把图案放到最大
+            //   且完整显示。
+            if (bmp !== small) bmp.recycle()
+            small
         }.getOrNull() ?: return url
 
         return runCatching {
@@ -1094,6 +1271,7 @@ internal object BeautySubMenus {
         url: String,
         source: String = "",
         thumb: String = "",
+        anim: String = "",
     ) {
         if (url.isBlank()) return
         val canon = canonCat(cat)
@@ -1104,9 +1282,23 @@ internal object BeautySubMenus {
         // 否则旧记录点「应用」还是会把协议相对地址写回功能键，挂件依旧不显示。
         val target = com.bilipnp.app.feature.roam.GarbImageKeys.normalize(url)
         val list = catList(canon).toMutableList()
-        if (list.any { it.optString("url") == target }) return
+        // ★★ 2026-12-07 用户：「明明应用的是动图，点开缩略图显示的是静图」——**根因**：
+        //   这里原来遇到同 url 记录就 `return`，于是**重新应用同一张动图时
+        //   `anim` 永远不会被更新**，记录里留着的还是旧的共享路径（已被忽略）⇒ 静图。
+        //   改成：已存在就**更新** thumb/anim/name，而不是直接返回。
+        val idx = list.indexOfFirst { it.optString("url") == target }
+        if (idx >= 0) {
+            val rec = list[idx]
+            if (thumb.isNotBlank()) rec.put("thumb", thumb)
+            if (anim.isNotBlank()) rec.put("anim", anim)
+            if (name.isNotBlank()) rec.put("name", name)
+            if (source.isNotBlank()) rec.put("source", source)
+            saveCatList(canon, list)
+            return
+        }
         val rec = org.json.JSONObject().put("name", name).put("url", target).put("source", source)
         if (thumb.isNotBlank()) rec.put("thumb", thumb)   // 缩略图（小尺寸 data URL）
+        if (anim.isNotBlank()) rec.put("anim", anim)      // 动图（空间头图的本地 mp4）
         list.add(0, rec)
         while (list.size > 30) list.removeAt(list.size - 1)
         saveCatList(canon, list)
@@ -1513,6 +1705,24 @@ internal object BeautySubMenus {
     }
 
     /**
+     * 这条记录**原本是不是动图**（只看有没有 `anim` 字段，不看文件在不在）。
+     *
+     * 2026-12-07 用户：「空间头图列表里明明应用的是动图，点开缩略图怎么显示的是静图」
+     * 「要和启动图页一样列表要能选择应用动图还是静图」——
+     * 之前用「文件存在」判定，旧记录指向的共享 mp4 被删掉后就被当成静图，
+     * 于是既不播动图、也不弹二选一。现在按**字段**判定：只要记录里写过 anim，
+     * 就认为它是动图记录，列表照常给「动图 / 静图」两个选项。
+     */
+    private fun hasMotionRecord(anim: String): Boolean = anim.isNotBlank()
+
+    /** 记录的动图文件是否还在（不在时应用要提示重新下载）。 */
+    private fun motionFileExists(anim: String): Boolean {
+        if (anim.isBlank()) return false
+        val f = java.io.File(anim.removePrefix("file://"))
+        return f.isFile && f.length() > 0L
+    }
+
+    /**
      * 「应用到哪里？」—— 启动图 / 空间头图（2026-11-11，2026-11-12 带上名称与来源）。
      *
      * ★ 2026-12-06 用户：「收藏集里动图应用时应该要能选择是应用动图还是静图」——
@@ -1536,8 +1746,10 @@ internal object BeautySubMenus {
             return
         }
         val hasMotion = anim.isNotBlank()
+        // ★ 2026-12-07 用户：「收藏集里应用，动图应用到空间头图要能选择是应用动图还是静图」——
+        //   动图卡的应用菜单从三项扩成四项：启动图（动/静）+ 空间头图（动/静）。
         val labels = if (hasMotion) {
-            arrayOf("启动图（动图）", "启动图（静图）", "空间头图")
+            arrayOf("启动图（动图）", "启动图（静图）", "空间头图（动图）", "空间头图（静图）")
         } else {
             arrayOf("启动图", "空间头图")
         }
@@ -1553,6 +1765,7 @@ internal object BeautySubMenus {
                             !hasMotion -> applyImageAsSpaceBg(ctx, url, name)
                             which == 0 -> applyImageAsSplash(ctx, url, name, source, anim)
                             which == 1 -> applyImageAsSplash(ctx, url, name, source)
+                            which == 2 -> applyImageAsSpaceBg(ctx, url, name, anim)
                             else -> applyImageAsSpaceBg(ctx, url, name)
                         }
                     }
@@ -1691,9 +1904,9 @@ internal object BeautySubMenus {
      * 卡面是**竖版**（1242×1863），横图槽位也用同一张 —— 宿主会自己裁，
      * 至少比留空强；用户要的是「能应用」。
      */
-    private fun applyImageAsSpaceBg(ctx: Context, url: String, name: String = "") {
+    private fun applyImageAsSpaceBg(ctx: Context, url: String, name: String = "", anim: String = "") {
         Thread {
-            val msg = applySpaceBgNow(ctx, url, name)
+            val msg = applySpaceBgNow(ctx, url, name, anim)
             MenuKit.toast(ctx, msg.toString())
             refresh()
         }.apply { isDaemon = true }.start()
@@ -1706,7 +1919,7 @@ internal object BeautySubMenus {
      * + `roam.space_bg_url`，**没有下载本地文件、也没开 [SpaceCoverOverride]** ——
      * 服务端字段本地写进去不渲染，所以「应用不生效」。现在两条入口共用这一份实现。
      */
-    private fun applySpaceBgNow(ctx: Context, url: String, name: String = ""): String {
+    private fun applySpaceBgNow(ctx: Context, url: String, name: String = "", anim: String = ""): String {
         if (url.isBlank()) return "这张图没有可用地址"
         val host = Prefs.appContext ?: ctx
         val dir = (host.getExternalFilesDir(null) ?: host.filesDir).let {
@@ -1739,11 +1952,58 @@ internal object BeautySubMenus {
         }.getOrDefault(false)
         if (!ok) return "空间头图下载失败，没写入"
 
+        // ★ 2026-12-07：动图（收藏集的签名 mp4）下到 `space_bg.motion.mp4`。
+        //   下失败就清掉旧动图标记，回落静图（避免换了静图还在播上一张）。
+        val motionFile = java.io.File(dir, "space_bg.motion.mp4")
+        var motionOk = false
+        if (anim.isNotBlank()) {
+            motionOk = runCatching {
+                // ★ 2026-12-07：收藏集的签名 mp4 动辄上百 MB（实测 115MB），
+                //   原来 20s 超时经常下不完 ⇒ motionOk=false ⇒ 应用后是静图。
+                //   这里给 90s，并按"文件是否真的写出"判定。
+                val bytes = fetchBytes(anim, 90_000) ?: return@runCatching false
+                if (bytes.isEmpty()) return@runCatching false
+                motionFile.writeBytes(bytes)
+                motionFile.length() > 0L
+            }.getOrDefault(false)
+        }
+        // ★★ 2026-12-07 用户：「点每一个缩略图显示的大图都是一样的」——**根因**：
+        //   记录里的 `anim` 全都指向同一个 `space_bg.motion.mp4`（"当前生效"那份，
+        //   每次应用都被覆盖），所以点任何一条都播同一个视频。
+        //   这里给每条记录各存一份**独立的动图源文件**（按内容 hash 命名），
+        //   记录指向自己那份；应用某条时再复制成 space_bg.motion.mp4。
+        var motionRecordPath = ""
+        if (motionOk) {
+            motionRecordPath = runCatching {
+                val bytes = motionFile.readBytes()
+                val srcDir = java.io.File(dir, "src").apply { mkdirs() }
+                val h = java.security.MessageDigest.getInstance("SHA-1")
+                    .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    .take(16) + ".mp4"
+                val f = java.io.File(srcDir, h)
+                if (!f.exists() || f.length() == 0L) f.writeBytes(bytes)
+                "file://" + f.absolutePath
+            }.getOrDefault("")
+        }
+        if (motionOk) {
+            Prefs.putLocal(
+                com.bilipnp.app.feature.roam.SpaceCoverOverride.K_MOTION_FILE,
+                motionFile.absolutePath,
+            )
+            Prefs.putLocal(com.bilipnp.app.feature.roam.SpaceCoverOverride.K_MOTION_ON, true)
+        } else {
+            Prefs.putLocal(com.bilipnp.app.feature.roam.SpaceCoverOverride.K_MOTION_ON, false)
+            runCatching { motionFile.delete() }
+        }
+
         Prefs.putLocal(
             com.bilipnp.app.feature.roam.SpaceCoverOverride.K_FILE,
             target.absolutePath,
         )
         Prefs.putLocal(com.bilipnp.app.feature.roam.SpaceCoverOverride.K_ON, true)
+        // ★ 2026-12-07：页面开关键也要一起打开 —— `switchOn()` 要求两个键都为真，
+        //   否则「应用」之后功能仍然不生效（用户会以为应用没反应）。
+        Prefs.putLocal(com.bilipnp.app.feature.roam.SpaceCoverOverride.K_PAGE_ON, true)
         Prefs.putLocal("roam.space_bg_url", "file://" + target.absolutePath)
         // 记录"最近一次应用的头图名称"——名称显示用它，而不是列表第一条
         Prefs.putLocal(
@@ -1789,9 +2049,16 @@ internal object BeautySubMenus {
             if (!f.exists() || f.length() == 0L) f.writeBytes(bytes)
             "file://" + f.absolutePath
         }.getOrDefault("file://" + target.absolutePath)
-        rememberCat("space_bg", name.ifBlank { "本地空间头图" }, recordPath, "本地文件", thumbData)
-        Logger.i("entry", "space_bg local applied bytes=" + target.length())
-        return "已应用为本地空间头图（只有你自己看得到）"
+        rememberCat(
+            "space_bg", name.ifBlank { "本地空间头图" }, recordPath, "本地文件", thumbData,
+            anim = motionRecordPath,
+        )
+        Logger.i("entry", "space_bg local applied bytes=" + target.length() + " motion=" + motionOk)
+        return when {
+            motionOk -> "已应用为本地空间头图（动图，只有你自己看得到）"
+            anim.isNotBlank() -> "动图下载失败（签名可能已过期），已应用静图；重开收藏集再试"
+            else -> "已应用为本地空间头图（只有你自己看得到）"
+        }
     }
 
     // ---- 收藏集（典藏卡）缓存与抓取 -------------------------------------

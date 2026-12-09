@@ -128,6 +128,27 @@ internal object LocalGarbImageHook {
                             }
                         }
                         val cat = matchCat(effective)
+                        // ★★★ 2026-12-08 诊断：评论卡片图（1080×146）到底是**谁**在加载。
+                        //   9.21 里 `BiliComment#getUserCardBg` / `MemberV2#getGarb`
+                        //   / `viewmodel/l#e` 全部零命中，必须靠调用栈定位真实数据源。
+                        if (effective.contains("1080w_146h") && cardStackN++ < 6) {
+                            runCatching {
+                                val d = com.bilipnp.app.core.config.Prefs.appContext
+                                    ?.getExternalFilesDir("probe")
+                                if (d != null) {
+                                    val sb = StringBuilder()
+                                    sb.append("== ").append(effective.substringAfterLast('/')).append('\n')
+                                    for (e in Thread.currentThread().stackTrace.drop(2).take(18)) {
+                                        val cn = e.className
+                                        if (cn.startsWith("java.") || cn.startsWith("android.os.") ||
+                                            cn.startsWith("com.opensource") || cn.startsWith("kotlin.")
+                                        ) continue
+                                        sb.append("   ").append(cn).append('.').append(e.methodName).append('\n')
+                                    }
+                                    File(d, "cardstack.txt").appendText(sb.toString())
+                                }
+                            }
+                        }
                         // ★★ 2026-11-14 15:45：**评论卡片图（评论区右侧那个小卡片）**。
                         //   真机日志证明它加载的是 `https://i0.hdslb.com/bfs/garb/item/xxx.png`
                         //   —— 走的是图片层，而模型层（UserCardBg / protobuf getter）
@@ -139,6 +160,10 @@ internal object LocalGarbImageHook {
                             //   而 `card` 同时又负责动态卡片页 ⇒ 应用动态卡片就改了评论区。
                             //   现在评论区只认 `comment_bg` 自己的开关和文件。
                             LocalGarbAssets.isOn("comment_bg") &&
+                            // ★ 2026-12-08 用户：「也把别人的背景也替换了」——
+                            //   同一套装扮的卡面 URL 是共享的，按 URL 匹配会连别人的一起换。
+                            //   现在必须同时处于「正在合成我这条评论」的身份窗口内。
+                            CommentBgLocalHook.selfWindowOpen() &&
                             CommentBgLocalHook.isSelfCardUrl(effective)
                         ) {
                             val f = LocalGarbAssets.localFile("comment_bg")
@@ -183,6 +208,9 @@ internal object LocalGarbImageHook {
 
     @Volatile
     private var stackN = 0
+
+    /** 卡片图（1080×146）调用栈采样计数（2026-12-08 诊断）。 */
+    private var cardStackN = 0
 
     @Volatile
     private var urlLogN = 0
