@@ -116,7 +116,7 @@ internal object SkinLibraryAction {
         })
 
         val dialog = AlertDialog.Builder(host, dialogThemeOf(host))
-            .setTitle("装扮库")
+            .setTitle("装扮索引")
             .setView(root)
             .setNeutralButton("刷新在线目录") { _, _ ->
                 // 2026-11-09 实证：`mall/partition/item/list?part_id=6` 就是装扮主题类目，

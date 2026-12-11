@@ -6,6 +6,9 @@ import android.content.SharedPreferences
 /** UI-only storage. Never mixed into the host feature/backup namespace. */
 internal object UiPrefs {
     private const val SP_NAME = "bilipnp_ui"
+
+    /** 模块自身的包名：宿主进程里要用它 `createPackageContext` 才能读到模块 SP。 */
+    private const val MODULE_PKG = "com.bilipnp.app"
     private var sp: SharedPreferences? = null
     @Volatile var values = AppearanceValues()
         private set
@@ -22,8 +25,23 @@ internal object UiPrefs {
 
     @Synchronized fun init(ctx: Context) {
         if (sp != null) return
-        sp = ctx.applicationContext.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
-        values = AppearanceValues.fromMap(sp!!.all)
+        val local = ctx.applicationContext ?: ctx
+        // A package context can have no Application. Use it directly, and keep the host-local
+        // store as a fallback if Android denies access to the module's preferences.
+        if (ctx.packageName != MODULE_PKG) {
+            val module = runCatching {
+                val store = ctx.createPackageContext(MODULE_PKG, 0).getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+                store to AppearanceValues.fromMap(store.all)
+            }.getOrNull()
+            if (module != null) {
+                sp = module.first
+                values = module.second
+                return
+            }
+        }
+        val store = local.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+        values = AppearanceValues.fromMap(store.all)
+        sp = store
     }
 
 

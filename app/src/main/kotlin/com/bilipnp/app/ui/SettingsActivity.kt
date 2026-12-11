@@ -1,15 +1,14 @@
 package com.bilipnp.app.ui
 
 import android.app.Activity
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.LinearLayout
+import androidx.core.view.doOnLayout
 import com.bilipnp.app.core.framework.HOST_PACKAGE
-import com.bilipnp.app.core.framework.ModuleInfo
 import com.bilipnp.app.core.framework.SysInfoFields
 import com.bilipnp.app.ui.nativeui.*
 import io.github.libxposed.service.XposedService
@@ -26,6 +25,8 @@ class SettingsActivity : Activity() {
     private lateinit var motion:NativePageMotion
     private var lastTab:Tabs.Tab?=null
     private var current=Tabs.Tab.HOME
+    private var statusInset = 0
+    private var updateGeometry: () -> Unit = {}
     /** 独立 App 没有「日志」页，滑动顺序必须跳过 LOG，否则功能页→设置页要滑两次。 */
     private val appTabs=listOf(Tabs.Tab.HOME,Tabs.Tab.FEATURE,Tabs.Tab.SETTING)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,25 +74,34 @@ class SettingsActivity : Activity() {
             }
         };root.addView(body,FrameLayout.LayoutParams(-1,-1))
         motion=NativePageMotion(body);if(Build.VERSION.SDK_INT>=29)root.isForceDarkAllowed=false
-        dock=DockBar(this,listOf(Tabs.Tab.HOME,Tabs.Tab.FEATURE,Tabs.Tab.SETTING)){current=it;render()}
-        val bar=dock.build();val lp=FrameLayout.LayoutParams(-1,NativeUi.px(this,64),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        root.addView(bar,lp);val loc=IntArray(2)
-        fun geometry() {
-            if(root.width==0)return
+        dock=DockBar(this,appTabs){current=it;render()}
+        val bar = dock.build()
+        val lp = FrameLayout.LayoutParams(-1, NativeUi.px(this, UiTheme.DOCK_HEIGHT), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        root.addView(bar, lp)
+        val loc = IntArray(2)
+        val visible = Rect()
+        updateGeometry = geometry@{
+            if (isDestroyed || root.width <= 0 || root.height <= 0) return@geometry
+            statusInset = MenuSystemBars.statusInset(root)
+            (motion.currentView as? FadeHeaderScaffold)?.setStatusInset(statusInset)
             root.getLocationOnScreen(loc)
-            val bars=if(Build.VERSION.SDK_INT>=30)windowManager.currentWindowMetrics.windowInsets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()) else null
-            val top=((bars?.top ?: 0)-loc[1]).coerceIn(0,NativeUi.px(this,72));val nav=(bars?.bottom?:0)
-            val total=if(Build.VERSION.SDK_INT>=30)windowManager.currentWindowMetrics.bounds.height() else loc[1]+root.height
-            val bottom=(loc[1]+root.height-(total-nav)).coerceIn(0,NativeUi.px(this,60))
-            if(body.paddingTop!=top||body.paddingBottom!=bottom)body.setPadding(0,top,0,bottom)
-            val mode=StyleOptions.dockMode(this)
-            val w=if(mode==StyleOptions.DOCKED) root.width else (root.width*.84f).toInt().coerceAtMost(NativeUi.px(this,400))
-            bar.visibility=if(mode==StyleOptions.HIDDEN)View.GONE else View.VISIBLE
-            val margin=if(mode==StyleOptions.DOCKED) bottom else bottom+NativeUi.px(this,12)
-            if(lp.width!=w||lp.bottomMargin!=margin){lp.width=w;lp.bottomMargin=margin;bar.layoutParams=lp}
+            root.getWindowVisibleDisplayFrame(visible)
+            val bottom = (loc[1] + root.height - visible.bottom).coerceIn(0, NativeUi.px(this, 60))
+            // The page reaches the top of the window. Only its title reserves room for status icons.
+            if (body.paddingBottom != bottom) body.setPadding(0, 0, 0, bottom)
+            val mode = StyleOptions.dockMode(this)
+            val w = if (mode == StyleOptions.DOCKED) root.width else (root.width * .84f).toInt().coerceAtMost(NativeUi.px(this, 400))
+            bar.visibility = if (mode == StyleOptions.HIDDEN) View.GONE else View.VISIBLE
+            val margin = if (mode == StyleOptions.DOCKED) bottom else bottom + NativeUi.px(this, 12)
+            if (lp.width != w || lp.bottomMargin != margin) {
+                lp.width = w; lp.bottomMargin = margin; bar.layoutParams = lp
+            }
         }
-        root.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> geometry() };root.setOnApplyWindowInsetsListener{v,i->v.post{geometry()};i}
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGeometry() }
+        root.setOnApplyWindowInsetsListener { v, insets -> v.post { updateGeometry() }; insets }
+        bars.apply()
         setContentView(root);active=WeakReference(this);runCatching { bindOnce() };render()
+        root.requestApplyInsets()
     }
     private fun previewPlaceholder(target: Tabs.Tab): View = FrameLayout(this).apply {
         setBackgroundColor(UiTheme.sheet(this@SettingsActivity))
@@ -112,39 +122,72 @@ class SettingsActivity : Activity() {
         )
     }
 
+    private val scrollPositions = mutableMapOf<Tabs.Tab, Int>()
+
+    private fun updateAppearance() {
+        bars.apply()
+        root.setBackgroundColor(UiTheme.sheet(this))
+        dock.refreshAppearance()
+        updateGeometry()
+    }
+
     private fun render() {
-        if(isFinishing||isDestroyed)return
-        bars.apply();root.setBackgroundColor(UiTheme.sheet(this));dock.select(current);dock.refreshAppearance()
-        val v:View=when(current){
-            Tabs.Tab.SETTING -> {appearance?.close();AppearanceScreen(this, onVisualChange = {bars.apply();root.setBackgroundColor(UiTheme.sheet(this));dock.refreshAppearance()}).also{appearance=it}.build()}
+        if (isFinishing || isDestroyed) return
+        val previous = lastTab
+        motion.currentView?.let { page ->
+            if (page is FadeHeaderScaffold && previous != null) scrollPositions[previous] = page.scrollPosition
+        }
+        dock.select(current)
+        updateAppearance()
+        val page = when (current) {
+            Tabs.Tab.SETTING -> {
+                appearance?.close()
+                AppearanceScreen(this, ::updateAppearance, statusInset = statusInset, sharedActions = false)
+                    .also { appearance = it }.build()
+            }
             Tabs.Tab.HOME -> {
-                // 独立 App 的首页与宿主内模块菜单首页复用同一套 OverviewScreen，
-                // 字体/卡片/间距完全一致；只把宿主版本、激活状态、框架标签换成
-                // 独立进程能拿到的数据。
-                val svc=service
-                val scoped=runCatching{svc?.scope?.contains(HOST_PACKAGE)==true}.getOrDefault(false)
-                val hostVersion=runCatching{
-                    @Suppress("DEPRECATION")
-                    val p=packageManager.getPackageInfo(HOST_PACKAGE,0)
+                val svc = service
+                val scoped = runCatching { svc?.scope?.contains(HOST_PACKAGE) == true }.getOrDefault(false)
+                @Suppress("DEPRECATION")
+                val hostVersion = runCatching {
+                    val p = packageManager.getPackageInfo(HOST_PACKAGE, 0)
                     "${p.versionName} (${p.versionCode})"
                 }.getOrNull() ?: "未安装"
-                val fw=runCatching{svc?.frameworkName}.getOrNull()
-                val env=SysInfoFields.frameworkVersion(fw,runCatching{svc?.frameworkVersion}.getOrNull())+
-                    " · API "+SysInfoFields.frameworkApi(runCatching{svc?.apiVersion}.getOrNull())
+                val fw = runCatching { svc?.frameworkName }.getOrNull()
+                val env = SysInfoFields.frameworkVersion(fw, runCatching { svc?.frameworkVersion }.getOrNull()) +
+                    " · API " + SysInfoFields.frameworkApi(runCatching { svc?.apiVersion }.getOrNull())
                 OverviewScreen.build(
                     this,
-                    navigate = { current=it; render() },
+                    navigate = { current = it; render() },
                     hostVersion = hostVersion,
                     activeOverride = scoped,
                     frameworkLabel = fw,
                     environment = env,
+                    statusInset = statusInset,
+                    sharedActions = false,
                 )
             }
-            else -> {val (page,c)=NativeUi.page(this);c.addView(NativeUi.header(this,"功能",""))
-                val card=NativeUi.card(this,"宿主功能");card.addView(NativeUi.text(this,"在哔哩哔哩中打开「设置 → 哔哩NP」管理功能。独立应用不会覆盖宿主配置。",15f));c.addView(card);page}
+            Tabs.Tab.FEATURE -> buildFeaturePage()
+            Tabs.Tab.LOG -> return // This tab belongs to the host menu only.
+        }.apply { scrollShortContent = true }
+        val kind = if (previous != null && previous != current) NativePageMotion.Kind.TAB else NativePageMotion.Kind.NONE
+        motion.swap(page, kind, previous == null || current.ordinal > previous.ordinal,
+            UiPrefs.motionOn(), StyleOptions.pageMotion(this).uppercase(java.util.Locale.ROOT))
+        dock.setBackdropSource(page)
+        lastTab = current
+        val restoredY = scrollPositions[current] ?: 0
+        if (restoredY > 0) page.doOnLayout {
+            page.post { if (motion.currentView === page) page.restoreScrollPosition(restoredY) }
         }
-        val previous=lastTab;val kind=if(previous!=null && previous!=current)NativePageMotion.Kind.TAB else NativePageMotion.Kind.NONE
-        motion.swap(v,kind,previous==null || current.ordinal>previous.ordinal,UiPrefs.motionOn(),StyleOptions.pageMotion(this).uppercase(java.util.Locale.ROOT));dock.setBackdropSource(v);lastTab=current
+    }
+
+    private fun buildFeaturePage(): FadeHeaderScaffold {
+        val (scroll, column) = NativeUi.page(this)
+        val card = NativeUi.card(this, "宿主功能")
+        card.addView(NativeUi.text(this, "在哔哩哔哩中打开「设置 → 哔哩NP」管理功能。独立应用不会覆盖宿主配置。", 15f))
+        column.addView(card)
+        return FadeHeaderScaffold(this, scroll, scroll,
+            FeatureOverview.header(this, "功能", "", null, sharedActions = false), statusInset)
     }
     override fun onDestroy(){if(active?.get()===this)active=null;appearance?.close();motion.clear();dock.close();bars.restore();root.removeAllViews();super.onDestroy()}
     private companion object {

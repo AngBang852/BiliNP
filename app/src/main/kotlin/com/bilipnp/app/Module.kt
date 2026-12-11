@@ -181,13 +181,15 @@ class Module : XposedModule() {
             //   只用 Class.forName + 反射（零 DexKit 依赖），开关在拦截器里现查。
             runCatching { com.bilipnp.app.feature.roam.SpaceHeaderWebHook.install(this, cl) }
                 .onFailure { Logger.w("lifecycle", "entry-only space header web early failed: ${it.javaClass.simpleName}") }
-            // ★★ 2026-12-07 用户：「评论还没改」——**同挂件的根因**：
-            //   `CommentBgLocalHook.install()` 只被 `RoamFeature.install()` 调用，
-            //   而 entry-only 宿主（9.21）不跑它 ⇒ 评论区的钩子（含评论头像挂件
-            //   `patchBuiltMember` 里的 `patchPendant`）从来没装过。
-            //   它只用 Class.forName + 反射，符合早装标准。
-            runCatching { com.bilipnp.app.feature.roam.CommentBgLocalHook.install(this, cl) }
-                .onFailure { Logger.w("lifecycle", "entry-only comment bg early failed: ${it.javaClass.simpleName}") }
+            // ★★ 2026-12-11 用户：「评论背景、点赞效果、加载动画、进度条全删除包括代码」——
+            //   `CommentBgLocalHook` / `LocalGarbImageHook` / `SvgaLocalHook` / `LocalGarbAssets`
+            //   已整体删除；这四项只保留「本地装扮库筛选 + 保存到本地」。
+            //   评论区只剩头像挂件还需要联动，单独拆成 `CommentPendantLocalHook`。
+            runCatching { com.bilipnp.app.feature.roam.CommentPendantLocalHook.install(this, cl) }
+                .onFailure { Logger.w("lifecycle", "entry-only comment pendant early failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-12-11：空间页动态卡的 H5 覆盖层（`SpaceCardJs`）与 Sentinel 服务
+            //   随动态卡片功能一并删除；空间头图/挂件链路不受影响。
+
             // ★★ 2026-12-07 评论头像挂件：评论列表是 Compose 渲染，所有 View/getter 钩子
             //   实测零命中 ⇒ 改在 **okhttp 响应 JSON** 层（与空间头图同一条通道）。
             runCatching { com.bilipnp.app.feature.roam.CommentPendantJson.install(this, cl) }
@@ -198,21 +200,20 @@ class Module : XposedModule() {
             //   （评论区 Compose 渲染只能按该 URL 精确替换，见 PendantFeature）。
             runCatching { com.bilipnp.app.feature.roam.SpaceJsonFeature.install(this, cl, forceOn = true) }
                 .onFailure { Logger.w("lifecycle", "entry-only space json early failed: ${it.javaClass.simpleName}") }
-            // ★★ 2026-12-08 用户：「长按私信界面、评论界面的表情按钮没有弹出表情界面」——**根因**：
-            //   `EmotePanelHook.install()` 只被 `RoamFeature.install()` 调用，
-            //   而 entry-only 宿主（9.21）不跑它 ⇒ 长按钩子从来没装过。
-            //   它只用 Class.forName + 反射（零 DexKit 依赖），
-            //   「启用表情」开关在长按回调里逐次现查（此刻 Prefs 可能还没 init）。
-            runCatching { com.bilipnp.app.feature.roam.EmotePanelHook.install(this, cl) }
-                .onFailure { Logger.w("lifecycle", "entry-only emote panel early failed: ${it.javaClass.simpleName}") }
-            // ★★ 2026-12-08 用户方案：评论 / 私信界面挂**可拖动浮动按钮**。
-            //   9.21 评论区是 Compose，原生表情按钮所有 View 钩子零命中；
-            //   浮动按钮直接挂 decorView，不依赖宿主任何控件。
-            runCatching { com.bilipnp.app.feature.roam.EmoteFloatButton.install(this, cl) }
-                .onFailure { Logger.w("lifecycle", "entry-only emote float early failed: ${it.javaClass.simpleName}") }
-            // ★★ 2026-12-09：评论区插入图片（`CommentImageSetLayout#t0` 拿输入框模型 `l.k`）。
-            runCatching { com.bilipnp.app.feature.roam.EmoteCommentHelper.install(this, cl) }
-                .onFailure { Logger.w("lifecycle", "entry-only emote comment early failed: ${it.javaClass.simpleName}") }
+            // ★★★ 2026-12-09 **表情功能整体删除**（用户决定，代码已删）。
+            //   实证链：9.21 私信是纯 Compose ⇒
+            //     · `IMInputView` 构造器 / `setImInputViewController` 零触发；
+            //     · `EditText` 构造器零记录；
+            //     · `ReqSendMsg` / `Msg` protobuf 零触发（blink 长连接）；
+            //     · `web_im` HTTP 接口拿不到 cookie（4 条抓包 hook 全空）；
+            //     · **DexKit 全 dex 扫描：`IMInputView$k#a(List,boolean,boolean)` 只有接口自身、
+            //       零实现类** ⇒ 「点表情直接发出去」客观不可能。
+            //   已删除：EmoteFloatButton / LocalEmotePanel / LocalEmotes / EmoteSender /
+            //   EmoteCommentHelper / ImWebSender / ImDirectSender / ImSendProbe / ImKScan /
+            //   CookieCapture / EmotePanelHook / EmoteSendProbe（12 个文件）。
+            //   表情入口（我的主题 → 表情）与「本地表情」页一并移除；
+            //   **装扮库里的表情包筛选 / 查看 / 保存到本地保留**。
+            //   备份：`_scratch/backup-20261209-emote-remove/`
         }
         val earlyAllowed: Set<String> =
             if (entryOnlyHost) emptySet()
@@ -406,6 +407,7 @@ class Module : XposedModule() {
 
         // ---- 以下初始化只在**真要装业务钩子**的进程里做（主进程 / :web）----
         //   顺序调整见上面的注释：子进程在门 3 就退出了，没必要付这些 IPC/磁盘开销。
+        // 再试一次远端（onPackageLoaded 时服务可能还未就绪）。
         Prefs.init(ctx)
         note("prefs")
         // 外观设置（独立 SP 文件，见 UiPrefs）：必须在任何界面构建之前初始化。

@@ -37,7 +37,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 /** Framework-only log reader. Data sources are the module's own files; there is no logcat collector. */
-internal class NativeLogPage(private val host: Context) {
+internal class NativeLogPage(private val host: Context, initialStatusInset: Int = 0) {
     private data class PaletteKey(val dark: Boolean, val primary: Int, val text: Int, val surface: Int,
                                   val scale: Float, val systemScale: Float, val density: Int, val miuix: Boolean)
     private fun paletteKey() = PaletteKey(UiTheme.isDark(host), UiTheme.primary(host), UiTheme.text(host),
@@ -67,6 +67,8 @@ internal class NativeLogPage(private val host: Context) {
     private val dropdown = AnchoredLogMenu(ctx)
     private var datesTask: Future<*>? = null
     private lateinit var root: FrameLayout
+    private lateinit var titleBar: FrostedBar
+    private var statusInset = initialStatusInset
     private lateinit var list: ListView
     private lateinit var runTab: TextView; private lateinit var crashTab: TextView
     private lateinit var filters: TextView; private lateinit var jumpTop: TextView; private lateinit var jumpBottom: TextView
@@ -121,6 +123,11 @@ internal class NativeLogPage(private val host: Context) {
         return root
     }
 
+    fun setStatusInset(inset: Int) {
+        statusInset = inset
+        if (::titleBar.isInitialized) titleBar.setStatusInset(inset)
+    }
+
     /** Also useful for an owner handling live appearance changes while this tab is on screen. */
     fun themeChanged() { if (!closed && ::root.isInitialized) applyThemeIfNeeded() }
 
@@ -140,14 +147,17 @@ internal class NativeLogPage(private val host: Context) {
         }
         ctx=UiTheme.controlContext(host); painted=key
         root.setBackgroundColor(UiTheme.sheet(ctx))
-        val titleHeight = px(if (UiTheme.isMiuix(ctx)) 78 else 60)
-        val col = LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL; isFocusableInTouchMode=true
-            setPadding(px(16),px(8)+titleHeight,px(16),0) }
-        root.addView(col,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER_HORIZONTAL))
-        // Same fixed title component and full-width pane as the other pages, drawn above the
-        // scrolling body so its 30/34sp hierarchy and fade edge match exactly.
-        root.addView(FeatureOverview.header(ctx,"日志","",null,true),
-            FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        val page = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(page, FrameLayout.LayoutParams(-1, -1))
+        // The solid title participates in measure/layout: status inset and large fonts move
+        // both tabs down by the exact occupied height, instead of covering their touch targets.
+        titleBar = FeatureOverview.header(ctx, "日志", "", null, true, topInset = statusInset, frosted = false)
+        page.addView(titleBar, LinearLayout.LayoutParams(-1, -2))
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true
+            setPadding(px(16), px(8), px(16), 0)
+        }
+        page.addView(col, LinearLayout.LayoutParams(-1, 0, 1f))
         val bar = NativeUi.row(ctx).apply { if (key.miuix) {
             background=skin(UiTheme.blend(fill(),fg(), if(key.dark) .075f else .065f),18);setPadding(px(3),px(3),px(3),px(3))
         } }

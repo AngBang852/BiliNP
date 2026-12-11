@@ -32,6 +32,26 @@ internal object NativeUi {
     private data class TextStyle(val size: Float, val tone: Tone, val bold: Boolean, val mono: Boolean)
 
     fun px(ctx: Context, value: Int) = UiTheme.dp(ctx, value.toFloat()).toInt()
+
+    /**
+     * 状态栏高度（px）。
+     *
+     * 2026-12-11：首页/功能/设置的标题栏要**盖住状态栏**（膜铺到屏幕最顶，状态栏透明），
+     * 所以页面需要在测量阶段就知道状态栏高度。这里直接读系统 dimen，
+     * 不依赖 `WindowInsets` 回调 —— 首帧就能算对，不需要为了 inset 重新构建页面
+     * （之前为了传 inset 在 `geometry()` 里反复 `render()`，把底栏动效打断了）。
+     */
+    fun statusBarHeight(ctx: Context): Int {
+        val res = ctx.resources
+        val id = runCatching {
+            res.getIdentifier("status_bar_height", "dimen", "android")
+        }.getOrDefault(0)
+        if (id > 0) {
+            val h = runCatching { res.getDimensionPixelSize(id) }.getOrDefault(0)
+            if (h > 0) return h
+        }
+        return px(ctx, 24)
+    }
     /** Material settings list: 16dp margins on phones and a readable max width on tablets. */
     fun paneWidth(ctx: Context, totalPx: Int): Int = (totalPx - px(ctx,if(UiTheme.isMiuix(ctx)) 40 else 32)).coerceIn(1,px(ctx,600))
     private fun layoutGap(ctx: Context): Int = px(ctx,16)

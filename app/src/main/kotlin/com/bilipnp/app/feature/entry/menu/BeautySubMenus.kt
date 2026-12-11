@@ -186,20 +186,52 @@ internal object BeautySubMenus {
         // ★ 2026-11-10 用户：「美化页里我的主题下面不需要显示什么皮肤」——
         //   这一行原本在摘要位显示当前主题名（`皮肤 xxx` / `未应用`），一并去掉。
         //   当前生效的是哪套，进「皮肤」子页看圆点就够了。
-        UiNode.Nav("皮肤", "beauty:my:skin", "", MenuKit.PAGE_SKIN_HOME),
+        UiNode.Nav("主题皮肤", "beauty:my:skin", "", MenuKit.PAGE_SKIN_HOME),
         UiNode.Nav("启动图", "beauty:my:splash", "", MenuKit.PAGE_SPLASH_HOME),
         UiNode.Nav("头像挂件", "beauty:my:pendant", "", MenuKit.PAGE_ITEM_PREFIX + "pendant"),
         UiNode.Nav("空间头图", "beauty:my:space_bg", "", MenuKit.PAGE_ITEM_PREFIX + "space_bg"),
-        UiNode.Nav("评论背景", "beauty:my:comment_bg", "", MenuKit.PAGE_ITEM_PREFIX + "comment_bg"),
-        UiNode.Nav("表情", "beauty:my:emoji", "", MenuKit.PAGE_ITEM_PREFIX + "emoji"),
-        UiNode.Nav("动态卡片", "beauty:my:card", "", MenuKit.PAGE_ITEM_PREFIX + "card"),
-        UiNode.Nav("点赞效果", "beauty:my:thumbup", "", MenuKit.PAGE_ITEM_PREFIX + "thumbup"),
-        UiNode.Nav("加载动画", "beauty:my:loading", "", MenuKit.PAGE_ITEM_PREFIX + "loading"),
-        UiNode.Nav("进度条", "beauty:my:play_icon", "", MenuKit.PAGE_ITEM_PREFIX + "play_icon"),
+        // ★ 2026-12-09 用户决定：「表情功能删掉」——
+        //   9.21 私信是纯 Compose，dex 里 `IMInputView$k#a(List,boolean,boolean)`
+        //   **只有接口自身、零实现类**（DexKit 全 dex 扫描实证），
+        //   任何"点表情直接发出去"的实现路径都不存在 ⇒ 整个入口下线。
+        //   要恢复：取消本行注释，并恢复 Module.kt 里对应的 install。
+        // UiNode.Nav("表情", "beauty:my:emoji", "", MenuKit.PAGE_ITEM_PREFIX + "emoji"),
+        // ★ 2026-12-11 用户：「将我的主题里的动态卡片项目功能删除，包括代码」——
+        //   动态卡片不再提供应用入口；本地装扮库仍可按「动态卡片」筛选，
+        //   装扮详情仍可把卡面保存到相册。
+        // UiNode.Nav("动态卡片", "beauty:my:card", "", MenuKit.PAGE_ITEM_PREFIX + "card"),
+        // ★ 2026-12-11 用户：「评论背景、点赞效果、加载动画、进度条全删除包括代码」——
+        //   四项都不再提供应用入口；本地装扮库仍可按这四项筛选，装扮详情保留「保存」。
+        // UiNode.Nav("评论背景", "beauty:my:comment_bg", "", MenuKit.PAGE_ITEM_PREFIX + "comment_bg"),
+        // UiNode.Nav("点赞效果", "beauty:my:thumbup", "", MenuKit.PAGE_ITEM_PREFIX + "thumbup"),
+        // UiNode.Nav("加载动画", "beauty:my:loading", "", MenuKit.PAGE_ITEM_PREFIX + "loading"),
+        // UiNode.Nav("进度条", "beauty:my:play_icon", "", MenuKit.PAGE_ITEM_PREFIX + "play_icon"),
     )
 
         /** 单个美化项的子页（皮肤/启动图有专门页，其余走这里）。 */
     fun itemHome(ctx: Context, cat: String): List<UiNode> {
+        // ★ 2026-12-11：动态卡片应用功能已整体下线，menu 入口也已删除。
+        //   这里留一道兜底，防止旧的页面路由再把卡片页拉起来。
+        if (cat == "card") {
+            return listOf(
+                UiNode.Note(
+                    "动态卡片应用功能已下线；可在「装扮索引」按动态卡片筛选，" +
+                        "或在装扮详情里把卡面保存到相册。",
+                ),
+            )
+        }
+        // ★ 2026-12-11 用户：「评论背景、点赞效果、加载动画、进度条全删除包括代码」——
+        //   四项应用功能下线，只保留「本地装扮库筛选 + 装扮详情保存」。
+        if (cat == "comment_bg" || cat == "card_bg" || cat == "thumbup" ||
+            cat == "loading" || cat == "play_icon"
+        ) {
+            return listOf(
+                UiNode.Note(
+                    (CAT_LABEL[cat] ?: cat) + "应用功能已下线；" +
+                        "可在「装扮索引」按该部件筛选，或在装扮详情里保存到相册。",
+                ),
+            )
+        }
         // ★ 20:37 一次性迁移：历史上 `card` / `comment_bg` 归并，用户的记录全在 `roam.list.card`。
         // ★ 21:20 一次性迁移（v3 强制重跑）：历史上三者归并，用户记录全在 `roam.list.card`。
         //   注意：这里每一步都单独 runCatching 并打日志 —— 之前整块被一个大 runCatching 包住，
@@ -251,34 +283,20 @@ internal object BeautySubMenus {
         val onKey = when (cat) {
             "pendant" -> PendantFeature.K_PENDANT_ON
             "space_bg" -> com.bilipnp.app.feature.roam.SpaceCoverOverride.K_ON
-            else -> com.bilipnp.app.feature.roam.LocalGarbAssets.ifGarbCat(cat)
+            else -> "roam.on." + cat
         }
-        // ★★ 2026-12-07 用户：「评论背景页的启用评论背景实现」——
-        //   这行原来 `read` 只读功能键、`write` 只写功能键，于是：
-        //   ① 本地键不存在而历史键 `roam.on.comment_bg=true` 时，界面显示「关」、
-        //      `LocalGarbAssets.isOn()` 却回落到 true ⇒ 看着关了其实还在替换；
-        //   ② 关掉后 `roam.on.<cat>` 仍留着 true，深浅两份键各说各话。
-        //   现在：`read` 走 `isOn()`（它优先认显式本地键），`write` 两键同写。
-        val garbCat = com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(
-            com.bilipnp.app.feature.roam.LocalGarbAssets.canonCat(cat),
-        )
         nodes.add(
             UiNode.Switch(
                 title = "启用" + label,
                 key = "roam.on." + cat,
-                summary = when (cat) {
-                    "comment_bg" -> "只替换自己评论的卡片背景，别人的评论不受影响"
-                    "card" -> "只替换自己的动态卡片"
-                    else -> ""
-                },
+                summary = "",
                 read = {
-                    if (garbCat) com.bilipnp.app.feature.roam.LocalGarbAssets.isOn(cat)
-                    else Prefs.bool(onKey)
+                    Prefs.bool(onKey)
                 },
                 write = {
                     Prefs.putLocal(onKey, it)
                     // 页面键与功能键同步：关掉就是真停，不会被人读错
-                    if (garbCat) Prefs.putLocal("roam.on." + cat, it)
+                    Prefs.putLocal("roam.on." + cat, it)
                     // space_bg 专用键
                     if (cat == "space_bg") {
                         Prefs.putLocal(com.bilipnp.app.feature.roam.SpaceCoverOverride.K_PAGE_ON, it)
@@ -286,64 +304,12 @@ internal object BeautySubMenus {
                 },
             ),
         )
-        // ★ 2026-11-23：评论背景 / 动态卡片都有「启用皮肤编号」——
-        //   值取自空间头图那个编号（`roam.space_cover_number`），由宿主按官方 Fan 画。
-        if (cat == "comment_bg" || cat == "card") {
-            val badgeKey = if (cat == "card") {
-                com.bilipnp.app.feature.roam.DynamicCardLocalHook.K_BADGE
-            } else {
-                com.bilipnp.app.feature.roam.CommentBgLocalHook.K_BADGE
-            }
-            nodes.add(
-                UiNode.Switch(
-                    title = "启用皮肤编号",
-                    key = "roam.local." + cat + ".badge",
-                    summary = "",
-                    read = { Prefs.bool(badgeKey) },
-                    write = { Prefs.putLocal(badgeKey, it) },
-                ),
-            )
-        }
-        // ★ 2026-12-08 用户：「评论背景还是没变」——
-        //   **根因**：模块里那个编号是随机占位（`roam.space_cover_number`），
-        //   和真实卡片编号（如 `101139`）对不上，卡面映射永远不命中。
-        //   这里给评论背景单独一个「卡片编号」：填你自己评论卡片上的数字即可
-        //   （留空 = 沿用空间头图那个编号）。
-        if (cat == "comment_bg") {
-            nodes.add(
-                UiNode.Text(
-                    title = "卡片编号",
-                    key = "beauty:comment_bg_number",
-                    summary = "填你自己评论卡片上的数字（如 101139），用于只替换自己那张卡",
-                    hint = "101139",
-                    enabledKey = null,
-                    lines = 1,
-                    read = { Prefs.string(com.bilipnp.app.feature.roam.CommentBgLocalHook.K_CARD_NUMBER) },
-                    write = {
-                        Prefs.putLocal(
-                            com.bilipnp.app.feature.roam.CommentBgLocalHook.K_CARD_NUMBER,
-                            it.trim(),
-                        )
-                    },
-                ),
-            )
-        }
         val current = when (cat) {
             "pendant" -> Prefs.string(PendantFeature.K_PENDANT_URL)
             "space_bg" -> Prefs.string("roam.space_bg_thumb")
                 .ifBlank { Prefs.string("roam.space_bg_url") }
             "emoji" -> Prefs.string("roam.emoji_pack_url")
-            // ★ 2026-11-22：所有本地装扮分类统一走自己的预览。
-            //   以前 card 写死读 `roam.local.card.square`、comment_bg 读不到自己的
-            //   `.view` 就回落到历史共享键 —— 结果「应用了但当前预览不换」。
-            else -> if (com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(canonCat(cat))) {
-                currentGarbPreview(ctx, canonCat(cat))
-            } else {
-                when (cat) {
-                    "play_icon" -> Prefs.string("roam.play_icon_url")
-                    else -> ""
-                }
-            }
+            else -> ""
         }
         // 2026-11-12 用户：「空间头图 / 头像挂件也要和启动图页一样：当前预览 + 列表名称来源」
         // ★★★ 2026-11-17 02:30 **「没有当前应用显示的（预览图）名称」根因**：
@@ -360,11 +326,7 @@ internal object BeautySubMenus {
             if (current.isNotBlank() || curEntry != null) {
             // ★ 2026-11-22：状态必须读功能真正认的键（`roam.local.<cat>.on`）。
             //   原来读 `roam.on.<cat>`，而开关写的是 local 键 ⇒ 永远显示「开关未开」。
-            val onNow = if (com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(canonCat(cat))) {
-                com.bilipnp.app.feature.roam.LocalGarbAssets.isOn(cat)
-            } else {
-                Prefs.bool("roam.on." + cat)
-            }
+            val onNow = Prefs.bool("roam.on." + cat)
             val sub = buildString {
                 curEntry?.optString("name")?.takeIf { it.isNotBlank() }?.let { append(it) }
                 curEntry?.optString("source")?.takeIf { it.isNotBlank() }?.let {
@@ -379,7 +341,7 @@ internal object BeautySubMenus {
                 UiNode.Thumb(
                     title = "当前" + label,
                     key = "beauty:item_current:" + cat,
-                    wide = com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(com.bilipnp.app.feature.roam.LocalGarbAssets.canonCat(cat)),
+                    wide = false,
                     summary = sub,
                     // 旧记录可能是协议相对的 `//host/…`，WebUI 的 <img> 解析不了，统一补全。
                     // 本地装扮的 current 已经是按分类生成好的 data URL，不能再进
@@ -495,7 +457,7 @@ internal object BeautySubMenus {
                     UiNode.Thumb(
                         title = name,
                         key = "beauty:item:" + cat + ":" + i,
-                        wide = com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(com.bilipnp.app.feature.roam.LocalGarbAssets.canonCat(cat)),
+                        wide = false,
                         summary = source,
                         // 本地图片记录的 url 是 file://（页面加载不了），有 thumb 就优先用它
                         // ★★ 04:12 用户：「不同主题怎么都显示的一样图案」——
@@ -561,31 +523,6 @@ internal object BeautySubMenus {
                                         }.apply { isDaemon = true }.start()
                                     },
                                 )
-                            } else if (cat == "emoji") {
-                                // ★ 2026-12-08 用户：「应用按钮点击就把表情包加入到表情界面，
-                                //   应用按钮就变成已应用，再次点击已应用按钮就变成应用，
-                                //   加入表情界面的表情包就去掉」。
-                                //   已应用 = 本地表情库里有这个包名的整组。
-                                val appliedPacks = com.bilipnp.app.feature.roam.LocalEmotes
-                                    .packs().map { it.first }.toSet()
-                                val isApplied = name in appliedPacks
-                                add(
-                                    UiNode.Buttons.Item(
-                                        label = if (isApplied) "已应用" else "应用",
-                                    ) {
-                                        if (isApplied) {
-                                            com.bilipnp.app.feature.roam.LocalEmotes
-                                                .removePack(name)
-                                            if (Prefs.string("roam.emoji_applied_pack") == name) {
-                                                Prefs.putLocal("roam.emoji_applied_pack", "")
-                                            }
-                                            MenuKit.toast(ctx, "已取消应用「" + name + "」")
-                                            refresh()
-                                        } else {
-                                            applySavedItem(ctx, cat, name, url, entry.optString("thumb"))
-                                        }
-                                    },
-                                )
                             } else {
                                 add(
                                     UiNode.Buttons.Item(label = "应用") {
@@ -628,63 +565,14 @@ internal object BeautySubMenus {
      */
     private fun applySavedItem(ctx: Context, cat: String, name: String, url: String, thumb: String = "") {
         Thread {
-            if (cat == "emoji") {
-                // ★ 2026-11-12 定案：表情包「应用」= 用我们的面板，不碰官方接口。
-                //   优先用这条记录里存的**整套** urls（见 saveEmojiPackRecord），
-                //   否则再按包名/封面 URL 去本地库找，最后才退化成单张。
-                val rec = catList("emoji").firstOrNull { it.optString("name") == name }
-                val recUrls = rec?.optJSONArray("urls")
-                val recNames = rec?.optJSONArray("names")
-                com.bilipnp.app.core.util.Logger.i(
-                    "entry",
-                    "emoji apply(saved): name=$name recUrls=" + (recUrls?.length() ?: -1),
-                )
-                val urls = ArrayList<String>()
-                val names = ArrayList<String>()
-                if (recUrls != null) {
-                    for (i in 0 until recUrls.length()) {
-                        val u = recUrls.optString(i)
-                        if (u.isNotBlank()) {
-                            urls.add(u)
-                            names.add(recNames?.optString(i).orEmpty().ifBlank { "表情 " + (i + 1) })
-                        }
-                    }
-                }
-                if (urls.isNotEmpty()) {
-                    com.bilipnp.app.feature.roam.LocalEmotes
-                        .remember(name, urls, names)
-                    Prefs.putLocal("roam.emoji_applied_pack", name)
-                    MenuKit.toast(ctx, "已应用「" + name + "」· " + urls.size + " 个表情")
-                    refresh()
-                    return@Thread
-                }
-                val packs = com.bilipnp.app.feature.roam.LocalEmotes.packs()
-                val pack = packs.firstOrNull { it.first == name }
-                    ?: packs.firstOrNull { it.second.any { item -> item.url == url } }
-                if (pack != null) {
-                    val saved = com.bilipnp.app.feature.roam.LocalEmotes.remember(
-                        pack.first, pack.second.map { it.url }, pack.second.map { it.name },
-                    )
-                    Prefs.putLocal("roam.emoji_applied_pack", pack.first)
-                    MenuKit.toast(
-                        ctx,
-                        if (saved) "已应用「" + pack.first + "」到本地表情面板"
-                        else "本地表情存储已满，未能保存（可先清空部分表情）",
-                    )
-                } else if (url.startsWith("http")) {
-                    val saved = com.bilipnp.app.feature.roam.LocalEmotes.remember(
-                        name, listOf(url), listOf(name),
-                    )
-                    Prefs.putLocal("roam.emoji_applied_pack", name)
-                    MenuKit.toast(
-                        ctx,
-                        if (saved) "已应用「" + name + "」（只有 1 张图）"
-                        else "本地表情存储已满，未能保存（可先清空部分表情）",
-                    )
-                } else {
-                    MenuKit.toast(ctx, "这条记录没有图片地址")
-                }
-                refresh()
+            // ★ 2026-12-09 表情「应用」已整体下线（9.21 发不出去），这里直接拒绝。
+            if (cat == "emoji" || cat == "emoji_package") {
+                MenuKit.toast(ctx, "表情只支持保存到本地，不支持应用")
+                return@Thread
+            }
+            // ★ 2026-12-11 动态卡片「应用」已整体下线，只保留装扮库筛选与保存到本地。
+            if (cat == "card") {
+                MenuKit.toast(ctx, "动态卡片只支持保存到本地，不支持应用")
                 return@Thread
             }
             // ★ 2026-11-13：挂件的功能开关是 `roam.pendant_on`（PendantFeature 只认它），
@@ -712,36 +600,16 @@ internal object BeautySubMenus {
                 MenuKit.toast(ctx, applySpaceBgNow(ctx, url, name, anim))
                 refresh()
                 return@Thread
-            } else if (com.bilipnp.app.feature.roam.LocalGarbAssets.isCat(canonCat(cat))) {
-                // ★ 2026-11-23：旧记录只有缩略图/预览图。按名字回查 suit detail，
-                //   拿到原始 item（card.image / card_bg.image / thumbup 的 .bin）再应用。
-                if (cat == "thumbup" || cat == "card" || cat == "comment_bg") {
-                    val catalogMsg = applyCatalogItem(ctx, cat, name)
-                    if (catalogMsg != null && catalogMsg.startsWith("已应用")) {
-                        MenuKit.toast(ctx, catalogMsg)
-                        refresh()
-                        return@Thread
-                    }
-                }
-                // ★ 2026-11-22：这里原来只写 `roam.<cat>_url` + `roam.on.<cat>` ——
-                //   既没把图落进本地槽位，也没写 `roam.local.<cat>.on`（功能真正读的键）
-                //   ⇒「应用其他卡片没有更换」「实际评论背景/动态卡片不替换」。
-                //   现在统一走 LocalGarbAssets.apply：下载原图 + 写 src/开关 + 生成预览。
-                val canon = canonCat(cat)
-                val msg = com.bilipnp.app.feature.roam.LocalGarbAssets
-                    .apply(ctx, canon, url, name, label = CAT_LABEL[cat], previewUrl = thumb.ifBlank { null })
-                if (!msg.startsWith("已应用")) {
-                    MenuKit.toast(ctx, msg)
-                    refresh()
-                    return@Thread
-                }
-                // 旧记录可能缺 thumb，这里只补名字，不重复插入
-                val list = catList(canon).toMutableList()
-                val idx = list.indexOfFirst { it.optString("url") == url }
-                if (idx >= 0) {
-                    list[idx].put("name", name)
-                    saveCatList(canon, list)
-                }
+            } else if (cat == "comment_bg" || cat == "card_bg" || cat == "thumbup" ||
+                cat == "loading" || cat == "play_icon"
+            ) {
+                // ★ 2026-12-11 用户：「评论背景、点赞效果、加载动画、进度条全删除包括代码」——
+                //   这四项只保留「本地装扮库筛选 + 装扮详情保存」，不再应用。
+                MenuKit.toast(
+                    ctx,
+                    (CAT_LABEL[cat] ?: cat) + "只支持保存到本地，不支持应用",
+                )
+                return@Thread
             } else {
                 Prefs.putLocal("roam." + cat + "_url", url)
                 Prefs.putLocal("roam.on." + cat, true)
@@ -795,74 +663,6 @@ internal object BeautySubMenus {
         return null
     }
 
-    /**
-     * **本地应用五类部件**（2026-11-14 用户：「评论背景/动态卡片/点赞效果/加载动画/进度条
-     * 这几个功能，和头像挂件页一样，本地实现就行」）。
-     *
-     * 两步：
-     * 1. 写进 `suit_items` + `user_equip`（让宿主**确实会去请求那个官方 URL**）；
-     * 2. 记下这个官方 URL，并把图落盘 —— `LocalGarbImageHook` 在
-     *    `ImageRequestBuilder#url` 上精确命中它时换成本地文件。
-     */
-    private fun applyLocalGarb(
-        ctx: Context,
-        cat: String,
-        props: org.json.JSONObject,
-        item: org.json.JSONObject,
-        /** 写宿主 `suit_items` 用的分类（comment_bg 实际对应 B 站的 card_bg）。 */
-        suitCat: String = cat,
-    ): String {
-        val keys = com.bilipnp.app.feature.roam.GarbImageKeys
-        // ★ 2026-11-22：**实际替换用原图，列表预览才用方图**。
-        //   原来 `cover()` 拿的是 `*_preview_small`（360×360），下载进槽位后
-        //   动态卡片页请求 `card.image`（180×102）/ 评论背景请求 `card_bg.image`（972×162）
-        //   与 `.src` 永远对不上 ⇒「应用了但实际不替换」。
-        val all = keys.images(cat, props)
-        val main = all.firstOrNull()
-        val preview = keys.cover(cat, props)
-        val remote = (main ?: preview).ifBlank { keys.normalize(props.optString("image")) }
-        if (!remote.startsWith("http")) {
-            return "这套没有可用的「" + (CAT_LABEL[cat] ?: cat) + "」图片"
-        }
-        // 1) 让宿主去请求这个官方地址
-        runCatching { applySuitItem(ctx, suitCat, item) }
-        // 2) 记录官方地址 + 落盘 + 开开关
-        // ★ 20:50 三个分类已拆分：canon 现在就是 cat 自己（不再归并到 card）。
-        val canon = canonCat(cat)
-        Prefs.putLocal("roam.local." + canon + ".src", remote)
-        Prefs.putLocal("roam.local." + cat + ".src", remote)
-        val msg = com.bilipnp.app.feature.roam.LocalGarbAssets
-            .apply(
-                ctx, canon, remote, item.optString("name"),
-                label = CAT_LABEL[cat], previewUrl = preview,
-                // thumbup 等分类有多个资源（image_ani / image_ani_cut .bin），全部落盘
-                extraUrls = all.drop(1),
-            )
-        Logger.i("entry", "local_garb applied cat=$cat canon=$canon src.len=" + remote.length + " preview.len=" + preview.length)
-        // ★★★ 23:20 用户澄清：「**本地装扮库**应用评论背景 → 我的主题页没变化」——
-        //   根因：`applyLocalGarb` 只写了 `roam.local.<cat>.src` + 槽位文件，
-        //   **从来没往 `roam.list.<cat>` 里加记录**。
-        //   而「我的主题 → 评论背景/动态卡片」页读的正是那个列表 ⇒ 永远是空的，
-        //   所以既看不到"当前预览图/名称"，也没有记录可点。
-        //   这里补上：应用成功后把这一条也记进对应分类的列表（按 url 去重，置顶）。
-        runCatching {
-            val entry = org.json.JSONObject()
-                .put("name", item.optString("name").ifBlank { (CAT_LABEL[cat] ?: cat) })
-                .put("url", remote)
-            if (preview.isNotBlank() && preview != remote) entry.put("thumb", preview)
-            val list = catList(cat).toMutableList()
-            if (list.none { it.optString("url") == remote }) {
-                list.add(0, entry)
-                while (list.size > 30) list.removeAt(list.size - 1)
-                saveCatList(cat, list)
-                com.bilipnp.app.core.util.Logger.i(
-                    "entry", "applyLocalGarb listed cat=" + cat + " size=" + list.size,
-                )
-            }
-        }
-        return msg
-    }
-
     /** `file://…/garb-local/x.img` → 虚拟域名（WebView 才能加载）。 */
     private fun toWebUrl(u: String): String {
         if (!u.startsWith("file://")) return u
@@ -895,31 +695,6 @@ internal object BeautySubMenus {
         val x = com.bilipnp.app.feature.roam.GarbImageKeys.normalize(a)
         val y = com.bilipnp.app.feature.roam.GarbImageKeys.normalize(b)
         return x == y || x.substringAfterLast('/') == y.substringAfterLast('/')
-    }
-
-    private fun currentGarbPreview(ctx: Context, cat: String): String {
-        val assets = com.bilipnp.app.feature.roam.LocalGarbAssets
-        val own = if (assets.isOn(cat)) assets.ensureLocalFile(cat) else assets.localFile(cat)
-        if (own != null) {
-            val v = assets.viewUrlFor(ctx, cat)
-            if (v.isNotBlank()) return v
-            return ensureLocalThumb(ctx, "file://" + own.absolutePath)
-        }
-        val legacy = Prefs.string("roam." + cat + "_url")
-        if (legacy.isNotBlank()) return ensureLocalThumb(ctx, legacy)
-        // 有些分类只生成过 .square/.view 而原文件键丢了 —— 用预览兜底
-        val view = Prefs.string("roam.local." + cat + ".view")
-        if (view.isNotBlank()) {
-            val f = java.io.File(view)
-            if (f.isFile && f.length() > 0L) {
-                val b = runCatching { f.readBytes() }.getOrNull()
-                if (b != null) {
-                    return "data:image/png;base64," +
-                        android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP)
-                }
-            }
-        }
-        return ""
     }
 
     private fun ensureLocalThumb(ctx: Context, url: String): String {
@@ -1116,32 +891,7 @@ internal object BeautySubMenus {
         Prefs.putLocal("roam.list." + cat, arr.toString())
     }
 
-    /**
-     * 把**整套**表情记进 `roam.list.emoji`（含全部 URL + 名字）。
-     *
-     * ★ 2026-11-12 用户：「表情应用到表情面板就只显示一张缩略图」。
-     *   根因：这条记录以前只存了封面 `url` 一张，于是「我的主题 → 表情包 → 应用」
-     *   只能还原出 1 个表情。现在把整套 `urls` / `names` 一起存下来。
-     */
-    private fun saveEmojiPackRecord(packName: String, urls: List<String>, names: List<String>) {
-        if (urls.isEmpty()) return
-        val list = catList("emoji").toMutableList()
-        list.removeAll { it.optString("name") == packName }
-        val urlArr = org.json.JSONArray()
-        urls.forEach { urlArr.put(it) }
-        val nameArr = org.json.JSONArray()
-        names.forEach { nameArr.put(it) }
-        list.add(
-            0,
-            org.json.JSONObject()
-                .put("name", packName)
-                .put("url", urls.first())
-                .put("urls", urlArr)
-                .put("names", nameArr),
-        )
-        while (list.size > 30) list.removeAt(list.size - 1)
-        saveCatList("emoji", list)
-    }
+    // ★ 2026-12-09 `saveEmojiPackRecord` 已删除（表情「应用」下线，没有调用方了）。
 
     /** 应用某个部件时顺手记进本地列表（2026-11-12 加 source）。 */
     // ★ 2026-11-16 23:58 恢复：23:45 的一次错误编辑把这份定义整段删掉了，
@@ -1151,8 +901,9 @@ internal object BeautySubMenus {
         "skin" to "主题皮肤",
         "pendant" to "头像框",
         "space_bg" to "空间背景",
+        // ★ 2026-12-09：表情包保留（装扮库能筛选/查看/保存到本地）；
+        //   `"emoji"`（本地表情面板分类）随表情功能删除。
         "emoji_package" to "表情包",
-        "emoji" to "表情",
         "card" to "动态卡片",
         "card_bg" to "评论背景",
         "comment_bg" to "评论背景",
@@ -1161,58 +912,15 @@ internal object BeautySubMenus {
         "play_icon" to "进度条",
     )
 
-    private val APPLY_CATS = setOf(
-        "skin", "pendant", "loading", "space_bg", "play_icon",
-        "emoji_package", "emoji", "thumbup", "card", "card_bg",
+    // ★ 2026-12-11：动态卡片 / 评论背景 / 点赞效果 / 加载动画 / 进度条都已从「可应用」移除。
+    private val APPLY_CATS = setOf("skin", "pendant", "space_bg")
+
+    // 这些分类只保留「保存到本地」；其中评论背景 / 点赞效果 / 加载动画 / 进度条
+    // 是 2026-12-11 下线后仍要求保留保存按钮的四项。
+    private val SAVE_CATS = setOf(
+        "emoji_package", "card", "card_bg", "comment_bg",
+        "thumbup", "loading", "play_icon", "space_bg", "skin",
     )
-
-    private val SAVE_CATS = setOf("emoji_package", "emoji", "card", "card_bg", "space_bg", "skin")
-
-    /**
-     * 把这一项写进宿主当前主题的 suit_items（让官方 UI 也认）。
-     *
-     * ⚠ 2026-11-17 00:30：这段代码在 23:45 被误删，从 APK 反编译**取不回原实现** ——
-     *   jadx 输出里 `applySuitItem` 已经被编译器**内联**（只有调用点 1040，没有方法体）。
-     *   所以这里保留为尽力而为的空操作：
-     *   · 本地替换不依赖它（走 LocalGarbAssets + 各 hook）
-     *   · 调用点本来就有 runCatching
-     *   · 唯一损失是"官方 UI 也认这次装扮"这一步（原本也只对少数分类有效）
-     */
-    /**
-     * 把这一项写进宿主当前装扮的 `suit_items`（2026-11-17 00:52 按原功能实现）。
-     *
-     * 原实现（23:45 误删）在 APK 里被编译器**内联**，取不回源码；
-     * 但它依赖的底层函数都还在，按职责等价重建：
-     *   ① 写 `theme_garb.suit_items[cat]` —— 这是"用户最后应用了什么"的权威记录，
-     *      重启后 [ThemeApplyFeature.mergeSuitItemsFromGarb] 靠它把部件合并回 user_equip；
-     *   ② 调 [ThemeApplyFeature.writeSuitItem] 同步进 `theme_json.user_equip.suit_items`，
-     *      并打开换肤开关 —— 宿主读"分部件"读的正是这一份。
-     * 只写其中一份的话，就会出现"应用成功但重启回原版 / 看着没生效"。
-     */
-    private fun applySuitItem(ctx: Context, cat: String, item: org.json.JSONObject) {
-        runCatching {
-            val raw = Prefs.string(ThemeApplyFeature.K_ROAM_THEME_GARB)
-            val root = runCatching { org.json.JSONObject(raw.ifBlank { "{}" }) }
-                .getOrDefault(org.json.JSONObject())
-            val suit = root.optJSONObject("suit_items")
-                ?: org.json.JSONObject().also { root.put("suit_items", it) }
-            // 深拷贝：JSONObject 是引用类型，直接 put 会让两份配置互相牵动
-            suit.put(cat, org.json.JSONArray().put(org.json.JSONObject(item.toString())))
-            Prefs.putLocal(ThemeApplyFeature.K_ROAM_THEME_GARB, root.toString())
-            com.bilipnp.app.core.util.Logger.i(
-                "entry", "applySuitItem garb cat=" + cat + " name=" + item.optString("name"),
-            )
-        }.onFailure {
-            com.bilipnp.app.core.util.Logger.w(
-                "entry", "applySuitItem garb failed " + it.javaClass.simpleName,
-            )
-        }
-        // ② 同步到 theme_json（宿主读分部件的来源），失败不影响本地替换
-        runCatching {
-            com.bilipnp.app.feature.roam.ThemeApplyFeature
-                .writeSuitItem(cat, item)
-        }
-    }
 
     /**
      * 把一组图片存进相册。
@@ -1335,7 +1043,8 @@ internal object BeautySubMenus {
                 },
             ),
         )
-                nodes.add(
+                // 拉取数据 / 排序：并排一行（按钮布局不动，只换下拉面板）
+        nodes.add(
             UiNode.MenuButtons(
                 title = "",
                 key = "beauty:dcards_menu",
@@ -1563,23 +1272,62 @@ internal object BeautySubMenus {
      * @param stillUrl 静图地址（动图的首帧也走这里兜底）
      */
     private fun previewMedia(ctx: Context, title: String, stillUrl: String, motionUrl: String) {
+        Logger.i(
+            "roam",
+            "preview media title=" + title + " motion=" + motionUrl.takeLast(80) +
+                " still=" + stillUrl.take(40),
+        )
         val still = stillUrl.ifBlank { motionUrl }
         if (motionUrl.isBlank()) {
-            // 静态图也用同一个紧凑框，视觉与动图一致（旧 previewImage 是系统 AlertDialog）
-            val act0 = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
-            if (act0 == null) {
-                previewImage(ctx, still)
-                return
-            }
-            act0.runOnUiThread {
-                runCatching {
-                    val dlg = compactDialog(act0, title)
-                    dlg.show()
-                    showImageIn(dlg, still)
-                }.onFailure { previewImage(ctx, still) }
-            }
+            showStillPreview(ctx, title, still)
             return
         }
+        // file:// / data: 直接交给 VideoView；http(s) 先带 UA/Referer 下载到缓存，
+        // 避免 VideoView 裸请求被 CDN 403（用户 2026-12-11「点开只显示静图」）。
+        if (!motionUrl.startsWith("http")) {
+            showVideoPreview(ctx, title, still, motionUrl)
+            return
+        }
+        Thread {
+            val cache = java.io.File(
+                ctx.cacheDir,
+                "preview_motion_" + Integer.toHexString(motionUrl.hashCode()) + ".mp4",
+            )
+            if (!cache.isFile || cache.length() < 4096L) {
+                val bytes = fetchBytes(motionUrl, 60_000)
+                if (bytes == null || bytes.size < 4096) {
+                    MenuKit.toast(ctx, "动图下载失败（签名可能已过期），只显示首帧；重开收藏集刷新签名")
+                    showStillPreview(ctx, title, still)
+                    return@Thread
+                }
+                runCatching { cache.writeBytes(bytes) }
+            }
+            if (cache.isFile && cache.length() >= 4096L) {
+                showVideoPreview(ctx, title, still, "file://" + cache.absolutePath)
+            } else {
+                showStillPreview(ctx, title, still)
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** 静态大图预览（紧凑框；拿不到 Activity 时退回系统预览）。 */
+    private fun showStillPreview(ctx: Context, title: String, still: String) {
+        val act0 = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
+        if (act0 == null) {
+            previewImage(ctx, still)
+            return
+        }
+        act0.runOnUiThread {
+            runCatching {
+                val dlg = compactDialog(act0, title)
+                dlg.show()
+                showImageIn(dlg, still)
+            }.onFailure { previewImage(ctx, still) }
+        }
+    }
+
+    /** 动图预览：TextureView + MediaPlayer（与启动图覆盖层同一套，避免 VideoView 在弹窗里报 what=1）。 */
+    private fun showVideoPreview(ctx: Context, title: String, still: String, motionUrl: String) {
         val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx) ?: run {
             previewImage(ctx, still)
             return
@@ -1587,26 +1335,79 @@ internal object BeautySubMenus {
         act.runOnUiThread {
             runCatching {
                 val dlg = compactDialog(act, title)
-                val vv = android.widget.VideoView(act)
-                dlg.body.addView(vv, android.widget.FrameLayout.LayoutParams(-1, -1))
-                var fellBack = false
-                vv.setOnPreparedListener { mp ->
-                    mp.isLooping = true
-                    mp.setVolume(0f, 0f)
-                    vv.start()
-                }
-                vv.setOnErrorListener { _, what, _ ->
-                    Logger.w("roam", "preview video error what=$what")
-                    if (!fellBack) {
-                        fellBack = true
-                        MenuKit.toast(ctx, "动图播放失败，已切换到首帧（可重开收藏集刷新签名）")
-                        showImageIn(dlg, still)
+                val tv = android.view.TextureView(act).apply { isOpaque = false }
+                // ★ 2026-12-11：body 是 wrap_content，子 View 用 MATCH_PARENT 高度会量成 0，
+                //   TextureView/VideoView 拿不到 Surface，MediaPlayer 直接 what=1。
+                //   这里给视频一个明确的封顶高度（与 compactDialog 的 62% 上限一致）。
+                val videoH = (act.resources.displayMetrics.heightPixels * 0.62f).toInt()
+                dlg.body.addView(
+                    tv,
+                    android.widget.FrameLayout.LayoutParams(-1, videoH),
+                )
+                val mp = android.media.MediaPlayer()
+                val released = java.util.concurrent.atomic.AtomicBoolean(false)
+                fun release() {
+                    if (released.compareAndSet(false, true)) {
+                        runCatching { mp.release() }
                     }
-                    true
                 }
-                vv.setVideoURI(android.net.Uri.parse(motionUrl))
+                var fellBack = false
+                fun fallback(what: Int) {
+                    Logger.w("roam", "preview video error what=$what")
+                    if (fellBack) return
+                    fellBack = true
+                    tv.visibility = android.view.View.GONE
+                    MenuKit.toast(ctx, "动图播放失败，已切换到首帧（可重开收藏集刷新签名）")
+                    showImageIn(dlg, still)
+                    release()
+                }
+                tv.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(
+                        surface: android.graphics.SurfaceTexture,
+                        width: Int,
+                        height: Int,
+                    ) {
+                        if (released.get()) return
+                        runCatching {
+                            mp.setSurface(android.view.Surface(surface))
+                            val uri = android.net.Uri.parse(motionUrl)
+                            when (uri.scheme) {
+                                "file" -> mp.setDataSource(uri.path)
+                                "content" -> mp.setDataSource(act, uri)
+                                else -> mp.setDataSource(motionUrl)
+                            }
+                            mp.isLooping = true
+                            mp.setVolume(0f, 0f)
+                            mp.setOnPreparedListener { p ->
+                                runCatching { p.start() }
+                            }
+                            mp.setOnErrorListener { _, what, extra ->
+                                Logger.w("roam", "preview video error what=$what extra=$extra")
+                                fallback(what)
+                                true
+                            }
+                            mp.prepareAsync()
+                        }.onFailure {
+                            Logger.w("roam", "preview video open failed " + it.javaClass.simpleName)
+                            fallback(-1)
+                        }
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(
+                        surface: android.graphics.SurfaceTexture,
+                        width: Int,
+                        height: Int,
+                    ) = Unit
+
+                    override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
+                        release()
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) = Unit
+                }
+                dlg.dialog.setOnDismissListener { release() }
                 dlg.show()
-                vv.start()
             }.onFailure {
                 previewImage(ctx, still)
             }
@@ -2134,59 +1935,9 @@ internal object BeautySubMenus {
         }.apply { isDaemon = true }.start()
     }
 
-    /**
-     * 「本地表情」页（2026-11-11 用户：
-     * 「如果从官方的表情列表发不出去，那其实完全可以做一个我们的本地表情列表直接当图片发送出去？」）。
-     *
-     * 这里的表情来自装扮自带的 `item_emoji_list`（在装扮详情 → 表情包里点过「保存」就会存进来）。
-     * 每张可以再存一次到相册；存好之后在评论区/私信里用**宿主自带的图片按钮**选它，
-     * 就是「当图片发出去」—— 绕开表情包的服务端「是否拥有」校验。
-     */
-    fun localEmotes(ctx: Context): List<UiNode> {
-        val all = com.bilipnp.app.feature.roam.LocalEmotes.all()
-        if (all.isEmpty()) {
-            return listOf(
-                UiNode.Note(
-                    "还没有本地表情。去「本地装扮库 → 任意装扮 → 表情包 → 保存」，" +
-                        "那一整套表情会自动收进这里。",
-                ),
-            )
-        }
-        val nodes = ArrayList<UiNode>()
-        nodes.add(
-            UiNode.Note(
-                "共 " + all.size + " 张。点「保存」进相册，回复时用图片按钮选它即可当图片发送（不受表情包购买限制）。",
-            ),
-        )
-        // 一次最多铺 [MAX_ROWS] 行：几百个 Thumb 会把页面拖慢
-        val shown = all.take(MAX_ROWS)
-        for (item in shown) {
-            nodes.add(
-                UiNode.Thumb(
-                    title = item.name,
-                    key = "beauty:emote:" + item.url,
-                    summary = item.pack,
-                    url = item.url,
-                    items = listOf(
-                        UiNode.Buttons.Item(label = "保存") {
-                            saveOne(ctx, "表情_" + item.name, listOf(item.url))
-                        },
-                    ),
-                ),
-            )
-        }
-        if (all.size > shown.size) {
-            nodes.add(UiNode.Note("只列出前 " + shown.size + " 张，其余已省略。"))
-        }
-        nodes.add(
-            UiNode.Action(title = "清空本地表情", key = "beauty:emote_clear", summary = "") {
-                com.bilipnp.app.feature.roam.LocalEmotes.clear()
-                MenuKit.toast(ctx, "已清空")
-                refresh()
-            },
-        )
-        return nodes
-    }
+    // ★ 2026-12-09 「本地表情」页整体删除（用户：表情功能删掉，只保留装扮库里的
+    //   筛选 / 查看 / 保存）。原来这里是一个独立页面，列出所有已收进
+    //   `LocalEmotes` 的表情并提供「保存到相册」——`LocalEmotes` 已随表情功能一起删掉。
 
     /** 本地表情页一次最多渲染多少行。 */
     private const val MAX_ROWS = 60
@@ -2208,7 +1959,7 @@ internal object BeautySubMenus {
     fun skinHome(ctx: Context, cl: ClassLoader): List<UiNode> {
         val nodes = ArrayList<UiNode>()
         nodes.add(UiNode.Switch(
-            title = "启用自制主题",
+            title = "启用本地主题",
             key = Prefs.K_ROAM_SKIN,
             summary = "",
             read = { Prefs.bool(Prefs.K_ROAM_SKIN) },
@@ -2227,7 +1978,7 @@ internal object BeautySubMenus {
             UiNode.Nav(
                 title = "导入主题",
                 key = "beauty:skin_import",
-                summary = "粘贴或选文件导入，导入后到「我的主题」里切换",
+                summary = "粘贴或选文件导入，导入后到「本地装扮」里切换",
                 pageId = MenuKit.PAGE_THEME_IMPORT,
             ),
         )
@@ -2236,7 +1987,7 @@ internal object BeautySubMenus {
         if (currentThumb.second.isNotBlank() || currentName.isNotBlank()) {
             nodes.add(
                 UiNode.Thumb(
-                    title = "当前皮肤",
+                    title = "当前主题皮肤",
                     key = "beauty:skin_current",
                     summary = currentName.ifBlank { "未命名" },
                     url = currentThumb.second,
@@ -2360,6 +2111,43 @@ internal object BeautySubMenus {
     }
 
     // ---- 启动图 -----------------------------------------------------------
+
+    /**
+     * 旧启动图记录只有**过期的远程签名**。按 `source` 回查本地收藏集，重新拉一次
+     * `lottery/detail/v2`，拿同名卡的新 `animation` 直链。
+     */
+    private fun refreshSplashAnim(ctx: Context, e: SplashEntry): String? = runCatching {
+        val acts = com.bilipnp.app.feature.roam.DCardLibraryStore.all(ctx)
+        val key = e.source.substringBefore("·").trim()
+        val entry = acts.firstOrNull { it.name == e.source }
+            ?: acts.firstOrNull { it.name == key }
+            ?: acts.firstOrNull { e.source.contains(it.name) || it.name.contains(key) }
+        if (entry == null) {
+            Logger.w("roam", "splash refresh miss act source=" + e.source + " acts=" + acts.size)
+            return@runCatching null
+        }
+        val act = com.bilipnp.app.feature.roam.DigitalCardPolicy.Act(
+            entry.id, entry.lotteryId, entry.name, entry.cover, entry.sold,
+        )
+        val cards = com.bilipnp.app.feature.roam.DigitalCard.cards(act)
+        val card = cards.firstOrNull { it.name == e.name }
+            ?: cards.firstOrNull { it.name.contains(e.name) || e.name.contains(it.name) }
+            ?: cards.firstOrNull { it.image == e.url }
+        if (card == null) {
+            Logger.w(
+                "roam",
+                "splash refresh miss card name=" + e.name + " act=" + entry.id +
+                    " cards=" + cards.size,
+            )
+            return@runCatching null
+        }
+        Logger.i(
+            "roam",
+            "splash refresh anim name=" + e.name + " act=" + entry.id +
+                " cards=" + cards.size + " anim=" + card.animation.take(60),
+        )
+        card.animation.takeIf { it.startsWith("http") }
+    }.getOrNull()
 
     /** 本地启动图库（2026-11-10）：选过的图都记下来，可随时切回。 */
     private const val K_SPLASH_LIST = "roam.splash_images"
@@ -2641,7 +2429,33 @@ internal object BeautySubMenus {
                         },
                         url = e.url,
                         // 2026-12-06 用户：「点缩略图应该要能和收藏集一样显示大图来看包括静图动图」
-                        preview = { previewMedia(ctx, e.name, e.url, e.anim) },
+                        // ★ 2026-12-11：列表里的远程 `anim` 签名约 2 小时过期。
+                        //   当前正在用的那条记录，本地 `splash/image.mp4` 就是它的动图，
+                        //   预览优先用本地文件，避免签名过期后只剩静图。
+                        preview = {
+                            val curName = Prefs.string(K_SPLASH_CUR_NAME)
+                            val curSource = Prefs.string(K_SPLASH_CUR_SOURCE)
+                            val localMotion = if (e.motion && curName.isNotBlank() &&
+                                e.name == curName && e.source == curSource
+                            ) {
+                                com.bilipnp.app.feature.roam.SplashFeature.splashVideo()
+                                    ?.let { "file://" + it.absolutePath }
+                            } else {
+                                null
+                            }
+                            if (localMotion != null) {
+                                previewMedia(ctx, e.name, e.url, localMotion)
+                            } else if (e.anim.startsWith("http")) {
+                                // 旧记录的远程签名过期后，按 source 回查收藏集拿一条**新签名**再播。
+                                MenuKit.toast(ctx, "正在刷新动图签名…")
+                                Thread {
+                                    val fresh = refreshSplashAnim(ctx, e)
+                                    previewMedia(ctx, e.name, e.url, fresh ?: e.anim)
+                                }.apply { isDaemon = true }.start()
+                            } else {
+                                previewMedia(ctx, e.name, e.url, e.anim)
+                            }
+                        },
                         items = applyItems,
                     ),
                 )
@@ -2692,7 +2506,7 @@ internal object BeautySubMenus {
                 },
             ),
         ),
-        UiNode.Note("导入后到「我的主题」里切换"),
+        UiNode.Note("导入后到「本地装扮」里切换"),
     )
 
     // ---- 本地装扮库 -------------------------------------------------------
@@ -2833,7 +2647,7 @@ internal object BeautySubMenus {
                 },
             ),
         )
-                // 刷新目录 / 排序 / 筛选：并排一行
+                // 刷新目录 / 排序 / 筛选：并排一行（按钮布局不动，只换下拉面板）
         nodes.add(
             UiNode.MenuButtons(
                 title = "",
@@ -3423,12 +3237,19 @@ internal object BeautySubMenus {
             // 2026-11-11 用户：「表情包点保存都只有一张保存，应该是有一套的表情包啊？」
             //   emoji_package 的 properties 里有 `item_emoji_list`（整包 20 张），
             //   旧实现只存了包封面 `image` 一张。
-            val saveUrls = if (cat == "emoji_package") {
-                val pack = com.bilipnp.app.feature.roam.GarbImageKeys
-                    .emojiPackImages(props)
-                if (pack.isNotEmpty()) pack else urls
-            } else {
-                urls
+            val saveUrls = when {
+                cat == "emoji_package" -> {
+                    val pack = com.bilipnp.app.feature.roam.GarbImageKeys
+                        .emojiPackImages(props)
+                    if (pack.isNotEmpty()) pack else urls
+                }
+                // 点赞动效的 .bin/.svga 是 SVGA 容器，不是图片；保存只存预览图，
+                // 避免把二进制文件当成 PNG 塞进相册。
+                cat == "thumbup" -> urls.filterNot {
+                    it.substringBefore('?').endsWith(".bin", true) ||
+                        it.substringBefore('?').endsWith(".svga", true)
+                }
+                else -> urls
             }
             val emoteCount =
                 if (cat == "emoji_package") saveUrls.size else 0
@@ -3495,10 +3316,10 @@ internal object BeautySubMenus {
                             "已应用头像框（重启哔哩哔哩生效）"
                         }
                     }
-                    "loading" -> applyLocalGarb(ctx, "loading", props, item)
-                    "comment_bg" -> applyLocalGarb(ctx, "comment_bg", props, item)
-                    "play_icon" -> applyLocalGarb(ctx, "play_icon", props, item)
-                    "thumbup" -> applyLocalGarb(ctx, "thumbup", props, item)
+                    // ★ 2026-12-11：评论背景 / 点赞效果 / 加载动画 / 进度条应用已整体下线。
+                    "loading", "comment_bg", "play_icon", "thumbup", "card_bg" -> {
+                        "「" + (CAT_LABEL[cat] ?: cat) + "」只支持「保存」到本地，不支持应用"
+                    }
                     "space_bg" -> {
                         // 2026-11-10：写进当前主题的 suit_items，由宿主自己渲染
                         // 2026-11-12：同时记本地列表（名称 + 来源 = 装扮名），
@@ -3515,44 +3336,19 @@ internal object BeautySubMenus {
                                 " 第 " + (imageIndex + 1) + " 张",
                         )
                     }
+                    // ★ 2026-12-09 表情「应用」已下线（9.21 发不出去）。
+                    //   装扮详情页对表情包只保留「保存」（图片进相册），不再写任何
+                    //   本地表情库 / 主题字段。
                     "emoji_package", "emoji" -> {
-                        // ★ 2026-11-12 用户定案：「官方表情列表发不了表情，用我们的表情列表替代」
-                        //   ⇒ **应用 = 收进模块自己的表情面板**（长按输入框表情按钮呼出的那个），
-                        //   不再碰官方 `/x/emote/*` 接口，也不再往 suit_items 里塞。
-                        // 2026-11-12 用户：「应用上显示只有1张缩略图」——
-                        //   先按 properties（item_emoji_list）取整套；取不到再按 item 的
-                        //   `items[]` 逐张取；都没有才退到封面。
-                        val packName = item.optString("name").ifBlank { "表情包" }
-                        val keys = com.bilipnp.app.feature.roam.GarbImageKeys
-                        val urls = keys.emojiPackImagesOfItem(item).ifEmpty { collectUrls(cat, props) }
-                        val names = keys.emojiPackNamesOfItem(item)
-                        com.bilipnp.app.core.util.Logger.i(
-                            "entry", "emoji apply: pack=$packName urls=${urls.size} names=${names.size}",
-                        )
-                        if (urls.isEmpty()) {
-                            "这个表情包没有可用图片"
-                        } else {
-                            com.bilipnp.app.feature.roam.LocalEmotes
-                                .remember(packName, urls, names)
-                            // 2026-11-12 用户：「应用到表情面板就只显示一张缩略图」——
-                            //   本地表情库要存**整套**；同时把整套 URL 记进
-                            //   `roam.list.emoji`，这样「我的主题 → 表情包 → 应用」能原样还原。
-                            saveEmojiPackRecord(packName, urls, names)
-                            Prefs.putLocal("roam.emoji_applied_pack", packName)
-                            MenuKit.toast(ctx, "已应用「$packName」到本地表情面板（长按输入框表情按钮）")
-                            "已应用「" + packName + "」· " + urls.size + " 个表情"
-                        }
+                        "表情包只支持「保存」到本地，不支持应用"
                     }
                     "card" -> {
-                        // 动态卡片页 / 收藏集 card 分类：直接应用为动态卡片。
-                        // ★ 2026-11-22：原实现 `askCardTarget()` 里 `AlertDialog.show()` 是异步的，
-                        //   返回时 pick 永远还是默认 "card" ——「评论背景」那个选择根本来不及生效。
-                        //   现在按分类直达：card = 动态卡片，card_bg = 评论背景。
-                        applyLocalGarb(ctx, "card", props, item)
+                        // ★ 2026-12-11：动态卡片应用已整体下线，装扮详情只保留「保存」。
+                        "动态卡片只支持「保存」到本地，不支持应用"
                     }
                     "card_bg" -> {
-                        // B 站套装里 card_bg 就是「评论背景」（972×162 横带）
-                        applyLocalGarbAs(ctx, "comment_bg", props, item, "card_bg")
+                        // B 站套装里 card_bg 就是「评论背景」；应用已下线，只保留保存。
+                        "「评论背景」只支持「保存」到本地，不支持应用"
                     }
                     else -> "「" + (CAT_LABEL[cat] ?: cat) + "」暂不支持应用"
                 }
@@ -3561,83 +3357,4 @@ internal object BeautySubMenus {
         }.apply { isDaemon = true }.start()
     }
 
-    /** 卡面图 → 启动页（走模块自己的启动图替换）。 */
-    @Suppress("unused")
-    private fun applyCardAsSplash(ctx: Context, url: String): String {
-        Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_URL, url)
-        Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_ON, true)
-        rememberSplash(url)
-        return "已应用到启动页"
-    }
-
-    /**
-     * 同一套装里 `card` 常有两个 item：
-     * - 粉丝卡（名字带「粉丝」，`image` 438×132，带 `image_preview_small`）——
-     *   右侧图案 + 左侧背景一直延伸到编号下面，就是官方带编号样式；
-     * - 普通卡（`image` 180×102，只有一小块徽标）。
-     * 名字对不上时优先选粉丝卡，避免应用成「只有缩略图」的普通卡。
-     */
-    private fun pickWidestItem(arr: org.json.JSONArray): org.json.JSONObject? {
-        val items = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-        return items.firstOrNull { it.optString("name").contains("粉丝") }
-            ?: items.firstOrNull {
-                it.optJSONObject("properties")?.optString("image_preview_small").orEmpty().isNotBlank()
-            }
-            ?: items.firstOrNull()
-    }
-
-    /** 按指定分类应用（复用 applyLocalGarb，只是换 canon 分类）。 */
-    private fun applyLocalGarbAs(
-        ctx: Context,
-        cat: String,
-        props: org.json.JSONObject,
-        item: org.json.JSONObject,
-        suitCat: String,
-    ): String = applyLocalGarb(ctx, cat, props, item, suitCat)
-
-    /**
-     * 旧记录只有缩略图，按名字回查 `suit/detail` 拿原始 item 再应用。
-     * card → `card.image`（438×132 带背景）；comment_bg → `card_bg.image`（972×162）；
-     * thumbup → preview + image_ani(.bin) 全量。
-     */
-    private fun applyCatalogItem(ctx: Context, cat: String, name: String): String? {
-        return runCatching {
-            val key = if (cat == "comment_bg") "card_bg" else cat
-            val all = com.bilipnp.app.feature.roam.SkinMall.cached()
-            val hit = all.firstOrNull { it.name == name }
-            val idx = com.bilipnp.app.feature.roam.SkinIndex.all(ctx)
-            val id = hit?.id
-                ?: idx.firstOrNull { it.name == name }?.id
-                ?: idx.firstOrNull { it.name.contains(name) || name.contains(it.name) }?.id
-            com.bilipnp.app.core.util.Logger.i(
-                "entry",
-                "catalog lookup cat=$cat name=$name size=${all.size} idx=${idx.size} " +
-                    "hit=${hit?.id} id=$id sample=${all.take(3).joinToString("|") { it.name }}",
-            )
-            if (id == null) return@runCatching null
-            val detail = com.bilipnp.app.feature.roam.GarbCrawler
-                .fetchDetail(id)
-            com.bilipnp.app.core.util.Logger.i(
-                "entry", "catalog detail id=$id got=${detail != null}",
-            )
-            if (detail == null) return@runCatching null
-            val arr = detail.optJSONObject("suit_items")?.optJSONArray(key)
-                ?: return@runCatching null
-            val item = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-                .firstOrNull { it.optString("name").ifBlank { name } == name }
-                ?: pickWidestItem(arr)
-                ?: arr.optJSONObject(0) ?: return@runCatching null
-            val props = item.optJSONObject("properties") ?: return@runCatching null
-            com.bilipnp.app.core.util.Logger.i(
-                "entry",
-                "catalog apply cat=$cat name=$name id=$id item=${item.optString("name")} " +
-                    "image.len=${props.optString("image").length}",
-            )
-            if (cat == "comment_bg") {
-                applyLocalGarbAs(ctx, "comment_bg", props, item, key)
-            } else {
-                applyLocalGarb(ctx, cat, props, item, key)
-            }
-        }.getOrNull()
-    }
 }

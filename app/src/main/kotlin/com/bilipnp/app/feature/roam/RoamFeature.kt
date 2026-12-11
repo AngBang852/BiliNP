@@ -189,30 +189,11 @@ object RoamFeature {
         runCatching { SpaceHeaderWebHook.install(xp, cl) }
             .onFailure { Logger.w("roam", "space_cover_web install failed: " + it.javaClass.simpleName) }
 
-        // ---- 2026-11-14：五类部件的本地替换（评论背景/动态卡片/点赞/加载/进度条） ----
-        runCatching { LocalGarbImageHook.install(xp, cl) }
-            .onFailure { Logger.w("roam", "local_garb_img install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-11-22：动态卡片模型层替换（followinglist ModuleAuthor → DecorateCardBean） ----
-        runCatching { DynamicCardLocalHook.install(xp, cl) }
-            .onFailure { Logger.w("roam", "dynamic_card_local install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-11-23：点赞动效（SVGA）本地替换 ----
-        runCatching { SvgaLocalHook.install(xp, cl) }
-            .onFailure { Logger.w("roam", "svga_local install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-11-23：把宿主 load_equip 缓存里的官方素材覆盖成本地（点赞 SVGA 走文件读取） ----
-        runCatching {
-            Thread {
-                for (cat in LocalGarbAssets.CATS) {
-                    runCatching { LocalGarbAssets.syncEquipCache(appContext, cat) }
-                }
-            }.apply { isDaemon = true }.start()
-        }.onFailure { Logger.w("roam", "load_equip sync failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-11-14：评论背景（官方 UserCardBg 模型层替换 + 皮肤编号） ----
-        runCatching { CommentBgLocalHook.install(xp, cl) }
-            .onFailure { Logger.w("roam", "comment_bg_local install failed: " + it.javaClass.simpleName) }
+        // ---- 2026-12-11：评论背景 / 点赞效果 / 加载动画 / 进度条已整体下线 ----
+        //   `CommentBgLocalHook` / `LocalGarbImageHook` / `SvgaLocalHook` / `LocalGarbAssets`
+        //   已删除；评论区只剩头像挂件需要联动，单独拆成 `CommentPendantLocalHook`。
+        runCatching { CommentPendantLocalHook.install(xp, cl) }
+            .onFailure { Logger.w("roam", "comment_pendant install failed: " + it.javaClass.simpleName) }
 
         // ---- 批次7 site32：图片长按保存（ImageSaveFeature，宿�?ImageFragment 锚点�?--
         ImageSaveFeature.install(xp, cl)
@@ -347,12 +328,11 @@ object RoamFeature {
         // 不锁定屏幕旋转方向已按用户要求删除，不再安装 NolockOrientationFeature。
         // 批次20：报告评论审查结果（site 110 观察 POST /x/v2/reply/add，再�?ReplyMoss 回查�?---
         CommentCheckFeature.install(xp, cl, appContext)
-        // 批次28（site 142）：长按官方表情按钮 �?弹出「本地表情」悬浮面板（评论 / 私信两处�?---
-        runCatching { EmotePanelHook.install(xp, cl) }
-            .onFailure { Logger.w("roam", "emote panel hook failed: ${it.javaClass.simpleName}") }
-        // 批次30（site 147）：发图链路取证（上�?/ reply/add / send_msg �?URL + 表单�?---
-        runCatching { EmoteSendProbe.install(xp, cl) }
-            .onFailure { Logger.w("roam", "emote send probe failed: ${it.javaClass.simpleName}") }
+        // ★★★ 2026-12-09 表情功能整体删除（用户决定）——
+        //   9.21 dex 里 `IMInputView$k#a(List,boolean,boolean)` 只有接口自身、零实现类
+        //   （DexKit 全 dex 扫描实证），「点表情直接发出去」客观不可能。
+        //   原来的 site 142（长按面板）/ site 147（发图链路取证）一并移除。
+        //   备份：`_scratch/backup-20261209-emote-remove/`
         // 批次21：默认原画（site 111 直播取流重签 qn=10000 + 只留最�?codec；签名走宿主 LibBili�?---
         LiveRoomQnFeature.install(xp, cl)
         LiveFloatFeature.install(xp, cl)

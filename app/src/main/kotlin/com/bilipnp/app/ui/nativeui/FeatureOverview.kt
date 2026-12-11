@@ -38,7 +38,15 @@ internal object FeatureOverview {
     private fun dp(ctx: Context, n: Int) = NativeUi.px(ctx, n)
 
     /** The same centered pane as NativeUi.page; keep the host's two overlaid actions out of the title. */
-    fun header(ctx: Context, title: String, subtitle: String, back: UiNode.Action?, sharedActions: Boolean): View {
+    fun header(
+        ctx: Context,
+        title: String,
+        subtitle: String,
+        back: UiNode.Action?,
+        sharedActions: Boolean,
+        topInset: Int = 0,
+        frosted: Boolean = true,
+    ): FrostedBar {
         val bar = object : LinearLayout(ctx) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val available = MeasureSpec.getSize(widthMeasureSpec)
@@ -58,13 +66,7 @@ internal object FeatureOverview {
         labels.addView(NativeUi.text(ctx, title, if (back == null) (if(UiTheme.isMiuix(ctx)) 34f else 30f) else 24f,bold=UiTheme.isMiuix(ctx)).apply { heading(this) })
         if (subtitle.isNotBlank()) labels.addView(NativeUi.text(ctx, subtitle, DETAIL_SP, NativeUi.Tone.MUTED))
         bar.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-        return FrameLayout(ctx).apply {
-            // WeKit-style top bar: opaque enough for the title, then fades so moving content
-            // remains visible through the lower edge instead of ending at a hard strip.
-            background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(
-                UiTheme.sheet(ctx),UiTheme.withAlpha(UiTheme.sheet(ctx),236),UiTheme.withAlpha(UiTheme.sheet(ctx),0)))
-            addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL))
-        }
+        return FrostedBar(ctx, bar, scrollEffect = frosted).apply { setStatusInset(topInset) }
     }
 
     fun section(ctx: Context, title: String): TextView = NativeUi.text(ctx, title, if(UiTheme.isMiuix(ctx)) 13f else 14f, if(UiTheme.isMiuix(ctx)) NativeUi.Tone.MUTED else NativeUi.Tone.ACCENT, true).apply {

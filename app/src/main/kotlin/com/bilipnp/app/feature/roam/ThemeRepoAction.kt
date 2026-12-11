@@ -149,7 +149,7 @@ internal object ThemeRepoAction {
         val labels = items.map { (if (it.name == cur) "● " else "○ ") + it.name }.toTypedArray()
         runCatching {
             AlertDialog.Builder(host, dialogThemeOf(host))
-                .setTitle("我的主题（" + items.size + "）")
+                .setTitle("本地装扮（" + items.size + "）")
                 .setItems(labels) { _, which ->
                     val item = items[which]
                     onResult("正在应用「" + item.name + "」（下载资源包）…")

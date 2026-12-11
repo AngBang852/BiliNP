@@ -46,7 +46,7 @@ internal object SyncPanel {
             return
         }
         val skin = kind == "skin"
-        val titleText = if (skin) "拉取装扮库数据" else "拉取收藏集数据"
+        val titleText = if (skin) "拉取装扮索引数据" else "拉取收藏集索引数据"
         val intro = if (skin) {
             "将联网扫描官方目录，并逐条核验详情（去空壳）。\n当前本地 " +
                 SkinLibraryStore.count(act) + " 套。"

@@ -107,8 +107,7 @@ internal object MenuKit {
     /** 美化 → 皮肤（当前主题 + 本地已保存主题，2026-11-10）。 */
     const val PAGE_SKIN_HOME = "beauty:skin_home"
 
-    /** 美化 → 本地表情（2026-11-11）：把装扮自带的表情存成图片，用发图按钮当表情发。 */
-    const val PAGE_LOCAL_EMOTES = "beauty:emotes"
+// ★ 2026-12-09 「本地表情」页随表情功能删除（`PAGE_LOCAL_EMOTES` 常量一并移除）。
 
     /** 美化 → 收藏集卡面（2026-11-11）：dlc_act 的「典藏卡」列表（只保存，不应用）。 */
     const val PAGE_DCARD_HOME = "beauty:dcards"

@@ -28,12 +28,13 @@ internal object OverviewScreen {
         activeOverride: Boolean? = null,
         frameworkLabel: String? = null,
         environment: String? = null,
-    ): View {
+        statusInset: Int = 0,
+        sharedActions: Boolean = true,
+    ): FadeHeaderScaffold {
         val mi=UiTheme.isMiuix(ctx)
         val (scroll,column)=NativeUi.page(ctx)
-        val root=FadeHeaderScaffold(ctx,scroll,
-            FeatureOverview.header(ctx,"哔哩NP","让每一次打开，都更合心意",null,true),
-            NativeUi.px(ctx, if(mi) 78 else 60))
+        val root = FadeHeaderScaffold(ctx, scroll, scroll,
+            FeatureOverview.header(ctx, "哔哩NP", "让每一次打开，都更合心意", null, sharedActions), statusInset)
         fun dp(v:Int)=NativeUi.px(ctx,v)
         fun gap(v:Int)=column.addView(View(ctx),LinearLayout.LayoutParams(1,dp(v)))
         fun group(label:String){ gap(16);column.addView(NativeUi.text(ctx,label,13f,if(mi) NativeUi.Tone.MUTED else NativeUi.Tone.ACCENT,true).apply { setPadding(dp(4),0,0,dp(7)) }) }

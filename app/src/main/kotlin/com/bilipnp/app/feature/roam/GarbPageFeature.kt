@@ -110,7 +110,7 @@ internal object GarbPageFeature {
                         Handler(Looper.getMainLooper()).post { toast(msg) }
                     }
                 } else {
-                    toast("已获取「$name」，去 美化→我的主题 应用")
+                    toast("已获取「$name」，去 美化→本地装扮 应用")
                 }
             }
         }, "garb-page-fetch").apply { isDaemon = true }.start()

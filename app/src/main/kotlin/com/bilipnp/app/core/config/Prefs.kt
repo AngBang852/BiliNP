@@ -3,6 +3,7 @@ package com.bilipnp.app.core.config
 import android.content.Context
 import android.content.SharedPreferences
 import com.bilipnp.app.core.util.Logger
+import io.github.libxposed.api.XposedInterface
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -2102,6 +2103,27 @@ object Prefs {
     @Volatile
     private var sp: SharedPreferences? = null
 
+    /**
+     * libxposed 远端配置（模块 App 的 `bilipnp` SP）。
+     *
+     * ★ 2026-12-12 **「宿主菜单开关不生效」的总根因**：
+     *   宿主进程里 `createPackageContext(MODULE_PKG)` 会失败（包可见性），
+     *   `init` 于是回落到**宿主自己的** `bilipnp.xml` ——
+     *   而用户在「我的主题」页写的开关落在**模块**的 `bilipnp.xml`。
+     *   两份文件互不相干 ⇒ 宿主永远读到 false。
+     *   `XposedInterface#getRemotePreferences` 是官方通道，直连模块 SP。
+     */
+    @Volatile
+    private var remote: SharedPreferences? = null
+
+    /** 绑定远端配置（模块 SP）。越早越好，服务未就绪时下次再试。 */
+    fun attachRemote(xp: XposedInterface) {
+        val r = runCatching { xp.getRemotePreferences(SP_NAME) }.getOrNull() ?: return
+        remote = r
+        sp = r
+        Logger.i("config", "remote prefs attached: " + SP_NAME)
+    }
+
     /** Only the in-process module settings store. SAF portability additionally checks the declared key/type. */
     internal fun checkedBackupStore(): SharedPreferences = checkNotNull(sp) { "Module preferences not initialized" }
     internal fun declaredBackupSwitch(key: String) = DEFAULTS[key] is Boolean && isAllowedKey(key)
@@ -2110,6 +2132,8 @@ object Prefs {
     private var windowStart = 0L
 
     fun init(ctx: Context) {
+        // ★ 2026-12-12 回退：remote 优先会导致宿主原有配置（空间头图/挂件/底栏等）
+        //   全部读不到 ⇒ 现有功能失效。恢复"模块 Context 优先、失败回落宿主"的老逻辑。
         // ★★★ 2026-11-16 22:35 **十几个小时「改了没效果」的终极根因**：
         //   这里直接用传入的 ctx 取 SharedPreferences —— 而模块代码在两个进程里都会跑：
         //   · 注入宿主时 ctx = 宿主 → 配置写进**宿主**的 `shared_prefs/bilipnp.xml`
@@ -2151,9 +2175,9 @@ object Prefs {
     /**
      * 键是否**显式存在**（包括显式写成 false）。
      *
-     * ★ 2026-11-23：`isOn()` 需要这个 —— 用户把「动态卡片」开关关掉时，
-     *   本地键 `roam.local.card.on=false` 存在，但历史键 `roam.on.card` 仍是 true。
-     *   如果只按 OR 判断，就永远恢复不了原卡面。
+     * ★ 2026-11-23：`isOn()` 需要这个 —— 用户把「评论背景」开关关掉时，
+     *   本地键 `roam.local.comment_bg.on=false` 存在，但历史键 `roam.on.comment_bg` 仍是 true。
+     *   如果只按 OR 判断，就永远恢复不了原背景。
      */
     fun contains(key: String): Boolean =
         runCatching { sp?.contains(key) == true }.getOrDefault(false)

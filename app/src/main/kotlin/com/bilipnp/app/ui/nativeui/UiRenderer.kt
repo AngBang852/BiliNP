@@ -20,6 +20,7 @@ internal object UiRenderer {
         ownBackground: Boolean = true, bottomPadding: Int = 24,
         rootFeature: Boolean = false, initialQuery: String = "",
         search: ((String, (List<UiNode>, Boolean) -> Unit) -> Unit)? = null,
+        statusInset: Int = 0,
     ): View {
         // 下拉刷新（2026-12-04）：节点里出现 PullRefresh 就把 ScrollView 换成支持下拉的实现，
         // 该节点本身不渲染成任何行。
@@ -30,7 +31,6 @@ internal object UiRenderer {
         val hasPinned = nodes.any { it is UiNode.Pinned }
         column.setPadding(column.paddingLeft, 0, column.paddingRight, column.paddingBottom)
         val back = (nodes.firstOrNull() as? UiNode.Action)?.takeIf { !rootFeature && it.key == "feature:back" }
-        val barHeight = NativeUi.px(ctx, if (UiTheme.isMiuix(ctx)) 78 else 60)
         val fixedBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             // 卡片距标题栏的**外部**留白，与其它页面第一张卡一致（12dp）。
@@ -57,8 +57,8 @@ internal object UiRenderer {
                 }
             }
         }
-        val root = FadeHeaderScaffold(ctx, if (hasPinned) contentCol else scroll,
-            FeatureOverview.header(ctx, header, subtitle, back, sharedActions = !ownBackground), barHeight)
+        val root = FadeHeaderScaffold(ctx, if (hasPinned) contentCol else scroll, scroll,
+            FeatureOverview.header(ctx, header, subtitle, back, sharedActions = !ownBackground, frosted = !hasPinned), statusInset)
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         if (rootFeature && search != null) {
             FeatureOverview.searchHeader(column, list, initialQuery, search) { hit, q, dismiss ->
@@ -186,15 +186,23 @@ internal object UiRenderer {
                                 item.onPick("")
                                 return@setOnClickListener
                             }
-                            val popup = android.widget.PopupMenu(UiTheme.controlContext(ctx),b)
-                            item.options.forEachIndexed { i, opt ->
-                                popup.menu.add(1, i+1, i, FeatureOverview.themedMenuLabel(ctx, opt.second))
+                            // ★ 2026-12-11：下拉面板改成设置页同款 `AnchoredLogMenu`
+                            //   （主题色、圆角、宽度跟随内容），按钮布局不动。
+                            val menu = AnchoredLogMenu(ctx)
+                            val items = item.options.map { (value, label) ->
+                                AnchoredLogMenu.Item(
+                                    title = label,
+                                    // 排序/筛选只显示中文名；value 传空，避免把序号 0/1/2 当副标题露出来。
+                                    value = "",
+                                    selected = value == item.current,
+                                    click = {
+                                        menu.dismiss()
+                                        item.onPick(value)
+                                        onChanged()
+                                    },
+                                )
                             }
-                            popup.menu.setGroupCheckable(1, true, true)
-                            val selected = item.options.indexOfFirst { it.first == item.current }
-                            if (selected >= 0) popup.menu.findItem(selected+1)?.isChecked = true
-                            popup.setOnMenuItemClickListener { m -> item.options.getOrNull(m.itemId-1)?.let { item.onPick(it.first); onChanged() }; true }
-                            popup.show()
+                            menu.showOptions(b, "settings", items)
                         }
                         NativeUi.addEqual(this,b)
                     }

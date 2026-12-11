@@ -32,7 +32,7 @@ import com.bilipnp.app.core.config.Prefs
 internal object ThemeImportPolicy {
 
     const val DIALOG_TITLE = "导入自制主题配置"
-    const val HINT = "{\"user_equip\":{\"id\":123,\"name\":\"我的主题\"}}"
+    const val HINT = "{\"user_equip\":{\"id\":123,\"name\":\"本地装扮\"}}"
     const val BUTTON_OK = "确定"
     const val BUTTON_CANCEL = "取消"
     const val BUTTON_GET = "获取"
@@ -77,9 +77,9 @@ internal object ThemeImportPolicy {
         ThemeLibrary.save(normalized, r.name.ifEmpty { "导入的主题" })
         Prefs.putLocal(Prefs.K_ROAM_THEME_JSON, normalized)
         Prefs.putLocal(Prefs.K_ROAM_SKIN, true)
-        return "已导入，可在「我的主题」里切换"
+        return "已导入，可在「本地装扮」里切换"
     }
 
     /** 菜单行摘要：固定文案，不显示任何已导入内容。 */
-    fun summary(): String = "粘贴或选文件导入，导入后到「我的主题」里切换"
+    fun summary(): String = "粘贴或选文件导入，导入后到「本地装扮」里切换"
 }

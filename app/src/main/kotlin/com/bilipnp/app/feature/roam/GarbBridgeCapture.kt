@@ -106,7 +106,7 @@ internal object GarbBridgeCapture {
         runCatching {
             android.widget.Toast.makeText(
                 Prefs.appContext,
-                "已获取「$saved」，去 美化→我的主题 应用",
+                "已获取「$saved」，去 美化→本地装扮 应用",
                 android.widget.Toast.LENGTH_LONG,
             ).show()
         }

@@ -536,36 +536,6 @@ internal object SpaceHeaderWebHook {
         )
         runCatching { web.evaluateJavascript(buildJs(motion, nameOff, pendantOn), null) }
             .onFailure { Logger.w(TAG, "space_cover_web: inject failed ${it.javaClass.simpleName}") }
-        // ★ 2026-12-07 诊断：把空间页头图容器的真实 DOM 结构落文件。
-        //   （日志会被脱敏，含 URL/长数字的 JSON 走文件）
-        val h = android.os.Handler(android.os.Looper.getMainLooper())
-        h.postDelayed({
-            runCatching {
-                web.evaluateJavascript(
-                    "(function(){try{" +
-                        // ★ 2026-12-07：动态卡片头像的完整层级 —— 看清 PENDENT_LAYER 层
-                        //   到底装什么、与头像层谁盖谁。
-                        "var card=document.querySelector('.dyn-card__module-author__avatar');" +
-                        "if(!card)return 'NOCARD';" +
-                        "var av=card.querySelector('.b-avatar')||card;" +
-                        "var out=[];var all=av.querySelectorAll('*');" +
-                        "for(var i=0;i<all.length&&i<20;i++){" +
-                        "var e=all[i];var r=e.getBoundingClientRect();" +
-                        "var tag=e.getAttribute('data-layer-tag')||'';" +
-                        "var cs=getComputedStyle(e);" +
-                        "out.push(e.tagName+'.'+String(e.className||'').slice(0,32)+" +
-                        "'|tag='+tag+'|'+Math.round(r.width)+'x'+Math.round(r.height)+" +
-                        "'|z='+cs.zIndex+'|op='+cs.opacity+'|bg='+(cs.backgroundImage||'').slice(0,30));}" +
-                        "return JSON.stringify({html:(av.outerHTML||'').replace(/\\s+/g,' ').slice(0,1500),nodes:out});" +
-                        "}catch(e){return 'ERR '+(e&&e.message)}})()",
-                ) { v ->
-                    runCatching {
-                        val dir = web.context.getExternalFilesDir("space") ?: return@runCatching
-                        java.io.File(dir, "dyn.json").writeText(v.orEmpty())
-                    }
-                }
-            }
-        }, 7000)
     }
 
     /**
@@ -701,6 +671,7 @@ internal object SpaceHeaderWebHook {
      */
     private fun localResponse(url: String?, ctx: android.content.Context?): WebResourceResponse? {
         if (url == null) return null
+        // ★ 2026-12-11：动态卡的图片请求层替换随功能下线一并删除。
         // ★★ 这里**不能**按开关拦截！
         //   开关控制的是「要不要改写 JSON」，不是「要不要响应哨兵请求」。
         //   页面/图片加载器会**缓存**上一次改写后的哨兵 URL；关掉开关后它仍会来请求，
@@ -1035,3 +1006,5 @@ try{
 """.trimIndent()
     }
 }
+
+

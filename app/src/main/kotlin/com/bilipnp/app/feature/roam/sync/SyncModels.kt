@@ -151,7 +151,7 @@ internal data class VerifyResult(
 
 /** 任务种类 → 给人看的名字。 */
 internal fun kindLabel(kind: String): String = when (kind) {
-    "skin" -> "本地装扮库"
-    "dcard" -> "收藏集卡面"
+    "skin" -> "装扮索引"
+    "dcard" -> "收藏集索引"
     else -> kind
 }

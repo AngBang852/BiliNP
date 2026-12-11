@@ -22,13 +22,14 @@ internal class AppearanceScreen(
     private val onExportConfig: (() -> Unit)? = null,
     private val onImportConfig: (() -> Unit)? = null,
     private val onClearConfig: (() -> Unit)? = null,
+    statusInset: Int = 0,
+    private val sharedActions: Boolean = true,
 ) {
     private val page = NativeUi.page(ctx, UiTheme.DOCK_HEIGHT + 40)
     val scroll: ScrollView = page.first
     private val column = page.second
-    private val root = FadeHeaderScaffold(ctx, scroll,
-        FeatureOverview.header(ctx, "设置", "", null, true),
-        NativeUi.px(ctx, if (UiTheme.isMiuix(ctx)) 78 else 60))
+    private val root = FadeHeaderScaffold(ctx, scroll, scroll, header(), statusInset)
+    private fun header() = FeatureOverview.header(ctx, "设置", "", null, sharedActions)
     private val rows = WeKitSettingsRows(ctx)
     private val hosted = ctx.packageName == HOST_PACKAGE
     private val hostVersion: String? by lazy { currentHostVersion() }
@@ -41,7 +42,7 @@ internal class AppearanceScreen(
         column.setPadding(column.paddingLeft, 0, column.paddingRight, column.paddingBottom)
     }
 
-    fun build(): View { render(); return root }
+    fun build(): FadeHeaderScaffold { render(); return root }
 
     fun close() {
         if (closed) return
@@ -63,7 +64,9 @@ internal class AppearanceScreen(
         if (closed) return
         val y = scroll.scrollY
         popup?.dismiss(); popup = null
-        onVisualChange(); render()
+        onVisualChange()
+        root.replaceHeader(header())
+        render()
         scroll.post {
             if (!closed && scroll.isAttachedToWindow) {
                 if (!root.isInTouchMode) root.findViewWithTag<View>(focusKey)?.requestFocus()

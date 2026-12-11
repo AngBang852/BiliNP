@@ -8,6 +8,7 @@ import java.io.File
 /** Debug-only harness; opens the exact host-dialog UI without requiring an Xposed host. */
 class DockPreviewActivity : Activity() {
     private var previous: AppearanceValues? = null
+    private var opened = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UiPrefs.init(this)
@@ -24,10 +25,16 @@ class DockPreviewActivity : Activity() {
         }
         previous = UiPrefs.values
         UiPrefs.update(persist = false) { AppearanceValues(theme = if (intent.getBooleanExtra("dark", false)) "dark" else "light") }
-        NativeMenuDialog.show(this, classLoader)
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // The menu needs an attached HWUI window; onCreate runs before that attachment.
+        if (hasFocus && !opened) opened = NativeMenuDialog.show(this, classLoader)
+    }
+
     override fun onDestroy() {
-        previous?.let { saved -> UiPrefs.update { saved } }
+        previous?.let { saved -> UiPrefs.update(persist = false) { saved } }
         super.onDestroy()
     }
 }

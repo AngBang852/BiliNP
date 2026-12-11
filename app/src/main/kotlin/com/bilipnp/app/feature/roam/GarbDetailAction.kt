@@ -27,24 +27,28 @@ import org.json.JSONObject
  * |---|---|---|
  * | skin（主题） | ✅ 走 Garb 五层钩子 | ✅ 封面 |
  * | pendant（头像挂件） | ✅ 新钩 `PendantAvatarFrameLayout#w` | ❌ |
- * | loading（开屏/加载图） | ✅ 写启动图配置 | ✅ |
  * | space_bg（空间背景） | ❌ 宿主走空间接口，未接 | ✅ |
  * | emoji_package（表情包） | ❌ 表情面板独立链路，未接 | ✅ |
- * | card / card_bg（动态卡片/卡背） | ❌ 未接 | ✅ |
- * | thumbup（点赞动效） | ❌ 未接 | ✅ |
- * | play_icon（进度条图标） | ❌ 未接 | ❌ |
+ * | card / card_bg（动态卡片/卡背） | ❌ 已下线 | ✅ |
+ * | comment_bg（评论背景） | ❌ 已下线 | ✅ |
+ * | thumbup（点赞动效） | ❌ 已下线 | ✅ |
+ * | loading（开屏/加载图） | ❌ 已下线 | ✅ |
+ * | play_icon（进度条图标） | ❌ 已下线 | ✅ |
  *
- * 未接的部件如实标注「暂未接通」，不假装能用。
+ * 未接的部件如实标注「只能保存」，不假装能用。
  */
 internal object GarbDetailAction {
 
     private const val TAG = "roam"
 
-    /** 值得存相册的类别（用户点名：表情、收藏集、空间背景、主题封面）。 */
-    private val SAVE_CATS = setOf("emoji_package", "emoji", "card", "card_bg", "space_bg", "skin")
+    /** 值得存相册的类别（用户点名：表情、收藏集、空间背景、主题封面 + 下线四项）。 */
+    private val SAVE_CATS = setOf(
+        "emoji_package", "emoji", "card", "card_bg", "comment_bg",
+        "thumbup", "loading", "play_icon", "space_bg", "skin",
+    )
 
-    /** 能单独应用的类别。 */
-    private val APPLY_CATS = setOf("skin", "pendant", "loading")
+    /** 能单独应用的类别（2026-12-11 四项下线后只剩皮肤 / 挂件）。 */
+    private val APPLY_CATS = setOf("skin", "pendant")
 
     private val CAT_LABEL = mapOf(
         "skin" to "主题皮肤",
@@ -201,21 +205,7 @@ internal object GarbDetailAction {
                     "已设置头像挂件「$name」，回到页面即生效"
                 }
             }
-            "loading" -> {
-                val props = detail.optJSONObject("suit_items")
-                    ?.optJSONArray("loading")?.optJSONObject(0)
-                    ?.optJSONObject("properties")
-                val url = props?.optString("loading_url", "")
-                    ?.takeIf { it.startsWith("http") }
-                    ?: props?.optString("image_preview_small", "")
-                        ?.takeIf { it.startsWith("http") }
-                if (url == null) "这套没有开屏图"
-                else {
-                    Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_URL, url)
-                    Prefs.putLocal(Prefs.K_ROAM_SPLASH_IMAGE_ON, true)
-                    "已设为启动图「$name」，重启哔哩哔哩生效"
-                }
-            }
+            "loading" -> "「加载动画」已下线，只支持保存到相册"
             else -> "「" + (CAT_LABEL[cat] ?: cat) + "」暂未接通应用"
         }
     }

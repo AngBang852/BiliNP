@@ -53,7 +53,7 @@ internal object BeautyMenu {
             //   原来摘要位放的是当前主题名（`皮肤 xxx` / `收藏集 xxx`），删掉，只留标题。
             it(
                 MenuKit.nav(
-                    ctx, cl, "beauty:my_theme", "我的主题",
+                    ctx, cl, "beauty:my_theme", "本地装扮",
                     "",
                     MenuKit.PAGE_MY_THEME,
                 ),
@@ -64,7 +64,7 @@ internal object BeautyMenu {
             // 入口、页面（BeautySubMenus.themeRepo）、路由分派与 PAGE_THEME_REPO 一并移除。
             it(
                 MenuKit.nav(
-                    ctx, cl, "beauty:skinlib", "本地装扮库", "", MenuKit.PAGE_SKIN_LIB,
+                    ctx, cl, "beauty:skinlib", "装扮索引", "", MenuKit.PAGE_SKIN_LIB,
                 ),
             )
             // 2026-11-11 用户：「美化里的本地表情项目就去掉」
@@ -72,7 +72,7 @@ internal object BeautyMenu {
             // 2026-11-11：收藏集卡面（dlc_act 的典藏卡，只保存）
             it(
                 MenuKit.nav(
-                    ctx, cl, "beauty:dcards", "收藏集卡面", "", MenuKit.PAGE_DCARD_HOME,
+                    ctx, cl, "beauty:dcards", "收藏集索引", "", MenuKit.PAGE_DCARD_HOME,
                 ),
             )
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_DISABLE_FESTIVAL_THEME, "禁用节日主题"))

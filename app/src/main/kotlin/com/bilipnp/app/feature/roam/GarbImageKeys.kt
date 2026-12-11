@@ -151,8 +151,9 @@ internal object GarbImageKeys {
             "pendant" -> isLooseImage(v)
             // ★ 2026-11-23：点赞动效的 image_ani / image_ani_cut 是 `.bin`，
             //   旧判据只认图片扩展名 → 永远被过滤掉 → 动效 URL 没落盘、应用后没效果。
+            // ★ 2026-12-11：也接受 `.svga`（新版装扮资源可能用这个扩展名）。
             "thumbup" -> isImage(v) || normalize(v).startsWith("http") &&
-                normalize(v).endsWith(".bin")
+                (normalize(v).endsWith(".bin") || normalize(v).endsWith(".svga"))
             else -> isImage(v)
         }
 

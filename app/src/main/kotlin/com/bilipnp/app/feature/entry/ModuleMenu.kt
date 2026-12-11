@@ -173,10 +173,7 @@ internal object ModuleMenu {
             MenuKit.PAGE_SKIN_LIB -> block(MenuKit.PAGE_SKIN_LIB) {
                 BeautySubMenus.skinLib(ctx, cl).forEach { node -> MenuKit.add(screen, node) }
             }
-            // 本地表情（2026-11-11）：装扮表情存成图片，用发图按钮当表情发
-            MenuKit.PAGE_LOCAL_EMOTES -> block(MenuKit.PAGE_LOCAL_EMOTES) {
-                BeautySubMenus.localEmotes(ctx).forEach { node -> MenuKit.add(screen, node) }
-            }
+            // ★ 2026-12-09 「本地表情」页随表情功能删除（`PAGE_LOCAL_EMOTES` 已不再使用）。
             // 收藏集卡面（典藏卡，2026-11-11）
             MenuKit.PAGE_DCARD_HOME -> block(MenuKit.PAGE_DCARD_HOME) {
                 BeautySubMenus.digitalCardHome(ctx).forEach { node -> MenuKit.add(screen, node) }

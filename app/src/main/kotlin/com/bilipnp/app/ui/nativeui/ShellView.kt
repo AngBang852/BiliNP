@@ -38,6 +38,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     private lateinit var dock: DockBar
     private var appearance: AppearanceScreen? = null
     private var logPage: NativeLogPage? = null
+    private var statusInset = 0
     /** 「拉取数据」的全局进度条（2026-12-05）：跨页面可见，任务不活跃时自动隐藏。 */
     private var syncBar: SyncStatusBar? = null
     private var syncBarLp: FrameLayout.LayoutParams? = null
@@ -141,7 +142,12 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             if (width <= 0) return
             val pane = (width * .84f).toInt().coerceAtMost(px(400))
             val gap = ((width-NativeUi.paneWidth(ctx,width))/2).coerceAtLeast(px(12))
-            if (content.paddingTop != top || content.paddingBottom != bottom) content.setPadding(0, top, 0, bottom)
+            if (content.paddingBottom != bottom) content.setPadding(0, 0, 0, bottom)
+            if (statusInset != top) {
+                statusInset = top
+                (activePage as? FadeHeaderScaffold)?.setStatusInset(top)
+                logPage?.setStatusInset(top)
+            }
             if (actionsLp.marginEnd != gap || actionsLp.topMargin != top + px(5)) {
                 actionsLp.marginEnd = gap; actionsLp.topMargin = top + px(5); actions.layoutParams = actionsLp
             }
@@ -166,14 +172,8 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             if (root.width <= 0 || root.height <= 0) return
             val loc = IntArray(2); root.getLocationOnScreen(loc)
             val visible = Rect(); root.getWindowVisibleDisplayFrame(visible)
-            val bars = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
-                (ctx as? android.app.Activity)?.windowManager?.currentWindowMetrics?.windowInsets
-                    ?.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-            }.getOrNull() else null
-            // Host parents may have consumed the insets before dispatching them to our attached view.
-            val safeTop = maxOf(visible.top, bars?.top ?: 0)
-            val bottom = (loc[1] + root.height - visible.bottom).coerceIn(0,px(48))
-            geometry(root.width, (safeTop - loc[1]).coerceIn(0,px(80)), bottom)
+            val bottom = (loc[1] + root.height - visible.bottom).coerceIn(0, px(48))
+            geometry(root.width, MenuSystemBars.statusInset(root), bottom)
         }
         root.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> layoutWindow() }
         root.setOnApplyWindowInsetsListener { v, insets -> v.post { if (!closed) layoutWindow() }; insets }
@@ -241,21 +241,22 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     }
 
     private fun buildPage(target: Tabs.Tab): View = when (target) {
-        Tabs.Tab.HOME -> OverviewScreen.build(ctx, ::pick)
+        Tabs.Tab.HOME -> OverviewScreen.build(ctx, ::pick, statusInset = statusInset)
         Tabs.Tab.SETTING -> {
             // A cached root can be reattached after a swipe without a full measure pass. Build a
             // fresh settings page so its scroll column and header always have their children.
             appearance?.close(); appearance = null
             val owner = com.bilipnp.app.core.util.HostActivity.unwrap(ctx)
-            (if(owner==null) AppearanceScreen(ctx, ::appearanceChanged) else AppearanceScreen(ctx, ::appearanceChanged,
+            (if(owner==null) AppearanceScreen(ctx, ::appearanceChanged, statusInset = statusInset) else AppearanceScreen(ctx, ::appearanceChanged,
                 onExportConfig = { MenuBackupActions.requestExport(owner) },
                 onImportConfig = { MenuBackupActions.requestImport(owner, ::afterConfigurationChanged) },
-                onClearConfig = { MenuBackupActions.requestClear(owner, ::afterConfigurationChanged) })
+                onClearConfig = { MenuBackupActions.requestClear(owner, ::afterConfigurationChanged) },
+                statusInset = statusInset)
                 ).also { appearance = it }.build()
         }
         Tabs.Tab.LOG -> {
             logPage?.close(); logPage = null
-            NativeLogPage(ctx).also { logPage = it }.build()
+            NativeLogPage(ctx, statusInset).also { logPage = it }.build()
         }
         Tabs.Tab.FEATURE -> {
             val top = featureStack.last()
@@ -267,7 +268,8 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
                 onNav = ::nav, onChanged = { if (!closed && shown == k) refreshHook() }, ownBackground = false,
                 bottomPadding = UiTheme.DOCK_HEIGHT + 36, rootFeature = featureStack.size == 1,
                 initialQuery = if (featureStack.size == 1) query else "",
-                search = { q, show -> query = q.trim(); search(query, plain, show) })
+                search = { q, show -> query = q.trim(); search(query, plain, show) },
+                statusInset = statusInset)
         }
     }
 
