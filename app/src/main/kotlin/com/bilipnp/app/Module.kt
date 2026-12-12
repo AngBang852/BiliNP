@@ -552,6 +552,8 @@ class Module : XposedModule() {
                 // ★ 2026-12-03：杂项保留项（青少年弹窗 / 长按自由复制）也要在 9.21 entryOnly 装上。
                 runCatching { com.bilipnp.app.feature.roam.RoamFeature.installMiscOnly(this, cl) }
                     .onFailure { Logger.e("hook", "misc install failed", it) }
+                // 2026-12-12：音乐播放器探针已移除（用户决定不做；备份见
+                // docs/回退/20261212-music-probe/，结论见 docs/2026-12-12_音乐播放器可行性验证.md）。
                 // ★ 2026-11-29 目标：视频详情页剩余项。
                 runCatching { AdblockFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "video adblock install failed", it) }
