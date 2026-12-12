@@ -36,7 +36,7 @@ internal object BeautyMenu {
 
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "美化") {
+        MenuKit.section(screen, ctx, cl, "") {
             // 2026-11-10 用户：改成「按项目分页、每项一个总开关」的结构
             //
             // ★★ 2026-12-04 用户：「自定义主题色这个功能也删除吧，不要了」——

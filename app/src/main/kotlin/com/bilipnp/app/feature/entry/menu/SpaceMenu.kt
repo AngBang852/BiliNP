@@ -15,7 +15,7 @@ import com.bilipnp.app.core.config.Prefs
 internal object SpaceMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "用户空间页") {
+        MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_FIX_SPACE, "修复UP主空间", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SPACE_IGNORE_BLACKLIST, "允许查看拉黑你的UP主空间", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SPACE_HIDE_SHOP_ENTRY, "移除小店入口", ""))

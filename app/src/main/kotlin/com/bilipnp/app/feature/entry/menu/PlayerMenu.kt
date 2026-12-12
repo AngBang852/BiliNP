@@ -12,7 +12,7 @@ import com.bilipnp.app.core.config.Prefs
  */
 internal object PlayerMenu {
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "播放器") {
+        MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_FOLLOW, "移除关注UP主按钮", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_RECOMMEND, "移除播放器内视频推荐列表", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_DM_NO_AUTO_NEXT, "小窗播放时禁止自动连播相关视频", ""))

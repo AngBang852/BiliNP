@@ -71,6 +71,8 @@ internal object UiRenderer {
 
         val batch = ArrayList<UiNode>()
         var section: UiNode.Section? = null
+        /** 当前这一批来自「空标题分组」→ 行之间连成一张卡（2026-12-12 用户要求）。 */
+        var flatGroup = false
         // flush 的落点：有 Pinned 时**先**落固定区，遇到 Pinned 后切回滚动区。
         // （上一版写反了：Pinned 之后仍落 fixedBar，结果整页都挤进固定区、ScrollView 高度 0。）
         var sink: LinearLayout = if (hasPinned) fixedBar else list
@@ -79,11 +81,9 @@ internal object UiRenderer {
             val label = section
             if (label != null && label.title.isNotBlank()) {
                 sink.addView(FeatureOverview.section(ctx, label.title).apply { tag = label.key })
-            } else if (sink.childCount > 0) {
-                // 只在已经有过内容时补间距：固定区第一段、滚动区第一段都不留缝，
-                // 这样「固定头 + 列表」在视觉上是**一张卡**（2026-12-04 用户要求）。
-                sink.addView(android.widget.Space(ctx), LinearLayout.LayoutParams(1, NativeUi.px(ctx, 8)))
             }
+            // 空标题 = 这一页不要分组小标题；同时**不补 8dp 间隔**，让这些行连成一张卡
+            // （2026-12-12 用户：「小标题删掉，合并成一张卡片」）。
             FeatureOverview.segments(
                 sink, batch,
                 toupperTop = hasPinned && sink === list,
@@ -91,13 +91,20 @@ internal object UiRenderer {
                 // 固定区内部不许有接缝/分隔线：搜索框、按钮行、统计、翻页条是**一整块**工具区
                 // （2026-12-04 用户：「上面的按钮和文字之间不要有分隔横线」）。
                 flatInner = hasPinned && sink === fixedBar,
+                // 空标题分组的行连成一张卡：中间行不收圆角、不留缝
+                joined = flatGroup,
             ) { node -> item(ctx, node, rootFeature, onNav, onChanged) }
             batch.clear(); section = null
         }
         for (node in nodes) {
             if (node === back) continue // The original back action now lives in the fixed toolbar.
             when (node) {
-                is UiNode.Section -> { flush(); section = node }
+                // 空标题的分组直接忽略：不切卡、不补间隔，后续行继续累进同一批
+                is UiNode.Section -> if (node.title.isNotBlank()) {
+                    flush(); section = node; flatGroup = false
+                } else {
+                    flatGroup = true
+                }
                 is UiNode.PullRefresh -> Unit // 已由 NativeUi.page 消费，不出行
                 is UiNode.Pinned -> {
                     // 固定区到此结束：把已攒的节点落到 fixedBar，之后一律回滚动区。
@@ -212,7 +219,8 @@ internal object UiRenderer {
                 is UiNode.Info -> row(ctx, node.title, node.summary, null,
                     clickable = false, onClick = {})
                 is UiNode.Note -> NativeUi.note(ctx, node.title)
-                is UiNode.Section -> FeatureOverview.section(ctx, node.title)
+                // 标题为空 = 这一页不要分组小标题（2026-12-12 用户：和大标题重复，没必要）
+                is UiNode.Section -> if (node.title.isBlank()) View(ctx) else FeatureOverview.section(ctx, node.title)
                 // 下拉刷新不是一行（`render` 已用它改造 ScrollView），落到这里说明有人单独渲染它
                 is UiNode.PullRefresh -> View(ctx)
                 is UiNode.Pinned -> View(ctx)

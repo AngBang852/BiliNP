@@ -94,6 +94,8 @@ internal object FeatureOverview {
         toupperTop: Boolean = false,
         toupperBottom: Boolean = false,
         flatInner: Boolean = false,
+        /** true = 这些行属于**同一张卡**：中间行不收圆角、不留缝，只保留分隔线。 */
+        joined: Boolean = false,
         render: (UiNode) -> View,
     ) {
         val ctx = parent.context
@@ -106,13 +108,13 @@ internal object FeatureOverview {
             val top = when {
                 index == 0 -> if (toupperTop) 0f else outer
                 joinPrevious -> 0f
-                flatInner -> 0f
+                flatInner || joined -> 0f
                 else -> seam
             }
             val bottom = when {
                 index == nodes.lastIndex -> if (toupperBottom) 0f else outer
                 joinNext -> 0f
-                flatInner -> 0f
+                flatInner || joined -> 0f
                 else -> seam
             }
             val item = render(node)
@@ -122,13 +124,14 @@ internal object FeatureOverview {
                 cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
             }
             item.setPaddingRelative(item.paddingStart + dp(ctx, 16), item.paddingTop, item.paddingEnd + dp(ctx, 16), item.paddingBottom)
-            if(mi && index>0 && !joinPrevious && !flatInner) {
+            // 合并成一张卡后，行与行之间必须有分隔线，否则看着像一大片空白
+            if((mi || joined) && index>0 && !joinPrevious && !flatInner) {
                 val divider=FrameLayout(ctx).apply { setBackgroundColor(UiTheme.container(ctx));
                     addView(View(ctx).apply { setBackgroundColor(UiTheme.sectionDivider(ctx)) },FrameLayout.LayoutParams(-1,1).apply { marginStart=dp(ctx,16);marginEnd=dp(ctx,16) }) }
                 parent.addView(divider,LinearLayout.LayoutParams(-1,1))
             }
             parent.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
-                if (!mi && index > 0 && !joinPrevious && !flatInner) topMargin = dp(ctx, 2)
+                if (!mi && index > 0 && !joinPrevious && !flatInner && !joined) topMargin = dp(ctx, 2)
             })
         }
     }

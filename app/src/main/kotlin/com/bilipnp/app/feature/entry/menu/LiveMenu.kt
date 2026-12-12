@@ -27,7 +27,7 @@ import com.bilipnp.app.feature.entry.PrefKit
 internal object LiveMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "直播间") {
+        MenuKit.section(screen, ctx, cl, "") {
             // ★ 2026-10-31 用户：「直播间项目里各项小字说明去掉，净化直播间浮窗有子页选项
             //   不应有开关，禁止向左滑动弹出抽屉删掉，强制旧版直播间样式删掉」
             //   ⇒ 全部摘要空串；净化直播间浮窗改成「一行入口 + 勾选子页」；删两项。

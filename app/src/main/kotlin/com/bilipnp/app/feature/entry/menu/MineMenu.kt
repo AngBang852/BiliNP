@@ -23,7 +23,7 @@ import com.bilipnp.app.feature.roam.MineHideAction
 internal object MineMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "我的页") {
+        MenuKit.section(screen, ctx, cl, "") {
             // Three mutually exclusive choices; selecting one applies to the Mine page holder style.
             // off = leave the host untouched, list = single-column list, button = icon grid.
             it(

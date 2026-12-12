@@ -9,7 +9,7 @@ import com.bilipnp.app.core.config.Prefs
 internal object SearchMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "搜索页") {
+        MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_SEARCH_HIDE_INPUT_TEXT, "移除搜索框内文字", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_SEARCH_HIDE_TRENDING, "移除bilibili热搜榜单", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_SEARCH_HIDE_DISCOVER, "移除搜索发现", ""))

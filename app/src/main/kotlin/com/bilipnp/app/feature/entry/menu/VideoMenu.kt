@@ -44,7 +44,7 @@ import com.bilipnp.app.feature.roam.TextListAction
 internal object VideoMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "视频详情页") {
+        MenuKit.section(screen, ctx, cl, "") {
             it(
                 MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SAVE_IMAGE, "笔记图片长按预览保存", ""),
             )
@@ -75,7 +75,7 @@ internal object VideoMenu {
             // 底层键仍然有效（K_ROAM_EXTERNAL_DOWNLOADER / _PKG），需要时可经配置导入打开。
         }
 
-        MenuKit.section(screen, ctx, cl, "评论") {
+        MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_COMMENT_GUIDE, "屏蔽评论引导", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_COMMENT_FEEDBACK, "屏蔽评论氛围反馈", ""))
             it(
@@ -87,14 +87,14 @@ internal object VideoMenu {
 
         }
 
-        MenuKit.section(screen, ctx, cl, "广告") {
+        MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_BANGUMI_ADS, "屏蔽番剧页面广告", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, "屏蔽播放器下方广告横幅", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_PAUSE_AD, "屏蔽暂停弹出广告", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_VIDEO_MENTIONS, "移除视频提及广告", ""))
         }
 
-        MenuKit.section(screen, ctx, cl, "其它") {
+        MenuKit.section(screen, ctx, cl, "") {
             // 2026-11-29 用户要求删除：禁止自动订阅合集 / 过滤渐变色弹幕 /
             // 修复合集分P播放 / 修复稍后再看。菜单行与对应装钩一起下线。
         }

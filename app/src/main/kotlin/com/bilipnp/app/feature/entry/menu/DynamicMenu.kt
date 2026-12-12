@@ -15,7 +15,7 @@ import com.bilipnp.app.core.config.Prefs
 internal object DynamicMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "动态页") {
+        MenuKit.section(screen, ctx, cl, "") {
             it(
                 MenuKit.switchRow(
                     ctx, cl,
