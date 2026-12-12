@@ -1,5 +1,8 @@
 package com.bilipnp.app.ui.nativeui
 
+import android.content.Context
+import android.view.View
+
 /**
  * 自有界面的**声明式模型**（唯一数据源）。
  *
@@ -481,6 +484,19 @@ internal sealed class UiNode {
      *
      * 不渲染成任何行。
      */
+    /**
+     * 自定义整块内容（2026-12-12）。
+     *
+     * 底栏项目管理需要「每行三个控件 + 长按拖动排序」，声明式节点（标题/摘要/一个开关）
+     * 表达不了；这里直接给一个 View 构建器，由渲染层原样塞进页面卡片里。
+     * 块内自己是完整状态机（增删改后自行重建），不依赖外层重绘。
+     */
+    data class Custom(
+        override val key: String,
+        override val title: String = "",
+        val build: (Context) -> View,
+    ) : UiNode()
+
     data class Pinned(
         override val title: String = "",
         override val key: String = "pin",

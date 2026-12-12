@@ -150,6 +150,13 @@ object RoamFeature {
         CopyGuardFeature.install(xp, cl)
 
         // ---- 批次7 site30..31：在外部浏览器打开链接（LinkOpenFeature，框架锚点） -----
+        // 2026-12-11 site250..251：链接可直接点击（View 面 + Compose 面），钩内现查开关。
+        runCatching { LinkClickableFeature.install(xp, cl) }
+            .onFailure { Logger.e("roam", "link_clickable install failed", it) }
+        // 2026-12-11 site254：长按封面保存封面（首页更多菜单里的原生按钮）。
+        runCatching { CoverSaveFeature.install(xp, cl) }
+            .onFailure { Logger.e("roam", "cover_save install failed", it) }
+
         LinkOpenFeature.install(xp, cl)
 
         // ---- 2026-11-08：装扮相关四�?----
@@ -518,6 +525,12 @@ object RoamFeature {
     internal fun installMiscOnly(xp: XposedInterface, cl: ClassLoader) {
         RoamUiBeautify.install(xp, cl)
         CopyGuardFeature.install(xp, cl)
+        // 2026-12-11：链接可直接点击（View 面 + Compose 面），钩子内部每次现查开关。
+        runCatching { LinkClickableFeature.install(xp, cl) }
+            .onFailure { Logger.e("roam", "link_clickable install failed", it) }
+        // 2026-12-11：长按封面保存封面（首页更多菜单）。
+        runCatching { CoverSaveFeature.install(xp, cl) }
+            .onFailure { Logger.e("roam", "cover_save install failed", it) }
         // 2026-12-04：禁用节日主题 = 删空间接口里的 data.common_equip。
         // entryOnly 模式下主 install() 不跑，空间 JSON 通道也就没人装 ——
         // 这里补上 okretro 出口（它的拦截器每次现查开关，改完免重启）。

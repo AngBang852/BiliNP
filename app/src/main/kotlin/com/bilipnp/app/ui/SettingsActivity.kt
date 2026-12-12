@@ -42,20 +42,32 @@ class SettingsActivity : Activity() {
                 android.util.Log.i("BiliNP-SelfTest", "guest check rpid=$rpid -> $result")
             }.also { it.isDaemon = true }.start()
         }
-        // DEBUG 调试桥：向宿主进程的 ConfigReceiver 推一个布尔配置。
-        // adb shell am start -n com.bilipnp.app/.ui.SettingsActivity \
-        //   --ez bilipnp.setpref true --es bilipnp.key <key> --ez bilipnp.value true
+        // DEBUG 调试桥：向宿主进程的 ConfigReceiver 推一个配置。
+        // 布尔：--ez bilipnp.setpref true --es bilipnp.key <key> --ez bilipnp.value true
+        // 字符串：--ez bilipnp.setpref true --es bilipnp.key <key> --es bilipnp.valueString <json>
         if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.setpref", false) == true) {
             val key = intent.getStringExtra("bilipnp.key")
+            val stringValue = intent.getStringExtra("bilipnp.valueString")
+                ?: intent.getStringExtra("bilipnp.valueB64")?.let {
+                    runCatching {
+                        String(android.util.Base64.decode(it, android.util.Base64.NO_WRAP), Charsets.UTF_8)
+                    }.getOrNull()
+                }
             val value = intent.getBooleanExtra("bilipnp.value", false)
             if (!key.isNullOrEmpty()) {
                 val update = android.content.Intent(com.bilipnp.app.core.config.Prefs.ACTION_PREFS_UPDATE)
                     .setPackage(com.bilipnp.app.core.framework.HOST_PACKAGE)
                     .putExtra("key", key)
-                    .putExtra("type", "bool")
-                    .putExtra("value", value)
+                if (stringValue != null) {
+                    update.putExtra("type", "string").putExtra("value", stringValue)
+                } else {
+                    update.putExtra("type", "bool").putExtra("value", value)
+                }
                 sendBroadcast(update, com.bilipnp.app.core.config.Prefs.PERM_SYNC)
-                android.util.Log.i("BiliNP-SelfTest", "setpref sent $key=$value")
+                android.util.Log.i(
+                    "BiliNP-SelfTest",
+                    "setpref sent $key=" + (stringValue ?: value.toString()),
+                )
             }
         }
         root=FrameLayout(this);body=SwipePagerFrame(this).apply {

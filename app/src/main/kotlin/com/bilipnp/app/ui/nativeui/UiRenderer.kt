@@ -217,6 +217,7 @@ internal object UiRenderer {
                 is UiNode.PullRefresh -> View(ctx)
                 is UiNode.Pinned -> View(ctx)
                 is UiNode.Pager -> pagerRow(ctx, node)
+                is UiNode.Custom -> node.build(ctx)
             }
 
     private fun row(

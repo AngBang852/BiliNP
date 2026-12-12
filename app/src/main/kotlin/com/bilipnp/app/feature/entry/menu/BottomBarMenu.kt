@@ -2,23 +2,39 @@ package com.bilipnp.app.feature.entry.menu
 
 import android.content.Context
 import com.bilipnp.app.core.config.Prefs
-import com.bilipnp.app.feature.roam.BottomBarAction
 import com.bilipnp.app.feature.roam.BottomBarFeature
 import com.bilipnp.app.feature.roam.BottomBarPolicy
+import com.bilipnp.app.ui.nativeui.UiNode
 
-/** 「页面净化 → 底栏」：先给一个「需要隐藏的底栏项目」入口，点进去才是勾选项。 */
+/**
+ * 「页面净化 → 底栏」。
+ *
+ * 2026-12-12 用户定稿：第一行是 **底栏项目管理**（整页），里面做拖动排序、替换、删除、添加；
+ * 旧的勾选页（`PAGE_PICK_BOTTOM`）保留为内部路由，但入口已由管理页取代。
+ */
 internal object BottomBarMenu {
+
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
         MenuKit.add(
             screen,
-            MenuKit.checkListRow(
-                ctx, cl, BottomBarPolicy.TITLE_HIDE, hiddenSummary(ctx),
-                MenuKit.PAGE_PICK_BOTTOM,
-            ) { BottomBarAction.promptHide(ctx) { msg -> MenuKit.toast(ctx, msg) } },
+            MenuKit.nav(
+                ctx, cl, "bottom:manage", BottomBarPolicy.TITLE_HIDE, hiddenSummary(ctx),
+                MenuKit.PAGE_BOTTOM_MANAGE,
+            ),
         )
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT, "净化红点"))
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_LIQUID_DOCK, "液态玻璃底栏"))
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR, "隐藏直播头像"))
+    }
+
+    /** 底栏项目管理整页：自定义 View（拖动 + 每行多控件），见 `BottomBarManagerPage`。 */
+    fun fillManage(screen: Any, ctx: Context, cl: ClassLoader) {
+        MenuKit.add(
+            screen,
+            UiNode.Custom(key = "bottom:manage:page") { c ->
+                com.bilipnp.app.feature.roam.BottomBarManagerPage.build(c)
+            },
+        )
     }
 
     /** Small text under the row: only the currently hidden item names. */
@@ -35,13 +51,15 @@ internal object BottomBarMenu {
         return if (names.isEmpty()) "未隐藏任何底栏项目" else "已隐藏：" + names.joinToString("、")
     }
 
-    /** The actual checkbox page reached from the 底栏 row. */
+    /** The actual checkbox page reached from the 底栏 row（历史路由，管理页取代入口）。 */
     fun fillPick(screen: Any, ctx: Context, cl: ClassLoader) {
         val entries = BottomBarFeature.candidates(ctx)
         val hidden = BottomBarPolicy.parseHidden(BottomBarFeature.hiddenRaw()) +
-            BottomBarPolicy.parseHidden(com.bilipnp.app.core.config.Prefs.string(
-                com.bilipnp.app.core.config.Prefs.K_ADBLOCK_HOME_TABS,
-            ))
+            BottomBarPolicy.parseHidden(
+                com.bilipnp.app.core.config.Prefs.string(
+                    com.bilipnp.app.core.config.Prefs.K_ADBLOCK_HOME_TABS,
+                ),
+            )
         MenuKit.add(
             screen,
             MenuKit.checkListBody(
@@ -50,7 +68,7 @@ internal object BottomBarMenu {
                 emptyText = BottomBarPolicy.MSG_NO_CAPTURE,
                 onSave = { picked ->
                     val checked = BooleanArray(entries.size) { entries[it].name in picked }
-                    val msg = BottomBarAction.saveHide(checked, entries)
+                    val msg = com.bilipnp.app.feature.roam.BottomBarAction.saveHide(checked, entries)
                     MenuKit.toast(ctx, msg)
                 },
             ),

@@ -76,6 +76,9 @@ internal object BottomBarFeature {
     @Volatile
     private var diskMemoAt = 0L
 
+    /** 一次性诊断：把宿主 filesDir 的文件名列出来，找「我的页」菜单配置缓存。 */
+    @Volatile private var listedFiles = false
+
     /** 早装（onPackageLoaded）是否已把捕获 + 解析出口过滤装上。 */
     private val earlyArmed = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -133,6 +136,12 @@ internal object BottomBarFeature {
             return it
         }
         val c = ctx ?: appContext ?: return emptyList()
+        if (com.bilipnp.app.BuildConfig.DEBUG && !listedFiles) {
+            listedFiles = true
+            runCatching {
+                Logger.i("roam", "bottom filesDir=" + c.filesDir.list()?.joinToString(","))
+            }
+        }
         val now = SystemClock.elapsedRealtime()
         if (diskMemo.isNotEmpty() && now - diskMemoAt < DISK_MEMO_MS) return diskMemo
         val fromDisk = readDiskCache(c)
@@ -662,13 +671,7 @@ internal object BottomBarFeature {
             Logger.w("roam", "hide_bottom: bottom list is not mutable (${list.javaClass.name})")
             return
         }
-        val entries = items.mapNotNull { parseEntry(it, BottomBarPolicy.FIELD_TAB_ID, BottomBarPolicy.FIELD_NAME, BottomBarPolicy.FIELD_URI) }
-        if (entries.isEmpty()) return
-        if (entries.size != items.size) {
-            // 有条目读不出 tabId/name：下标会错位，宁可不动也别删错项。
-            Logger.w("roam", "hide_bottom: ${items.size - entries.size} items unreadable, skip filtering")
-            return
-        }
+        if (items.isEmpty()) return
         // 早装（ContentProvider 阶段）触发时 Prefs 可能还没 init：这里按需取 Application Context
         // 并过一次签名闸门；拿不到就**这一次不改对象**（下次触发再试），绝不在未知宿主上乱动数据。
         if (!ensureGate(tag = "hide_bottom")) return
@@ -683,11 +686,39 @@ internal object BottomBarFeature {
             val cleared = clearRedDots(items)
             if (cleared > 0) Logger.i("roam", "hide_bottom redDot cleared=$cleared")
         }
+        // 2026-12-12 事故修复：用户删掉「我的」后模块菜单入口消失。首次运行新版本时
+        // 把底栏配置整体清空一次，保证底栏回到宿主原样（之后不再动用户配置）。
+        // 必须在 parseHidden 之前，否则本次仍按旧配置过滤。
+        restoreDefaultsOnce()
         val hidden = BottomBarPolicy.parseHidden(hiddenRaw())
         val drawer = drawerOn()
+        // 2026-12-12 定案：替换 / 追加在 9.21 上不可用（改 uri 会丢槽位、新 tabId 不画图标），
+        // 管理页已移除相关入口，这里也不再应用历史配置，避免继续破坏底栏。
+        // 2026-12-12 用户：「增加可以对底栏项目排序」。放在隐藏之前——顺序按 tabId 走，
+        // 与隐藏/保留互不影响。
+        applyOrder(items)
+        // ★ 2026-12-12：宿主按 `pos` 排序且**不允许重复**。删掉一项后剩下的 pos 会断号
+        // （例如 1,2,3,5），再追加一项仍然给 pos=5 就撞号 → 宿主丢掉其中一项，
+        // 表现正是「删一项再加一项不显示」。这里统一重排成 1..n。
+        renumberPos(items)
+        // ★ 2026-12-12 修：entries 必须在「替换 / 追加 / 排序」**之后**重新解析。
+        //   之前沿用改动前的下标去删项，顺序一变就删错 —— 表现为「没删除但消失了」。
+        val entries = items.mapNotNull {
+            parseEntry(it, BottomBarPolicy.FIELD_TAB_ID, BottomBarPolicy.FIELD_NAME, BottomBarPolicy.FIELD_URI)
+        }
+        if (entries.isEmpty()) return
+        if (entries.size != items.size) {
+            // 有条目读不出 tabId/name：下标会错位，宁可不动也别删错项。
+            Logger.w("roam", "hide_bottom: ${items.size - entries.size} items unreadable, skip filtering")
+            return
+        }
         if (!convertLogged) {
             convertLogged = true
-            Logger.i("roam", "hide_bottom filter first call n=${entries.size} hidden=${hidden.size} drawer=$drawer")
+            Logger.i(
+                "roam",
+                "hide_bottom filter first call n=${entries.size} hidden=${hidden.size} drawer=$drawer " +
+                    "after=${items.size}",
+            )
         }
         if (hidden.isEmpty() && !drawer) return
         val keep = BottomBarPolicy.plan(entries, hidden, drawer)
@@ -703,10 +734,108 @@ internal object BottomBarFeature {
             if (items.remove(target)) removed++
         }
         Logger.i("roam", BottomBarPolicy.describe(entries.size, removed, keep.size, drawer))
+        // 隐藏/删除做完后如果仍超过 5 格（例如删了 3 项又加了几项），从尾部裁掉多余项；
+        // 受保护项（我的）永远保留。
+        trimToCapacity(items)
     }
 
-    private fun parseEntry(item: Any?, idField: String, nameField: String, uriField: String): BottomBarPolicy.BottomEntry? {
-        if (item == null) return null
+    /** 底栏布局最多容纳 5 项；超出部分从尾部裁掉（不动受保护项）。 */
+    private fun trimToCapacity(items: MutableList<Any?>) {
+        val max = 5
+        if (items.size <= max) return
+        var cut = 0
+        var index = items.size - 1
+        while (items.size > max && index >= 0) {
+            val item = items.getOrNull(index)
+            val id = idOf(item)
+            val name = runCatching { item?.let { fieldValue(it, "name") } as? String }.getOrNull().orEmpty()
+            val protected = id == "420" || name == "我的"
+            if (!protected && item != null && items.remove(item)) cut++
+            index--
+        }
+        Logger.i("roam", "bottom trimmed cut=$cut n=${items.size}")
+        renumberPos(items)
+    }
+
+    /**
+     * 按 `roam.bottom.order`（逗号分隔的 tabId）重排底栏；未列出的项保持原相对顺序排在后面。
+     * 顺序稳定：同一优先级内按原下标，避免每次冷启动顺序抖动。
+     */
+    private fun applyOrder(items: MutableList<Any?>) {
+        val order = BottomBarPolicy.parseOrder(Prefs.string(Prefs.K_ROAM_BOTTOM_ORDER))
+        if (order.isEmpty()) return
+        val rank = order.withIndex().associate { it.value to it.index }
+        val sorted = items.withIndex()
+            .sortedWith(compareBy({ rank[idOf(it.value)] ?: Int.MAX_VALUE }, { it.index }))
+            .map { it.value }
+        if (sorted == items.toList()) return
+        items.clear()
+        items.addAll(sorted)
+        Logger.i("roam", "bottom order applied order=${order.size} items=${items.size}")
+    }
+
+    private fun idOf(item: Any?): String = runCatching {
+        item?.let { fieldValue(it, BottomBarPolicy.FIELD_TAB_ID) as? String }
+    }.getOrNull().orEmpty()
+
+    /**
+     * 「底栏恢复默认」一次性迁移（2026-12-12）。
+     *
+     * 背景：用户把「我的」从底栏删掉后，模块菜单入口（挂在「我的」页）也一起没了，
+     * 再也进不去设置。这里在新版本首次运行宿主时把四份底栏配置清空一次，
+     * 底栏回到宿主默认 5 项；标记落盘后不再重复执行，避免每次启动覆盖用户自己的配置。
+     */
+    private fun restoreDefaultsOnce() {
+        if (Prefs.bool(Prefs.K_ROAM_BOTTOM_RESTORED)) return
+        runCatching {
+            Prefs.putLocal(Prefs.K_ROAM_HIDE_BOTTOM_ITEMS, "")
+            Prefs.putLocal(Prefs.K_ROAM_BOTTOM_ORDER, "")
+            Prefs.putLocal(Prefs.K_ROAM_BOTTOM_REPLACE, "")
+            Prefs.putLocal(Prefs.K_ROAM_BOTTOM_ADDED, "")
+            Prefs.putLocal(Prefs.K_ROAM_BOTTOM_RESTORED, true)
+            Logger.i("roam", "bottom restored to defaults (one-time migration)")
+        }.onFailure { Logger.w("roam", "bottom restore failed: ${it.javaClass.simpleName}") }
+    }
+
+    /**
+     * DEBUG 专用：把「添加」写死在宿主进程里做一次实测（不依赖 UI / 广播）。
+     *
+     * 只跑一次：宿主 filesDir 下的 `bilinp_bottom_seed_v1` 标记存在就跳过。
+     * 验证完删除本函数即可。
+     */
+    private fun debugSeed() {
+        val c = appContext ?: return
+        val marker = File(c.filesDir, "bilinp_bottom_seed_v1")
+        if (marker.exists()) return
+        runCatching {
+            Prefs.putLocal(
+                Prefs.K_ROAM_BOTTOM_ADDED,
+                "[{\"tabId\":\"custom_seed1\",\"name\":\"我的收藏\"," +
+                    "\"uri\":\"bilibili://user_center/favourite?version=2\"," +
+                    "\"icon\":\"http://i0.hdslb.com/bfs/archive/4b0b2c49ffeb4f0c2e6a4cceebeef0aab1c53fe1.png\"}]",
+            )
+            marker.writeText("1")
+            Logger.i("roam", "seed added entry written")
+        }
+    }
+
+    /** 把每个 tab 的 `pos` 重排成 1..n（宿主排序用，重复会被丢弃）。 */
+    private fun renumberPos(items: MutableList<Any?>) {
+        var changed = 0
+        items.forEachIndexed { index, item ->
+            if (item == null) return@forEachIndexed
+            val want = index + 1
+            if (fieldValue(item, "pos") != want) {
+                runCatching {
+                    item.javaClass.getDeclaredField("pos").apply { isAccessible = true }.set(item, want)
+                }
+                changed++
+            }
+        }
+        if (changed > 0) Logger.i("roam", "bottom pos renumbered changed=$changed n=${items.size}")
+    }
+
+    private fun parseEntry(item: Any?, idField: String, nameField: String, uriField: String): BottomBarPolicy.BottomEntry? {        if (item == null) return null
         val id = fieldValue(item, idField) as? String ?: ""
         val name = fieldValue(item, nameField) as? String ?: ""
         val uri = fieldValue(item, uriField) as? String ?: ""

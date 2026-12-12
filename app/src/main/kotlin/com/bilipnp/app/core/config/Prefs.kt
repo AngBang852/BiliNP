@@ -989,6 +989,25 @@ object Prefs {
     const val K_ROAM_COMMENT_COPY_ENHANCE = "roam.comment_copy_enhance"
 
     /**
+     * 「链接可直接点击」（2026-12-11 用户）。
+     *
+     * 宿主把视频简介 / 评论 / 动态 / 用户空间简介里的 URL 画成灰色纯文本（只能长按复制）；
+     * 打开后由 `LinkClickableFeature` 补 `ClickableSpan`（View 面）与
+     * `LinkAnnotation.Url`（Compose 面），点一下直接打开。
+     *
+     * 默认关：装上即无任何行为变化。
+     */
+    const val K_ROAM_LINK_CLICKABLE = "roam.link_clickable"
+
+    /**
+     * 「长按封面保存封面」（2026-12-11 用户）。
+     *
+     * 首页长按卡片 → 更多菜单里多一颗「保存封面」，把当前封面写进系统「下载」目录。
+     * 默认关。
+     */
+    const val K_ROAM_SAVE_COVER = "roam.save_cover"
+
+    /**
      * 批次7 · E 区「在外部浏览器打开链接」（2026-10-15）。上游键 `force_browser`：
      * `Ih.java` L41 钩 `Instrumentation#execStartActivity`，`Q0` case11 把
      * 「目标是 `*MWebActivity` 且 host 非 B 站域（`.*bilibili\.com|.*b23\.tv` 全匹配）」的
@@ -1328,6 +1347,30 @@ object Prefs {
     const val K_ROAM_HIDE_BOTTOM_ITEMS = "roam.hide_bottom_items"
 
     /**
+     * 底栏自定义顺序（2026-12-12 用户：「增加可以对底栏项目排序」）。
+     *
+     * 逗号分隔的 `tabId`；为空 = 保持宿主原顺序。未列出的项按原相对顺序排在后面。
+     */
+    const val K_ROAM_BOTTOM_ORDER = "roam.bottom.order"
+
+    /** 底栏替换：`{tabId: {name, uri}}`（图标保留原槽位）。 */
+    const val K_ROAM_BOTTOM_REPLACE = "roam.bottom.replace"
+
+    /** 底栏追加：`[{tabId, name, uri, icon}]`。 */
+    const val K_ROAM_BOTTOM_ADDED = "roam.bottom.added"
+
+    /** 「我的页」条目采集目录：`[{title, uri, icon}]`。 */
+    const val K_ROAM_BOTTOM_CATALOG = "roam.bottom.mine_catalog"
+
+    /**
+     * 「底栏恢复默认」一次性迁移标记（2026-12-12）。
+     *
+     * 用户曾把「我的」从底栏删掉，模块菜单入口（挂在「我的」页）随之进不去。
+     * 首次运行新版本时把底栏配置整体清空一次，保证底栏回到宿主原样。
+     */
+    const val K_ROAM_BOTTOM_RESTORED = "roam.bottom.restored_v7"
+
+    /**
      * 「底栏 → 净化红点」（2026-11-30 用户需求）：
      * 底栏不再显示数字角标，主要影响「关注」按钮。
      *
@@ -1608,6 +1651,8 @@ object Prefs {
         K_ROAM_UID_COPY_NO_PREFIX,
         K_ROAM_AVATAR_TO_MINE, K_ROAM_DRAWER_STYLE, K_ROAM_MINE_HIDE,
         K_ROAM_COMMENT_COPY_ENHANCE,
+        K_ROAM_LINK_CLICKABLE,
+        K_ROAM_SAVE_COVER,
         K_ROAM_FORCE_BROWSER, K_ROAM_CUSTOM_LINK, K_ROAM_SAVE_IMAGE,
         K_ROAM_CUSTOM_DOWNLOAD_THREAD, K_ROAM_DOWNLOAD_THREAD_COUNT,
         K_ROAM_PLAYBACK_SPEED, K_ROAM_PLAYBACK_SPEED_VALUE, K_ROAM_PLAYBACK_SPEED_DEFAULT,
@@ -1634,6 +1679,11 @@ object Prefs {
         K_ROAM_COVER_RATIO,
         K_ROAM_HIDE_BOTTOM_ENABLED,
         K_ROAM_HIDE_BOTTOM_ITEMS,
+        K_ROAM_BOTTOM_ORDER,
+        K_ROAM_BOTTOM_REPLACE,
+        K_ROAM_BOTTOM_ADDED,
+        K_ROAM_BOTTOM_CATALOG,
+        K_ROAM_BOTTOM_RESTORED,
         K_ROAM_BOTTOM_PURIFY_REDDOT,
         K_ROAM_BOTTOM_HIDE_LIVE_AVATAR,
         K_ROAM_BOTTOM_LIQUID_DOCK,
@@ -1902,6 +1952,10 @@ object Prefs {
         K_ROAM_MINE_HIDE to "",
         // 批次7 复制治理：单开关「长按自由复制」，默认关（BLOCKER-3 —— 装上即无任何行为变化）
         K_ROAM_COMMENT_COPY_ENHANCE to false,
+        // 链接可直接点击：默认关（装上即无任何行为变化）
+        K_ROAM_LINK_CLICKABLE to false,
+        // 长按封面保存封面：默认关
+        K_ROAM_SAVE_COVER to false,
         K_ROAM_FORCE_BROWSER to false,
         // 批次7 · 自定义链接：动作行，存"上次输入的深链"，空 = 未设置
         K_ROAM_CUSTOM_LINK to "",
@@ -1991,6 +2045,11 @@ object Prefs {
         K_ROAM_COVER_RATIO to "0",
         K_ROAM_HIDE_BOTTOM_ENABLED to false,
         K_ROAM_HIDE_BOTTOM_ITEMS to "",
+        K_ROAM_BOTTOM_ORDER to "",
+        K_ROAM_BOTTOM_REPLACE to "",
+        K_ROAM_BOTTOM_ADDED to "",
+        K_ROAM_BOTTOM_CATALOG to "",
+        K_ROAM_BOTTOM_RESTORED to false,
         K_ROAM_BOTTOM_PURIFY_REDDOT to false,
         K_ROAM_BOTTOM_HIDE_LIVE_AVATAR to false,
         K_ROAM_BOTTOM_LIQUID_DOCK to false,

@@ -129,6 +129,9 @@ internal object ModuleMenu {
             MenuKit.PAGE_PICK_BOTTOM -> block(MenuKit.PAGE_PICK_BOTTOM) {
                 BottomBarMenu.fillPick(screen, ctx, cl)
             }
+            MenuKit.PAGE_BOTTOM_MANAGE -> block(MenuKit.PAGE_BOTTOM_MANAGE) {
+                BottomBarMenu.fillManage(screen, ctx, cl)
+            }
             MenuKit.PAGE_PICK_TOP -> block(MenuKit.PAGE_PICK_TOP) {
                 HomeTabMenu.fill(screen, ctx, cl)
             }

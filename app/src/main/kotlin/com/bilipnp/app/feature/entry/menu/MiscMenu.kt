@@ -62,6 +62,8 @@ internal object MiscMenu {
             //   实现依据写在各自 Feature 的 KDoc 里（菜单只留条目名，不再挂解释）。
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_TEENAGERS_DIALOG, "关闭青少年模式弹窗"))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_COMMENT_COPY_ENHANCE, "长按自由复制"))
+            // ★ 2026-12-11 用户：简介 / 评论 / 动态 / 空间简介里的灰色链接要能直接点开。
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LINK_CLICKABLE, "链接可直接点击"))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_UPDATE, "禁止App检查更新"))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_PURIFY_SPLASH, "净化开屏页面"))
         }

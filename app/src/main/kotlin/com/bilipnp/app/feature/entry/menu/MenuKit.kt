@@ -478,6 +478,9 @@ internal object MenuKit {
     /** 旧「首页 → 需要隐藏的底栏项目」勾选页，保留给历史宿主路由。 */
     internal const val PAGE_PICK_BOTTOM = "pick:bottom"
 
+    /** 底栏项目管理整页（2026-12-12）。 */
+    internal const val PAGE_BOTTOM_MANAGE = "manage:bottom"
+
     /** 「首页 → 需要隐藏的顶部标签」子页。 */
     internal const val PAGE_PICK_TOP = "pick:top"
 

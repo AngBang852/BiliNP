@@ -137,6 +137,13 @@ internal object HomeMenu {
             MenuKit.switchRow(ctx, cl, Prefs.K_HOME_RM_SEARCH_TEXT, "移除搜索框内文字", ""),
         )
 
+        // —— 10.6（本模块自带，2026-12-11 用户）：长按封面保存封面 ——
+        // 长按首页卡片 → 更多菜单里多一颗「保存封面」，写进系统「下载」目录。
+        MenuKit.add(
+            screen,
+            MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SAVE_COVER, "长按封面保存封面", ""),
+        )
+
         // —— 11. 上游第 13 条「点击头像跳转我的页」已按用户要求删除 ——
         //   AvatarToMineFeature 的早装/晚装调用一并移除。
 

@@ -182,7 +182,7 @@ internal object BottomBarPolicy {
      * 存储仍是隐藏集（`roam.hide_bottom_items`，勾选的项原样写入），运行期过滤与
      * `roam.drawer` 都直接吃这份集合，UI 层不再做取反。
      */
-    internal const val TITLE_HIDE = "需要隐藏的底栏项目"
+    internal const val TITLE_HIDE = "底栏项目管理"
 
     /** 旧名保留给文档/审计对照（上游就是「展示」语义），代码里不再使用。 */
     internal const val TITLE_SHOWING_UPSTREAM = "需要展示的底栏项目"
@@ -212,6 +212,20 @@ internal object BottomBarPolicy {
             .take(MAX_ENTRIES)
             .toSet()
     }
+
+    /** 自定义顺序：与隐藏项同一套分隔符口径，返回去重后的 tabId 序列。 */
+    internal fun parseOrder(raw: String?): List<String> {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return emptyList()
+        return text
+            .split('\n', ',', '，', '、')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(MAX_ENTRIES)
+    }
+
+    internal fun encodeOrder(ids: List<String>): String = ids.joinToString(",")
 
     /**
      * 从宿主的 tab 缓存文件内容（[HOST_TAB_CACHE_FILE]）解析底栏候选。
@@ -294,10 +308,17 @@ internal object BottomBarPolicy {
         return "chars=${text.length} topKeys=$topKeys nodeKeys=$nodeKeys bottom=$bottomDesc"
     }
 
-    /** 条目是否被隐藏：`tabId` 或 `name` 命中配置即算命中（见刻意偏离 2）。 */
+    /**
+     * 条目是否被隐藏。
+     *
+     * `tabId` 命中即算；`tabId` 为空、或该条目是用户新加的（`custom_`）时再按名字匹配。
+     * 2026-12-12：旧配置里可能只存了名字，所以名字匹配保留，但不对新加项生效，
+     * 避免同名误伤。
+     */
     internal fun isHidden(entry: BottomEntry, hidden: Set<String>): Boolean {
         if (hidden.isEmpty()) return false
         if (entry.id.isNotEmpty() && hidden.contains(entry.id)) return true
+        if (entry.id.startsWith("custom_")) return false
         return entry.name.isNotEmpty() && hidden.contains(entry.name)
     }
 
@@ -306,15 +327,27 @@ internal object BottomBarPolicy {
         entry.uri.trim().startsWith(MINE_URI_PREFIX)
 
     /**
+     * 是否**受保护**、不允许删除/替换的底栏项。
+     *
+     * ★ 2026-12-12 事故：用户把「我的」删掉后，模块菜单入口（挂在「我的」页）就再也进不去了。
+     * 所以「我的」这一项在 UI 上禁用替换/删除，在数据层也强制保留 —— 双保险。
+     */
+    internal fun isProtected(entry: BottomEntry): Boolean =
+        isMineEntry(entry) || entry.name.trim() == "我的"
+
+    /**
      * 计算要**保留**的下标集合。
      *
      * 规则：不在隐藏配置里的全部保留；[drawer] 为真时额外移除「我的」项（见类注释）；
+     * 受保护项（[isProtected]）**永远保留**；
      * 若一个都不剩（全被隐藏），保留第一项（[MIN_KEEP]），并把结果收敛成 `0 until total` 的子集。
      */
     internal fun plan(entries: List<BottomEntry>, hidden: Set<String>, drawer: Boolean = false): Set<Int> {
         if (entries.isEmpty()) return emptySet()
         val kept = entries.indices.filterTo(LinkedHashSet()) {
-            !isHidden(entries[it], hidden) && !(drawer && isMineEntry(entries[it]))
+            isProtected(entries[it]) || (
+                !isHidden(entries[it], hidden) && !(drawer && isMineEntry(entries[it]))
+                )
         }
         if (kept.size >= MIN_KEEP) return kept
         return LinkedHashSet(listOf(0))

@@ -664,8 +664,24 @@ internal object CopyGuardFeature {
      * 边界：EditText（输入框）不拦；播放器进度/聊天等 `ALLOW_PREFIXES` 不拦；
      * 本模块自己的对话框（模块 Context）不拦；链接类文本不拦。
      */
-    private fun installTextLongPressHook(xp: XposedInterface) {
-        val sig = SIG_TEXT_LONG_PRESS
+    /**
+     * 是否位于首页信息流（`PegasusTintRecyclerView`）。
+     *
+     * 首页卡片的标题 / UP 名也是 `TextView`，长按会误触发「自由复制」框；
+     * 用户 2026-12-11 明确「首页不应该弹」。评论、简介、动态正文都不在这个容器里，不受影响。
+     */
+    private fun isHomeFeed(view: View): Boolean {
+        var node: View? = view
+        var depth = 0
+        while (node != null && depth < 32) {
+            if (node.javaClass.name.contains("PegasusTintRecyclerView")) return true
+            node = node.parent as? View
+            depth++
+        }
+        return false
+    }
+
+    private fun installTextLongPressHook(xp: XposedInterface) {        val sig = SIG_TEXT_LONG_PRESS
         val m = runCatching { View::class.java.getDeclaredMethod("performLongClick") }.getOrNull()
         if (m == null) {
             HookRegistry.register(F, SITE_TEXT_LONG_PRESS, sig, false, false,
@@ -680,6 +696,9 @@ internal object CopyGuardFeature {
                     if (!enabled() || freeCopyDialog?.isShowing == true) return@intercept chain.proceed()
                     val view = chain.thisObject as? TextView ?: return@intercept chain.proceed()
                     if (view is android.widget.EditText) return@intercept chain.proceed()
+                    // 2026-12-11 用户：「首页不应该弹」——首页卡片标题/UP 名也是 TextView，
+                    // 长按会误触发自由复制框；首页信息流一律放行给宿主（卡片菜单自己处理）。
+                    if (isHomeFeed(view)) return@intercept chain.proceed()
                     if (isSelfContext(view.context)) return@intercept chain.proceed()
                     if (CopyGuardPolicy.ALLOW_PREFIXES.any { view.javaClass.name.startsWith(it) }) {
                         return@intercept chain.proceed()
@@ -841,6 +860,11 @@ internal object CopyGuardFeature {
                 return@postDelayed
             }
             val tv = act.window?.decorView?.let { findTextViewAt(it, x, y) }
+            // 2026-12-11 用户：「首页不应该弹」——首页信息流里的文本一律放行。
+            if (tv != null && isHomeFeed(tv)) {
+                Logger.d("roam", "copy_guard fallback skipped: home feed")
+                return@postDelayed
+            }
             var text: String? = null
             var hostCtx: Context? = null
             if (tv != null && tv !is android.widget.EditText &&
