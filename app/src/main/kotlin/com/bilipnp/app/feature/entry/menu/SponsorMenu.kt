@@ -92,7 +92,10 @@ internal object SponsorMenu {
     // ---- 子页 ①：跳过行为 ------------------------------------------------------
 
     fun fillSkip(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "跳过行为") {
+        // ★ 2026-12-13 用户：「跳过行为/片段分类/显示与提示/账号与统计/服务器连接子页里
+        //   的页面小标题删掉，和大标题重复了」—— 子页顶部已有页面大标题（header），
+        //   卡片小标题与它逐字重复；传 "" 走 UiRenderer 的空标题分支（行连成一张卡）。
+        MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_SPONSOR_SKIP_ON_SEEK, "跳过中途进入的片段", "关闭后，用进度条直接拖进片段不再自动跳过"))
             it(
                 MenuKit.radioSubRow(
@@ -156,7 +159,7 @@ internal object SponsorMenu {
     // ---- 子页 ②：片段分类 ------------------------------------------------------
 
     fun fillCats(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "片段分类") {
+        MenuKit.section(screen, ctx, cl, "") {
             for (cat in SponsorCategory.entries) {
                 val key = Prefs.K_SPONSOR_MODE_PREFIX + cat.key
                 // ★ 2026-11-01 用户：「分类卡片哪些选择项选择状态改为圆点不要勾」。
@@ -178,7 +181,7 @@ internal object SponsorMenu {
     fun fillDisplay(screen: Any, ctx: Context, cl: ClassLoader) {
         // 2026-12-13 用户：「几个卡片不要分开了，合成一个卡片」——
         // 原来「显示」「提示」是两张卡，合并成一张（顺序：显示在前、提示在后）。
-        MenuKit.section(screen, ctx, cl, "显示与提示") {
+        MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_SPONSOR_PROGRESS_MARKERS, "进度条标记", "在播放器进度条上画分类色块（颜色与浏览器插件一致）"))
             // ★ 2026-11-01：首页缩略图标签（对齐上游 fullVideoLabelsOnThumbnails 的最小版本）
             it(
@@ -218,7 +221,7 @@ internal object SponsorMenu {
         //   ①「私有用户 ID 应该输入框直接在下面显示不要弹窗，而且应该是自动生成的 id」
         //   ②「私有用户 ID、公开用户名、公开 ID（派生）这三个是一个东西吧？」—— 不是，见下方注释
         //   ③「本地统计、贡献数据不要弹窗直接显示出来」
-        MenuKit.section(screen, ctx, cl, "账号与统计") { sink ->
+        MenuKit.section(screen, ctx, cl, "") { sink ->
             // ① 私有用户 ID：内联输入框 + 首次自动生成。
             //    ⚠ 它与另外两个**不是同一个东西**：
             //      · 私有 ID：36 位随机串，等同密码，服务端不存明文 → 丢了找不回；

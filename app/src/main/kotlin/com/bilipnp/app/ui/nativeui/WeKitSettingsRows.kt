@@ -52,7 +52,7 @@ internal class WeKitSettingsRows(private val ctx: Context) {
     }
 
     private fun line(symbol: String, title: String, summary: String, end: View? = null,
-                     showSummary: Boolean = true, actionIcon: Boolean = false): LinearLayout {
+                     showSummary: Boolean = true, actionIcon: Boolean = false, forceIcon: Boolean = false): LinearLayout {
         val mi = miuix
         val vertical = UiTheme.dp(ctx, (if (mi) 13f else 11f) * UiTheme.spacing()).toInt()
         val inset = px(if (mi) 20 else 16)
@@ -60,7 +60,9 @@ internal class WeKitSettingsRows(private val ctx: Context) {
             minimumHeight = px(if (mi && !showSummary) 56 else 64)
             setPaddingRelative(inset, vertical, inset, vertical)
         }
-        if (!mi || actionIcon) {
+        // ★ 2026-12-14 用户「三个条目前面加图标显示」：MIUIX 风格默认不带左侧图标，
+        //   关于卡的链接行传 forceIcon=true 强制显示（非 MIUIX 风格本来就有）。
+        if (!mi || actionIcon || forceIcon) {
             val side = px(if (mi) 20 else 24)
             line.addView(Symbol(ctx, symbol), LinearLayout.LayoutParams(side, side).apply { marginEnd = px(if (mi) 12 else 16) })
         }
@@ -112,6 +114,10 @@ internal class WeKitSettingsRows(private val ctx: Context) {
         }
 
     fun info(symbol: String, title: String, summary: String): View = line(symbol, title, summary)
+
+    /** 带图标的信息行（forceIcon=true 时 MIUIX 风格也显示左侧图标；summary 非空照常显示小字）。 */
+    fun infoWithIcon(symbol: String, title: String, summary: String = ""): View =
+        line(symbol, title, summary, showSummary = summary.isNotEmpty(), forceIcon = true)
 
     fun toggle(key: String, symbol: String, title: String, summary: String, checked: Boolean, change: (Boolean) -> Unit): View {
         val control = FeatureOverview.toggle(ctx, title, checked, change).apply {
@@ -188,6 +194,17 @@ internal class WeKitSettingsRows(private val ctx: Context) {
                 "host" -> { c.drawRoundRect(6f,2.5f,18f,21.5f,2f,2f,ink); line(10,18,14,18) }
                 "build" -> { poly(5,8,9,4,15,4,19,8,19,16,15,20,9,20,5,16,5,8); c.drawCircle(12f,12f,3f,ink) }
                 "clock" -> { c.drawCircle(12f,12f,9f,ink); poly(12,6,12,12,16,15) }
+                // ★ 2026-12-14 关于卡链接行图标（手绘 stroke 风，与其它 symbol 同一套线条）。
+                "module" -> { // 模块：圆角方块 + 中央圆点
+                    c.drawRoundRect(4f,4f,20f,20f,4f,4f,ink); c.drawCircle(12f,12f,3f,ink)
+                }
+                "telegram" -> { // 纸飞机：三角折纸轮廓
+                    poly(21,4,3,11,9,13); poly(9,13,10,18,12,14); poly(9,13,21,4,14,17,12,14)
+                }
+                "git" -> { // Git 分支：两个节点 + 弯曲主线
+                    c.drawCircle(6f,6f,2.4f,ink); c.drawCircle(6f,18f,2.4f,ink); c.drawCircle(17f,8f,2.4f,ink)
+                    c.drawLine(6f,8.4f,6f,15.6f,ink); c.drawArc(6f,4f,17f,15f,-90f,90f,false,ink)
+                }
                 "down" -> poly(6,9,12,15,18,9)
                 else -> { c.drawRoundRect(4f,4f,20f,20f,3f,3f,ink); line(8,9,16,9); line(8,14,14,14) }
             }

@@ -34,7 +34,9 @@ import com.bilipnp.app.ui.nativeui.UiNode
 internal object SponsorServerMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        MenuKit.section(screen, ctx, cl, "服务器连接") { sink ->
+        // ★ 2026-12-13 用户：「子页里的页面小标题删掉，和大标题重复了」—— 与其余
+        //   空降助手子页同一口径：顶部已有页面大标题，卡片不再重复写。
+        MenuKit.section(screen, ctx, cl, "") { sink ->
             // ---- 主站（只读）----
             sink(
                 PrefKit.infoRow(

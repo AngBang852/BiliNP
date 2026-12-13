@@ -38,6 +38,23 @@ internal class AppearanceScreen(
     private var closed = false
     private var previewing = false
 
+    /** 关于卡片行：summary 非空就渲染小字；openUrl 非空整行可点（Telegram/GitHub 行不显示小字链接）。 */
+    private fun linkRow(symbol: String, title: String, summary: String, openUrl: String?): View {
+        val row = rows.infoWithIcon(symbol, title, if (openUrl.isNullOrEmpty()) summary else "")
+        if (openUrl.isNullOrEmpty()) return row
+        row.isClickable = true; row.isFocusable = true
+        row.foreground = UiTheme.rowRipple(ctx)
+        row.contentDescription = "$title $openUrl"
+        row.setOnClickListener {
+            runCatching {
+                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(openUrl)))
+            }.onFailure {
+                android.widget.Toast.makeText(ctx, "打开链接失败：${it.javaClass.simpleName}", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        return row
+    }
+
     init {
         column.setPadding(column.paddingLeft, 0, column.paddingRight, column.paddingBottom)
     }
@@ -116,10 +133,13 @@ internal class AppearanceScreen(
         // but the final design treats the dock as one fixed material instead of user-tuned sliders.
 
         val about = mutableListOf<View>()
-        about += rows.info("module", "模块版本", BuildConfig.VERSION_NAME)
-        hostVersion?.let { about += rows.info("host", "宿主版本", it) }
-        about += rows.info("build", "构建版本", "${BuildConfig.VERSION_CODE} · ${BuildConfig.BUILD_TYPE}")
-        about += rows.info("clock", "构建时间", BuildConfig.BUILD_TIME)
+        // ★ 2026-12-14 用户：「Git 项目改名 GitHub，Telegram 频道改名 Telegram，
+        //   两个的小字链接不要显示，三个条目前面加图标显示」。
+        //   infoWithIcon = 强制显示左侧图标 + 不渲染 summary 小字；
+        //   链接行的打开目标放在 contentDescription 与 click 里。
+        about += linkRow("module", "版本", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", null)
+        about += linkRow("telegram", "Telegram", "https://t.me/BiliNP_APP", "https://t.me/BiliNP_APP")
+        about += linkRow("git", "GitHub", "https://github.com/AngBang852/BiliNP", "https://github.com/AngBang852/BiliNP")
         rows.section(column, "关于", about)
         status = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MUTED).apply {
             setPaddingRelative(NativeUi.px(ctx, 16), NativeUi.px(ctx, 14), NativeUi.px(ctx, 12), 0)
