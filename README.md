@@ -8,29 +8,33 @@
 | --- | --- |
 | 宿主 | `tv.danmaku.bili` 9.21.0（9210300，入口+我的页先行）/ 9.20.0（9200300） |
 | 模块包名 | `com.bilipnp.app` |
-| 模块版本 | 1.4（versionCode 10） |
+| 模块版本 | 1.4（versionCode 11） |
 | 框架 | libxposed Modern API 102 |
 | Android | minSdk 27，targetSdk 35，compileSdk 36 |
 | 语言 | Kotlin |
 | 源码许可 | MIT（第三方依赖与参考项目见下文） |
 
-当前设置界面为原生 Android View 实现，支持 Material / MIUIX 两种界面风格、液态玻璃底栏、日志页筛选和配置导入导出。原 WebUI 源码保留在 `webui-src/`，用于历史资源与样式参考；模块运行时以原生界面为主。
+当前设置界面为原生 Android View 实现，支持 Material / MIUIX 两种界面风格、液态玻璃底栏、日志页筛选和配置导入导出。原 WebUI 源码曾保留在 `webui-src/`，该目录已于 2026-12-04 随 WebUI 链路一并移除；模块运行时以原生界面为主。
 
 > 这是开发阶段的私有仓库。功能状态以代码和 `docs/` 中的阶段记录为准，不在 README 里承诺尚未在目标宿主上验证的行为。
 
 ## 目录结构
 
 ```text
-app/                   模块源码、资源和单元测试
+app/                   模块源码与单元测试
   src/main/kotlin/      Kotlin 源码（入口、Hook、原生 UI、配置）
-  src/main/assets/     内置背景、字体和 WebUI 资源
-  src/test/            JVM 单元测试
-testhost/              本地极简宿主，用于最小化安装/启动验证
-webui-src/             可编辑的 WebUI 样式与脚本源
-tools/                 构建、验证和资源处理脚本
-docs/                  设计、评审、阶段记录和适配说明（Markdown）
+  src/main/res/         图标、颜色、字符串、主题（无 assets 目录，见下）
+  src/test/            JVM 单元测试（141 个类 / 1437 个用例）
+  src/debug/           仅调试包使用的界面预览壳
+data/                  本地装扮库 / 收藏集的元数据与索引（媒体本体不入库）
+tools/                 构建、验证、真机验收与数据脚本
+docs/                  设计、评审、阶段记录、回退备份与适配说明（Markdown）
 gradle/                Gradle wrapper
 ```
+
+> 2026-12-12 核对：`testhost/`、`webui-src/` 已于 2026-12-04 移除（`settings.gradle.kts` 有记录），
+> `app/src/main/assets/` 当前**不存在** —— 内置背景、字体、WebView 播放页与 hls.js 均已随对应功能下线。
+> 代码里的资源白名单（`ModuleAssets` / `AssetProvider`）保留原路径只为兼容旧配置，读不到会走降级分支。
 
 构建产物（`**/build/`、APK、AAB）、签名文件、`local.properties`、临时取证目录、回退备份、上游镜像和本机日志均不入库。
 

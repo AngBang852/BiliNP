@@ -19,7 +19,7 @@ android {
         //   取最高值是诚实的下限 —— 写 24 会让 API 26 设备装上但 compat 功能不可用。
         minSdk = 27
         targetSdk = 35
-        versionCode = 10
+        versionCode = 11
         versionName = "1.4"
         // ★ 2026-10-29 用户：「模块端没显示构建时间」。
         //   运行期靠 PackageManager / ClassLoader 找模块 APK，在宿主进程里都不可靠

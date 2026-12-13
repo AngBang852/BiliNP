@@ -410,6 +410,15 @@ class Module : XposedModule() {
         // 再试一次远端（onPackageLoaded 时服务可能还未就绪）。
         Prefs.init(ctx)
         note("prefs")
+        // ★ 2026-12-13 真机取证：`SelfMid` 的首选路径是
+        //   `BiliAccounts.get(ctx).mid()`（9.21 dexdump 实证存在），但它要 `Prefs.appContext`；
+        //   而早装（onModuleLoaded → SpaceHeaderWebHook.install → SelfMid.install）阶段
+        //   Prefs 还没 init，日志实测 `self_mid via BiliAccounts skipped: appContext=null`。
+        //   之后没有任何地方主动重试 ⇒ 首次判定「是不是我自己」时 mid 恒空，
+        //   评论挂件 / 空间头图这些「只替换自己」的功能整条静默失效。
+        //   ⇒ Prefs 一就绪就主动预热一次（幂等，失败只记日志）。
+        runCatching { com.bilipnp.app.feature.roam.SelfMid.prime() }
+            .onFailure { Logger.w("roam", "self_mid prime failed: ${it.javaClass.simpleName}") }
         // 外观设置（独立 SP 文件，见 UiPrefs）：必须在任何界面构建之前初始化。
         runCatching { com.bilipnp.app.ui.nativeui.UiPrefs.init(ctx) }
         runCatching { ConfigReceiver.register(ctx) }

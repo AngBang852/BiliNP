@@ -37,7 +37,13 @@ class Eva3ArticleFixTest {
         assertEquals("com.bilibili.column.web.ColumnWebView\$b", Eva3ArticleFix.CLIENT)
         assertEquals("com.bilibili.column.web.y", Eva3ArticleFix.BASE_CLIENT)
         assertEquals("com.bilibili.app.comm.bh.BiliWebView", Eva3ArticleFix.WEB_VIEW)
-        assertEquals("com.bilibili.app.comm.bh.interfaces.h", Eva3ArticleFix.CALLBACK)
+        // 9.20.0：`com.bilibili.app.comm.bh.interfaces.h` 改名为 `...interfaces.ValueCallback`，
+        // 另有 `...bhwebview.api.interfaces.ValueCallback` 重载（实现里两条依次尝试）。
+        assertEquals("com.bilibili.app.comm.bh.interfaces.ValueCallback", Eva3ArticleFix.CALLBACK)
+        assertEquals(
+            "com.bilibili.app.comm.bhwebview.api.interfaces.ValueCallback",
+            Eva3ArticleFix.CALLBACK_920_B,
+        )
         assertEquals("com.bilibili.column.ui.detail.ColumnDetailActivity", Eva3ArticleFix.ACTIVITY)
         assertEquals("/read/native", Eva3ArticleFix.URL_MARK)
         assertTrue(longArrayOf(800L, 2500L, 6000L).contentEquals(Eva3ArticleFix.LOADURL_DELAYS))

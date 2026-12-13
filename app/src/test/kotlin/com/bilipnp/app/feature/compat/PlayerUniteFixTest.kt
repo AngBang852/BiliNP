@@ -83,7 +83,19 @@ class PlayerUniteFixTest {
         assertEquals("io.grpc.MethodDescriptor", PlayerUniteFix.GRPC_METHOD_DESCRIPTOR)
         assertEquals("io.grpc.protobuf.lite.b", PlayerUniteFix.PROTOBUF_LITE_MARSHALLER)
         assertEquals("com.bilibili.lib.moss.api.HeadersKt", PlayerUniteFix.HEADERS_KT)
-        assertEquals("com.bilibili.lib.moss.util.a", PlayerUniteFix.OKHTTP_INTERCEPTOR)
+        // 7.4.0 是 `com.bilibili.lib.moss.util.a`；9.20.0 起 interceptor 落在
+        // `moss.internal.impl.okhttp.interceptor.a`（见 PlayerUniteFix 的 KDoc）。
+        //
+        // ⚠️ 2026-12-13 真机实测（SM-S9180 / 9.21.0 / vc=11）：
+        //   `[roam] skin_json: ... com.bilibili.lib.moss.internal.impl.okhttp.interceptor.a
+        //    not found on host` —— 这个类在 9.21 宿主上**已不存在**。
+        //   也就是说本常量只是「9.20 时代的锚点」，实际链路已回落到
+        //   `com.bilibili.lib.moss.utils.RuntimeHelper#getOkhttpWrapper`（日志 armed=true）。
+        //   断言保留原值（常量确实如此），但**不要**据此认为 interceptor 路径可用。
+        assertEquals(
+            "com.bilibili.lib.moss.internal.impl.okhttp.interceptor.a",
+            PlayerUniteFix.OKHTTP_INTERCEPTOR,
+        )
         assertEquals("com.bilibili.lib.moss.api.a", PlayerUniteFix.GRPC_INTERCEPTOR)
         assertEquals("com.bilibili.lib.moss.api.a\$a", PlayerUniteFix.GRPC_INNER)
     }

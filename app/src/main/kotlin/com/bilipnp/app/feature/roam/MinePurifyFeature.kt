@@ -307,14 +307,26 @@ internal object MinePurifyFeature {
      * ★ 不假设形参的确切泛型：`it.parameterCount == 2 && List.isAssignableFrom(pt[0])` 定位，
      * 改动只走「按字段名反射」，列表结构一个字节都不动。
      */
-    private fun hookSectionAdapter(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
-        val cls = Class.forName(HOLDER_B, false, cl)
-        val m = cls.declaredMethods.firstOrNull {
-            it.parameterCount == 2 &&
-                java.util.List::class.java.isAssignableFrom(it.parameterTypes[0])
-        } ?: return@runCatching false
-        m.isAccessible = true
-        xp.hook(m)
+    private fun hookSectionAdapter(xp: XposedInterface, cl: ClassLoader): Boolean {
+        // ★ 2026-12-13 真机取证（SM-S9180 / 9.21.0）：`tv/danmaku/bili/ui/main2/mine/` 下
+        //   **没有 holder 子包** —— 用 dexdump 扫 9.21 的 classes9.dex 实测，该包只有
+        //   `a`..`h` / `fansachievement/*` / `HomeUserCenterFragment*` 等。
+        //   我的页在 9.21 已迁 Compose（`MineV2Compat` / `MineChrome921` 接管），
+        //   这条 adapter 锚点只在 7.4.0 / 9.20 成立。
+        //   ⇒ 类不存在时按「锚点不适用」记 i 级，不要让它冒到下面的 getOrElse 报 W 级
+        //   「adapter hook failed」——那条日志会把「版本不适用」误报成「装钩失败」。
+        val cls = runCatching { Class.forName(HOLDER_B, false, cl) }.getOrNull()
+        if (cls == null) {
+            Logger.i("roam", "mine_purify adapter: $HOLDER_B 不存在（9.21 走 Compose 路径，锚点不适用）")
+            return false
+        }
+        return runCatching {
+            val m = cls.declaredMethods.firstOrNull {
+                it.parameterCount == 2 &&
+                    java.util.List::class.java.isAssignableFrom(it.parameterTypes[0])
+            } ?: return@runCatching false
+            m.isAccessible = true
+            xp.hook(m)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE, "$SIG/adapter"))
             .intercept { chain ->
@@ -399,10 +411,11 @@ internal object MinePurifyFeature {
                     chain.proceed()
                 }
             }
-        true
-    }.getOrElse {
-        Logger.w("roam", "mine_purify adapter hook failed: ${it.javaClass.simpleName}: ${it.message}")
-        false
+            true
+        }.getOrElse {
+            Logger.w("roam", "mine_purify adapter hook failed: ${it.javaClass.simpleName}: ${it.message}")
+            false
+        }
     }
 
     /**
@@ -537,14 +550,22 @@ internal object MinePurifyFeature {
      * `c` = 分区标题文字（`MineNightTextView`）、`e` = 右侧按钮容器、`i` = 条目 `RecyclerView`。
      * 只动 `b`，不碰 `i`。
      */
-    private fun hookSectionBind(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
-        val cls = Class.forName("tv.danmaku.bili.ui.main2.mine.holder.t", false, cl)
-        val m = cls.declaredMethods.firstOrNull {
-            it.name == "k2" && it.parameterCount == 1 &&
-                it.parameterTypes[0].name.endsWith("MenuGroup")
-        } ?: return@runCatching false
-        m.isAccessible = true
-        xp.hook(m)
+    private fun hookSectionBind(xp: XposedInterface, cl: ClassLoader): Boolean {
+        // 2026-12-13：与 [hookSectionAdapter] 同因 —— `main2.mine.holder.t` 在 9.21 里也不存在
+        // （该包整体没有 holder 子包，dexdump 实证）。类缺失按「锚点不适用」记 i 级。
+        val cls = runCatching { Class.forName("tv.danmaku.bili.ui.main2.mine.holder.t", false, cl) }
+            .getOrNull()
+        if (cls == null) {
+            Logger.i("roam", "mine_purify section bind: mine.holder.t 不存在（9.21 不适用）")
+            return false
+        }
+        return runCatching {
+            val m = cls.declaredMethods.firstOrNull {
+                it.name == "k2" && it.parameterCount == 1 &&
+                    it.parameterTypes[0].name.endsWith("MenuGroup")
+            } ?: return@runCatching false
+            m.isAccessible = true
+            xp.hook(m)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE, "$SIG/section bind"))
             .intercept { chain ->
@@ -558,10 +579,11 @@ internal object MinePurifyFeature {
                 runCatching { applySectionVisibility(chain.thisObject, chain.getArg(0)) }
                 r
             }
-        true
-    }.getOrElse {
-        Logger.w("roam", "mine_purify section bind hook failed: ${it.javaClass.simpleName}")
-        false
+            true
+        }.getOrElse {
+            Logger.w("roam", "mine_purify section bind hook failed: ${it.javaClass.simpleName}")
+            false
+        }
     }
 
     /**

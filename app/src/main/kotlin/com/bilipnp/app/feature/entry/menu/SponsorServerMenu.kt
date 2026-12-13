@@ -5,6 +5,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.feature.entry.PrefKit
 import com.bilipnp.app.feature.sponsor.SponsorServer
 import com.bilipnp.app.feature.sponsor.SponsorServerAction
+import com.bilipnp.app.ui.nativeui.UiNode
 
 /**
  * 子页「空降助手 → 服务器连接」（2026-11-04）。
@@ -83,30 +84,26 @@ internal object SponsorServerMenu {
                 ),
             )
 
-            // ---- 检测全部（一行）----
+            // ---- 两个动作：并排按钮（2026-12-13 用户：「做成单独按钮放在一排」）----
             sink(
-                PrefKit.infoRowClickable(
-                    ctx, cl, "检测全部节点",
-                    "依次请求各节点的标注接口，结果会写在这里",
-                ) {
-                    MenuKit.toast(ctx, "正在检测…")
-                    SponsorServerAction.probeAll { text ->
-                        MenuKit.toast(ctx, text)
-                        SponsorServerMenuRefresh.hook?.invoke()
-                    }
-                },
-            )
-
-            // ---- 重置 ----
-            sink(
-                PrefKit.infoRowClickable(
-                    ctx, cl, "重置为官方清单",
-                    "清掉自定义地址、恢复所有节点、重新从主站开始",
-                ) {
-                    val msg = SponsorServerAction.reset()
-                    MenuKit.toast(ctx, msg)
-                    SponsorServerMenuRefresh.hook?.invoke()
-                },
+                UiNode.Buttons(
+                    title = "",
+                    key = "sponsor:server_actions",
+                    items = listOf(
+                        UiNode.Buttons.Item(label = "检测全部节点") {
+                            MenuKit.toast(ctx, "正在检测…")
+                            SponsorServerAction.probeAll { text ->
+                                MenuKit.toast(ctx, text)
+                                SponsorServerMenuRefresh.hook?.invoke()
+                            }
+                        },
+                        UiNode.Buttons.Item(label = "重置为官方清单") {
+                            val msg = SponsorServerAction.reset()
+                            MenuKit.toast(ctx, msg)
+                            SponsorServerMenuRefresh.hook?.invoke()
+                        },
+                    ),
+                ),
             )
         }
     }

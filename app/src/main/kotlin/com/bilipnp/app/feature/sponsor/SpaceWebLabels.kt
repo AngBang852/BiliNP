@@ -183,9 +183,13 @@ return JSON.stringify(out);}catch(e){return 'ERR '+(e&&e.message)}})()"""
         if (map.length() == 0) return
         Logger.i("sponsor", "space web inject web=${web.javaClass.name} labels=${map.length()}")
         val titles = JSONObject(HomeFeedLabels.titleLabelSnapshot())
+        // 2026-12-13 用户：「不要硬编码了，要随时能更新替换」——
+        // 注入脚本里的接口地址改成从 [SponsorServer.active] 取（当前主站 + 用户自定义），
+        // 换节点只改 `SponsorServer.OFFICIAL_MAIN` 一处，这里自动跟着变。
+        val base = SponsorServer.active()
         val js = """(function(){try{
 var M=$map,TM=$titles,C=window.__bilinpCards||[],S={};
-function ext(bv){if(!bv||S[bv]||M[bv])return;S[bv]='';try{var e=new TextEncoder().encode(bv);crypto.subtle.digest('SHA-256',e).then(function(h){var a=Array.from(new Uint8Array(h));var x=a.map(function(n){return ('0'+n.toString(16)).slice(-2)}).join('').slice(0,4);fetch('https://bsbsb.top/api/skipSegments/'+x).then(function(r){return r.json()}).then(function(arr){for(var i=0;i<arr.length;i++){var v=arr[i];if(v&&v.videoID===bv&&v.segments&&v.segments.length){var c=v.segments[0].category;if(c&&c!=='disabled'){S[bv]='赞助/恰饭';break}}}}).catch(function(e){})}).catch(function(e){})}catch(e){}}
+function ext(bv){if(!bv||S[bv]||M[bv])return;S[bv]='';try{var e=new TextEncoder().encode(bv);crypto.subtle.digest('SHA-256',e).then(function(h){var a=Array.from(new Uint8Array(h));var x=a.map(function(n){return ('0'+n.toString(16)).slice(-2)}).join('').slice(0,4);fetch('$base/api/skipSegments/'+x).then(function(r){return r.json()}).then(function(arr){for(var i=0;i<arr.length;i++){var v=arr[i];if(v&&v.videoID===bv&&v.segments&&v.segments.length){var c=v.segments[0].category;if(c&&c!=='disabled'){S[bv]='赞助/恰饭';break}}}}).catch(function(e){})}).catch(function(e){})}catch(e){}}
 function put(card,l){if(!card||card===document.body)return;if(card.querySelector&&card.querySelector('.bilinp-sponsor-tag'))return;
 var d=document.createElement('div');d.className='bilinp-sponsor-tag';d.textContent='● '+l;
 d.style.cssText='position:absolute;left:6px;top:6px;z-index:99999;background:#28c76f;color:#fff;font-size:11px;line-height:16px;padding:1px 6px;border-radius:4px;pointer-events:none;';

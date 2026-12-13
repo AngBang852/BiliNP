@@ -19,7 +19,23 @@ internal object SpaceOkRetroHook {
     private const val BILI_CALL = "com.bilibili.okretro.call.BiliCall"
     private const val OKHTTP_RESPONSE = "okhttp3.Response"
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    /**
+     * 安装幂等守卫（2026-12-13 真机 DUPLICATE 修复）。
+     *
+     * 本钩子被调 **三次**：`Module.onHostReady`（9.21 入口面补装）、`RoamFeature.install`
+     * （9.20 完整模式）、`RoamFeature.installMiscOnly`（entryOnly 补装）。同一进程里后两者
+     * 至少会跑一处，`HookRegistry.register` 撞同 id ⇒ `DUPLICATE hook id=roam.174`。
+     *
+     * 用 CAS 保证只装第一次；重复调用返回 true（= 已装好，调用方按成功处理）。
+     */
+    private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    internal fun install(xp: XposedInterface, cl: ClassLoader): Boolean {
+        if (!installed.compareAndSet(false, true)) return true
+        return installOnce(xp, cl)
+    }
+
+    private fun installOnce(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
         val callCls = Class.forName(BILI_CALL, false, cl)
         val responseCls = Class.forName(OKHTTP_RESPONSE, false, cl)
         val method = callCls.declaredMethods.firstOrNull {

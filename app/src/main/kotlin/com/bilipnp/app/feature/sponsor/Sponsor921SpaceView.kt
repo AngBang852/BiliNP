@@ -23,6 +23,10 @@ internal object Sponsor921SpaceView {
     private var pageGeneration = 0
     private var probedSpaceGeneration = -1
     private val visibleVideoIds = LinkedHashSet<String>()
+
+    /** 已触发过标签拉取的 bvid（含失败），防滚动时重复请求（见 refresh 的注释）。 */
+    private val requested: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
     private val probePage = Runnable { probeVisibleCards() }
     private val scroll = android.view.ViewTreeObserver.OnScrollChangedListener {
         main.removeCallbacks(probePage)
@@ -88,6 +92,43 @@ internal object Sponsor921SpaceView {
         val bvidMap = JSONObject()
         val imageMap = JSONObject()
         if (enabled) {
+            // ★★ 2026-12-13 用户：「空间页的封面标签，刚才只有 1 个标记了，好多都没标记」。
+            //
+            // 根因：这里原来**只读缓存**（`VideoLabelCache.cachedOnly`），而空间页的 bvid
+            // 不经过首页的 `prefetchLabels`（那只预热首页前 8 条），所以除少数碰巧命中过
+            // 的卡之外，其余永远拿不到分类 ⇒ 只标出 1~3 个。
+            //
+            // 修法：对可见但没缓存的 bvid **主动触发一次异步拉取**，回调里重渲染；
+            // `requested` 去重（失败的也记，避免每次滚动都重试造成请求风暴）。
+            var miss = 0
+            for (id in visibleVideoIds) {
+                if (miss >= 12) break
+                if (VideoLabelCache.cachedOnly(id) != null) continue
+                if (!requested.add(id)) continue
+                miss++
+                VideoLabelCache.labelOf(id) {
+                    main.postDelayed({ refresh(visibleRoot) }, 250L)
+                }
+            }
+            if (miss > 0) {
+                Logger.i("sponsor", "9.21 space label prefetch n=$miss")
+                // 3 秒后回报一次「缓存里到底有几个、能映射成标签的有几个」——
+                // 区分「没拉到」与「拉到了但分类不认识/被开关关掉」。
+                main.postDelayed({
+                    var cached = 0
+                    var mapped = 0
+                    for (id in visibleVideoIds) {
+                        val k = VideoLabelCache.cachedOnly(id) ?: continue
+                        cached++
+                        if (SponsorCategory.of(k) != null) mapped++
+                    }
+                    Logger.i(
+                        "sponsor",
+                        "9.21 space label check total=" + visibleVideoIds.size +
+                            " cached=" + cached + " mapped=" + mapped,
+                    )
+                }, 3000L)
+            }
             for (id in visibleVideoIds) {
                 val key = VideoLabelCache.cachedOnly(id) ?: continue
                 if (ThumbnailLabel.categoryEnabledNow(key)) SponsorCategory.of(key)?.label?.let { bvidMap.put(id, it) }
@@ -153,7 +194,7 @@ internal object Sponsor921SpaceView {
 
     private fun probeVisibleCards() {
         val web = current?.get()?.takeIf { it.isAttachedToWindow && it.isShown && it.hasWindowFocus() } ?: return
-        if (!HomeFeedLabels.enabled() || visibleVideoIds.size >= 160) return
+        if (!HomeFeedLabels.enabled() || visibleVideoIds.size >= 240) return
         val generation = pageGeneration
         runCatching {
             web.evaluateJavascript("($VISIBLE_IDS)()") { raw ->
@@ -170,6 +211,34 @@ internal object Sponsor921SpaceView {
                     }
                 }
                 if (added > 0) { Logger.d("sponsor", "9.21 space visible videos new=$added"); refresh() }
+                // ★★ 2026-12-13 根因修复（用户：「空间页只有 1 个标记，网页正常」）。
+                //
+                // 上面这段只认两种 key：
+                // ① DOM 里 `a[href*="/video/"]` / `[data-bvid]` 的 `BV…`；
+                // ② 封面图 `/bfs/archive/<hash>.` 里的 hash → 再去 `spaceOrder()` 按 `coverKey` 反查 bvid。
+                //
+                // 而 9.21 的空间页是 H5：卡片点击走 JS、**没有带 BV 的 a 标签**，
+                // 封面 hash 与 `spaceOrder().coverKey` 也未必是同一串
+                // ⇒ 反查几乎全 miss，`visibleVideoIds` 只剩零星几个，最终只标出 1 个。
+                //
+                // 数据面（`/x/v2/space/archive/cursor`，日志 `hilo space cards cards=19`）里
+                // **bvid 是齐的**，所以这里直接把 `spaceOrder()` 的 bvid 并进来预热；
+                // JS 渲染时只对 DOM 中真实存在的卡贴标，多出来的 id 不会乱标。
+                var fromData = 0
+                for (card in HomeFeedLabels.spaceOrder()) {
+                    if (fromData >= 40 || visibleVideoIds.size >= 240) break
+                    val bvid = card.bvid
+                    if (bvid.isEmpty() || !bvid.startsWith("BV")) continue
+                    if (!com.bilipnp.app.core.util.BvConverter.looksLikeBvid(bvid)) continue
+                    if (visibleVideoIds.add(bvid)) {
+                        VideoLabelCache.labelOf(bvid)
+                        fromData++
+                    }
+                }
+                if (fromData > 0) {
+                    Logger.d("sponsor", "9.21 space data ids new=$fromData total=${visibleVideoIds.size}")
+                    refresh()
+                }
             }
         }
     }

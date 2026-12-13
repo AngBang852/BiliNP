@@ -488,6 +488,9 @@ internal object SpaceCoverOverride {
      * 不能靠猜 —— 猜错的表现就是「改了 JSON 但页面还是原图」。
      */
     internal fun dumpImagePaths(data: JSONObject) {
+        // 2026-12-12 审核 P1-1：dump.json 含用户空间页的 card/images/setting 片段，
+        // 只在 debug 包落盘；发布包不写 /sdcard。
+        if (!com.bilipnp.app.BuildConfig.DEBUG) return
         if (dumpDone) return
         dumpDone = true
         // ★ 日志会被脱敏（JSON 里有长数字/URL），所以直接落文件。

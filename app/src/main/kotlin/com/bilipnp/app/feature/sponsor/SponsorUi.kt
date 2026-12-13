@@ -119,7 +119,7 @@ internal object SponsorUi {
     private val sample921 = object : Runnable {
         override fun run() {
             if (currentDecor == null || currentActivity == null) return
-            if (hasForegroundPlayer()) SponsorFeature.sample921Playback()
+            if (hasForegroundPlayer()) SponsorManualSkip.sample921Playback()
             main.postDelayed(this, 450L)
         }
     }
@@ -189,7 +189,7 @@ internal object SponsorUi {
             root.findViewWithTag<View>(MANUAL_BTN_TAG)?.let { (it.parent as? ViewGroup)?.removeView(it) }
         }
         manualClick = null
-        if (currentHost) SponsorFeature.clear921Manual()
+        if (currentHost) SponsorManualSkip.clear921Manual()
         clear921Controls()
         playerRoot = null
         lastSeekHosts = emptyList()

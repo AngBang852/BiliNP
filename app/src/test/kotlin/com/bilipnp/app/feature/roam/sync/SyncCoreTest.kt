@@ -61,8 +61,9 @@ class SyncCoreTest {
 
     @Test
     fun kind_labels() {
-        assertEquals("本地装扮库", kindLabel("skin"))
-        assertEquals("收藏集卡面", kindLabel("dcard"))
+        // 2026-12：两个显示名都统一成「索引」口径（skin=装扮索引 / dcard=收藏集索引）。
+        assertEquals("装扮索引", kindLabel("skin"))
+        assertEquals("收藏集索引", kindLabel("dcard"))
         assertEquals("other", kindLabel("other"))
     }
 

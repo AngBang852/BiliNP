@@ -187,7 +187,6 @@ internal object SponsorAccountAction {
         // 先落本地：用户看到的输入框内容必须与存储一致，否则下次刷新会「回弹」
         Prefs.putLocal(Prefs.K_SPONSOR_USERNAME, v)
         if (usernameProblem(v) != null) return
-        if (!Prefs.bool(Prefs.K_SPONSOR_NET)) return
         if (!SponsorIdentity.isValid(Prefs.string(Prefs.K_SPONSOR_PRIVATE_ID))) return
         SponsorFeature.setUsername(v) { msg -> SponsorNotice.toast(msg) }
     }

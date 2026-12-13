@@ -33,65 +33,20 @@ internal object SelfFace {
         file = name
         runCatching {
             Prefs.putLocal(K, name)
-            val d = Prefs.appContext?.getExternalFilesDir("probe")
-            if (d != null) java.io.File(d, "comment_bg.txt").appendText("self face = $name\n")
-        }
-    }
-
-    /** 从本地配置恢复（进程重启后仍可用）；没有就尝试从账号信息里读一次。 */
-    fun restore() {
-        if (file.isNotBlank()) return
-        val v = runCatching { Prefs.string(K) }.getOrDefault("")
-        if (v.isNotBlank()) {
-            file = v
-            return
-        }
-        // 兜底：账号信息里的 face（不同版本入口不同，逐个试）
-        for (name in listOf(
-            "com.bilibili.lib.accountinfo.AccountInfoRuntime",
-            "com.bilibili.lib.accounts.AccountRuntime",
-        )) {
-            val face = runCatching {
-                val cls = Class.forName(name, false, javaClass.classLoader)
-                val inst = cls.getMethod("getAccountInfo").invoke(null)
-                val info = inst?.javaClass?.getMethod("getAccountInfoFromCache")?.invoke(inst)
-                info?.javaClass?.getMethod("getFace")?.invoke(info) as? String
-            }.getOrNull()
-            if (!face.isNullOrBlank() && face.contains("/bfs/face/")) {
-                record(face)
-                if (file.isNotBlank()) return
+            // 2026-12-12 审核 P1-1：探针只在 debug 包写盘（发布包不落用户数据）。
+            if (com.bilipnp.app.BuildConfig.DEBUG) {
+                val d = Prefs.appContext?.getExternalFilesDir("probe")
+                if (d != null) java.io.File(d, "comment_bg.txt").appendText("self face = $name\n")
             }
         }
     }
 
-    /** 这个 URL 是不是我的头像。 */
-    fun isMine(url: String): Boolean {
-        if (file.isBlank()) return false
-        if (!url.contains("/bfs/face/")) return false
-        // ★ 头像地址常带处理后缀（`@120w_120h.jpg` / `?x-oss-...`），必须去掉再比。
-        val base = url.substringBefore('?').substringBefore('@')
-        return base.endsWith(file)
-    }
-
-    /** 这个 URL 是不是头像（不判身份，诊断用）。 */
-    fun isFaceUrl(url: String): Boolean = url.contains("/bfs/face/")
-
-    /** 记下当时登录的 mid：**换号后自动失效重取**，不需要用户再进一次空间页。 */
-    @Volatile
-    private var ownerMid: String = ""
-
-    /** 若当前登录账号和记录时不同，清掉缓存重新识别。 */
-    fun refreshForAccount() {
-        val mid = runCatching { SelfMid.get() }.getOrDefault("")
-        if (mid.isBlank()) return
-        if (ownerMid.isNotBlank() && ownerMid != mid) {
-            file = ""
-            ownerMid = mid
-            runCatching { Prefs.putLocal(K, "") }
-        } else if (ownerMid.isBlank()) {
-            ownerMid = mid
-        }
-    }
-
+    /**
+     * 从本地配置恢复（进程重启后仍可用）。
+     *
+     * 2026-12-12 审核 P2-3：`restore()` / `isMine()` / `isFaceUrl()` / `refreshForAccount()`
+     * 与 `ownerMid` 已删除 —— 它们的使用者 `CommentBgLocalHook`（评论背景）在 2026-12-11
+     * 整体下线，之后全仓零调用。本对象现在只保留「记录自己的头像文件名」这一件事。
+     */
     private const val K = "roam.self_face_file"
 }

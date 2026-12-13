@@ -56,11 +56,20 @@ enum class HostVersion(
 
     companion object {
         /**
-         * 支持版本集合。名字保留 V1_SUPPORTED 以免牵动调用方（Module.kt），
-         * 语义已从「v1 唯一目标」扩展为「多版本支持清单」。
+         * 支持版本集合。
+         *
+         * ★ 2026-12-12 用户定案：「不放行，就只适配当前版本」。
+         *   7.4.0 与 9.18.0 **移出放行集**：枚举常量保留（日志里能看出宿主到底是哪个版本，
+         *   便于排查「为什么功能没装」），但 `Module.onHostReady` 的版本门会直接拒绝装载。
+         *
+         *   依据：7.4.0 的锚点取证停在 2026-10-15，之后 8 条锚点测试已因类名漂移变红；
+         *   9.18.0 只做过静态清单对照（`docs/适配-9.18.0-锚点差异清单.json`），
+         *   96 存活 / 93 消失 / 26 待复核 —— 放行等于让用户装上去看到「已激活」
+         *   而业务 Hook 大半 MISSED，属静默半残，比拒装更难排查。
+         *
+         *   名字保留 `V1_SUPPORTED` 以免牵动调用方（`Module.kt`）。
          */
-        val V1_SUPPORTED: Set<HostVersion> =
-            setOf(BILI_7_4_0, BILI_9_18_0, BILI_9_20_0, BILI_9_21_0)
+        val V1_SUPPORTED: Set<HostVersion> = setOf(BILI_9_20_0, BILI_9_21_0)
 
         fun resolve(versionCode: Long, versionName: String): HostVersion =
             entries.firstOrNull { it.versionCode == versionCode && it.versionName == versionName }

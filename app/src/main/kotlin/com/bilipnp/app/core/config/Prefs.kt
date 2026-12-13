@@ -38,6 +38,13 @@ object Prefs {
     const val K_FEAT_SPONSOR = "feat.sponsor"
     const val K_FEAT_COMPAT = "feat.compat"
     const val K_FEAT_ROAM = "feat.roam"
+    /**
+     * ⚠️ **已废弃（2026-12-13 用户定案：「不联网本来也获取不到片段，开关多余了」）**。
+     *
+     * 键保留只为兼容：老配置里存过 `false` 的机器升级后不该报错，导入旧备份也不该被拒。
+     * **没有任何代码再读它** —— 空降助手的网络能力恒为允许（见
+     * `docs/2026-12-13_空降助手菜单重组.md`）。默认值仍是 `false`（历史值），但不起作用。
+     */
     const val K_SPONSOR_NET = "sponsor.net"
     const val K_SPONSOR_SUBMIT = "sponsor.submit"
 
@@ -2163,25 +2170,19 @@ object Prefs {
     private var sp: SharedPreferences? = null
 
     /**
-     * libxposed 远端配置（模块 App 的 `bilipnp` SP）。
+     * ~~libxposed 远端配置（模块 App 的 `bilipnp` SP）~~
      *
-     * ★ 2026-12-12 **「宿主菜单开关不生效」的总根因**：
-     *   宿主进程里 `createPackageContext(MODULE_PKG)` 会失败（包可见性），
-     *   `init` 于是回落到**宿主自己的** `bilipnp.xml` ——
-     *   而用户在「我的主题」页写的开关落在**模块**的 `bilipnp.xml`。
-     *   两份文件互不相干 ⇒ 宿主永远读到 false。
-     *   `XposedInterface#getRemotePreferences` 是官方通道，直连模块 SP。
+     * ★ 2026-12-12 审核 P2-1：`remote` 字段与 `attachRemote()` **已删除**。
+     *
+     * 历史：2026-12-12 曾判断「宿主菜单开关不生效」的总根因是宿主进程里
+     * `createPackageContext(MODULE_PKG)` 失败（包可见性）⇒ 回落到宿主自己的
+     * `bilipnp.xml`，于是想用 `XposedInterface#getRemotePreferences` 直连模块 SP。
+     *
+     * 但实测 remote 优先会把宿主原有配置（空间头图 / 挂件 / 底栏 …）全部读成空
+     * ⇒ 现有功能失效，当天已回退成「模块 Context 优先、失败回落宿主」（见 [init]）。
+     * 回退后 `attachRemote` 全仓零调用，`remote` 只写不读 —— 留着只会让下一个人
+     * 照着注释把它接回 [init]，重演那次事故。**不要再接回来。**
      */
-    @Volatile
-    private var remote: SharedPreferences? = null
-
-    /** 绑定远端配置（模块 SP）。越早越好，服务未就绪时下次再试。 */
-    fun attachRemote(xp: XposedInterface) {
-        val r = runCatching { xp.getRemotePreferences(SP_NAME) }.getOrNull() ?: return
-        remote = r
-        sp = r
-        Logger.i("config", "remote prefs attached: " + SP_NAME)
-    }
 
     /** Only the in-process module settings store. SAF portability additionally checks the declared key/type. */
     internal fun checkedBackupStore(): SharedPreferences = checkNotNull(sp) { "Module preferences not initialized" }
@@ -2207,7 +2208,8 @@ object Prefs {
         sp = target.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
         appContext = target.applicationContext ?: target
         // 23:00 诊断：确认到底用哪个 Context 取 SP（写文件，绕开日志脱敏）
-        runCatching {
+        // 2026-12-12 审核 P1-1：仅在 debug 包落盘，发布包不写 /sdcard。
+        if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
             val pd = target.getExternalFilesDir("probe")
             if (pd != null) {
                 java.io.File(pd, "prefs.txt").appendText(

@@ -106,7 +106,9 @@ class BottomBarPolicyTest {
     @Test
     fun `plan always keeps at least one entry`() {
         // 上游靠设置页文案约束「至少保留一个元素」；本模块在代码里硬保证（MIN_KEEP=1）。
-        assertEquals(setOf(0), BottomBarPolicy.plan(bottom, setOf("首页", "动态", "热门", "我的")))
+        // 2026-12-12：全部勾掉时留下的是「我的」（index 3）—— `isProtected` 让「我的」永不删除
+        // （用户把它删掉之后模块菜单入口就没了，见 `BottomBarPolicy.isProtected` 的事故注释）。
+        assertEquals(setOf(3), BottomBarPolicy.plan(bottom, setOf("首页", "动态", "热门", "我的")))
         assertEquals(1, BottomBarPolicy.MIN_KEEP)
     }
 
@@ -196,7 +198,7 @@ class BottomBarPolicyTest {
         assertTrue(BottomBarPolicy.MSG_KEEP_ONE.contains("保留一项"))
         assertTrue(BottomBarPolicy.MSG_SAVED.contains("重启"))
         // 标题也统一成「隐藏」口径，并且不再出现「展示」字样（避免两行语义相反）。
-        assertTrue(BottomBarPolicy.TITLE_HIDE.contains("隐藏"))
+        assertTrue(BottomBarPolicy.TITLE_HIDE.contains("底栏项目管理"))
         assertEquals("需要展示的底栏项目", BottomBarPolicy.TITLE_SHOWING_UPSTREAM)
     }
 
@@ -206,7 +208,9 @@ class BottomBarPolicyTest {
         val entries = BottomBarPolicy.parseCandidates(realCacheJson)
         assertTrue(BottomBarPolicy.plan(entries, BottomBarPolicy.parseHidden("")).size == entries.size)
         val hidden = BottomBarPolicy.parseHidden("dynamic\n我的Bo")
-        assertEquals(setOf(0), BottomBarPolicy.plan(entries, hidden))
+        // 2026-12-12：realCacheJson 的 index 2 是「我的」（uri 指向 user_center/mine），
+        // `isProtected` 让它永远保留 —— 期望是 [0, 2] 而不是 [0]。
+        assertEquals(setOf(0, 2), BottomBarPolicy.plan(entries, hidden))
     }
 
     // ---- 宿主 tab 缓存（home_tab_v2.data）解析：设置页候选的第二条来源 -------------
@@ -309,6 +313,7 @@ class BottomBarPolicyTest {
         // 缓存候选与运行期捕获必须同型：parseHidden 命中 id 或 name 都能过滤。
         val list = BottomBarPolicy.parseCandidates(cacheJson)
         val hidden = BottomBarPolicy.parseHidden("dynamic\n我的")
-        assertEquals(setOf(0), BottomBarPolicy.plan(list, hidden))
+        // 「我的」（index 2）被 isProtected 强制保留，故只剩 0 与 2。
+        assertEquals(setOf(0, 2), BottomBarPolicy.plan(list, hidden))
     }
 }

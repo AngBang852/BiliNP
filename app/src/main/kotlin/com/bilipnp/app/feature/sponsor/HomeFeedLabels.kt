@@ -533,7 +533,7 @@ internal object HomeFeedLabels {
         if (AB_TEST_DISABLE) return false   // 【A/B 对照临时】
         val now = System.currentTimeMillis()
         if (now - enabledCachedAt < 1000L) return enabledCached
-        val v = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_SPONSOR) && Prefs.bool(Prefs.K_SPONSOR_NET) &&
+        val v = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_SPONSOR) &&
             Prefs.bool(Prefs.K_SPONSOR_THUMB_LABEL)
         enabledCached = v
         enabledCachedAt = now

@@ -28,24 +28,39 @@ import com.bilipnp.app.core.util.Logger
  */
 internal object SponsorServer {
 
-    /** 官方主站（与浏览器插件一致）。 */
-    const val OFFICIAL_MAIN = "https://bsbsb.top"
+    /**
+     * 官方主站。
+     *
+     * ★★ 2026-12-13 实测：**原主站 `https://bsbsb.top` 已停止服务** ——
+     *   官方公告《项目停止维护公告》（2026-12-04）写明「配套服务端已经彻底停止」，
+     *   `/api/skipSegments/…` 与 `/api/videoLabels/…` 均返回 **404**；备用 `bsbsb.cc` 的
+     *   **SSL 握手直接失败**（证书/域名已下线）。
+     *
+     *   现在的主站是社区接续项目 **「我将如闪电般空降」`https://bsb.prts.cc`**：
+     *   同一套 API 契约（`/api/skipSegments/<hash4>`、`/api/videoLabels/<hash4>` 均 200，
+     *   返回 `videoID` / `segments[].category` / `actionType` / `segment` / `UUID`，字段与本模块解析器完全对齐）。
+     */
+    const val OFFICIAL_MAIN = "https://bsb.prts.cc"
 
     /**
-     * 官方备用节点（顺序即优先级）。
+     * 备用节点（顺序即优先级）。
      *
-     * - `https://bsbsb.cc`：官方备用域名（2026-11-04 实测 `/api/videoLabels/70e3` 200，内容与主站一致）。
+     * ★★ 2026-12-13 用户定案：「`[bsbsb.cc, bsbsb.top]` 不要留了」—— **清空**。
+     *
+     * 两个原官方节点都已实测不可用（详见 [OFFICIAL_MAIN] 的 KDoc）：
+     * - `bsbsb.top` 服务端彻底停止（404）；
+     * - `bsbsb.cc` SSL 握手失败。
+     *
+     * 留着它们只会让「主站失败 → 逐个试备用」白白多花 10 秒以上（cc 是 SSL 超时），
+     * 而且试完依然是失败 —— 不如直接暴露「当前只有主站」这个事实。
+     *
+     * 将来若有新的可用节点：加到本列表即可（`candidates()` / `allowedHosts()` 都会自动带上）。
      *
      * ★ 2026-12-04 安全批1：原来的 `http://103.236.70.57:9876`（明文 http 的官方别名）
-     *   **已移除**。原因不是「不好用」，而是 `SponsorClient.vote` / `setUsername` /
-     *   `userInfo` 会把**私有 ID**（服务端据此鉴权的凭据）拼在 URL 查询串里发出去；
-     *   落到明文节点上，同网段任何设备或运营商链路都能直接读到该凭据并冒用身份。
-     *   该节点本身是 IP 直连、无证书，也没有 https 端口可用，所以只能整条去掉。
-     *   若将来官方给出 https 别名，加到本列表即可（`SponsorClient.post` 只放行 https）。
+     *   **已移除** —— `vote` / `setUsername` / `userInfo` 会把私有 ID 拼在 URL 里发出去，
+     *   落到明文节点就是凭据明文出站。`SponsorClient.post` 另有一道「只放行 https」的闸。
      */
-    val OFFICIAL_BACKUPS: List<String> = listOf(
-        "https://bsbsb.cc",
-    )
+    val OFFICIAL_BACKUPS: List<String> = emptyList()
 
     // ---- 纯函数（JVM 可测）------------------------------------------------------
 
@@ -123,11 +138,18 @@ internal object SponsorServer {
             OFFICIAL_BACKUPS.any { normalize(it).equals(n, ignoreCase = true) }
     }
 
-    /** 某项在设置页里的名字。 */
-    fun labelOf(base: String): String = when (normalize(base)) {
-        normalize(OFFICIAL_MAIN) -> "主站"
-        normalize("https://bsbsb.cc") -> "备用 1"
-        else -> "自定义"
+    /**
+     * 某项在设置页里的名字。
+     *
+     * 2026-12-13：原实现对 `bsbsb.cc` 是**硬编码** `-> "备用 1"`，备用清空后它还挂着，
+     * 会把一个已经不是官方节点的地址显示成「备用 1」。现在改成**按清单索引算**，
+     * 以后加减备用节点不用再动这里。
+     */
+    fun labelOf(base: String): String {
+        val n = normalize(base) ?: return "自定义"
+        if (n == normalize(OFFICIAL_MAIN)) return "主站"
+        val idx = OFFICIAL_BACKUPS.indexOfFirst { normalize(it) == n }
+        return if (idx >= 0) "备用 ${idx + 1}" else "自定义"
     }
 
     // ---- 运行期状态（Prefs 落盘）-------------------------------------------------

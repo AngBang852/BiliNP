@@ -99,7 +99,12 @@ class PreviewNoticeTest {
 
     @Test
     fun constants_matchUpstreamContract() {
-        assertEquals("com.bilibili.video.videodetail.VideoDetailsActivity", PreviewNotice.ACTIVITY)
+        // 9.20+ 统一详情页（7.4.0 的 `com.bilibili.video.videodetail.VideoDetailsActivity` 已消失；
+        // PreviewNotice 的 KDoc 记的是 dexsql 实测 onCreate/onBackPressed 在位）。
+        assertEquals(
+            "com.bilibili.ship.theseus.detail.UnitedBizDetailsActivity",
+            PreviewNotice.ACTIVITY,
+        )
         assertEquals("videoview_container_page", PreviewNotice.HOST_CONTAINER_ID)
         assertEquals("tv.danmaku.bili", PreviewNotice.HOST_PACKAGE)
         assertArrayEquals(longArrayOf(0L, 250L, 800L, 1600L), PreviewNotice.RENDER_DELAYS_MS)

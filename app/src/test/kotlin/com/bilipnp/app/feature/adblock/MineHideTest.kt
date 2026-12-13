@@ -32,12 +32,14 @@ class MineHideTest {
     }
 
     @Test
-    fun parseHiddenTitlesCapsAtThirtyTwo() {
-        val raw = (1..40).joinToString("\n") { "标题$it" }
+    fun `parseHiddenTitlesCapsAtSixtyFour`() {
+        // 2026-11-28 上限 32 → 64：与 `MineHideAction.MAX_ROWS = 64` 对齐
+        // （旧值 32 会让候选列表里勾得上、存不下的项静默丢失，见 JsonHookFeature 的 KDoc）。
+        val raw = (1..80).joinToString("\n") { "标题$it" }
         val parsed = JsonHookFeature.parseHiddenTitles(raw)
-        assertEquals(32, parsed.size)
+        assertEquals(64, parsed.size)
         assertTrue(parsed.contains("标题1"))
-        assertFalse(parsed.contains("标题33"))
+        assertFalse(parsed.contains("标题65"))
     }
 
     @Test

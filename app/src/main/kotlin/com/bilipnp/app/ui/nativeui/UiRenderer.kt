@@ -218,6 +218,11 @@ internal object UiRenderer {
                 is UiNode.Thumb -> thumbRow(ctx, node, onChanged)
                 is UiNode.Info -> row(ctx, node.title, node.summary, null,
                     clickable = false, onClick = {})
+                // 标题/正文在左、按钮在右（2026-12-13 用户：「按钮…放一起」）
+                is UiNode.ActionRow -> row(
+                    ctx, node.title, node.summary,
+                    actionButton(ctx, node.actionLabel, node.danger) { node.run(); onChanged() },
+                ) { node.run(); onChanged() }
                 is UiNode.Note -> NativeUi.note(ctx, node.title)
                 // 标题为空 = 这一页不要分组小标题（2026-12-12 用户：和大标题重复，没必要）
                 is UiNode.Section -> if (node.title.isBlank()) View(ctx) else FeatureOverview.section(ctx, node.title)
@@ -1266,6 +1271,27 @@ internal object UiRenderer {
      * 渲染成：上段标题（可选）+ 下段横向排开的胶囊按钮。按钮样式复用档位胶囊
      * （强调色底），`danger` 的用红色 —— 删除不可逆，颜色必须区分开。
      */
+    /** [UiNode.Action] 右侧那颗按钮（样式与 [buttonsRow] 里的按钮一致）。 */
+    private fun actionButton(ctx: Context, label: String, danger: Boolean, onClick: () -> Unit): View {
+        val fg = if (danger) XmarkTheme.danger(ctx) else UiTheme.primary(ctx)
+        return NativeUi.text(ctx, label, XmarkTheme.FS_SM, NativeUi.Tone.ACCENT, true).apply {
+            gravity = Gravity.CENTER
+            setTextColor(fg)
+            background = GradientDrawable().apply {
+                cornerRadius = NativeUi.px(ctx, 10).toFloat()
+                setColor(UiTheme.sheet(ctx))
+                setStroke(NativeUi.px(ctx, 1).coerceAtLeast(1), UiTheme.withAlpha(fg, 200))
+            }
+            isClickable = true
+            isFocusable = true
+            setPadding(
+                NativeUi.px(ctx, 14), NativeUi.px(ctx, 7),
+                NativeUi.px(ctx, 14), NativeUi.px(ctx, 7),
+            )
+            setOnClickListener { runCatching { onClick() } }
+        }
+    }
+
     private fun buttonsRow(ctx: Context, node: UiNode.Buttons, onChanged: () -> Unit): View {
         val wrap = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL

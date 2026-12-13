@@ -26,7 +26,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.bilipnp.app.core.util.LogCategory
 import com.bilipnp.app.core.util.Logger
-import com.bilipnp.app.ui.webui.MenuBridge
+import com.bilipnp.app.ui.nativeui.NativeMenuActions
 import java.io.File
 import java.io.InterruptedIOException
 import java.io.RandomAccessFile
@@ -53,7 +53,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
     private val tabs = arrayOf(Tab(), Tab())
     private var kind = 0
     private val tab: Tab get() = tabs[kind]
-    private val actions = MenuBridge(host, { emptyList() }) { }
+    private val actions = NativeMenuActions(host)
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r,"bilinp-log-window").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
     private var task: Future<*>? = null

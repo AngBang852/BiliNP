@@ -62,17 +62,17 @@ class SponsorServerTest {
     @Test
     fun `order is main then backups then custom`() {
         val list = SponsorServer.candidates(emptySet(), "https://mine.example")
-        assertEquals("https://bsbsb.top", list[0])
-        assertEquals("https://bsbsb.cc", list[1])
-        assertEquals("https://mine.example", list[2])
-        assertEquals(3, list.size)
+        assertEquals("https://bsb.prts.cc", list[0])
+        assertEquals("https://mine.example", list[1])
+        assertEquals(2, list.size)
+        assertEquals(2, list.size)
     }
 
     @Test
     fun `disabled node is skipped`() {
         val list = SponsorServer.candidates(setOf("https://bsbsb.cc"), null)
         assertFalse(list.contains("https://bsbsb.cc"))
-        assertTrue(list.contains("https://bsbsb.top"))
+        assertTrue(list.contains("https://bsb.prts.cc"))
     }
 
     @Test
@@ -84,41 +84,42 @@ class SponsorServerTest {
     @Test
     fun `empty custom adds nothing`() {
         val list = SponsorServer.candidates(emptySet(), "")
-        // 2026-12-04：明文 http 的官方别名已从前端清单移除 ⇒ 只剩主站 + 备用 1
-        assertEquals(2, list.size)
+        // 2026-12-13：主站换成 bsb.prts.cc，备用保留 bsbsb.cc + bsbsb.top（后两者实测不可用，仅作恢复预留）
+        assertEquals(1, list.size)
     }
 
     // ---- nextAfter（降级顺序）------------------------------------------------
 
     @Test
     fun `next after main is first backup`() {
-        assertEquals("https://bsbsb.cc", SponsorServer.nextAfter("https://bsbsb.top"))
+        assertNull(SponsorServer.nextAfter("https://bsb.prts.cc"))
     }
 
     @Test
     fun `next after last candidate is null when no custom`() {
-        assertNull(SponsorServer.nextAfter("https://bsbsb.cc"))
+        assertEquals("https://bsb.prts.cc", SponsorServer.nextAfter("https://bsbsb.cc"))
     }
 
     @Test
     fun `next after unknown base falls back to first`() {
-        assertEquals("https://bsbsb.top", SponsorServer.nextAfter("https://unknown.example"))
+        assertEquals("https://bsb.prts.cc", SponsorServer.nextAfter("https://unknown.example"))
     }
 
     // ---- isOfficial / labelOf ----------------------------------------------
 
     @Test
     fun `official detection`() {
-        assertTrue(SponsorServer.isOfficial("https://bsbsb.top"))
-        assertTrue(SponsorServer.isOfficial("bsbsb.cc"))
+        assertTrue(SponsorServer.isOfficial("https://bsb.prts.cc"))
+        assertFalse(SponsorServer.isOfficial("bsbsb.cc"))
         assertFalse(SponsorServer.isOfficial("https://mine.example"))
         assertFalse(SponsorServer.isOfficial(null))
     }
 
     @Test
     fun `labels`() {
-        assertEquals("主站", SponsorServer.labelOf("https://bsbsb.top"))
-        assertEquals("备用 1", SponsorServer.labelOf("https://bsbsb.cc"))
+        assertEquals("主站", SponsorServer.labelOf("https://bsb.prts.cc"))
+        // 2026-12-13：官方备用已清空，bsbsb.cc 不再是官方节点 → 只能显示为「自定义」
+        assertEquals("自定义", SponsorServer.labelOf("https://bsbsb.cc"))
         // 2026-12-04：原「备用 2（官方别名）」= 明文 http 节点，已从清单移除。
         // 它现在既不是候选也不是官方节点，因此只能显示为「自定义」。
         assertEquals("自定义", SponsorServer.labelOf("http://103.236.70.57:9876"))
@@ -135,7 +136,7 @@ class SponsorServerTest {
     @Test
     fun `all list includes disabled nodes`() {
         val all = SponsorServer.all(null)
-        assertEquals(2, all.size)
-        assertEquals("https://bsbsb.top", all[0])
+        assertEquals(1, all.size)
+        assertEquals("https://bsb.prts.cc", all[0])
     }
 }

@@ -814,7 +814,8 @@ internal object PendantFeature {
                 .intercept { chain ->
                     val ret = chain.proceed()
                     // ★ 2026-12-07：`Logger` 会去重/脱敏，命中证据落文件。
-                    runCatching {
+                    // 2026-12-12 审核 P1-1：该探针只在 debug 包写盘。
+                    if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
                         val d = Prefs.appContext?.getExternalFilesDir("probe")
                         if (d != null && sailingProbe < 200) {
                             sailingProbe++
@@ -924,7 +925,7 @@ internal object PendantFeature {
                 .intercept { chain ->
                     val ret = chain.proceed()
                     val n = bindProbe
-                    if (n < 50) {
+                    if (com.bilipnp.app.BuildConfig.DEBUG && n < 50) {
                         bindProbe = n + 1
                         runCatching {
                             val d = Prefs.appContext?.getExternalFilesDir("probe")
@@ -958,7 +959,7 @@ internal object PendantFeature {
                         }?.also { it.isAccessible = true } ?: return@runCatching
                         val obs = urlField.get(mObj) ?: return@runCatching
                         obs.javaClass.getMethod("set", Any::class.java).invoke(obs, url)
-                        runCatching {
+                        if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
                             val d = Prefs.appContext?.getExternalFilesDir("probe")
                             if (d != null) {
                                 java.io.File(d, "bind_hit.txt").appendText("set url ok\n")
@@ -1014,7 +1015,7 @@ internal object PendantFeature {
                     .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#stk" + gm.name))
                     .intercept { chain ->
                         val key = "bili:" + gm.name
-                        if (stackSeen.add(key)) {
+                        if (stackSeen.add(key) && com.bilipnp.app.BuildConfig.DEBUG) {
                             runCatching {
                                 val d = Prefs.appContext?.getExternalFilesDir("probe")
                                 if (d != null) {
@@ -1206,6 +1207,10 @@ internal object PendantFeature {
      * 这里直接写宿主外部目录（同 uid 可写），并保留模块目录兜底。
      */
     private fun probeFile(name: String, text: String) {
+        // ★ 2026-12-12 审核 P1-1：探针只在 debug 包写盘。
+        //   发布包也写 /sdcard/Android/data/<宿主>/files/probe/ 会与 Logger 的
+        //   「明文绝不落 /sdcard」纪律冲突，且 garburls.txt 含用户自己的装扮 URL。
+        if (!com.bilipnp.app.BuildConfig.DEBUG) return
         runCatching {
             val dirs = ArrayList<java.io.File>()
             runCatching { Prefs.appContext?.getExternalFilesDir("probe") }

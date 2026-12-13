@@ -50,13 +50,32 @@ internal object SelfMid {
     }
 
     /**
+     * 预热（`Module.onHostReady` 在 `Prefs.init` 之后调一次）。
+     *
+     * 见 [readViaBiliAccounts] 的注释：早装阶段 `Prefs.appContext` 还是 null，
+     * 首选路径会被跳过；这里让它在 Context 就绪后立刻成功一次，把 mid 缓存住。
+     */
+    fun prime() {
+        get()
+    }
+
+    /**
      * 首选：`BiliAccounts.get(ctx).mid()`。
      *
      * ★ 9.21 评论 ViewModel 自己就是这么判"是不是我"的，说明它在任何界面都可用。
      */
     private fun readViaBiliAccounts() {
+        // ★ 2026-12-13：原来整段包在 runCatching 里、**没有任何失败日志**，
+        //   真机上只看到兜底那三条 err，看不到首选路径为什么不生效。
+        //   现在把「ctx 还没就绪」与「调用抛异常」分别记出来（各打前 6 次）。
+        val ctx = com.bilipnp.app.core.config.Prefs.appContext
+        if (ctx == null) {
+            if (probe++ < 6) {
+                com.bilipnp.app.core.util.Logger.i("roam", "self_mid via BiliAccounts skipped: appContext=null")
+            }
+            return
+        }
         runCatching {
-            val ctx = com.bilipnp.app.core.config.Prefs.appContext ?: return@runCatching
             val cls = Class.forName(
                 "com.bilibili.lib.accounts.BiliAccounts",
                 false,
@@ -70,6 +89,13 @@ internal object SelfMid {
                 com.bilipnp.app.core.util.Logger.i("roam", "self_mid via BiliAccounts ok")
             } else if (probe++ < 6) {
                 com.bilipnp.app.core.util.Logger.i("roam", "self_mid via BiliAccounts = " + mid)
+            }
+        }.onFailure {
+            if (probe++ < 6) {
+                com.bilipnp.app.core.util.Logger.w(
+                    "roam",
+                    "self_mid via BiliAccounts failed: " + it.javaClass.simpleName + ": " + it.message,
+                )
             }
         }
     }

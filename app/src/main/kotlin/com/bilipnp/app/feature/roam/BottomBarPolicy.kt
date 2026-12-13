@@ -345,9 +345,12 @@ internal object BottomBarPolicy {
     internal fun plan(entries: List<BottomEntry>, hidden: Set<String>, drawer: Boolean = false): Set<Int> {
         if (entries.isEmpty()) return emptySet()
         val kept = entries.indices.filterTo(LinkedHashSet()) {
-            isProtected(entries[it]) || (
-                !isHidden(entries[it], hidden) && !(drawer && isMineEntry(entries[it]))
-                )
+            // ★ 2026-12-12 审核 P2-6：drawer 是**用户显式选择**（把「我的」移到侧边栏），
+            //   必须优先于 isProtected —— 否则 `isProtected ||` 会把「我的」永久留下，
+            //   这个功能永远不可能生效（测试 `plan drops the mine entry only when drawer is on` 抓到）。
+            //   isProtected 挡的是另一条路径：用户在隐藏列表里勾掉「我的」造成入口丢失。
+            if (drawer && isMineEntry(entries[it])) false
+            else isProtected(entries[it]) || !isHidden(entries[it], hidden)
         }
         if (kept.size >= MIN_KEEP) return kept
         return LinkedHashSet(listOf(0))

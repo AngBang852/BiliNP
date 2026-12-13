@@ -53,7 +53,7 @@ internal object BeautySubMenus {
     private fun doRefresh() {
         // 2026-11-10：WebUI 页必须让宿主重取节点，否则翻页要退出重进
         runCatching {
-            com.bilipnp.app.ui.webui.MenuBridge.current?.onRefreshRequested?.invoke()
+            com.bilipnp.app.ui.nativeui.NativeMenuActions.current?.onRefreshRequested?.invoke()
         }
         runCatching { hook?.invoke() }
     }

@@ -45,7 +45,20 @@ internal object SpaceJsonFeature {
             //   都还是原来的」），这条通道必须为它挂上。
             PendantFeature.enabled()
 
+    /**
+     * 安装幂等守卫（2026-12-13 真机 DUPLICATE 修复）。
+     *
+     * 这条钩子会被调 **两次**：`Module.onModuleLoaded` 的早装（`forceOn = true`，此刻 Prefs 还没 init）
+     * 与 `onHostReady` / `RoamFeature.install` 的常规装。第二次 `HookRegistry.register` 同 id
+     * ⇒ 日志里 `DUPLICATE hook id=roam.105`，后一次登记被丢弃。
+     *
+     * 用 CAS 保证「只装第一次」：早装的 `forceOn=true` 语义更强（UI 之前挂上、开关逐次现查），
+     * 所以让它先占位；后续调用直接返回，不再重复 register。
+     */
+    private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
+
     internal fun install(xp: XposedInterface, cl: ClassLoader, forceOn: Boolean = false) {
+        if (!installed.compareAndSet(false, true)) return
         statuses.clear()
         // ★★ 2026-12-07：entry-only 宿主（9.21）的早装发生在 `onPackageLoaded`，
         //   此刻 Prefs 还没 init ⇒ `needSpaceRewrite()` 恒 false ⇒ 钩子不装，

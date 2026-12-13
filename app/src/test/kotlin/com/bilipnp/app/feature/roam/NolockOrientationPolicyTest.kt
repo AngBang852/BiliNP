@@ -27,7 +27,12 @@ class NolockOrientationPolicyTest {
         assertEquals(108, NolockOrientationPolicy.SITE_ACTIVITY)
         assertEquals("com.bapis.bilibili.app.playurl.v1.PlayURLMoss", NolockOrientationPolicy.PLAYURL_MOSS)
         assertEquals("playView", NolockOrientationPolicy.PLAY_VIEW)
-        assertEquals("com.bilibili.video.videodetail.VideoDetailsActivity", NolockOrientationPolicy.ACTIVITY_CLASS)
+        // 9.20+ 统一详情页类名（7.4.0 的 `com.bilibili.video.videodetail.VideoDetailsActivity`
+        // 已不在新宿主里；见 NolockOrientationPolicy 的 KDoc 与 versionNote()）。
+        assertEquals(
+            "com.bilibili.ship.theseus.detail.UnitedBizDetailsActivity",
+            NolockOrientationPolicy.ACTIVITY_CLASS,
+        )
         assertEquals("onResume", NolockOrientationPolicy.ACTIVITY_TRACK_METHOD)
         assertEquals("setRequestedOrientation", NolockOrientationPolicy.SET_REQUESTED_ORIENTATION)
         // 方向常量：ActivityInfo 的真实取值，不许漂移

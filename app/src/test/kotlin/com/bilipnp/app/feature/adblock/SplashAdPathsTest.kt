@@ -63,16 +63,20 @@ class SplashAdPathsTest {
 
     @Test
     fun `every path has a diagnostic signature`() {
-        assertEquals(4, SplashAdPaths.ALL_SIGS.size)
+        // 2026-12：第 5 条路径 `SplashManager#a(Z,SplashSource)`（方法名混淆成 `a`，site 172），
+        // 对应「启动图选择」入口，与另外四条同属开屏净化。
+        assertEquals(5, SplashAdPaths.ALL_SIGS.size)
         assertTrue(SplashAdPaths.ALL_SIGS.contains(SplashAdPaths.SIG_VALID))
         assertTrue(SplashAdPaths.ALL_SIGS.contains(SplashAdPaths.SIG_STRATEGY))
         assertTrue(SplashAdPaths.ALL_SIGS.contains(SplashAdPaths.SIG_HOT_LAUNCH))
         assertTrue(SplashAdPaths.ALL_SIGS.contains(SplashAdPaths.SIG_EVENT_SPLASH))
+        assertTrue(SplashAdPaths.ALL_SIGS.contains(SplashAdPaths.SIG_SELECT))
         for (sig in SplashAdPaths.ALL_SIGS) {
             assertTrue(
                 sig,
                 sig.endsWith("#isValid") || sig.endsWith("#isEmptyAd") ||
-                    sig.contains("#onCreate(") || sig.contains("#g("),
+                    sig.contains("#onCreate(") || sig.contains("#g(") ||
+                    sig.contains("SplashManager#a("),
             )
         }
     }
@@ -85,10 +89,12 @@ class SplashAdPathsTest {
 
     @Test
     fun `describe states switch and armed count`() {
-        val on = SplashAdPaths.describe(enabled = true, armed = 4)
-        assertTrue(on.contains("4/4"))
+        // 分母是路径总数（现为 5 条），不是写死的 4。
+        val total = SplashAdPaths.ALL_SIGS.size
+        val on = SplashAdPaths.describe(enabled = true, armed = total)
+        assertTrue(on.contains("$total/$total"))
         assertTrue(on.contains("switch=on"))
-        val off = SplashAdPaths.describe(enabled = false, armed = 4)
+        val off = SplashAdPaths.describe(enabled = false, armed = total)
         assertTrue(off.contains("switch=off"))
         assertTrue(off.contains("pass-through"))
     }

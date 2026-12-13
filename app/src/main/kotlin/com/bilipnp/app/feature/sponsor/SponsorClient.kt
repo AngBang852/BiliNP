@@ -443,24 +443,92 @@ object SponsorClient {
         // BV1YEnv6zEM9  videoLabels=0  有 full 段 = False   ← 同上
         // ```
         // ⇒ 必须用 `videoLabels`，标签数量才与电脑端一致。
-        val body = get("${base()}/videoLabels/${urlEncode(prefix)}") ?: return emptyMap()
-        return runCatching {
-            val arr = JSONArray(body)
-            val out = LinkedHashMap<String, String>()
-            for (i in 0 until arr.length()) {
-                val v = arr.optJSONObject(i) ?: continue
-                val id = v.optString("videoID", "").trim()
-                if (id.isEmpty()) continue
-                val segs = v.optJSONArray("segments") ?: continue
-                // 上游就是取**第一个**片段的分类（`segments?.[0]?.category`）
-                val cat = segs.optJSONObject(0)?.optString("category", "").orEmpty().trim()
-                if (cat.isNotEmpty()) out[id] = cat
-            }
-            out
-        }.getOrElse {
-            Logger.w("sponsor", "videoLabels parse failed: ${it.javaClass.simpleName}")
-            emptyMap()
+        val body = get("${base()}/videoLabels/${urlEncode(prefix)}")
+        val direct = body?.let(::parseVideoLabels).orEmpty()
+        if (direct.isNotEmpty()) return direct
+        // ★★ 2026-12-13 补救（用户：「空间页只有 1 个标记，网页上正常」）：
+        //   新主站 `bsb.prts.cc` 的 `/api/videoLabels/` **数据严重缺失**（实测同一批
+        //   prefix：videoLabels=0 条，而 skipSegments=6 条）。
+        //   ⇒ 空结果时回退到 `skipSegments`，但**只保留 `actionType == "full"` 的项**
+        //   （`segment` 为 `[0,0]`，即「整片都是赞助」）—— 这才是 videoLabels 的语义，
+        //   与插件缩略图标签口径一致，不会像 2026-11-02 那次改成 skipSegments 那样「标得太多」。
+        val fallback = get("${base()}/skipSegments/${urlEncode(prefix)}") ?: return emptyMap()
+        return parseFullOnly(fallback)
+    }
+
+
+    /**
+     * 同一视频的多个整片标签里挑一个（对齐新项目 `categoryGroups.pickPreferredFullVideoCategory`）。
+     *
+     * 规则：**非组内标签优先**；组内标签是 `<组键>_<子项>` 形态（如 `aigc_voiceover`），
+     * 只有别无选择时才用 —— 因为组内子项常被用户整体关掉，优先它会导致「明明有标注却不标」。
+     */
+    private fun pickPreferredCategory(cats: List<String>): String? {
+        var fallback: String? = null
+        for (c in cats) {
+            if (c.isEmpty()) continue
+            if (!c.contains('_')) return c
+            if (fallback == null) fallback = c
         }
+        return fallback
+    }
+    /** 解析 `/api/videoLabels` 响应（语义：服务端已筛成整片标记）。 */
+    private fun parseVideoLabels(body: String): Map<String, String> = runCatching {
+        val arr = JSONArray(body)
+        val out = LinkedHashMap<String, String>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optJSONObject(i) ?: continue
+            val id = v.optString("videoID", "").trim()
+            if (id.isEmpty()) continue
+            val segs = v.optJSONArray("segments") ?: continue
+            // ★ 2026-12-13 对齐新项目（`categoryGroups.pickPreferredFullVideoCategory`）：
+            //   同一视频可能返回**多条**整片标签，旧的「只取 segments[0]」会挑到组内子项
+            //   （如 `aigc_voiceover`），而那一项若被用户关掉，整个视频就不标了。
+            //   新规则：**非组内标签优先**，组内标签（含 `_` 的 `<组键>_<子项>`）只作兜底。
+            val cats = ArrayList<String>(segs.length())
+            for (j in 0 until segs.length()) {
+                segs.optJSONObject(j)?.optString("category", "").orEmpty().trim()
+                    .takeIf { it.isNotEmpty() }?.let { cats.add(it) }
+            }
+            pickPreferredCategory(cats)?.let { out[id] = it }
+        }
+        out
+    }.getOrElse {
+        Logger.w("sponsor", "videoLabels parse failed: ${it.javaClass.simpleName}")
+        emptyMap()
+    }
+
+    /**
+     * 解析 `/api/skipSegments` 响应，**只保留整片标记**（`actionType == "full"`）。
+     *
+     * 为什么要这道过滤：skipSegments 覆盖「任何位置有片段」的视频，直接拿来当缩略图标签
+     * 会把「开头有个 intro」也标成恰饭（2026-11-02 踩过）。
+     */
+    private fun parseFullOnly(body: String): Map<String, String> = runCatching {
+        val arr = JSONArray(body)
+        val out = LinkedHashMap<String, String>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optJSONObject(i) ?: continue
+            val id = v.optString("videoID", "").trim()
+            if (id.isEmpty()) continue
+            val segs = v.optJSONArray("segments") ?: continue
+            val cats = ArrayList<String>(segs.length())
+            for (j in 0 until segs.length()) {
+                val s = segs.optJSONObject(j) ?: continue
+                val cat = s.optString("category", "").trim()
+                if (cat.isEmpty() || cat == "disabled") continue
+                val full = s.optString("actionType", "").equals("full", true) ||
+                    (s.optJSONArray("segment")?.let {
+                        it.length() == 2 && it.optDouble(0) == 0.0 && it.optDouble(1) == 0.0
+                    } ?: false)
+                if (full) cats.add(cat)
+            }
+            pickPreferredCategory(cats)?.let { out[id] = it }
+        }
+        out
+    }.getOrElse {
+        Logger.w("sponsor", "skipSegments(full) parse failed: ${it.javaClass.simpleName}")
+        emptyMap()
     }
 
     /**

@@ -155,6 +155,15 @@ internal object ModuleMenu {
             MenuKit.PAGE_BACKUP -> block(MenuKit.PAGE_BACKUP) { BackupMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_ABOUT -> block(MenuKit.PAGE_ABOUT) { AboutMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_SPONSOR -> block(MenuKit.PAGE_SPONSOR) { SponsorMenu.fill(screen, ctx, cl) }
+            // 空降助手的四个分组子页（2026-12-13 用户：「新建…项目，把对应卡片的项目移进去」）
+            MenuKit.PAGE_SPONSOR_SKIP ->
+                block(MenuKit.PAGE_SPONSOR_SKIP) { SponsorMenu.fillSkip(screen, ctx, cl) }
+            MenuKit.PAGE_SPONSOR_CATS ->
+                block(MenuKit.PAGE_SPONSOR_CATS) { SponsorMenu.fillCats(screen, ctx, cl) }
+            MenuKit.PAGE_SPONSOR_DISPLAY ->
+                block(MenuKit.PAGE_SPONSOR_DISPLAY) { SponsorMenu.fillDisplay(screen, ctx, cl) }
+            MenuKit.PAGE_SPONSOR_ACCOUNT ->
+                block(MenuKit.PAGE_SPONSOR_ACCOUNT) { SponsorMenu.fillAccount(screen, ctx, cl) }
             // 「空降助手 → 服务器连接」子页（2026-11-04：主站/备用/自定义 + 探活）
             MenuKit.PAGE_SPONSOR_SERVER ->
                 block(MenuKit.PAGE_SPONSOR_SERVER) { SponsorServerMenu.fill(screen, ctx, cl) }

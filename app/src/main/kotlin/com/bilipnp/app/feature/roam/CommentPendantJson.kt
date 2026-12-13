@@ -46,6 +46,21 @@ internal object CommentPendantJson {
         "/x/v2/feed/reply",
     )
 
+    /**
+     * 探针落盘 —— **只在 debug 包执行**（2026-12-12 审核 P1-1）。
+     *
+     * 发布包不再往 `/sdcard/Android/data/<宿主>/files/probe/` 写路径/命中记录：
+     * 这里有评论接口的真实 path 与「我这条被改写」的痕迹，属用户数据。
+     * 统一收敛到一个函数，将来要清探针只删调用点即可。
+     */
+    private fun probe(name: String, text: String) {
+        if (!com.bilipnp.app.BuildConfig.DEBUG) return
+        runCatching {
+            val d = Prefs.appContext?.getExternalFilesDir("probe") ?: return
+            java.io.File(d, name).appendText(text)
+        }
+    }
+
     internal fun enabled(): Boolean =
         PendantFeature.enabled() && PendantFeature.pendantUrlOrNull() != null
 
@@ -53,12 +68,9 @@ internal object CommentPendantJson {
         if (path == null) return false
         // ★ 2026-12-07：把所有经过的 path 记下来（前 60 条），
         //   确认评论接口的真实路径到底长什么样（`Logger` 会脱敏，走文件）。
-        if (pathProbe < 60) {
+        if (com.bilipnp.app.BuildConfig.DEBUG && pathProbe < 60) {
             pathProbe++
-            runCatching {
-                val d = Prefs.appContext?.getExternalFilesDir("probe") ?: return@runCatching
-                java.io.File(d, "cpj_paths.txt").appendText(path + "\n")
-            }
+            probe("cpj_paths.txt", path + "\n")
         }
         return PATHS.any { path == it || path.startsWith("$it?") || path.startsWith("$it/") }
     }
@@ -70,17 +82,13 @@ internal object CommentPendantJson {
     fun install(xp: XposedInterface, cl: ClassLoader) {
         // ★★ 2026-12-07：`Logger` 会去重/脱敏（多次出现「改了但日志里什么都没有」），
         //   这里直接**写文件**，确认 install() 到底有没有被调用。
-        runCatching {
-            val d = Prefs.appContext?.getExternalFilesDir("probe")
-                ?: java.io.File("/sdcard/Android/data/tv.danmaku.bili/files/probe")
-            d.mkdirs()
-            java.io.File(d, "cpj_install.txt").appendText(
-                "install called enabled=" + enabled() +
-                    " pendantOn=" + PendantFeature.enabled() +
-                    " urlLen=" + (PendantFeature.pendantUrlOrNull()?.length ?: -1) +
-                    " self=" + SelfMid.get() + "\n",
-            )
-        }
+        probe(
+            "cpj_install.txt",
+            "install called enabled=" + enabled() +
+                " pendantOn=" + PendantFeature.enabled() +
+                " urlLen=" + (PendantFeature.pendantUrlOrNull()?.length ?: -1) +
+                " self=" + SelfMid.get() + "\n",
+        )
         Logger.i(
             TAG,
             "comment_pendant: install() called enabled=" + enabled() +
@@ -161,15 +169,12 @@ internal object CommentPendantJson {
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#newcall"))
                 .intercept { chain ->
                     runCatching {
-                        if (pathProbe < 400) {
+                        if (com.bilipnp.app.BuildConfig.DEBUG && pathProbe < 400) {
                             pathProbe++
                             val req = chain.getArg(0)
                             val url = req?.javaClass?.getMethod("url")?.invoke(req)
                             val path = url?.javaClass?.getMethod("encodedPath")?.invoke(url) as? String
-                            val d = Prefs.appContext?.getExternalFilesDir("probe")
-                            if (d != null && path != null) {
-                                java.io.File(d, "cpj_paths.txt").appendText(path + "\n")
-                            }
+                            if (path != null) probe("cpj_paths.txt", path + "\n")
                         }
                     }
                     chain.proceed()
@@ -187,16 +192,12 @@ internal object CommentPendantJson {
     internal fun rewrite(text: String?): String? = runCatching {
         // ★ 运行时闸门：早装时 Prefs 还没 init，这里逐次现查才准。
         val on = enabled()
-        runCatching {
-            val d = Prefs.appContext?.getExternalFilesDir("probe")
-            if (d != null) {
-                java.io.File(d, "cpj_call.txt").appendText(
-                    "call on=$on self=" + SelfMid.get() +
-                        " urlLen=" + (PendantFeature.pendantUrlOrNull()?.length ?: -1) +
-                        " len=" + (text?.length ?: -1) + "\n",
-                )
-            }
-        }
+        probe(
+            "cpj_call.txt",
+            "call on=$on self=" + SelfMid.get() +
+                " urlLen=" + (PendantFeature.pendantUrlOrNull()?.length ?: -1) +
+                " len=" + (text?.length ?: -1) + "\n",
+        )
         if (!on) return null
         val self = SelfMid.get()
         if (self.isBlank()) return null
@@ -228,28 +229,18 @@ internal object CommentPendantJson {
         }
         if (changed) {
             // ★ 2026-12-07：Logger 会去重/脱敏，命中证据落文件。
-            runCatching {
-                val d = Prefs.appContext?.getExternalFilesDir("probe") ?: return@runCatching
-                java.io.File(d, "cpj_hit.txt").appendText("rewritten self=$self\n")
-            }
+            probe("cpj_hit.txt", "rewritten self=$self\n")
             Logger.i(TAG, "comment_pendant: rewritten (self=$self)")
             json.toString()
         } else {
-            runCatching {
-                val d = Prefs.appContext?.getExternalFilesDir("probe") ?: return@runCatching
-                java.io.File(d, "cpj_miss.txt").appendText("no self reply in this response\n")
-            }
+            probe("cpj_miss.txt", "no self reply in this response\n")
             null
         }
     }.getOrElse {
-        runCatching {
-            val d = Prefs.appContext?.getExternalFilesDir("probe")
-            if (d != null) {
-                java.io.File(d, "cpj_err.txt").appendText(
-                    "rewrite err " + it.javaClass.simpleName + ": " + it.message + "\n",
-                )
-            }
-        }
+        probe(
+            "cpj_err.txt",
+            "rewrite err " + it.javaClass.simpleName + ": " + it.message + "\n",
+        )
         null
     }
 

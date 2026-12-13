@@ -350,6 +350,23 @@ internal sealed class UiNode {
     }
 
     /**
+     * **一行「标题 / 正文 + 右侧动作按钮」**（2026-12-13）。
+     *
+     * 与 [Buttons] 的区别：Buttons 是**独立一行**的按钮条（标题在上、按钮在下），
+     * 用户 2026-12-13：「按钮还是单独的一行啊，不是说了放一起么」——
+     * 本节点把按钮放在**同一行右侧**，左边是标题与正文（如「本地统计 + 累计跳过 12 次」），
+     * 右边一颗按钮（如「清空」）。
+     */
+    data class ActionRow(
+        override val title: String,
+        override val key: String,
+        val summary: String = "",
+        val actionLabel: String,
+        val danger: Boolean = false,
+        val run: () -> Unit,
+    ) : UiNode()
+
+    /**
      * **缩略图 + 标题 + 按钮**行（2026-11-10）。
      *
      * 用户：「装扮库里点开皮肤……点进去再显示有几个并显示缩略图和应用和保存按钮」。

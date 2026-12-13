@@ -1027,7 +1027,16 @@ internal object CopyGuardFeature {
      * `Toast#getText()` 是**隐藏 API**（`@UnsupportedAppUsage`，Kotlin 直接调不到），
      * 所以反射读 `mText` 字段；自定义 View 的 Toast 没有 `mText`，退回 `mNextView`
      * 里第一个 TextView 的文本。两者都拿不到就返回 null（= 不拦）。
+     *
+     * ★ 2026-12-12 审核 P0-1：targetSdk 35 下 lint 的 `BlockedPrivateApi` 会把
+     *   `getDeclaredField("mText")` 判成 **fatal error**，`assembleRelease` 直接失败
+     *   （`lintVitalRelease` 1 error）。这里用 `@SuppressLint` 定点抑制，**不关全局 lint**：
+     *   - 为什么不改成只读 `mNextView`：Toast 视图在 attach 前 `width/height` 都是 0，
+     *     `findTextViewAt` 取不到坐标 ⇒ 返回 null ⇒ 「已复制」的提示不再被拦，属于行为回退；
+     *   - 运行时安全由已有 `runCatching` 兜底：字段被隐藏/改名就退回 `mNextView` 分支。
+     *   抑制范围仅本方法，别的私有 API 访问仍会被 lint 抓到。
      */
+    @android.annotation.SuppressLint("BlockedPrivateApi")
     private fun toastText(toast: android.widget.Toast?): String? {
         if (toast == null) return null
         runCatching {

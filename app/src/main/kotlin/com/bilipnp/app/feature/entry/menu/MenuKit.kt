@@ -72,6 +72,17 @@ internal object MenuKit {
     const val PAGE_SPONSOR_SERVER = "sponsor_server"
 
     /**
+     * 空降助手的四个分组子页（2026-12-13 用户：「新建跳过行为项目，把对应卡片的项目移进去」）。
+     *
+     * 用 `sponsor:` 前缀与「美化」页的 `beauty:` 前缀保持同一套命名法；
+     * 与 `PAGE_SPONSOR`（历史 id `"sponsor"`）分开，不影响已存在的 Fragment extras。
+     */
+    const val PAGE_SPONSOR_SKIP = "sponsor:skip"
+    const val PAGE_SPONSOR_CATS = "sponsor:cats"
+    const val PAGE_SPONSOR_DISPLAY = "sponsor:display"
+    const val PAGE_SPONSOR_ACCOUNT = "sponsor:account"
+
+    /**
      * 「美化」页（2026-11-05 用户：「空降助手下面加美化项目，把杂项里的主题和启动图功能移过来」）。
      *
      * 纯外观项集中一页：主题色 + 启动图。与「杂项」（跨页零散开关）分开。
@@ -256,6 +267,41 @@ internal object MenuKit {
         } else {
             PrefKit.infoRow(ctx, cl, title, summary)
         }
+    }
+
+    /**
+     * 同 [textRowPlain]，但输入框是**可拖动高度的多行框**（`UiNode.TextArea` →
+     * `ResizableTextArea`，底部带拖拽角标）。
+     *
+     * 2026-12-13 用户：「up 主白名单的输入框做成可上下拉动改变输入框大小的样式」——
+     * 白名单是「每行一个 mid」的多行文本，单行框只能横着看，改起来很难受。
+     */
+    fun textAreaRowPlain(
+        ctx: Context, cl: ClassLoader,
+        dataKey: String, title: String, hint: String,
+        summary: String = "",
+        lines: Int = 4,
+        minLines: Int = 2,
+        maxLines: Int = 20,
+        read: () -> String = { Prefs.string(dataKey) },
+        write: (String) -> Unit = { Prefs.putLocal(dataKey, it) },
+    ): Any? {
+        if (NativeScreen.active()) {
+            return UiNode.TextArea(
+                title = title,
+                key = dataKey,
+                summary = summary,
+                hint = hint,
+                enabledKey = null,
+                lines = lines,
+                minLines = minLines,
+                maxLines = maxLines,
+                read = read,
+                write = write,
+            )
+        }
+        // 宿主 Preference 模式下没有可拖拽框，退回普通行（点开仍是原有输入逻辑）。
+        return PrefKit.infoRow(ctx, cl, title, summary)
     }
 
     /**

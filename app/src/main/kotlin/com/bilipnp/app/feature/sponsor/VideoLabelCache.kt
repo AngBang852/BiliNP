@@ -22,7 +22,7 @@ internal object VideoLabelCache {
     private const val TTL_MS = 60L * 60L * 1000L
     private const val MAX_BLOCKS = 5000
     private const val MAX_PREFIX_MEMO = 4096
-    private const val MAX_QUEUED = 24
+    private const val MAX_QUEUED = 48
     private const val MAX_LISTENERS = 16
     private const val MAX_DISK_BYTES = 512 * 1024L
     private const val DISK_FILE = "video-labels.json"
@@ -42,7 +42,7 @@ internal object VideoLabelCache {
     @Volatile var onLabelsChanged: (() -> Unit)? = null
 
     private val pool by lazy {
-        val workers = if (android.os.Process.is64Bit()) 4 else 2
+        val workers = if (android.os.Process.is64Bit()) 6 else 3
         ThreadPoolExecutor(workers, workers, 15L, TimeUnit.SECONDS, ArrayBlockingQueue(MAX_QUEUED)) { task ->
             Thread(task, "bilipnp-video-labels").apply { isDaemon = true }
         }.apply { allowCoreThreadTimeOut(true) }
@@ -86,6 +86,18 @@ internal object VideoLabelCache {
 
     private fun fetch(prefix: String, request: Pending) {
         val block = if (HomeFeedLabels.enabled()) runCatching { SponsorClient.fetchVideoLabels(prefix) }.getOrNull() else null
+        // ★ 2026-12-13 诊断（用户：「空间页还是只有一个标记，和网页对比过」）：
+        //   这条日志回答三个问题 —— 请求成没成、拉回来几条、拿到的是什么分类。
+        //   分类名是固定英文枚举，不含 bvid / 标题，可以走明文通道。
+        if (block == null) {
+            com.bilipnp.app.core.util.Logger.d("sponsor", "labels fetch FAILED prefix=$prefix")
+        } else {
+            com.bilipnp.app.core.util.Logger.d(
+                "sponsor",
+                "labels fetch ok prefix=$prefix n=${block.size} cats=" +
+                    block.values.distinct().take(6).joinToString(","),
+            )
+        }
         synchronized(lock) {
             if (!pending.remove(prefix, request)) return
             if (block != null) blocks[prefix] = Entry(block, System.currentTimeMillis())
