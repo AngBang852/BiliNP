@@ -8,9 +8,7 @@
 | --- | --- |
 | 宿主包名 | `tv.danmaku.bili` |
 | 模块包名 | `com.bilipnp.app` |
-| 模块版本 | 1.4（versionCode 11） |
 | 框架 | libxposed Modern API 102 |
-| Android | minSdk 27 · targetSdk 35 · compileSdk 36 |
 | 许可 | MIT |
 
 ## 适配版本
