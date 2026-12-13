@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 /**
  * 首页推荐关键词/阈值过滤 —— **纯判定引擎**，无 Android 依赖。
  *
- * 语义独立重写自 BiliRoamingX `PegasusPatch.java:193-227 / 786-866`：
+ * 语义独立重写自 上游 `PegasusPatch.java:193-227 / 786-866`：
  * - 类型：`cardGoto` / `cardType` / `goTo` 任一包含配置的类型串即命中
  *   （`"av"` + `cannot_play` 特例本引擎不涉及 —— 那需要宿主播放器状态）；
  * - 低播放：阈值 0 = 关；封面角标文本解析不出播放数（-1）不判；

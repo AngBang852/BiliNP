@@ -9,8 +9,8 @@ package com.bilipnp.app.core.framework
  * 且带自定义 `TribeAppComponentFactory`。
  *
  * 三个来源的进程策略**互相冲突**：
- * - bili-hook：非主进程 `detach()`
- * - bili-part-fix：主进程或 `:web`（`:web` 只装 Eva3ArticleFix）
+ * - 上游：非主进程 `detach()`
+ * - 上游：主进程或 `:web`（`:web` 只装 Eva3ArticleFix）
  * - 空降助手：仅主进程
  *
  * 每个被注入进程都要付 DexKit 预热 + 装钩成本（参考实现已实测子进程注入

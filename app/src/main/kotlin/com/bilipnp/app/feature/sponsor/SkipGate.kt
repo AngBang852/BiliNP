@@ -1,7 +1,7 @@
 package com.bilipnp.app.feature.sponsor
 
 /**
- * 跳过判定门（上游 BiliSponsorSkip `SkipController.kt` 尾部纯函数语义移植）：
+ * 跳过判定门（上游 上游 `SkipController.kt` 尾部纯函数语义移植）：
  * - [shouldAutoSkip]：自动跳过（AUTO_SKIP 分类）是否生效；
  * - [shouldPresentManualNotice]：MANUAL_SKIP 分类是否弹「跳过」操作提示；
  * - [enteredContinuously]：播放位置是否**连续播放**进入片段（非用户 seek 跳入）。

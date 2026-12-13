@@ -7,17 +7,17 @@ import java.io.File
  *
  * ## 上游干了什么（逐行取证，不是按键名猜的）
  *
- * - 补丁层 `_scratch\biliNP_rev\repos\BiliRoamingX\patches\src\main\kotlin\app\revanced\patches\bilibili\video\subtitle\patch\SubtitlePatch.kt:26-94`：
+ * - 补丁层 `_scratch\biliNP_rev\repos\上游\patches\src\main\kotlin\app\revanced\patches\bilibili\video\subtitle\patch\SubtitlePatch.kt:26-94`：
  *   `com.bilibili.cron.Canvas` 的 `setPaint` 插尾调 helper、`drawPath` **头短路**（helper 返回 true 就整段跳过 = 去背景）、
  *   `measureTextImpl` 方法体**整体替换**为 helper、`drawText` 改名 `drawTextReal` 后新建一个转调 helper；
  *   另把 `GetDanmakuConfig$SubtitleConfig` 与 `DanmakuConfigChange$SubtitleConfig` 的
  *   `setBottomMargin(Float)` 改指 `offset(Float)`。
- * - 运行时层 `_scratch\biliNP_rev\repos\BiliRoamingX\integrations\app\src\main\java\app\revanced\bilibili\patches\SubtitlePatch.java:21-82`：
+ * - 运行时层 `_scratch\biliNP_rev\repos\上游\integrations\app\src\main\java\app\revanced\bilibili\patches\SubtitlePatch.java:21-82`：
  *   `measureTextImpl` 里先按样式改 `paint`（`setStrokeWidth` / `setFakeBoldText` / `setTypeface` /
  *   `setTextSize` 横竖屏两档），再走宿主原本的「量文本 → 建 StaticLayout」逻辑；
  *   `drawText` 里把 `fillColor` / `strokeColor` 两个 int 字段换成用户配色，然后**先画描边再画填充**；
  *   `drawPath` 的 helper 只返回一个布尔（是否去背景）；`offset(Float)` = `Settings.SubtitleOffset + offset`。
- * - 参数快照 `_scratch\biliNP_rev\repos\BiliRoamingX\integrations\app\src\main\java\app\revanced\bilibili\utils\SubtitleParamsCache.java`：
+ * - 参数快照 `_scratch\biliNP_rev\repos\上游\integrations\app\src\main\java\app\revanced\bilibili\utils\SubtitleParamsCache.java`：
  *   `update()` 读设置；其中 **`canvas.maxWidth != 0.0f` 是「这是字幕、不是弹幕」的区分位**。
  *
  * ## 7.4.0 锚点（dexsql 直读 raw dex 实证，见 `docs\评审-字幕两项-2026-10-15.md`）

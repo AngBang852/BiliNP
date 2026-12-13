@@ -4,7 +4,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * 私有 ID 生成器 + **公开 ID 派生**（上游 BiliSponsorSkip `Identity.kt` 语义移植，
+ * 私有 ID 生成器 + **公开 ID 派生**（上游 上游 `Identity.kt` 语义移植，
  * 公开 ID 部分对齐 SponsorBlock 官方规范）。
  *
  * 私有 ID（本模块身份的唯一凭据）：

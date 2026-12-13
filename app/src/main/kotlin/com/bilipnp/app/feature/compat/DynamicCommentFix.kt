@@ -5,7 +5,7 @@ import com.bilipnp.app.core.util.Logger
 import io.github.libxposed.api.XposedInterface
 
 /**
- * 新式动态详情页评论请求修复（源自 bili-part-fix `DynamicCommentFix`，独立重写）。
+ * 新式动态详情页评论请求修复（源自 上游 `DynamicCommentFix`，独立重写）。
  *
  * 症状：新式动态详情页评论区加载不出（descriptor 的 businessId 为 0）。
  * 修复：`DynamicDetailViewModel.D2(FragmentActivity)` after —

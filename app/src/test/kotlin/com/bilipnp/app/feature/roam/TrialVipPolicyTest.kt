@@ -35,7 +35,7 @@ class TrialVipPolicyTest {
 
     @Test
     fun `needMark mirrors upstream makeVipFree predicate`() {
-        // 保留这条：BiliRoamingX 那条路线（改响应 needVip）的判定行仍然记录在案，
+        // 保留这条：上游 那条路线（改响应 needVip）的判定行仍然记录在案，
         // 只是 7.4.0 上不成立 —— 见 versionNote 的说明。
         assertTrue(TrialVipPolicy.needMark(hasDashVideo = true, needVip = true))
         assertFalse("非 DASH 视频流不动", TrialVipPolicy.needMark(hasDashVideo = false, needVip = true))
@@ -45,7 +45,7 @@ class TrialVipPolicyTest {
 
     @Test
     fun `rememberValue drops anything below the premium floor`() {
-        // bili-hook：quality >= 112 ? quality : 0
+        // 上游：quality >= 112 ? quality : 0
         assertEquals(0, TrialVipPolicy.rememberValue(0))
         assertEquals(0, TrialVipPolicy.rememberValue(80))
         assertEquals(0, TrialVipPolicy.rememberValue(111))
@@ -57,7 +57,7 @@ class TrialVipPolicyTest {
     }
 
     @Test
-    fun `rewrite gates follow bili-hook thresholds`() {
+    fun `rewrite gates follow 上游 thresholds`() {
         assertFalse(TrialVipPolicy.shouldRewriteQn(80, loggedIn = true))
         assertFalse("未登录不伪造", TrialVipPolicy.shouldRewriteQn(112, loggedIn = false))
         assertTrue(TrialVipPolicy.shouldRewriteQn(112, loggedIn = true))
@@ -68,7 +68,7 @@ class TrialVipPolicyTest {
 
     @Test
     fun `toast patch only fires for a fake-success message on a non vip account`() {
-        // bili-hook hookPremiumQualityToast 的判定行
+        // 上游 hookPremiumQualityToast 的判定行
         assertTrue(
             TrialVipPolicy.shouldPatchToast(
                 TrialVipPolicy.EXTRA_TITLE, "成功切换至4K", realVipObserved = true, realVipEffective = false,
@@ -165,7 +165,7 @@ class TrialVipPolicyTest {
     @Test
     fun `version note admits the gaps`() {
         val note = TrialVipPolicy.versionNote()
-        assertTrue("必须写明路线来源", note.contains("bili-hook"))
+        assertTrue("必须写明路线来源", note.contains("上游"))
         assertTrue("必须写明不改响应", note.contains("不改 playurl 响应"))
         assertTrue("必须写明 j2 与 setRealQuality 缺失", note.contains("j2"))
         assertTrue("必须写明 VIP 谓词只在帧内伪造", note.contains("决策帧"))

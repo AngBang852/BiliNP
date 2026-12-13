@@ -2,11 +2,10 @@ package com.bilipnp.app.feature.compat
 
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
-import com.bilipnp.app.core.framework.ProcessPolicy
 import io.github.libxposed.api.XposedInterface
 
 /**
- * 兼容修复（源自 bili-part-fix 语义，独立重写）。
+ * 兼容修复（源自 上游 语义，独立重写）。
  *
  * 已落地：
  * - [DecodePolicy] Smart Auto 解码策略**纯决策引擎**（27 个 JVM 单测全绿，
@@ -35,35 +34,8 @@ object CompatFeature {
     /** 仅由 9.21.0 主进程调用，不连带安装其他兼容修复。 */
     fun installDecoder921(xp: XposedInterface, cl: ClassLoader) = DecodeMode921.install(xp, cl)
 
-    fun install(xp: XposedInterface, cl: ClassLoader, proc: ProcessPolicy.Proc) {
-        when (proc) {
-            ProcessPolicy.Proc.MAIN -> {
-                // site 0：解码模式运行期半边 —— 在 IjkMediaPlayerItem#setItemOptions()V 之前
-                // 改写 mEnableHwCodec（零参 private，973 opcodes；有 12 个宿主方法访问过该字段，
-                // 所以理由不是"唯一写点"，而是"下发前最后一站"，见 DecodeModePolicy 文件头）。
-                // AUTO 档一个字段都不动。
-                DecodeModeFeature.install(xp, cl)
-                // site 9：resume 中枢（一次钩 onResume，各修复按 activity 类名注册消费者）。
-                PartFixResumeHub.install(xp, cl)
-                // site 1：新式动态详情页评论修复（锚点 classes18 全量实测，2026-10-14）。
-                DynamicCommentFix.install(xp, cl)
-                // 图文评论 / 小站图文 / 合集分P / 稍后再看 四项修复已按用户要求删除，
-                // 源文件也已在 2026-12-04 的「下线功能清理」中移除。
-                // site 7：普通/充电 UGC 升级错误兜底（PlayURLMoss 锚 dex12_dump:25397，
-                // gRPC 头链 MethodDescriptor$i/$b + lite/b.b + HeadersKt d/i/n/j 全实测）。
-                PlayerUniteFix.install(xp, cl)
-                // site 8：试看/充电说明横幅（site9 中枢消费者，VideoDetailsActivity 独占）。
-                PreviewNotice.install(xp, cl)
-                // site 3：EVA3/Opus 专栏渲染修复 —— 9.20.0 的专栏详情不再固定跑在 :web，
-                // 主进程也装一份（幂等；:web 分支保留）。
-                Eva3ArticleFix.install(xp, cl)
-            }
-
-            ProcessPolicy.Proc.WEB ->
-                // site 3：EVA3/Opus 专栏渲染修复（上游同样只装 :web；锚点 classes2/13 实测）。
-                Eva3ArticleFix.install(xp, cl)
-
-            ProcessPolicy.Proc.OTHER -> Unit // allowedFeatures 已排除，不可达
-        }
-    }
+    // 2026-12-13：完整路径的 `install(proc)` 已随「只适配 9.21」删除。
+    // 它调用的 DecodeModeFeature / PartFixResumeHub / DynamicCommentFix / PlayerUniteFix /
+    // PreviewNotice / Eva3ArticleFix 在 9.21 entryOnly 面都不装；源码仍在，
+    // 以后放开对应功能时从这些类重新接线。原件见 docs/回退/20261213-只适配9.21/。
 }

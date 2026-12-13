@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.WeakHashMap
 
 /**
- * site7：普通/充电 UGC「升级至最新版本」播放兜底（源自 bili-part-fix `PlayerUniteFix`）。
+ * site7：普通/充电 UGC「升级至最新版本」播放兜底（源自 上游 `PlayerUniteFix`）。
  *
  * PlayURLMoss.playView 返回 87002（版本过旧）时，用现有凭据直连
  * playerunite.v1 的 PlayViewUnite 通道拿一份可用流；试看流会装上

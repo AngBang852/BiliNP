@@ -12,7 +12,7 @@ import org.json.JSONObject
 /**
  * 菜单项「屏蔽番剧页面广告」（上游 `Settings.BlockBangumiPageAds`，键 `block_bangumi_page_ads`）的纯逻辑。
  *
- * 上游实现**只有 okhttp 一处**：`_scratch_brx\brx_src\integrations\app\src\main\java\
+ * 上游实现**只有 okhttp 一处**：`上游参考源码\integrations\app\src\main\java\
  * app\revanced\bilibili\patches\okhttp\hooks\BangumiMaterial.kt`（35 行）：
  * ```
  * shouldHook = BlockBangumiPageAds() &&

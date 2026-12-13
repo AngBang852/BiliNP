@@ -169,7 +169,7 @@ internal object AutoLikeFeature {
     }
 
     /**
-     * ViewReply 响应判定 —— **逐字照 BiliRoamingX**（`patches/protobuf/hooks/View.kt:29` +
+     * ViewReply 响应判定 —— **逐字照 上游**（`patches/protobuf/hooks/View.kt:29` +
      * `patches/AutoLikePatch.java:52-71`）：
      *
      * ```java

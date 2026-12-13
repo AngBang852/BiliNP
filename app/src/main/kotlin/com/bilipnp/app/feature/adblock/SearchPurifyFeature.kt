@@ -9,7 +9,7 @@ import java.lang.reflect.Proxy
 /**
  * 菜单项「按类型净化搜索结果」（上游 `Settings.FilterSearchType` + `SearchAll`）的装钩层。
  *
- * **为什么这次可以直接钩数据面**（与 [TopActivityFeature] 的取舍相反）：
+ * **为什么这次可以直接钩数据面**（与旧方案「隐藏热门活动图标」的取舍相反）：
  * `dxq.py method 'Lcom/bapis/bilibili/polymer/app/search/v1/SearchMoss;'` 实测返回
  * ```
  * searchAll(Lcom/bapis/bilibili/polymer/app/search/v1/SearchAllRequest;)Lcom/bapis/bilibili/polymer/app/search/v1/SearchAllResponse;  0x11
@@ -17,7 +17,7 @@ import java.lang.reflect.Proxy
  * ```
  * 两条都是 `0x11 = PUBLIC|FINAL` ⇒ **具体方法，可挂**。同步重载是**改返回值**的钩
  * （`val reply = chain.proceed()` → 过滤 → `return 过滤后的 reply`），比代理 handler 更干净；
- * 异步重载照 [TopActivityFeature] 的办法代理 handler。**两条都装**，因为宿主走哪条不确定，
+ * 异步重载照旧方案的办法代理 handler。**两条都装**，因为宿主走哪条不确定，
  * 装钩报告会分别登记 `armed`，真机日志一看就知道实际生效的是哪条。
  *
  * 过滤逻辑本身在 [SearchTypeFilter]（纯函数，有单测）；本对象只负责反射。

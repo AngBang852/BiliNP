@@ -14,8 +14,7 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "com.bilipnp.app"
-        // ★ minSdk 27 而非 24：四个来源模块中要求最高的是 bili-part-fix（minSdk 27）。
-        //   bili-hook=26、BiliSponsorSkip=24、慢脚助手参考实现=24。
+        // ★ minSdk 27 而非 24：参考模块里要求最高的是 27（另两个 26 / 24，参考实现 24）。
         //   取最高值是诚实的下限 —— 写 24 会让 API 26 设备装上但 compat 功能不可用。
         minSdk = 27
         targetSdk = 35
@@ -37,7 +36,7 @@ android {
         //     x86/libdexkit.so         414728
         //     x86_64/libdexkit.so      402640
         //
-        //   ⚠️ 绝对不能照抄参考工程 慢脚助手\app\build.gradle.kts:17 的
+        //   ⚠️ 绝对不能照抄参考工程的 app/build.gradle.kts:17 的
         //      abiFilters += listOf("arm64-v8a")
         //   —— 那会让 APK 只带 arm64-v8a 的 libdexkit.so，而宿主是 32 位进程，
         //      原生加载器找不到匹配 ABI ⇒ 所有 DexKit 解析器失败 ⇒
@@ -63,7 +62,7 @@ android {
         // 运行期资源只有 assets/fonts/LXGWWenKai-Subset.ttf（3.5MB）。
     }
     // 签名密钥出库：从 local.properties 读取，keystore 缺失时产出 unsigned APK
-    //（不因路径失效直接报错）。使用独立的 bilipnp.* 前缀，不复用慢脚助手的密钥。
+    //（不因路径失效直接报错）。使用独立的 bilipnp.* 前缀，不复用参考工程的密钥。
     val signingProps = Properties().apply {
         val f = rootProject.file("local.properties")
         // UTF-8 Reader：storeFile 路径可能含中文，Properties.load(InputStream)
@@ -108,15 +107,8 @@ android {
         // 避免一条无关的调用把整批测试打挂。
         unitTests.isReturnDefaultValues = true
     }
-    // 两份历史测试对应的功能类已按用户要求删除（TopActivityFeature / AvatarToMineFeature），
-    // 测试文件只剩初始快照里的死引用；保留文件但从单测编译中排除，避免挡住其余单测。
-    tasks.matching { it.name == "compileDebugUnitTestKotlin" || it.name == "compileReleaseUnitTestKotlin" }
-        .configureEach {
-            (this as org.jetbrains.kotlin.gradle.tasks.KotlinCompile).exclude(
-                "**/TopActivityFeatureTest.kt",
-                "**/AvatarToMineFeatureTest.kt",
-            )
-        }
+    // 2026-12-13：TopActivityFeatureTest / AvatarToMineFeatureTest 已随功能下线移入
+    // docs/回退/20261213-只适配9.21/，对应的 exclude 块一并删除。
 }
 
 dependencies {

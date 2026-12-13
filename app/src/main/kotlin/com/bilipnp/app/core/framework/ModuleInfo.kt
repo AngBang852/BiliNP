@@ -13,17 +13,14 @@ object ModuleInfo {
     /**
      * 宿主版本闸门（**人类可读的展示串**）。
      *
-     * ★★ 2026-12-04 修（审核 P2-78）：这里原来写死 `"7.4.0 (7040300)"`，
-     *   而 `HostVersion` 早已支持 7.4.0 / 9.18.0 / 9.20.0 / 9.21.0（9.21 为 entryOnly）。
+     * 2026-12-13 用户定案「只适配当前版本，以前适配版本全部下线」：
+     * `HostVersion` 的枚举已收敛到 9.21.0，这个常量同步。
      *
-     * ⚠️ **当前没有任何代码读它** —— 唯一的使用点（`Tabs.home()` 里那句字符串比较）
-     *   随那 290 行死代码一起删掉了，界面上的版本闸门由 `OverviewScreen` 直接调
-     *   `HostVersion.resolve(code, name)` 展示。
-     *
-     *   保留这个常量是因为它是「本模块适配哪些宿主版本」的**唯一文档口径**，
-     *   `strings.xml` 的 `module_desc` 与 README 都以它为准。
+     * ⚠️ **当前没有任何代码读它** —— 界面上的版本闸门由 `OverviewScreen` 直接调
+     *   `HostVersion.resolve(code, name)` 展示。保留它是「本模块适配哪个宿主版本」的
+     *   唯一文档口径，`strings.xml` 的 `module_desc` 与 README 都以它为准。
      *   **不要拿它做字符串比较** —— 判定请用 `HostVersion.resolve`。
      */
-    const val HOST_VERSION_LABEL = "9.21.0 / 9.20.0 / 9.18.0 / 7.4.0"
+    const val HOST_VERSION_LABEL = "9.21.0"
 
 }

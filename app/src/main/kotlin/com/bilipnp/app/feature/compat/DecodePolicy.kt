@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.compat
 import java.util.Locale
 
 /**
- * Smart Auto 解码策略 —— **纯决策引擎**，语义独立重写自 bili-part-fix 的
+ * Smart Auto 解码策略 —— **纯决策引擎**，语义独立重写自 上游 的
  * `DecoderPolicy.java`（7040300 与 7420400 共用同一策略；本模块 v1 只做 7.4.0，
  * 策略本体与版本无关）。
  *

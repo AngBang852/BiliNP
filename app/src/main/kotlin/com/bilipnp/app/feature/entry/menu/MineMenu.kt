@@ -8,7 +8,7 @@ import com.bilipnp.app.feature.entry.PrefKit
 import com.bilipnp.app.feature.roam.MineHideAction
 
 /**
- * 「我的页」页 —— 对应 BiliRoamingX `biliroaming_setting_customize_mine.xml`。
+ * 「我的页」页 —— 对应 上游 `biliroaming_setting_customize_mine.xml`。
  *
  * 上游条目名与顺序照抄：
  * ```

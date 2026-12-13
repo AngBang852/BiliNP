@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.adblock
 /**
  * 去广告的**判定谓词** —— 纯逻辑，无 Android 依赖，可完整 JVM 单测。
  *
- * 语义独立重写自 bili-hook（BiliHook.java:678-728），判定面保持一致：
+ * 语义独立重写自 上游（BiliHook.java:678-728），判定面保持一致：
  * 误杀一张正常卡片比漏掉一条广告更伤 —— 推荐流里少一张广告用户无感，
  * 推荐流里丢一条正常视频用户立刻卸载。
  */

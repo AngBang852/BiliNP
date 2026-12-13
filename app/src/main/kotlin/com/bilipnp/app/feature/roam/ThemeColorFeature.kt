@@ -7,7 +7,7 @@ import io.github.libxposed.api.XposedInterface
 import kotlin.math.roundToInt
 
 /**
- * 自定义主题色 —— **按上游 BiliRoamingX 的真实做法重做**（2026-11-05）。
+ * 自定义主题色 —— **按上游 上游 的真实做法重做**（2026-11-05）。
  *
  * ## 上游到底怎么做（`_upstream/brx_src/` 原文，不是猜的）
  *

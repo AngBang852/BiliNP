@@ -33,15 +33,15 @@ import com.bilipnp.app.feature.entry.menu.VideoMenu
 /**
  * 宿主内「哔哩NP」模块菜单 —— **只负责分派**，各页内容见 `feature.entry.menu` 包。
  *
- * ## 结构（用户 2026-10-16 第二次定案：以 BiliRoamingX 的菜单为准）
+ * ## 结构（用户 2026-10-16 第二次定案：以 上游 的菜单为准）
  *
  * 用户指令原话（m00605）：「完全按照哔哩漫游x的菜单结构包括菜单项目名称都按他的来，功能不能少只能多。
  * 另外空降助手哔哩漫游x是通过搜索硬长字出来的，我们直接放在解锁番剧限制下面就行，
  * 其他没有对应的项目放搜索页项目下面。」＋「没有实现的项目也放上去，后面再实现。」
  *
- * 因此本模块的**一级入口 = BiliRoamingX 根菜单的 `PreferenceScreen` 项，一页对一页**，
+ * 因此本模块的**一级入口 = 上游 根菜单的 `PreferenceScreen` 项，一页对一页**，
  * 路由 id 直接用上游 XML 的 `android:key`（见 [MenuKit] 的 `PAGE_*`），可逐条追溯
- * 到 `_scratch_brx/BiliRoamingX-菜单全清单.txt`：
+ * 到 `上游参考/上游-菜单全清单.txt`：
  *
  * | 一级入口（上游标题） | 上游 XML | 实现 |
  * |---|---|---|
@@ -349,7 +349,7 @@ internal object ModuleMenu {
             }
         }
         if (!native) {
-            // 全页渲染完后统一把摘要对齐到上游 BiliRoamingX（用户 m01075-1：小字按漫游X来）。
+            // 全页渲染完后统一把摘要对齐到上游 上游（用户 m01075-1：小字按漫游X来）。
             block("align") { MenuKit.alignToUpstream(screen) }
             block("orders") { MenuKit.dumpOrders(screen, cl) }
         }

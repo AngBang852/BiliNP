@@ -1,7 +1,7 @@
 package com.bilipnp.app.feature.roam
 
 /**
- * 文本折叠纯逻辑（2026-10-16，对齐 BiliRoamingX
+ * 文本折叠纯逻辑（2026-10-16，对齐 上游
  * `integrations/.../patches/TextFoldPatch.java` + `Constants.java`）。
  *
  * 上游语义（逐字翻译）：

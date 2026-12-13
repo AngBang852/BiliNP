@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 /**
  * 玻璃**表面层**——叠在 [GlassSection] 那张 GPU 模糊壁纸副本之上。
  *
- * 参数逐条照抄慢脚助手 `GlassPanel.onDraw` 的三笔（wash → gloss → rim），
+ * 参数逐条照抄参考实现 `GlassPanel.onDraw` 的三笔（wash → gloss → rim），
  * 那三笔又来自 KernelSU / WeChat-LiquidGlass 的 `LiquidGlassPanel` / `HostLayout`：
  *
  * ```
@@ -56,7 +56,7 @@ internal class GlassSurface(
         bounds.set(0f, 0f, w.toFloat(), h.toFloat())
         shape.reset()
         shape.addRoundRect(bounds, radius(), radius(), Path.Direction.CW)
-        // gloss：顶部 45% 高度渐变（慢脚助手 `HostLayout` 参数）
+        // gloss：顶部 45% 高度渐变（参考实现的 HostLayout 参数）
         val dark = UiTheme.isDark(context)
         gloss = LinearGradient(
             0f, bounds.top, 0f, bounds.top + bounds.height() * 0.45f,

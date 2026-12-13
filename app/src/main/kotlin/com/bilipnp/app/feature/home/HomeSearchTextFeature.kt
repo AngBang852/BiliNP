@@ -43,14 +43,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    **零 DexKit 依赖**。
  * 2. **开关在拦截器里现查**：早装时 `Prefs` 还没 init，装钩阶段不读开关（读也只会拿到
  *    默认值 false）；三条 hook 一律先装，`intercept` 内现查 [enabled]，关 = 原样透传。
- * 3. **双保险通道**：除 `du`（site56）外，再挂
- *    - site57：`SwitchTextView#setTextWithAnimation(CharSequence)`（SwitchTextView 自有方法，
- *      全 dex 调用方只有 `du` —— 覆盖"现在没有、将来版本可能加"的其它调用方）；
- *    - site58：`android.widget.TextView#setText(CharSequence)`（**final**，全 app 单一实现；
- *      `SwitchTextView` 未覆写 `setText`，直接 `n.setText(cs)` 的调用方会编译成该方法引用，
- *      site56/57 覆盖不到）—— 拦截器里 `thisObject is SwitchTextView` 才置空，其余 TextView
- *      零感知、一次 instanceof 直通。
- *    三个开关全关时（默认）：三个钩子都只是透传，无任何行为变化（BLOCKER-3）。
+ * 3. **兜底通道（site58）**：`android.widget.TextView#setText(CharSequence)` 是 **final**
+ *    单实现，`SwitchTextView` 未覆写它 ⇒ 直接 `n.setText(cs)` 的调用方只有这里能拦到。
+ *    拦截器里 `thisObject is SwitchTextView` 才置空，其余 TextView 零感知、一次 instanceof 直通。
+ *    9.21 上 `du`（site56）与 `setTextWithAnimation`（site57）都已消失，只剩这条有效。
+ *    开关全关时（默认）：钩子只是透传，无任何行为变化（BLOCKER-3）。
  *
  * ## 降级
  *
@@ -67,12 +64,8 @@ internal object HomeSearchTextFeature {
     private const val F = HookRegistry.FEATURE_ADBLOCK
 
     /** adblock 号段占用：0-22、41-46、55（VipTip）；56=du，57/58 为本 feature 新增空位。 */
-    private const val SITE_DU = 56
-    private const val SITE_ANIM = 57
     private const val SITE_SETTEXT = 58
 
-    private const val SIG_DU = "home.rm_search_text(basemainframe du)"
-    private const val SIG_ANIM = "home.rm_search_text(SwitchTextView.setTextWithAnimation)"
     private const val SIG_SETTEXT = "home.rm_search_text(TextView.setText filtered by SwitchTextView)"
 
     // ★ 9.20.0 适配（dexsql dataset-2 实测）：
@@ -80,7 +73,6 @@ internal object HomeSearchTextFeature {
     //   · BaseMainFrameFragment 没有 `du`（只剩 da()V / Dg(...) / Eg(...)）
     //   · SwitchTextView 没有 `setTextWithAnimation`（只剩构造器 + 三个 onAnimation*）
     //   ⇒ site 56/57 如实 MISSED，不猜新名；site 58 的 TextView.setText(final) 兜底仍有效。
-    private const val BASE_MAIN = "tv.danmaku.bili.ui.main2.basic.BaseMainFrameFragment"
     private const val SWITCH_TV = "tv.danmaku.bili.widget.SwitchTextView"
     private const val TEXT_VIEW = "android.widget.TextView"
 
@@ -116,13 +108,11 @@ internal object HomeSearchTextFeature {
      */
     internal fun install(xp: XposedInterface, cl: ClassLoader) {
         if (armed.get()) {
-            // 早装已把三条通道处理完（无论 armed 还是如实 MISSED），补钩会撞同 id。
+            // 早装已把唯一通道处理完（无论 armed 还是如实 MISSED），补钩会撞同 id。
             Logger.i("hook", "home.rm_search_text already handled by early install; skip")
             return
         }
         if (!enabled()) {
-            register(SITE_DU, SIG_DU, false, false, "home.rm_search_text=false 或总闸关闭（未装钩）")
-            register(SITE_ANIM, SIG_ANIM, false, false, "home.rm_search_text=false 或总闸关闭（未装钩）")
             register(SITE_SETTEXT, SIG_SETTEXT, false, false, "home.rm_search_text=false 或总闸关闭（未装钩）")
             return
         }
@@ -131,53 +121,11 @@ internal object HomeSearchTextFeature {
     }
 
     /**
-     * 装三条通道。返回 true = 至少 site56（du，唯一已证实的写入口）装上。
-     * 每条独立 runCatching + PROTECTIVE，逐条如实登记。
+     * 装 site58 兜底通道。返回 true = 装上（9.21 上唯一有效通道）。
+     * 独立 runCatching + PROTECTIVE，失败如实登记。
      */
     private fun armAll(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean {
         var anyArmed = false
-
-        // ---- site 56：du 入参置空（唯一已证实的文本写入口） --------------------------------
-        runCatching {
-            val base = Class.forName(BASE_MAIN, false, cl)
-            val method = base.getDeclaredMethod("du", CharSequence::class.java)
-            xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId(HookRegistry.makeId(F, SITE_DU, SIG_DU))
-                .intercept { chain ->
-                    // 入参统一置空后照常 proceed：宿主动画/判重照常跑，只是文本恒为空；
-                    // 不隐藏 View（用户仍可点搜索框）。开关现查：关 = 原样透传。
-                    if (enabled()) chain.proceed(arrayOf<Any?>("")) else chain.proceed()
-                }
-            anyArmed = true
-            register(
-                SITE_DU, SIG_DU, true, true,
-                "[$phase] armed on $BASE_MAIN#du(CharSequence) -> \"\" " +
-                    "(SwitchTextView 唯一 setText 通道；文本源 api.c#getShow，MainFragment.gp → eu)",
-            )
-        }.onFailure {
-            register(SITE_DU, SIG_DU, false, false, "[$phase] ${it.message ?: it.javaClass.simpleName}")
-        }
-
-        // ---- site 57：SwitchTextView#setTextWithAnimation 入参置空（双保险） ----------------
-        runCatching {
-            val switch = Class.forName(SWITCH_TV, false, cl)
-            val method = switch.getDeclaredMethod("setTextWithAnimation", CharSequence::class.java)
-            xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId(HookRegistry.makeId(F, SITE_ANIM, SIG_ANIM))
-                .intercept { chain ->
-                    if (enabled()) chain.proceed(arrayOf<Any?>("")) else chain.proceed()
-                }
-            register(
-                SITE_ANIM, SIG_ANIM, true, true,
-                "[$phase] armed on $SWITCH_TV#setTextWithAnimation -> \"\" " +
-                    "(自有方法；现知调用方仅 du，此处兜住将来的其它调用方)",
-            )
-            anyArmed = true
-        }.onFailure {
-            register(SITE_ANIM, SIG_ANIM, false, false, "[$phase] ${it.message ?: it.javaClass.simpleName}")
-        }
 
         // ---- site 58：TextView#setText(CharSequence) 按 receiver 过滤置空（兜底） -----------
         // TextView.setText(CharSequence) 是 final：全 app 共享同一 ArtMethod，SwitchTextView
@@ -208,12 +156,9 @@ internal object HomeSearchTextFeature {
             register(SITE_SETTEXT, SIG_SETTEXT, false, false, "[$phase] ${it.message ?: it.javaClass.simpleName}")
         }
 
-        // ★ 2026-12-04 修：原来这里 `return duArmed`（只认 site56）。
-        //   9.20 起宿主已无 `du` 方法 ⇒ 恒 false ⇒ `installEarly` 把闸复位 ⇒ `install`
-        //   再跑一遍 `armAll` ⇒ site57/58 用**同一个 hook id** 二次挂载，触发
-        //   `DUPLICATE hook id`（真机每次启动 3 条），且这批登记被丢弃。
-        //   现在「任意一条装上」就算成功：57/58 本身是有意义的兜底通道，
-        //   只有三条全失败才放开闸让晚装重试。
+        // 2026-12-04：曾用 `return duArmed`（只认 site56），9.20 起 `du` 消失 ⇒ 恒 false
+        //   ⇒ 闸复位 ⇒ `install` 重跑 `armAll` ⇒ 同 id 二次挂载触发 DUPLICATE。
+        // 现在「唯一有效通道（site58）装上」就算成功；全失败才放开闸让晚装重试。
         return anyArmed
     }
 

@@ -10,7 +10,7 @@ import org.junit.Test
 /**
  * [BangumiAdsPage] 的纯逻辑单测 —— 逐条对照上游 `patches/okhttp/hooks/BangumiMaterial.kt`（35 行）。
  *
- * 上游可再读：`_scratch_brx\brx_src\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\BangumiMaterial.kt`
+ * 上游可再读：`上游参考源码\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\BangumiMaterial.kt`
  */
 class BangumiAdsPageTest {
 

@@ -7,7 +7,7 @@ import com.bilipnp.app.core.resolve.HookCache
 import com.bilipnp.app.feature.entry.PrefKit
 
 /**
- * 「关于」页 —— 对应 BiliRoamingX `biliroaming_setting_about.xml`。
+ * 「关于」页 —— 对应 上游 `biliroaming_setting_about.xml`。
  *
  * 上游条目名与顺序照抄：
  * ```

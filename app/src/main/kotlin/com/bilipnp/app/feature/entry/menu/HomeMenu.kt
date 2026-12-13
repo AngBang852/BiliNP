@@ -9,7 +9,7 @@ import com.bilipnp.app.feature.roam.HomeTabPolicy
 import com.bilipnp.app.feature.roam.TextListAction
 
 /**
- * 「首页」页 —— 对应 BiliRoamingX `biliroaming_setting_customize_home.xml`。
+ * 「首页」页 —— 对应 上游 `biliroaming_setting_customize_home.xml`。
  *
  * 上游这一页是**平铺的**（首行 `category_customize_home` 带摘要「部分选项需要重启两次才能生效」，
  * 之后 15 条同层），本模块照抄这个形状，不另加分组标题。
@@ -127,7 +127,7 @@ internal object HomeMenu {
             screen,
             MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_PURIFY_GAME, "隐藏游戏中心", ""),
         )
-        // 「隐藏右上角热门活动图标」已按用户要求删除（TopActivityFeature 不再安装）。
+        // 「隐藏右上角热门活动图标」已删除（功能下线）。
 
         // —— 10.5（本模块自带，无上游对应项，2026-11-06 用户提出）：移除搜索框内文字 ——
         // 首页顶部搜索胶囊里的轮播热搜词/占位文本置空，搜索图标与点击跳转保留。
@@ -144,8 +144,7 @@ internal object HomeMenu {
             MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SAVE_COVER, "长按封面保存封面", ""),
         )
 
-        // —— 11. 上游第 13 条「点击头像跳转我的页」已按用户要求删除 ——
-        //   AvatarToMineFeature 的早装/晚装调用一并移除。
+        // —— 11. 上游第 13 条「点击头像跳转我的页」已删除（功能下线） ——
 
         // —— 13. 上游第 14~16 条（最近使用 / 动态角标 / 封面比例）：**2026-10-20 用户要求整组删除** ——
         // 三行不再出现；底层键（roam.block_recent / roam.dyn_no_up_recall / roam.cover_ratio）

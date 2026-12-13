@@ -7,9 +7,9 @@ import com.bilipnp.app.feature.roam.LivePurifyPolicy
 import com.bilipnp.app.feature.entry.PrefKit
 
 /**
- * 「直播间」页 —— 对应 BiliRoamingX `biliroaming_setting_customize_live_room.xml`。
+ * 「直播间」页 —— 对应 上游 `biliroaming_setting_customize_live_room.xml`。
  *
- * 上游条目名与顺序照抄（清单 `_scratch_brx/BiliRoamingX-菜单全清单.txt` 第 80–98 行），
+ * 上游条目名与顺序照抄（清单 `上游参考/上游-菜单全清单.txt` 第 80–98 行），
  * **正好 9 条**：
  * ```
  * 禁止滑动切换直播间 / 禁用双击点赞 / 净化直播间浮窗 / 默认原画 /

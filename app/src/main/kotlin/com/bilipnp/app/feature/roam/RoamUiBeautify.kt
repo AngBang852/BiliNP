@@ -35,7 +35,7 @@ internal object RoamUiBeautify {
     // ---- 锚点常量（7.4.0 实测，测试守护） ------------------------------------
     internal const val TEENAGERS_DIALOG_ACTIVITY =
         "com.bilibili.teenagersmode.ui.TeenagersModeDialogActivity"
-    /** ★ 2026-11-22：真正决定弹不弹的门控类（BiliRoamingX TeenagerModePatch 同源）。 */
+    /** ★ 2026-11-22：真正决定弹不弹的门控类（上游 TeenagerModePatch 同源）。 */
     /**
      * 弹窗门控类。
      *
@@ -66,7 +66,7 @@ internal object RoamUiBeautify {
         var armed = 0
         // ★ 2026-11-22 用户：「杂项里的禁止青少年弹窗未生效」。
         //   真正决定弹不弹的是 `com.bilibili.teenagersmode.l.Z(Context):Boolean`
-        //   （BiliRoamingX `TeenagerModePatch` 同源锚点，它靠
+        //   （上游 `TeenagerModePatch` 同源锚点，它靠
         //   `restrictedmode.teenagers_alert_api_config` + `teenagers_mode_show_dialog_interval`
         //   两个字符串定位，7.4.0 实测就是 `l.Z`）。
         //   原实现 hook 的是 Dialog Activity 的 onCreate 再 finish() —— 弹窗已经创建、甚至已可见，

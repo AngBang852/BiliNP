@@ -8,7 +8,7 @@ import io.github.libxposed.api.XposedInterface
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * compat 修复共用 Activity.onResume 中枢（上游 bili-part-fix 的
+ * compat 修复共用 Activity.onResume 中枢（上游 上游 的
  * ActivityResumeCoordinator + RetryScheduler 合并移植）。
  *
  * 只钩一次 android.app.onResume，按「activity 类名 → 消费者」分发；

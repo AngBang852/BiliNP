@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * [SearchTypeFilter] 的纯逻辑单测 —— 逐条对照上游 `SearchAll.filterSearchResult` 的行为。
  *
- * 上游可再读：`_scratch_brx\brx_src\integrations\...\patches\protobuf\hooks\SearchAll.kt:52-81`。
+ * 上游可再读：`上游参考源码\integrations\...\patches\protobuf\hooks\SearchAll.kt:52-81`。
  */
 class SearchTypeFilterTest {
 

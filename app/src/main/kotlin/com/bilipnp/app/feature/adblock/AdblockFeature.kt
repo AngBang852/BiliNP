@@ -4,6 +4,7 @@ import android.view.View
 import android.view.ViewGroup
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.util.ProtoListFilter
 import com.bilipnp.app.feature.roam.HiddenGateFeature
@@ -13,7 +14,7 @@ import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 
 /**
- * 去广告（源自 bili-hook 语义，独立重写）。
+ * 去广告（源自 上游 语义，独立重写）。
  *
  * 锚点（7.4.0 逐个核验过，`docs/阶段记录-2026-10-13.md`）：site0-13 + 评论 site14-16
  * 全部在位（评论锚点 classes13 实测），仅以下路径缺失并如实登记 MISSED：
@@ -34,9 +35,6 @@ object AdblockFeature {
     private const val VIEW_REPLY = "com.bapis.bilibili.app.view.v1.ViewReply"
     private const val RELATES_FEED_REPLY = "com.bapis.bilibili.app.view.v1.RelatesFeedReply"
     private const val RELATE = "com.bapis.bilibili.app.view.v1.Relate"
-    private const val VIDEO_MOSS_PARSER = "tv.danmaku.bili.videopage.data.view.helper.f"
-    private const val RELATE_CONVERTER = "tv.danmaku.bili.videopage.data.view.helper.d"
-    private const val AD_SEGMENT_CB = "tv.danmaku.bili.ui.video.videodetail.function.AdSegment\$f"
     private const val AD_ABS_VIEW = "com.bilibili.ad.adview.AdAbsView" // ★ 9.20.0：旧 com.bilibili.adcommon.biz.AdAbsView 消失
     private const val UPPER_HOLDER = "com.bilibili.ad.adview.videodetail.upper.VideoUpperAdViewHolder"
     private const val NESTED_HOLDER = "com.bilibili.ad.adview.videodetail.upper.nested.AdNestedUpperHolder"
@@ -48,8 +46,6 @@ object AdblockFeature {
      * ★ 9.18.0 适配：搜索面迁 `com.bilibili.search2.*`（E1 精确复核 SearchResultAll 命中）；
      * BrpcSearchResultConverterKt 在 9.18.0 无 strings 残查命中——继任者待深挖，暂留旧名。
      */
-    private const val SEARCH_CONV = "com.bilibili.search.utils.BrpcSearchResultConverterKt"
-    private const val SEARCH_RESULT = "com.bilibili.search2.api.SearchResultAll"
     private const val SEARCH_ITEM = "com.bapis.bilibili.polymer.app.search.v1.Item"
     private const val SEARCH_AV_ITEM = "com.bapis.bilibili.polymer.app.search.v1.AvItem"
     private const val FASTJSON_ARRAY = "com.alibaba.fastjson.JSONArray"
@@ -60,6 +56,15 @@ object AdblockFeature {
     private const val REPLY_PKG = "com.bapis.bilibili.main.community.reply.v1."
 
     private const val F = HookRegistry.FEATURE_ADBLOCK
+
+    /** 锚点 id（`anchors/anchors.json`）：开屏选片模型 BrandShowInfo/Splash 的 isValid。 */
+    private const val ANCHOR_SPLASH_MODEL = "adblock.splash.model"
+
+    /** 锚点 id：实时开屏策略的「无广告」判据（9.20+ `isEmptyAd`）。 */
+    private const val ANCHOR_SPLASH_STRATEGY = "adblock.splash.strategy"
+
+    /** 锚点 id：9.21 三源汇聚的静态选片方法（`SplashManager.a(boolean, SplashSource)`）。 */
+    private const val ANCHOR_SPLASH_MANAGER = "adblock.splash.manager"
 
     fun enabled(): Boolean = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_ADBLOCK)
 
@@ -97,14 +102,9 @@ object AdblockFeature {
         site1RelatesList(xp, cl)
         site2RelatesFeedList(xp, cl)
         site3ViewReplyCm(xp, cl)
-        site4LegacyModelClear(xp, cl)
-        site5RelateConverter(xp, cl)
-        site6AdSegmentMissed(cl)
         site7ViewUniteMissed()
         site8UpperAdViews(xp, cl)
         site9PegasusParser(xp, cl)
-        site10PegasusBrpc(xp, cl)
-        site11Search(xp, cl)
         site12Honor(xp, cl)
         site13LiveOrder(xp, cl)
         siteComments(xp, cl)
@@ -143,7 +143,7 @@ object AdblockFeature {
         DmFeedbackFeature.install(xp, cl)
     }
 
-    // site42「隐藏右上角热门活动图标」已按用户要求删除，TopActivityFeature 不再安装。
+    // site42「隐藏右上角热门活动图标」已删除（2026-12-13 清理，功能下线）。
 
     /** site43/44：按类型净化搜索结果（同步改返回值 + 异步代理 handler，见 [SearchPurifyFeature]）。 */
     /**
@@ -151,7 +151,6 @@ object AdblockFeature {
      * 不装整套 AdblockFeature，避免重复 site45/57 钩子。
      */
     fun installSearchResultClean(xp: XposedInterface, cl: ClassLoader) {
-        site11Search(xp, cl)
     }
 
     private fun site43SearchPurify(xp: XposedInterface, cl: ClassLoader) {
@@ -188,19 +187,33 @@ object AdblockFeature {
 
     private fun site0Splash(xp: XposedInterface, cl: ClassLoader) {
         val sig = SplashAdPaths.SIG_VALID
-        val ok = runCatching blk@{
-            val c = Class.forName(SplashAdPaths.SPLASH_CLASS, false, cl)
-            val m = c.getDeclaredMethod(SplashAdPaths.METHOD_IS_VALID)
+        // ★ 2026-12-13 锚点化试点：候选链在 anchors/anchors.json 里维护
+        //   （9.20+ BrandShowInfo#isValid → 7.4 Splash#isValid），解析结果按
+        //   宿主版本 + 签名缓存。日志 `[anchor] id=adblock.splash.model via=candN`
+        //   直接说明这次命中的是哪个候选。
+        val r = AnchorResolver.resolveResult(ANCHOR_SPLASH_MODEL, cl)
+        val m = r?.method
+        val ok = if (m == null) false else runCatching {
             val id = HookRegistry.makeId(F, SplashAdPaths.SITE_SPLASH_VALID, sig)
             xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
-                    if (SplashAdPaths.shouldBlock(purifySplashOn())) false else chain.proceed()
+                    val on = purifySplashOn()
+                    Logger.d("adblock", "splash_model: switch=$on")
+                    if (SplashAdPaths.shouldBlock(on)) false else chain.proceed()
                 }
             true
         }.getOrElse { false }
-        HookRegistry.register(F, SplashAdPaths.SITE_SPLASH_VALID, sig, resolved = true, armed = ok,
-            reason = if (ok) "Splash#isValid gate armed (birthday splash bypasses; switch read per call)"
-            else "Splash#isValid not found")
+        HookRegistry.register(
+            F, SplashAdPaths.SITE_SPLASH_VALID, sig,
+            resolved = m != null, armed = ok,
+            reason = when {
+                ok -> HookRegistry.Reason.armed(
+                    "Splash#isValid gate armed via ${r?.via} (${r?.clazz?.name}); switch read per call",
+                )
+                m == null -> HookRegistry.Reason.miss("anchor miss: ${r?.reason ?: "unknown anchor id"}")
+                else -> HookRegistry.Reason.raw("Splash#isValid found but hook threw")
+            },
+        )
     }
 
     // ---- site 55：实时开屏策略（路径②） ------------------------------------------
@@ -214,9 +227,10 @@ object AdblockFeature {
 
     private fun site55ShowStrategy(xp: XposedInterface, cl: ClassLoader) {
         val sig = SplashAdPaths.SIG_STRATEGY
-        val ok = runCatching blk@{
-            val c = Class.forName(SplashAdPaths.SHOW_STRATEGY_CLASS, false, cl)
-            val m = c.getDeclaredMethod(SplashAdPaths.METHOD_STRATEGY_VALID)
+        // ★ 2026-12-13 锚点化：候选链在 anchors/anchors.json（9.20+ SplashShowStrategy#isEmptyAd）。
+        val r = AnchorResolver.resolveResult(ANCHOR_SPLASH_STRATEGY, cl)
+        val m = r?.method
+        val ok = if (m == null) false else runCatching {
             val id = HookRegistry.makeId(F, SplashAdPaths.SITE_SHOW_STRATEGY, sig)
             xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
@@ -225,9 +239,15 @@ object AdblockFeature {
                 }
             true
         }.getOrElse { false }
-        HookRegistry.register(F, SplashAdPaths.SITE_SHOW_STRATEGY, sig, resolved = true, armed = ok,
-            reason = if (ok) "ShowStrategy#isEmptyAd gate armed (cold-start realtime strategy skipped)"
-            else "SplashShowStrategy#isEmptyAd not found")
+        HookRegistry.register(
+            F, SplashAdPaths.SITE_SHOW_STRATEGY, sig,
+            resolved = m != null, armed = ok,
+            reason = when {
+                ok -> HookRegistry.Reason.armed("ShowStrategy#isEmptyAd gate armed via ${r?.via} (${r?.clazz?.name})")
+                m == null -> HookRegistry.Reason.miss("anchor miss: ${r?.reason ?: "unknown anchor id"}")
+                else -> HookRegistry.Reason.raw("SplashShowStrategy#isEmptyAd found but hook threw")
+            },
+        )
     }
 
     // ---- site 56：热启动插屏（路径③） --------------------------------------------
@@ -328,32 +348,38 @@ object AdblockFeature {
 
     private fun site58SplashSelect(xp: XposedInterface, cl: ClassLoader) {
         val sig = SplashAdPaths.SIG_SELECT
-        val ok = runCatching blk@{
-            val c = Class.forName(SplashAdPaths.SPLASH_MANAGER, false, cl)
-            // 只认签名 `a(Z, SplashSource)`：同名的还有 `a(boolean, …)` 若干重载，
-            // 按参数类型名匹配（宿主 ClassLoader 下取到的 Class 对象不可用于身份比较）。
-            val m = c.declaredMethods.firstOrNull {
-                it.name == SplashAdPaths.METHOD_SELECT &&
-                    java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                    it.parameterTypes.size == 2 &&
-                    it.parameterTypes[0] == java.lang.Boolean.TYPE &&
-                    it.parameterTypes[1].name.endsWith("SplashSource")
-            } ?: return@blk false
-            m.isAccessible = true
+        // ★ 2026-12-13 锚点化：`a(boolean, SplashSource)` 的重载区分交给锚点的
+        //   `paramTypes` + `isStatic`（anchors/anchors.json），不再在这里写反射筛选。
+        val r = AnchorResolver.resolveResult(ANCHOR_SPLASH_MANAGER, cl)
+        val m = r?.method
+        val ok = if (m == null) false else runCatching {
             val id = HookRegistry.makeId(F, SplashAdPaths.SITE_SPLASH_SELECT, sig)
             xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
-                    if (SplashAdPaths.shouldBlock(purifySplashOn())) {
+                    val on = purifySplashOn()
+                    // ★ 2026-12-13 真机诊断：冷启动选片可能早于 `Prefs.init`，
+                    //   此时开关读出来是默认 false —— 这条日志用于确认「到底是没拦，
+                    //   还是拦了但没打日志」。确认后可降级为只在 on=true 时打。
+                    Logger.d("adblock", "splash_select: switch=$on")
+                    if (SplashAdPaths.shouldBlock(on)) {
                         Logger.i("adblock", "splash_select: blocked (order=null)")
                         null
                     } else chain.proceed()
                 }
             true
         }.getOrElse { false }
-        HookRegistry.register(F, SplashAdPaths.SITE_SPLASH_SELECT, sig, resolved = true, armed = ok,
-            reason = if (ok) "SplashManager#a(Z,SplashSource) -> null (cold/deeplink/hot splash all blocked)"
-            else "SplashManager#a(Z,SplashSource) not found")
-        Logger.i("adblock", "splash_select armed=$ok site=${SplashAdPaths.SITE_SPLASH_SELECT}")
+        HookRegistry.register(
+            F, SplashAdPaths.SITE_SPLASH_SELECT, sig,
+            resolved = m != null, armed = ok,
+            reason = when {
+                ok -> HookRegistry.Reason.armed(
+                    "SplashManager#a(Z,SplashSource) -> null via ${r?.via} (cold/deeplink/hot splash all blocked)",
+                )
+                m == null -> HookRegistry.Reason.miss("anchor miss: ${r?.reason ?: "unknown anchor id"}")
+                else -> HookRegistry.Reason.raw("SplashManager#a(Z,SplashSource) found but hook threw")
+            },
+        )
+        Logger.i("adblock", "splash_select armed=$ok via=${r?.via} site=${SplashAdPaths.SITE_SPLASH_SELECT}")
     }
 
     // ---- site 1：ViewReply.getRelatesList 过滤 hasCm + 相关推广条目 ---------------
@@ -524,58 +550,8 @@ object AdblockFeature {
 
     // ---- site 4：helper.f.b() 之后清空模型里的广告字段 ------------------------------
 
-    private fun site4LegacyModelClear(xp: XposedInterface, cl: ClassLoader) {
-        val sig = "$VIDEO_MOSS_PARSER#b"
-        val ok = runCatching blk@{
-            val parser = Class.forName(VIDEO_MOSS_PARSER, false, cl)
-            val m = parser.getDeclaredMethod("b")
-            val id = HookRegistry.makeId(F, 4, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
-                .intercept { chain ->
-                    val r = chain.proceed()
-                    clearAdFields(r)
-                    r
-                }
-            true
-        }.getOrElse { false }
-        HookRegistry.register(F, 4, sig, resolved = true, armed = ok,
-            reason = if (ok) "BiliVideoDetail cm fields nulled after parse"
-            else "9.20: helper.f gone (BiliVideoDetail / videopage.data.view.helper removed)")
-    }
 
-    // ---- site 5：helper.d.V(List) 入参过滤 ----------------------------------------
 
-    private fun site5RelateConverter(xp: XposedInterface, cl: ClassLoader) {
-        val sig = "$RELATE_CONVERTER#V(List)"
-        val ok = runCatching blk@{
-            val conv = Class.forName(RELATE_CONVERTER, false, cl)
-            val relate = Class.forName(RELATE, false, cl)
-            val hasCm = relate.getDeclaredMethod("hasCm")
-            val m = conv.getDeclaredMethod("V", List::class.java)
-            val id = HookRegistry.makeId(F, 5, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
-                .intercept { chain ->
-                    val src = chain.getArg(0) as? List<*>
-                    val filtered = src?.let { filterList(it) { item -> runIsLegacyAd(item, hasCm) } }
-                    if (filtered != null) chain.proceed(arrayOf(filtered)) else chain.proceed()
-                }
-            true
-        }.getOrElse { false }
-        HookRegistry.register(F, 5, sig, resolved = true, armed = ok,
-            reason = if (ok) "converter input filtered (copy, host list untouched)"
-            else "9.20: helper.d gone (videopage.data.view.helper removed)")
-    }
-
-    // ---- site 6：AdSegment$f —— 7.4.0 缺失（来源自注），如实 MISSED -----------------
-
-    private fun site6AdSegmentMissed(cl: ClassLoader) {
-        val present = runCatching { Class.forName(AD_SEGMENT_CB, false, cl) }.getOrNull() != null
-        HookRegistry.register(F, 6, AD_SEGMENT_CB, resolved = present, armed = false,
-            reason = if (present) "present but path not ported" else
-                "absent on 7.4.0 (upstream BiliHook.java:440-448 documents the same; optional path)")
-    }
-
-    // ---- site 7：viewunite 广告路径 —— 7.4.0 整包 0 描述符，如实 MISSED --------------
 
     private fun site7ViewUniteMissed() {
         HookRegistry.register(F, 7, "com.bapis.bilibili.app.viewunite.v1.CM", resolved = false, armed = false,
@@ -703,144 +679,7 @@ object AdblockFeature {
 
     // ---- site 10：Pegasus brpc 转换器（入参过滤 + 输出过滤） ------------------------
 
-    private fun site10PegasusBrpc(xp: XposedInterface, cl: ClassLoader) {
-        val sig = "$PEGASUS_BRPC#a(List)"
-        val ok = runCatching blk@{
-            // ★ 2026-11-26 9.20：旧 `com.bilibili.pegasus.utils.BrpcRespConverterKt` 整类消失。
-            //   9.20 的首页 feed 解析收口在默认包 `lso2#b(ResponseBody)GeneralResponse`：
-            //   它把 `items` 解析成 `PegasusFeedResponse.items:ArrayList<BasicIndexItem>`，
-            //   `AdItem`（extends BasePlayerItem extends BasicIndexItem）在列表里。
-            //   ⇒ 钩 `lso2#b` after，从 `data.items` 里摘掉 AdItem。
-            val adItemCls = runCatching { Class.forName(PEGASUS_AD_ITEM, false, cl) }.getOrNull()
-            val lso2 = runCatching { Class.forName("lso2", false, cl) }.getOrNull()
-            val bodyCls = runCatching { Class.forName("okhttp3.ResponseBody", false, cl) }.getOrNull()
-            if (lso2 != null && bodyCls != null && adItemCls != null) {
-                val m = lso2.declaredMethods.firstOrNull {
-                    it.name == "b" && it.parameterTypes.size == 1 && it.parameterTypes[0] == bodyCls &&
-                        it.returnType != Void.TYPE
-                } ?: return@blk false
-                val respCls = Class.forName(GENERAL_RESPONSE_CLS, false, cl)
-                val dataField = respCls.getField("data")
-                val feedCls = Class.forName("com.bilibili.pegasus.api.modelv2.PegasusFeedResponse", false, cl)
-                val itemsField = feedCls.getField("items")
-                val id = HookRegistry.makeId(F, 10, sig)
-                xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
-                    .intercept { chain ->
-                        val r = chain.proceed()
-                        runCatching {
-                            val feed = dataField.get(r) ?: return@runCatching
-                            if (!feedCls.isInstance(feed)) return@runCatching
-                            @Suppress("UNCHECKED_CAST")
-                            val items = itemsField.get(feed) as? ArrayList<Any?> ?: return@runCatching
-                            val filtered = filterList(items) { item -> item != null && adItemCls.isInstance(item) }
-                                ?: return@runCatching
-                            // 红线 1：不 in-place 改宿主集合 —— 换成新建 ArrayList 再回填字段。
-                            itemsField.set(feed, ArrayList(filtered))
-                            Logger.i("adblock", "pegasus feed: removed ${items.size - filtered.size}/${items.size} AdItem(s)")
-                        }
-                        r
-                    }
-                return@blk true
-            }
-            // 旧宿主回退：BrpcRespConverterKt#a(List)
-            val conv = Class.forName(PEGASUS_BRPC, false, cl)
-            val card = Class.forName(PEGASUS_CARD, false, cl)
-            val getItemCase = card.getDeclaredMethod("getItemCase")
-            val m = conv.getDeclaredMethod("a", List::class.java)
-            val id = HookRegistry.makeId(F, 10, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
-                .intercept { chain ->
-                    val src = chain.getArg(0) as? List<*>
-                    val filtered = src?.let {
-                        filterList(it) { item -> item != null && isBrpcAd(item, getItemCase) }
-                    }
-                    val r = if (filtered != null) chain.proceed(arrayOf(filtered)) else chain.proceed()
-                    if (adItemCls != null && r is List<*>) {
-                        filterAfter(r) { item -> item != null && item.javaClass == adItemCls }
-                    } else {
-                        r
-                    }
-                }
-            true
-        }.getOrElse { false }
-        HookRegistry.register(F, 10, sig, resolved = true, armed = ok,
-            reason = if (ok) "brpc input (ItemCase) + output (AdItem type) filtered / 9.20 lso2 feed items filtered" else "converter a(List) not found")
-    }
 
-    // ---- site 11：搜索结果 CM + 关键词过滤 -----------------------------------------
-    // 「过滤搜索（按内容）」（哔哩漫游 B 类批1，2026-10-13 classes14 实测）：
-    //   polymer/app/search/v1.Item 本体只有 cardItemCase_/cardItem_/goto_/linktype_/
-    //   param_/position_/trackid_/uri_ 8 字段 —— **没有 title**；
-    //   视频卡是 oneof 内层 `AvItem`（getTitle() String，同在 classes14）。
-    //   非 AvItem 卡（非视频结果）一律保留（宁漏勿误杀）。
-
-    private fun site11Search(xp: XposedInterface, cl: ClassLoader) {
-        val sig = "$SEARCH_CONV#a(List,SearchResultAll)"
-        val keywords = emptySet<String>()
-        val regexMode = Prefs.bool(Prefs.K_ADBLOCK_SEARCH_REGEX, false)
-        val kwConfigured = keywords.isNotEmpty()
-        val ok = runCatching blk@{
-            val conv = Class.forName(SEARCH_CONV, false, cl)
-            val resultCls = Class.forName(SEARCH_RESULT, false, cl)
-            val itemCls = Class.forName(SEARCH_ITEM, false, cl)
-            val getCase = itemCls.getDeclaredMethod("getCardItemCase")
-            // 关键词维度：Item.getCardItem() instanceof AvItem -> AvItem.getTitle()
-            val getCardItem = if (kwConfigured) runCatching {
-                itemCls.getDeclaredMethod("getCardItem")
-            }.getOrNull() else null
-            val avCls = if (kwConfigured) runCatching {
-                Class.forName(SEARCH_AV_ITEM, false, cl)
-            }.getOrNull() else null
-            val getAvTitle = if (avCls != null) runCatching {
-                avCls.getDeclaredMethod("getTitle")
-            }.getOrNull() else null
-            val m = conv.getDeclaredMethod("a", List::class.java, resultCls)
-            val id = HookRegistry.makeId(F, 11, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
-                .intercept { chain ->
-                    val clean = Prefs.bool(Prefs.K_ADBLOCK_SEARCH_CLEAN, false)
-                    val src = chain.getArg(0) as? List<*>
-                    val filtered = src?.let {
-                        filterList(it) { item ->
-                            item != null && (
-                                (clean && isSearchAd(item, getCase)) || runCatching {
-                                    if (getCardItem == null || avCls == null || getAvTitle == null) {
-                                        return@runCatching false
-                                    }
-                                    val card = getCardItem.invoke(item) ?: return@runCatching false
-                                    if (!avCls.isInstance(card)) return@runCatching false
-                                    val title = getAvTitle.invoke(card) as? String
-                                    CommentFilter.matchesKeyword(title, keywords, regexMode)
-                                }.getOrDefault(false)
-                                )
-                        }
-                    }
-                    if (filtered != null) {
-                        chain.proceed(arrayOf(filtered, chain.getArg(1)))
-                    } else {
-                        chain.proceed()
-                    }
-                }
-            true
-        }.getOrElse { false }
-        val kwWhy = when {
-            !kwConfigured -> ""
-            ok -> " + title keywords"
-            else -> " (keyword relay failed: card reflection not found)"
-        }
-        HookRegistry.register(F, 11, sig, resolved = true, armed = ok,
-            reason = if (ok) "search CM items filtered on converter input$kwWhy"
-            else "search converter a(List,SearchResultAll) not found")
-    }
-
-    // ---- site 14-16：评论过滤（哔哩漫游 B 类批1，2026-10-13） ----------------------
-    // 锚点实测（classes13 dexdump）：
-    //   ReplyMoss.mainList(MainListReq)    -> MainListReply{replies_, topReplies_}
-    //   ReplyMoss.dialogList(DialogListReq) -> DialogListReply{replies_}
-    //   ReplyMoss.previewList(PreviewListReq) -> PreviewListReply{replies_}
-    //   ReplyInfo.getContent().getMessage() = 评论文本；getMember().getLevel() = 用户等级
-    // 未钩：三个方法的 (Req, MossResponseHandler) 异步重载 —— 递回路径未验（§5.1.3），
-    //       如实登记 MISSED，等真机日志确认同步重载是否实际在用。
 
     private data class CommentSite(
         val site: Int,

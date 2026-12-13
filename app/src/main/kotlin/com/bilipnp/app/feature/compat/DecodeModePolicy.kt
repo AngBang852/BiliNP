@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.compat
 import com.bilipnp.app.core.config.Prefs
 
 /**
- * 解码模式（上游 bili-part-fix 的 `decoder_mode` 三档）在 7.4.0 的**运行期应用半边**。
+ * 解码模式（上游 上游 的 `decoder_mode` 三档）在 7.4.0 的**运行期应用半边**。
  *
  * ## 锚点：为什么不能照抄上游 profile
  *

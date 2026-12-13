@@ -13,7 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * 组件库，视觉规范逐条对应 Xmark-Tools（见 `docs/Xmark-Tools-UI界面详细报告.md` §7）。
+ * 组件库，视觉规范逐条对应 上游（见 `docs/上游-UI界面详细报告.md` §7）。
  *
  * | 本项目 | Xmark 对应 | 关键数值 |
  * | --- | --- | --- |
@@ -135,7 +135,7 @@ internal object NativeUi {
     }
 
     /**
-     * 玻璃卡：Xmark `.card` 的视觉 + 慢脚助手 App 的模糊结构。
+     * 玻璃卡：Xmark `.card` 的视觉 + 参考实现的模糊结构。
      *
      * 返回的 [GlassSection] 自带三层（GPU 模糊壁纸副本 → 玻璃表面 → 内容），
      * 所以对调用方来说它就是一个普通 `LinearLayout`，`addView` 会自动进内容层。

@@ -108,4 +108,12 @@ class HookCacheTest {
         assertFalse(s.contains("DexKit"))
         assertTrue(s.contains("native 缓存 0 个（0 KB）"))
     }
+
+    @Test
+    fun describe_reportsAnchorCacheWhenCleared() {
+        val s = HookCache.describe(
+            HookCache.Result(HookCache.PurgeResult(0, 0, 0), 0, cacheBridgeCleared = false, anchorsCleared = true),
+        )
+        assertTrue(s.contains("锚点缓存已清"))
+    }
 }

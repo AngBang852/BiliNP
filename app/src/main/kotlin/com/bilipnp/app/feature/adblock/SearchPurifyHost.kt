@@ -3,6 +3,7 @@ package com.bilipnp.app.feature.adblock
 import android.content.Intent
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.util.Logger
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
@@ -61,6 +62,13 @@ internal object SearchPurifyHost {
     private const val SQUARE_MODEL = "com.bilibili.search2.api.SearchSquareType"
     private const val GENERAL_RESPONSE = "com.bilibili.okretro.GeneralResponse"
     private const val SEARCH_MOSS = "com.bapis.bilibili.app.interfaces.v1.SearchMoss"
+
+    // 2026-12-13 锚点化（anchors/anchors.json）：两处 `getList` 的类名/返回类型进锚点表，
+    // 9.22 改包名时扫描器能直接报 GONE，不用等真机看到热搜又冒出来。
+    private const val ANCHOR_SEARCH_SQUARE = "search.square.model"
+    private const val ANCHOR_SEARCH_REFERRAL = "search.referral.model"
+    private const val ANCHOR_SEARCH_WORDS_SYNC = "search.words.sync"
+    private const val ANCHOR_SEARCH_WORDS_ASYNC = "search.words.async"
     private const val WORDS_REPLY = "com.bapis.bilibili.app.interfaces.v1.DefaultWordsReply"
     private const val WORDS_HANDLER = "com.bilibili.lib.moss.api.MossResponseHandler"
     private const val SEARCH_ACTIVITY = "com.bilibili.search2.main.BiliMainSearchActivity"
@@ -155,6 +163,9 @@ internal object SearchPurifyHost {
         )
         return if (reason == null) {
             register(site, sig, true, true, armedReason)
+            // 成功路径也留一行：否则真机上只能从 HookRegistry 的汇总里猜，
+            // 而锚点化的目的就是「日志里能直接看到装没装上、走的哪个候选」。
+            Logger.i("adblock", "search purify armed: $armedReason")
             true
         } else {
             register(site, sig, false, false, reason)
@@ -211,8 +222,9 @@ internal object SearchPurifyHost {
         SITE_SQUARE_MODEL, SIG_SQUARE_MODEL,
         "[$phase] armed on $SQUARE_MODEL#getList（trending/recommend 返回空表）",
     ) {
-        val squareCls = Class.forName(SQUARE_MODEL, false, cl)
-        val getList = squareCls.getMethod("getList")
+        val getList = AnchorResolver.resolveMethod(ANCHOR_SEARCH_SQUARE, cl)
+            ?: return@arm "anchor miss: $ANCHOR_SEARCH_SQUARE"
+        val squareCls = getList.declaringClass
         val getType = squareCls.getMethod("getType")
         xp.hook(getList)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -239,8 +251,8 @@ internal object SearchPurifyHost {
         SITE_RECOMMEND_FEED, SIG_RECOMMEND_FEED,
         "[$phase] armed on $RECOMMEND_MODEL#getList after（SearchReferral\$Guess 列表清空）",
     ) {
-        val modelCls = Class.forName(RECOMMEND_MODEL, false, cl)
-        val method = modelCls.getMethod("getList")
+        val method = AnchorResolver.resolveMethod(ANCHOR_SEARCH_REFERRAL, cl)
+            ?: return@arm "anchor miss: $ANCHOR_SEARCH_REFERRAL"
         xp.hook(method)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_RECOMMEND_FEED, SIG_RECOMMEND_FEED))
@@ -262,10 +274,8 @@ internal object SearchPurifyHost {
         SITE_WORDS_SYNC, SIG_WORDS_SYNC,
         "[$phase] armed on $SEARCH_MOSS#executeDefaultWords -> 空 DefaultWordsReply",
     ) {
-        val mossCls = Class.forName(SEARCH_MOSS, false, cl)
-        val method = mossCls.methods.firstOrNull {
-            it.name == "executeDefaultWords" && it.parameterTypes.size == 1
-        } ?: return@arm "executeDefaultWords(DefaultWordsReq) not resolvable"
+        val method = AnchorResolver.resolveMethod(ANCHOR_SEARCH_WORDS_SYNC, cl)
+            ?: return@arm "anchor miss: $ANCHOR_SEARCH_WORDS_SYNC"
         val replyCls = Class.forName(WORDS_REPLY, false, cl)
         val emptyReply = replyCls.getMethod("getDefaultInstance").invoke(null)
             ?: return@arm "$WORDS_REPLY.getDefaultInstance() returned null"
@@ -282,10 +292,8 @@ internal object SearchPurifyHost {
         SITE_WORDS_ASYNC, SIG_WORDS_ASYNC,
         "[$phase] armed on $SEARCH_MOSS#defaultWords(req, handler)（onNext 丢弃式代理）",
     ) {
-        val mossCls = Class.forName(SEARCH_MOSS, false, cl)
-        val method = mossCls.methods.firstOrNull {
-            it.name == "defaultWords" && it.parameterTypes.size == 2
-        } ?: return@arm "defaultWords(DefaultWordsReq, MossResponseHandler) not resolvable"
+        val method = AnchorResolver.resolveMethod(ANCHOR_SEARCH_WORDS_ASYNC, cl)
+            ?: return@arm "anchor miss: $ANCHOR_SEARCH_WORDS_ASYNC"
         val handlerCls = Class.forName(WORDS_HANDLER, false, cl)
         xp.hook(method)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)

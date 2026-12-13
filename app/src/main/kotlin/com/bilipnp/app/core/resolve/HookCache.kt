@@ -72,7 +72,13 @@ object HookCache {
     }
 
     /** 一次清除的完整结果。 */
-    data class Result(val purge: PurgeResult, val sites: Int, val cacheBridgeCleared: Boolean)
+    data class Result(
+        val purge: PurgeResult,
+        val sites: Int,
+        val cacheBridgeCleared: Boolean,
+        /** 2026-12-13：锚点解析缓存（`anchors.json`）是否被清掉。 */
+        val anchorsCleared: Boolean = false,
+    )
 
     /**
      * 执行清除。**不抛异常**：菜单点击路径上失败只体现为提示文案里的失败计数。
@@ -81,6 +87,13 @@ object HookCache {
      */
     fun clear(ctx: Context): Result {
         val purge = purge(nativeCacheFiles(ctx))
+
+        // ★ 2026-12-13：锚点解析结论也是「缓存」的一部分 —— 清完要让下次冷启动
+        //   重新走候选链，而不是继续用旧版本宿主留下的类名映射。
+        val anchorFile = runCatching { AnchorCache.file(ctx) }.getOrNull()
+        val anchorsCleared = anchorFile != null && anchorFile.isFile &&
+            runCatching { anchorFile.delete() }.getOrDefault(false)
+        runCatching { AnchorResolver.clearMemory() }
 
         // 装钩登记表复位（观测归零）；条数先取再清，用于提示"复位了多少条"。
         val sites = runCatching { HookRegistry.stats().second }.getOrDefault(0)
@@ -98,11 +111,11 @@ object HookCache {
         // 一次性标志：下次宿主冷启动在装钩之前消费（见 Module.onHostReady）
         runCatching { Prefs.putLocal(Prefs.K_MAINT_FORCE_RESCAN, true) }
 
-        val r = Result(purge, sites, bridgeCleared)
+        val r = Result(purge, sites, bridgeCleared, anchorsCleared)
         Logger.i(
             "resolve",
             "hook cache cleared: files=${purge.files} bytes=${purge.bytes} " +
-                "fail=${purge.failures} sites=$sites dexkitCache=$bridgeCleared",
+                "fail=${purge.failures} sites=$sites dexkitCache=$bridgeCleared anchors=$anchorsCleared",
         )
         return r
     }
@@ -114,6 +127,7 @@ object HookCache {
         parts += "native 缓存 ${r.purge.files} 个（${kb} KB）"
         if (r.purge.failures > 0) parts += "${r.purge.failures} 个删除失败"
         parts += "装钩登记 ${r.sites} 条已复位"
+        if (r.anchorsCleared) parts += "锚点缓存已清"
         if (r.cacheBridgeCleared) parts += "DexKit 查询缓存已清"
         return "已清除：" + parts.joinToString("、") + "。重启哔哩哔哩后重新扫描锚点"
     }

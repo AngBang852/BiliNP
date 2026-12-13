@@ -7,12 +7,15 @@ import com.bilipnp.app.core.config.ConfigCommandFile
 import com.bilipnp.app.core.config.ConfigReceiver
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HOST_PACKAGE
+import com.bilipnp.app.core.framework.FeatureCapability
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.framework.HostSignature
 import com.bilipnp.app.core.framework.HostVersion
 import com.bilipnp.app.core.framework.ProcessPolicy
 import com.bilipnp.app.core.framework.RunInfo
+import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.resolve.DexWarmUp
+import com.bilipnp.app.core.resolve.GeneratedAnchors
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.adblock.AbConfigFeature
 import com.bilipnp.app.feature.adblock.AdblockFeature
@@ -21,14 +24,11 @@ import com.bilipnp.app.feature.adblock.VipTipFeature
 import com.bilipnp.app.feature.compat.CompatFeature
 import com.bilipnp.app.feature.entry.HostSettingsEntry
 import com.bilipnp.app.feature.home.HomeSearchTextFeature
-import com.bilipnp.app.feature.quality.QualityFeature
-import com.bilipnp.app.feature.roam.FestivalThemeFeature
 import com.bilipnp.app.feature.roam.HomeFeedConvertFeature
 import com.bilipnp.app.feature.roam.HomeFeedFilterFeature
 import com.bilipnp.app.feature.roam.HomeFilterFeature
 import com.bilipnp.app.feature.roam.MinePurifyFeature
 import com.bilipnp.app.feature.roam.MineStyleFeature
-import com.bilipnp.app.feature.picker.HostResultBridge
 import com.bilipnp.app.feature.roam.RoamFeature
 import com.bilipnp.app.feature.sponsor.SponsorFeature
 import io.github.libxposed.api.XposedInterface
@@ -226,7 +226,7 @@ class Module : XposedModule() {
             // 配置与签名闸门在钩子内部延迟判定（见 BottomBarFeature.gateOpen）。
             runCatching { com.bilipnp.app.feature.roam.BottomBarFeature.installEarly(this, cl) }
                 .onFailure { Logger.w("lifecycle", "early bottom install failed: ${it.javaClass.simpleName}") }
-            // 「点击头像跳转我的页」已按用户要求删除，不再早装 AvatarToMineFeature。
+            // 「点击头像跳转我的页」已删除（功能下线）。
             // ★ 2026-10-22 用户：「隐藏的项目会先显示再消失」——
             //   「我的」页三个渲染点钩子（样式 / 入口 / 过滤+净化）原来要等 `DexWarmUp.awaitReady`
             //   （实测 +3.2s）之后才装，而页面首帧可能在那之前就用**未过滤**数据渲染过，
@@ -410,6 +410,21 @@ class Module : XposedModule() {
         // 再试一次远端（onPackageLoaded 时服务可能还未就绪）。
         Prefs.init(ctx)
         note("prefs")
+
+        // ★ 2026-12-13：锚点解析器绑定宿主元信息 + 加载上次的解析缓存。
+        //   必须在任何 feature 装钩之前：缓存键是 hostCode + 宿主签名，
+        //   而签名读取是 PackageManager IPC，不能在每条装钩路径上重复做。
+        //   失败只记日志 —— 解析器退化为「每次走候选链」，功能不受影响。
+        runCatching {
+            AnchorResolver.bind(
+                ctx = ctx,
+                hostCode = code,
+                hostSig = HostSignature.digest(ctx)?.take(16) ?: "nosig",
+                moduleCode = BuildConfig.VERSION_CODE,
+                specVersion = GeneratedAnchors.SPEC_VERSION,
+            )
+        }.onFailure { Logger.w("anchor", "bind failed: ${it.javaClass.simpleName}") }
+        note("anchor")
         // ★ 2026-12-13 真机取证：`SelfMid` 的首选路径是
         //   `BiliAccounts.get(ctx).mid()`（9.21 dexdump 实证存在），但它要 `Prefs.appContext`；
         //   而早装（onModuleLoaded → SpaceHeaderWebHook.install → SelfMid.install）阶段
@@ -450,62 +465,21 @@ class Module : XposedModule() {
             if (cl != null && HookRegistry.FEATURE_ENTRY in allowed) {
                 val t0 = System.currentTimeMillis()
                 if (proc == ProcessPolicy.Proc.MAIN) {
-                    if (HookRegistry.FEATURE_ROAM in allowed) {
-                        runCatching { com.bilipnp.app.feature.adblock.P2pUpload921.install(this, cl) }
-                            .onFailure { Logger.e("hook", "player p2p upload 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.MiniNext921Feature.install(this, cl, version) }
-                            .onFailure { Logger.e("hook", "player mini next 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.PlayerChrome921.install(this, cl) }
-                            .onFailure { Logger.e("hook", "player chrome 9.21 install failed", it) }
-                        // 直播间：手势（禁滑动/双击）、默认原画、禁止自动小窗。
-                        runCatching { com.bilipnp.app.feature.roam.PlayerExperience.installLiveGestures921(this, cl) }
-                            .onFailure { Logger.e("hook", "live gestures 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveRoomQnFeature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "live qn 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveQn921Feature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "live qn 9.21 (ktor) install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveFloatFeature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "live float 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveJson921Feature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "live json 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveWatermark921Feature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "live watermark 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveChrome921.install(this, cl, ctx) }
-                            .onFailure { Logger.e("hook", "live chrome 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveOperating921Feature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "live operating 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveOuterPanel921Feature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "live outer panel 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.KtorLiveQn921Feature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "ktor live qn 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.LiveQnField921Feature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "live qn field 9.21 install failed", it) }
-                        runCatching { com.bilipnp.app.feature.roam.DynGoodsViewFeature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "dyn goods view install failed", it) }
-                        // ★ 2026-12-09：视频补帧（IJKPlayerExternalRender.drawFrame 后置帧混合）。
-                        //   常装钩、开关在拦截器里现查，所以这里不判 Prefs（装钩期它还没 init）。
-                        runCatching { com.bilipnp.app.feature.video.FxMemcFeature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "fx memc install failed", it) }
-                        // ★ 2026-12-09：视频超分（同一锚点 drawFrame 的后置重采样）。
-                        runCatching { com.bilipnp.app.feature.video.FxSrFeature.install(this, cl) }
-                            .onFailure { Logger.e("hook", "fx sr install failed", it) }
-                    }
-                    if (HookRegistry.FEATURE_COMPAT in allowed) {
-                        runCatching { CompatFeature.installDecoder921(this, cl) }
-                            .onFailure { Logger.e("hook", "player decoder 9.21 install failed", it) }
-                    }
-                    if (HookRegistry.FEATURE_ADBLOCK in allowed) {
-                        // 搜索页「移除bilibili热搜榜单 / 移除搜索发现」：okhttp 面 + 宿主数据面。
-                        // ★ 2026-12-04：**不要**在这里单独调 `SearchPurifyPageFeature.install` ——
-                        //   下面 `AdblockFeature.install` 内部的 site45SearchPurifyPage 已经装了它，
-                        //   重复调用会让同一批 ArtMethod 挂两次，触发
-                        //   `DUPLICATE hook id=adblock.45`（真机每次启动 1 条）。
-                        runCatching { com.bilipnp.app.feature.adblock.SearchPurifyHost.installEarly(this, cl) }
-                            .onFailure { Logger.e("hook", "search hide blocks host install failed", it) }
-                        runCatching { com.bilipnp.app.feature.adblock.SearchChrome921.install(this, cl, ctx) }
-                            .onFailure { Logger.e("hook", "search chrome install failed", it) }
+                    // 搜索净化数据面：首帧搜索框/热搜就会读，保留在主线程。
+                        if (HookRegistry.FEATURE_ADBLOCK in allowed) {
+                            // 搜索页「移除bilibili热搜榜单 / 移除搜索发现」：okhttp 面 + 宿主数据面。
+                            // ★ 2026-12-04：**不要**在这里单独调 `SearchPurifyPageFeature.install` ——
+                            //   下面 `AdblockFeature.install` 内部的 site45SearchPurifyPage 已经装了它，
+                            //   重复调用会让同一批 ArtMethod 挂两次，触发
+                            //   `DUPLICATE hook id=adblock.45`（真机每次启动 1 条）。
+                            runCatching { com.bilipnp.app.feature.adblock.SearchPurifyHost.installEarly(this, cl) }
+                                .onFailure { Logger.e("hook", "search hide blocks host install failed", it) }
                     }
                 }
+
+                // ---- 首帧必需（主线程） ----------------------------------------------
+                // 入口 / 我的页 / 首页 tab 与过滤 / 底栏 / 首页卡片标签 / 动态过滤：
+                // 这些在首帧或首屏数据里就会被读到。
                 runCatching { HostSettingsEntry.install(this, cl, ctx) }
                     .onFailure { Logger.e("hook", "entry install failed", it) }
                 runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(this, cl, ctx) }
@@ -519,13 +493,6 @@ class Module : XposedModule() {
                     .onFailure { Logger.e("hook", "mine chrome install failed", it) }
                 runCatching { MinePurifyFeature.install(this, cl) }
                     .onFailure { Logger.e("hook", "mine_purify install failed", it) }
-                // ★ 2026-11-30：用户空间页两项（9.21 入口面补装）。
-                runCatching { com.bilipnp.app.feature.roam.SpaceJsonFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "space json install failed", it) }
-                runCatching { com.bilipnp.app.feature.roam.SpaceFixFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "space fix install failed", it) }
-                runCatching { com.bilipnp.app.feature.roam.SpaceOkRetroHook.install(this, cl) }
-                    .onFailure { Logger.e("hook", "space okretro install failed", it) }
                 // ★ 2026-11-29 目标：首页顶部标签/游戏中心图标/搜索框文字。
                 //   JsonHookFeature 负责 TabResponse（隐藏顶部标签 + 游戏中心 tab）；
                 //   HomeSearchTextFeature 负责搜索胶囊文字；两者都只按开关生效。
@@ -561,35 +528,103 @@ class Module : XposedModule() {
                 // ★ 2026-12-03：杂项保留项（青少年弹窗 / 长按自由复制）也要在 9.21 entryOnly 装上。
                 runCatching { com.bilipnp.app.feature.roam.RoamFeature.installMiscOnly(this, cl) }
                     .onFailure { Logger.e("hook", "misc install failed", it) }
-                // 2026-12-12：音乐播放器探针已移除（用户决定不做；备份见
-                // docs/回退/20261212-music-probe/，结论见 docs/2026-12-12_音乐播放器可行性验证.md）。
-                // ★ 2026-11-29 目标：视频详情页剩余项。
-                runCatching { AdblockFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "video adblock install failed", it) }
-                runCatching { com.bilipnp.app.feature.adblock.PlayerAdBlockFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "player ad block install failed", it) }
-                runCatching { com.bilipnp.app.feature.adblock.VipTipFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "video vip tip install failed", it) }
-                // ★ 2026-12-04：**不要**在这里再单独调 BangumiAdsFeature / DmFeedbackFeature ——
-                //   `AdblockFeature.install()`（上一行）内部的 site41DmFeedback / site45SearchPurifyPage /
-                //   site46BangumiAds 已经把它们装过了。重复调用会让同一批 ArtMethod 被挂第二次，
-                //   触发 `DUPLICATE hook id=adblock.41/45/46`（真机每次启动 3 条），登记被丢弃。
-                runCatching { com.bilipnp.app.feature.roam.CommentCheckFeature.install(this, cl, ctx) }
-                    .onFailure { Logger.e("hook", "video comment check install failed", it) }
-                runCatching { com.bilipnp.app.feature.roam.GifReplyFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "video gif reply install failed", it) }
-                runCatching { com.bilipnp.app.feature.roam.ImageSaveFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "video image save install failed", it) }
-                runCatching { com.bilipnp.app.feature.roam.VideoJsonFeature.install(this, cl) }
-                    .onFailure { Logger.e("hook", "video json install failed", it) }
-                runCatching { com.bilipnp.app.feature.roam.DmPlayerFeature.install(this, cl, legacyAutoNext = false) }
-                    .onFailure { Logger.e("hook", "video dm player install failed", it) }
-                runCatching { com.bilipnp.app.feature.adblock.VideoSpaceControls921.install(this, cl, ctx) }
-                    .onFailure { Logger.e("hook", "video and space controls install failed", it) }
-                Logger.i(
-                    "hook",
-                    "install done: entry-only surface in ${System.currentTimeMillis() - t0}ms",
-                )
+                note("entry-first")
+                val firstMs = System.currentTimeMillis() - t0
+
+                // ---- 非首帧（后台线程） ----------------------------------------------
+                // 直播 / 播放器 / 空间页 / 视频详情 / 搜索界面：只在进入对应页面时才被读到。
+                // 真机实测 entry-only 分支原来在主线程花 1473ms，这里把非首帧面移出。
+                Thread(Runnable {
+                    val d0 = System.currentTimeMillis()
+                    if (proc == ProcessPolicy.Proc.MAIN) {
+                            if (HookRegistry.FEATURE_ROAM in allowed) {
+                                runCatching { com.bilipnp.app.feature.adblock.P2pUpload921.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "player p2p upload 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.MiniNext921Feature.install(this, cl, version) }
+                                    .onFailure { Logger.e("hook", "player mini next 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.PlayerChrome921.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "player chrome 9.21 install failed", it) }
+                                // 直播间：手势（禁滑动/双击）、默认原画、禁止自动小窗。
+                                runCatching { com.bilipnp.app.feature.roam.PlayerExperience.installLiveGestures921(this, cl) }
+                                    .onFailure { Logger.e("hook", "live gestures 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveRoomQnFeature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "live qn 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveQn921Feature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "live qn 9.21 (ktor) install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveFloatFeature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "live float 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveJson921Feature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "live json 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveWatermark921Feature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "live watermark 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveChrome921.install(this, cl, ctx) }
+                                    .onFailure { Logger.e("hook", "live chrome 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveOperating921Feature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "live operating 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveOuterPanel921Feature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "live outer panel 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.KtorLiveQn921Feature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "ktor live qn 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.LiveQnField921Feature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "live qn field 9.21 install failed", it) }
+                                runCatching { com.bilipnp.app.feature.roam.DynGoodsViewFeature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "dyn goods view install failed", it) }
+                                // ★ 2026-12-09：视频补帧（IJKPlayerExternalRender.drawFrame 后置帧混合）。
+                                //   常装钩、开关在拦截器里现查，所以这里不判 Prefs（装钩期它还没 init）。
+                                runCatching { com.bilipnp.app.feature.video.FxMemcFeature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "fx memc install failed", it) }
+                                // ★ 2026-12-09：视频超分（同一锚点 drawFrame 的后置重采样）。
+                                runCatching { com.bilipnp.app.feature.video.FxSrFeature.install(this, cl) }
+                                    .onFailure { Logger.e("hook", "fx sr install failed", it) }
+                            }
+                            if (HookRegistry.FEATURE_COMPAT in allowed) {
+                                runCatching { CompatFeature.installDecoder921(this, cl) }
+                                    .onFailure { Logger.e("hook", "player decoder 9.21 install failed", it) }
+                            }
+                                runCatching { com.bilipnp.app.feature.adblock.SearchChrome921.install(this, cl, ctx) }
+                                    .onFailure { Logger.e("hook", "search chrome install failed", it) }
+                    }
+                    // ★ 2026-11-30：用户空间页两项（9.21 入口面补装）。
+                    runCatching { com.bilipnp.app.feature.roam.SpaceJsonFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "space json install failed", it) }
+                    runCatching { com.bilipnp.app.feature.roam.SpaceFixFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "space fix install failed", it) }
+                    runCatching { com.bilipnp.app.feature.roam.SpaceOkRetroHook.install(this, cl) }
+                        .onFailure { Logger.e("hook", "space okretro install failed", it) }
+                    // 2026-12-12：音乐播放器探针已移除（用户决定不做；备份见
+                    // docs/回退/20261212-music-probe/，结论见 docs/2026-12-12_音乐播放器可行性验证.md）。
+                    // ★ 2026-11-29 目标：视频详情页剩余项。
+                    runCatching { AdblockFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "video adblock install failed", it) }
+                    runCatching { com.bilipnp.app.feature.adblock.PlayerAdBlockFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "player ad block install failed", it) }
+                    runCatching { com.bilipnp.app.feature.adblock.VipTipFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "video vip tip install failed", it) }
+                    // ★ 2026-12-04：**不要**在这里再单独调 BangumiAdsFeature / DmFeedbackFeature ——
+                    //   `AdblockFeature.install()`（上一行）内部的 site41DmFeedback / site45SearchPurifyPage /
+                    //   site46BangumiAds 已经把它们装过了。重复调用会让同一批 ArtMethod 被挂第二次，
+                    //   触发 `DUPLICATE hook id=adblock.41/45/46`（真机每次启动 3 条），登记被丢弃。
+                    runCatching { com.bilipnp.app.feature.roam.CommentCheckFeature.install(this, cl, ctx) }
+                        .onFailure { Logger.e("hook", "video comment check install failed", it) }
+                    runCatching { com.bilipnp.app.feature.roam.GifReplyFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "video gif reply install failed", it) }
+                    runCatching { com.bilipnp.app.feature.roam.ImageSaveFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "video image save install failed", it) }
+                    runCatching { com.bilipnp.app.feature.roam.VideoJsonFeature.install(this, cl) }
+                        .onFailure { Logger.e("hook", "video json install failed", it) }
+                    runCatching { com.bilipnp.app.feature.roam.DmPlayerFeature.install(this, cl, legacyAutoNext = false) }
+                        .onFailure { Logger.e("hook", "video dm player install failed", it) }
+                    runCatching { com.bilipnp.app.feature.adblock.VideoSpaceControls921.install(this, cl, ctx) }
+                        .onFailure { Logger.e("hook", "video and space controls install failed", it) }
+                    Logger.i(
+                        "hook",
+                        "install done: entry-only first=${firstMs}ms " +
+                            "deferred=${System.currentTimeMillis() - d0}ms",
+                    )
+                    // 能力矩阵：后台装完后统计一次（首帧段已在同步段装完）
+                    FeatureCapability.log()
+                    notifyCapabilityWarnings(ctx)
+                }, "bilipnp-deferred").start()
             }
             if (Prefs.bool(Prefs.K_MAINT_TOAST_RUN_INFO)) {
                 toastRunInfo(ctx, code, name)
@@ -665,128 +700,34 @@ class Module : XposedModule() {
         //   菜单入口删了，这条**运行时触发器一并退休** —— 否则旧配置里是 true 的机器
         //   会永远自动跳菜单、而且再没有地方能关掉它。
         //   键 `maint.auto_open_menu` 保留（备份/还原不炸），值不再被读取。
-        if (Prefs.bool(Prefs.K_MAINT_AUTO_OPEN_MENU)) {
-            Prefs.putLocal(Prefs.K_MAINT_AUTO_OPEN_MENU, false)
-            Logger.i("entry", "auto-open menu retired; cleared stale pref")
-        }
-
-        // ---- 批次6：可选的启动运行信息提示（默认关，K_MAINT_TOAST_RUN_INFO）----
-        // 位置有讲究：必须在 entry 装好之后 —— 用户此刻已经能点开菜单，提示内容与事实
-        // 一致（"模块已加载"）。若放在 entry 之前，弹完提示却发现设置里没有入口，
-        // 这条提示就成了谎话。仍然在主线程，Toast 才能弹出来。
-        if (Prefs.bool(Prefs.K_MAINT_TOAST_RUN_INFO)) {
-            toastRunInfo(ctx, code, name)
-        }
-        note("toast")
-        dumpStartup("ok")
-
-        Thread({
-            if (!DexWarmUp.awaitReady(DEX_READY_TIMEOUT_MS)) {
-                Logger.w(
-                    "resolve",
-                    "dexkit not ready within ${DEX_READY_TIMEOUT_MS}ms " +
-                        "(lastError=${DexWarmUp.lastError}); dexkit-backed sites will be MISSED",
-                )
-            }
-            runCatching { registerFeatures(allowed - HookRegistry.FEATURE_ENTRY, ctx) }
-                .onFailure { Logger.e("hook", "registerFeatures failed", it) }
-            Logger.i("hook", HookRegistry.report())
-        }, "bilipnp-hooks").apply { isDaemon = true }.start()
     }
 
     /**
      * 注册业务 Hook。逐 feature × 逐锚点可见，避免聚合计数掩盖缺失（架构评审 A5）。
      */
-    private fun registerFeatures(allowed: Set<String>, ctx: Context) {
-        val cl = hostCl ?: run {
-            Logger.e("hook", "host classloader lost, no feature installed")
-            return
-        }
-
-        // 每个 feature 前后各记一条：DexKit 查询在 32 位进程里是 concurrentQueries=1，
-        // 一旦某个查询卡住，没有这两条日志就无法定位卡在哪一步（实测踩过）。
-        fun install(name: String, body: () -> Unit) {
-            Logger.i("hook", "install start: $name")
-            val t0 = System.currentTimeMillis()
-            runCatching(body).onFailure { Logger.e("hook", "$name install failed", it) }
-            Logger.i("hook", "install done: $name in ${System.currentTimeMillis() - t0}ms")
-        }
-
-        // ★ 顺序有讲究：entry 不依赖 DexKit，且是用户直接可见的功能，
-        // 必须排在 DexKit 重的 feature 之前，否则会被它们的解析耗时拖住。
-        if (HookRegistry.FEATURE_ENTRY in allowed) {
-            install("entry") { HostSettingsEntry.install(this, cl, ctx) }
-        }
-
-        if (HookRegistry.FEATURE_SPONSOR in allowed) {
-            install("sponsor") { SponsorFeature.install(this, cl, ctx) }
-        }
-
-        if (HookRegistry.FEATURE_QUALITY in allowed) {
-            install("quality") { QualityFeature.install(this, cl, ctx) }
-        }
-
-        // 「净化开屏页面」：**已在 onPackageLoaded 早装**（见那里的注释），这里只兜底。
-        // 旧写法 `if (K_ROAM_PURIFY_SPLASH && FEATURE_ADBLOCK !in allowed)` 是死代码 ——
-        // `allowed` 来自 ProcessPolicy.allowedFeatures(proc)，主进程恒为 ALL_FEATURES，
-        // 条件永远不成立；真正生效的只有 adblock 总装里那句 site0，而它要等 DexKit。
-        // 现在 installSplash 自带幂等守卫，重复调用直接返回。
-        install("adblock.splash") { AdblockFeature.installSplash(this, cl) }
-
-        if (HookRegistry.FEATURE_ADBLOCK in allowed) {
-            install("adblock") { AdblockFeature.install(this, cl) }
-            // fastjson JSON 层净化（批1：用户空间/游戏中心/红点/大会员横幅/直播遮罩）
-            install("adblock.json") { JsonHookFeature.install(this, cl) }
-            // 2026-11-06：屏蔽视频详情页的「开通大会员」提示（ViewReply#getVipActive 置空）
-            install("adblock.rm_vip_tip") { VipTipFeature.install(this, cl) }
-            // 2026-11-06：移除首页搜索框内的轮播文字（home.rm_search_text）。
-            //   主装载点已提前到 onPackageLoaded（installEarly，修复首屏竞态）；
-            //   这里只是兜底重试 —— 早装成功时它直接返回，不会重复注册。
-            install("home.rm_search_text") { HomeSearchTextFeature.install(this, cl) }
-        }
-
-        if (HookRegistry.FEATURE_COMPAT in allowed) {
-            install("compat") { CompatFeature.install(this, cl, proc) }
-        }
-
-        if (HookRegistry.FEATURE_ROAM in allowed) {
-            install("roam") { RoamFeature.install(this, cl, ctx) }
-            // 2026-12-09：视频补帧（7.4.0 ~ 9.20 主线）。
-            install("roam.memc") { com.bilipnp.app.feature.video.FxMemcFeature.install(this, cl) }
-            // 2026-12-09：视频超分（7.4.0 ~ 9.20 主线）。
-            install("roam.sr") { com.bilipnp.app.feature.video.FxSrFeature.install(this, cl) }
-            // 2026-11-05：节日主题
-            install("roam.festival") { FestivalThemeFeature.install(this, cl) }
-            // 2026-11-06：宿主内菜单的选图/选字体结果回收（B 站进程没有我们的 Activity）
-            install("picker.host_result") { HostResultBridge.install(this, cl) }
-        }
-
-        // 以下 feature 尚未落地：如实登记"未装"，不得伪装成已装。
-        // ★ 2026-10-13 修正：原式漏减 FEATURE_ENTRY，导致 entry 多出一条
-        //   `- 0 MISSED : feature not yet ported`（与真实的 site 0 撞号），
-        //   真机报告里 [entry] 因此显示 armed=3/5 而实际只有 4 个站点。
-        val pending = allowed - HookRegistry.FEATURE_SPONSOR -
-            HookRegistry.FEATURE_QUALITY - HookRegistry.FEATURE_ADBLOCK -
-            HookRegistry.FEATURE_COMPAT - HookRegistry.FEATURE_ROAM -
-            HookRegistry.FEATURE_ENTRY
-        for (feature in pending) {
-            HookRegistry.register(
-                feature = feature,
-                siteIndex = 0,
-                targetSig = "not-implemented",
-                resolved = false,
-                armed = false,
-                reason = "feature not yet ported",
-            )
-        }
-    }
 
     // ---- 工具 ----------------------------------------------------------------
 
     /**
-     * 启动运行信息提示（批次6）。文案由 [RunInfo] 拼装（纯逻辑、有单测），
-     * 这里只负责取当前开关状态并弹出去；弹不出只记日志，不影响任何功能。
+     * 核心锚点缺失时的提示（2026-12-13 用户定案：「装 + 提示」）。
+     *
+     * 不阻断装钩 —— 拦掉整个 feature 的代价比「部分功能失效」更大，
+     * 而且用户能自己决定要不要降级宿主。只在主进程弹一次，其余进程只留日志。
      */
+    private fun notifyCapabilityWarnings(ctx: Context) {
+        val missing = FeatureCapability.warnings()
+        if (missing.isEmpty()) return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching {
+                Toast.makeText(
+                    ctx,
+                    "哔哩NP：${missing.joinToString("、")} 核心锚点未命中，相关功能可能失效",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
     private fun toastRunInfo(ctx: Context, code: Long, name: String) {
         runCatching {
             val msg = RunInfo.text(

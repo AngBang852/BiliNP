@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">哔哩NP</string>
-    <string name="module_desc">哔哩哔哩增强模块：去广告、画质增强、空降助手（赞助片段跳过）、兼容性修复、漫游能力。当前适配哔哩哔哩 9.21.0（入口先行）/ 9.20.0（完整）。</string>
+    <string name="module_desc">哔哩哔哩增强模块：去广告、画质增强、空降助手（赞助片段跳过）、兼容性修复、漫游能力。当前只适配哔哩哔哩 9.21.0（入口先行）。</string>
 </resources>

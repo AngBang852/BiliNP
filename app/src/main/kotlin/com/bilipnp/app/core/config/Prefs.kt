@@ -18,6 +18,22 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * 验收要求（BLOCKER-3）：每个 key 必须有**明确默认值**，冷启动行为由默认值表
  * 决定，不能依赖"用户改过没有"。
+ *
+ * ## 已下线功能但保留的键（2026-12-13 清理结论）
+ *
+ * 这些键对应的功能已删除（菜单无入口、装钩代码已移入 `docs/回退/`），
+ * 但键本身**保留**：备份协议按字符串键名导出/导入，删键会让旧备份里的值变成
+ * 「未知键」；保留的成本只是一个默认值，收益是旧备份仍能完整往返。
+ *
+ * - 动态页过滤：`K_ROAM_DYN_TYPES_ENABLED` / `K_ROAM_DYN_TOPIC` / `K_ROAM_DYN_UP` /
+ *   `K_ROAM_DYN_UID` / `K_ROAM_DYN_DUR_FILTER` / `K_ROAM_DYN_PLAY_FILTER` /
+ *   `K_ROAM_DYN_LIKE_FILTER` / `K_ROAM_DYN_KW_*`（四项）
+ * - 字幕样式/生成：`K_ROAM_SUBTITLE_STYLE_*`（十一项）/ `K_ROAM_SUBTITLE_GENERATE` /
+ *   `K_ROAM_SUBTITLE_INJECT_T2CN` / `K_ROAM_SUBTITLE_SAVE`
+ * - 播放手势：`K_ROAM_PLAYBACK_SPEED` / `K_ROAM_PINCH_RATIO`
+ * - 会员音频：`K_ROAM_MEMBER_AUDIO`
+ *
+ * **新增功能时不要复用这些键名** —— 旧设备里可能残留 true/自定义值。
  */
 object Prefs {
 
@@ -49,7 +65,7 @@ object Prefs {
     const val K_SPONSOR_SUBMIT = "sponsor.submit"
 
     /**
-     * 空降助手批次3（2026-10-14，上游 BiliSponsorSkip 语义移植）：
+     * 空降助手批次3（2026-10-14，上游 上游 语义移植）：
      * - K_SPONSOR_MIN_SECONDS：最短跳过时长（秒，Int；`activeBy` 过滤语义）；
      * - 通知类：已跳过 / 发现片段（系统 Toast，仅 feat.sponsor+sponsor.net 下才会发生）；
      * - UI 类：标题标签 / 进度条标记（有片段才渲染，默认开 = 跟随上游）；
@@ -206,7 +222,7 @@ object Prefs {
     const val K_ADBLOCK_COMMENT_LEVEL = "adblock.comment.level"       // 数字字符串，"0"=关闭
 
     /**
-     * 屏蔽UP主带货评论（2026-10-16，对齐 BiliRoamingX `Settings.BlockCommentGoods` + `ReplyListBase.needRemove(goods)`）。
+     * 屏蔽UP主带货评论（2026-10-16，对齐 上游 `Settings.BlockCommentGoods` + `ReplyListBase.needRemove(goods)`）。
      *
      * 上游 `ReplyMainList.kt:69` / `ReplyDetailList.kt:31` 把该开关传进评论列表过滤。
      * 判据逐字照抄见 [com.bilipnp.app.feature.adblock.CommentFilter.isGoodsComment]。
@@ -214,7 +230,7 @@ object Prefs {
     const val K_ADBLOCK_COMMENT_GOODS = "adblock.comment.goods"
 
     /**
-     * 屏蔽评论氛围反馈（2026-10-16，对齐 BiliRoamingX `Settings.BlockCommentFeedback` +
+     * 屏蔽评论氛围反馈（2026-10-16，对齐 上游 `Settings.BlockCommentFeedback` +
      * `ReplyMainList.kt:50`：`reply.qoe.type == 3` → `reply.clearQoe()`）。
      *
      * 上游判定用的 `QoeType` 3 = 氛围反馈弹层；本模块只比对数值/枚举名，
@@ -582,7 +598,7 @@ object Prefs {
     const val K_ROAM_DM_NO_SEGMENTED = "roam.dm.disable_segmented_section"
 
     /**
-     * 批次16 · 视频详情页剩余项（上游 BiliRoamingX，2026-10-17）：
+     * 批次16 · 视频详情页剩余项（上游 上游，2026-10-17）：
      * - [K_VIDEO_BLOCK_FAN_GUIDE]：「屏蔽关注UP主引导」。上游 `patches\okhttp\hooks\ViewLikeTriple.kt`
      *   在 `/x/v2/view/like/triple` 的响应里把 `data.prompt` 置 false；7.4.0 dex 里有该 URL
      *   （`str "/x/v2/view/like/triple"` 1 hit），落到本模块的 okhttp 汇聚点改写 JSON。
@@ -916,7 +932,7 @@ object Prefs {
     const val K_ROAM_HIDE_FOLLOW_BUTTON = "roam.hide_follow_button"
 
     /**
-     * 文本折叠控制（2026-10-16，对齐 BiliRoamingX `TextFoldPatch` + `TextFoldFragment`）。
+     * 文本折叠控制（2026-10-16，对齐 上游 `TextFoldPatch` + `TextFoldFragment`）。
      *
      * 上游三个 IntSetting 的默认值 = 宿主默认值（`Constants.DEF_COMMENT_MAX_LINES = 6` /
      * `DEF_DYN_MAX_LINES = 4` / `DEF_DYN_LINES_TO_ALL = 10`）；值等于默认即「不介入」，
@@ -1104,7 +1120,7 @@ object Prefs {
     /**
      * 批次8 · C 区「UPOS / CDN」四项（2026-10-15 第八段）。
      *
-     * 等价于上游 BiliRoamingX 的 `upos_host`（UPOS 服务器设置）与 `prefer_stable_cdn`（加速 CDN 设置），
+     * 等价于上游 上游 的 `upos_host`（UPOS 服务器设置）与 `prefer_stable_cdn`（加速 CDN 设置），
      * 但**不做任何网络代理、不引入自建服务器**：改写全部发生在**本机**的 playurl 响应对象上。
      *
      * - [K_ROAM_UPOS_HOST]：UPOS 主机名（空 = 不替换）。只换 authority，路径与查询串保持原样；
@@ -1209,7 +1225,7 @@ object Prefs {
     const val K_ROAM_LIVE_HIDE_RANK = "roam.live.hide_rank"
 
     /**
-     * 直播间 JSON 净化三键（2026-10-16，对齐 BiliRoamingX `json/JSONPatch.java`）。
+     * 直播间 JSON 净化三键（2026-10-16，对齐 上游 `json/JSONPatch.java`）。
      *
      * 上游实现在 `JSONPatch.java:147/:152`（同一个 `BiliLiveRoomInfo` 分发分支内），
      * 本模块复用现有 fastjson 钩面（见 `feature/adblock/JsonHookFeature.kt` 的 `LIVE_ROOM_INFO` 分支）。
@@ -1301,8 +1317,8 @@ object Prefs {
     /**
      * 「无限试用会员画质」当前记住的会员档（Int，0 = 没选）。
      *
-     * ★ 2026-10-30：按 bili-hook 的路线，解析器侧要读「用户当前选的会员档」。
-     *   bili-hook 用内存静态字段；本模块跨进程/跨播放器实例更稳的做法是落一份到 SP
+     * ★ 2026-10-30：按 上游 的路线，解析器侧要读「用户当前选的会员档」。
+     *   上游 用内存静态字段；本模块跨进程/跨播放器实例更稳的做法是落一份到 SP
      *   （写入口仍然只有 `QualityFeature` 的面板选档记忆，见 `remember`）。
      */
     const val K_ROAM_TRIAL_VIP_DESIRED = "roam.trial_vip_desired"
@@ -1495,7 +1511,7 @@ object Prefs {
     /**
      * 批次8 · C 区「自定义字幕样式」（2026-10-15，**真移植**，上游 `custom_subtitle`）。
      *
-     * 上游 BiliRoamingX `SubtitlePatch.kt:26-94` 直接改字幕画布
+     * 上游 上游 `SubtitlePatch.kt:26-94` 直接改字幕画布
      * `com.bilibili.cron.Canvas`（7.4.0 在 classes.dex，32 方法，已 dexsql 实证）：
      * `measureTextImpl` 换字号/描边/粗体/字体、`drawPath` 头短路去背景、
      * `drawText` 改写填充色与描边色。样式**不能**落宿主 SP（`subtitle_stroke_color` 等

@@ -41,6 +41,12 @@ object Logger {
     private val PLAIN_TAGS = setOf(
         "gate", "lifecycle", "resolve", "config", "hook",
         "entry", "sponsor", "quality", "adblock", "roam", "compat", "ui", "unlock", "unlock.proxy", "unlock.parse", "webui",
+        // 2026-12-13 锚点解析：tag 不在白名单时整条降级成 `<redacted len=.. sha=..>`，
+        // 真机验证看不到 `via=cand0/cache` 与命中类名 —— 而这三项正是适配诊断的核心。
+        // 内容侧仍由下方四条正则兜底（锚点日志只有 id/类名/耗时，不含用户数据）。
+        "anchor",
+        // 2026-12-13 能力矩阵：逐 feature 的 FULL/PARTIAL/NONE 汇总，只含 feature 名与计数。
+        "capability",
         // 2026-12-09 视频补帧：不在这里的话 `fx memc` 会被降级成 `<redacted len=.. sha=..>`，
         // 真机上就看不出装没装上、为什么停 —— 这条通道必须能读原文。
         "fx memc",

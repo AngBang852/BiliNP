@@ -98,7 +98,6 @@ internal object VipTipFeature {
     private const val SIG_PGC = "adblock.rm_vip_tip(pgc playview sanitize)"
 
     /** 番剧简介下方会员条（b1#t0 → null）。 */
-    private const val SIG_INTRO = "adblock.rm_vip_tip(intro vip bar vo)"
 
     private const val VIEW_REPLY = "com.bapis.bilibili.app.view.v1.ViewReply"
 
@@ -109,9 +108,6 @@ internal object VipTipFeature {
     )
 
     /** 番剧简介区「会员条」ViewModel 与它的 VO（混淆名，20261026 版 dex 实测；查不到按 MISSED 降级）。 */
-    private const val INTRO_VM = "com.bilibili.bangumi.ui.page.detail.introduction.vm.b1"
-    private const val INTRO_VO = "com.bilibili.bangumi.vo.g"
-    private const val INTRO_VM_GETTER = "t0"
 
     internal fun enabled(): Boolean =
         Prefs.bool(Prefs.K_MASTER) &&
@@ -126,12 +122,10 @@ internal object VipTipFeature {
             val why = "adblock.rm_vip_tip=false 或总闸关闭（未装钩）"
             register(false, false, why)
             registerPgc(false, false, why)
-            registerIntro(false, false, why)
             return
         }
         installDetail(xp, cl)
         installPgc(xp, cl)
-        installIntroBar(xp, cl)
     }
 
     // ------------------------------------------------------------ ① 视频详情页（原有）
@@ -251,44 +245,6 @@ internal object VipTipFeature {
         return if (ok) 1 else 0
     }
 
-    // ------------------------------------------------------------ ③ 番剧简介会员条
-
-    private fun installIntroBar(xp: XposedInterface, cl: ClassLoader) {
-        val vo = runCatching { cl.loadClass(INTRO_VO) }.getOrNull()
-        if (vo == null) {
-            registerIntro(false, false, "$INTRO_VO (BangumiVipBarVo) not found on host")
-            return
-        }
-        val vm = runCatching { cl.loadClass(INTRO_VM) }.getOrNull()
-        if (vm == null) {
-            registerIntro(false, false, "$INTRO_VM not found on host（混淆名随版本漂移，如实 MISSED）")
-            return
-        }
-        val getter = vm.declaredMethods.firstOrNull {
-            it.name == INTRO_VM_GETTER && it.parameterCount == 0 && it.returnType == vo
-        }
-        if (getter == null) {
-            registerIntro(
-                false, false,
-                "$INTRO_VM#$INTRO_VM_GETTER()$INTRO_VO not resolvable（混淆名随版本漂移，如实 MISSED）",
-            )
-            return
-        }
-        val failure = runCatching {
-            xp.hook(getter)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .setId(HookRegistry.makeId(F, SITE, SIG_INTRO))
-                .intercept { null } // VO 为 null → b1#u1 走 J0(false)，整条不渲染
-        }.exceptionOrNull()
-        registerIntro(
-            true, failure == null,
-            if (failure == null) {
-                "armed on $INTRO_VM#$INTRO_VM_GETTER -> null（u1 对 VO 判空，null 即隐藏会员条）"
-            } else {
-                "hook() failed: ${failure?.javaClass?.simpleName}"
-            },
-        )
-    }
 
     // ------------------------------------------------------------ reply 清洗
 
@@ -358,7 +314,4 @@ internal object VipTipFeature {
         HookRegistry.register(F, SITE, SIG_PGC, resolved, armed, reason)
     }
 
-    private fun registerIntro(resolved: Boolean, armed: Boolean, reason: String) {
-        HookRegistry.register(F, SITE, SIG_INTRO, resolved, armed, reason)
-    }
 }

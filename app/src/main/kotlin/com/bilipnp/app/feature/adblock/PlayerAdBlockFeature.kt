@@ -3,6 +3,7 @@ package com.bilipnp.app.feature.adblock
 import android.view.View
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.util.Logger
 import io.github.libxposed.api.XposedInterface
 
@@ -21,10 +22,13 @@ internal object PlayerAdBlockFeature {
 
     private const val VIEW_REPLY = "com.bapis.bilibili.app.view.v1.ViewReply"
     private const val VIEWUNITE_CM = "com.bapis.bilibili.app.viewunite.v1.CM"
-    private const val PAUSED_PAGE_SERVICE =
-        "com.bilibili.ship.theseus.united.page.pausedpage.PausedPageService"
-    private const val UNDER_PLAYER_SERVICE =
-        "com.bilibili.ship.theseus2.ugc.ad.AndroidUnderPlayerAdService"
+
+    // 2026-12-13 锚点化（anchors/anchors.json）：
+    //   under_player.service -> AndroidUnderPlayerAdService#showAdContainer()
+    //   pause.h0 / pause.e0  -> PausedPageService 的暂停页流程入口与展示判定
+    private const val ANCHOR_UNDER_PLAYER_SERVICE = "adblock.under_player.service"
+    private const val ANCHOR_PAUSE_H0 = "adblock.pause.h0"
+    private const val ANCHOR_PAUSE_E0 = "adblock.pause.e0"
     private const val MENTIONS_REPLY = "com.bapis.bilibili.app.viewunite.v1.KVideoMentionsReply"
     private const val VIDEO_MENTIONS = "com.bapis.bilibili.app.viewunite.common.KVideoMentions"
 
@@ -104,9 +108,8 @@ internal object PlayerAdBlockFeature {
         // 9.21 新版详情页的下方广告容器由 AndroidUnderPlayerAdService 控制；
         // 数据层 cmUnderPlayer 已清空时，这个容器仍可能被 showAdContainer() 显示。
         runCatching {
-            val cls = Class.forName(UNDER_PLAYER_SERVICE, false, cl)
-            val show = cls.declaredMethods.firstOrNull { it.name == "showAdContainer" && it.parameterCount == 0 }
-                ?: return@runCatching
+            val r = AnchorResolver.resolveResult(ANCHOR_UNDER_PLAYER_SERVICE, cl)
+            val show = r?.method ?: return@runCatching
             show.isAccessible = true
             xp.hook(show)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -213,15 +216,13 @@ internal object PlayerAdBlockFeature {
         // 只拦截「开始暂停页流程」h0 和展示判定 e0。
         // 不能拦 requestPausedPage 返回 null：9.21 的 PausedPageService.R 会对结果直接 getData()，
         // 空结果会 NPE 崩溃并留下空白窗口（真机 2026-11-29 已复现）。
-        runCatching {
-            val cls = Class.forName(PAUSED_PAGE_SERVICE, false, cl)
-            for (m in cls.declaredMethods) {
-                val skip = when {
-                    m.name == "h0" && m.parameterCount == 1 -> true
-                    m.name == "e0" && m.parameterCount == 1 && m.returnType == Boolean::class.javaPrimitiveType -> true
-                    else -> false
-                }
-                if (!skip) continue
+        for ((anchorId, expectBool) in listOf(
+            ANCHOR_PAUSE_H0 to false,
+            ANCHOR_PAUSE_E0 to true,
+        )) {
+            val r = AnchorResolver.resolveResult(anchorId, cl)
+            val m = r?.method ?: continue
+            runCatching {
                 m.isAccessible = true
                 val id = HookRegistry.makeId(F, SITE_PAUSE, "pause_ad#${m.name}")
                 xp.hook(m)
@@ -229,17 +230,20 @@ internal object PlayerAdBlockFeature {
                     .setId(id)
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_PAUSE_AD, false)) {
-                            if (m.returnType == Boolean::class.javaPrimitiveType) false else null
+                            if (expectBool) false else null
                         } else {
                             chain.proceed()
                         }
                     }
                 armed++
+            }.onFailure {
+                Logger.w("adblock", "pause_ad hook failed($anchorId): ${it.javaClass.simpleName}")
             }
-        }.onFailure { Logger.w("adblock", "pause_ad service hook failed: ${it.javaClass.simpleName}") }
+        }
         HookRegistry.register(
             F, SITE_PAUSE, "adblock.block_pause_ad", true, armed > 0,
-            reason = if (armed > 0) "PausedPageService triggers suppressed" else "PausedPageService anchors missed",
+            reason = if (armed > 0) "PausedPageService triggers suppressed (anchors: h0/e0)"
+            else "PausedPageService anchors missed",
         )
         if (armed > 0) Logger.i("adblock", "pause_ad hook armed=$armed")
     }

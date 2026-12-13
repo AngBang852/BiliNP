@@ -10,7 +10,7 @@ import android.util.TypedValue
 /**
  * 全应用的设计 token 访问层。
  *
- * **视觉规范全部来自 [XmarkTheme]**（逐值照搬 Xmark-Tools 的 `:root`）：改用 Xmark 的 iOS 系统色、
+ * **视觉规范全部来自 [XmarkTheme]**（逐值照搬 上游 的 `:root`）：改用 Xmark 的 iOS 系统色、
  * 字号阶梯、圆角和弹簧。这里只做三件事：
  *
  * 1. 保留 [UiPrefs] 的用户可调项（强调色、字号倍率、圆角、间距），把默认值指向 Xmark 的值；

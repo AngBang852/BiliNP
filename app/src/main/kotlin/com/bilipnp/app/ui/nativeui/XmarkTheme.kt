@@ -5,7 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 
 /**
- * Xmark-Tools 的设计 token，逐值照搬。
+ * 上游 的设计 token，逐值照搬。
  *
  * 来源：`_upstream/xmark-tools/index.html` 的 `:root`（31–48 行）。它整套色板就是 **iOS 系统色**，
  * 一个自定义色都没有 —— 品牌感完全由玻璃材质承担，不靠配色。本项目照抄这个决定。

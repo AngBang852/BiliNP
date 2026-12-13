@@ -9,7 +9,7 @@ import org.json.JSONObject
  * ## 语义来源：漫游X 整合包的实际实现（逆向取证）
  *
  * 不是猜的。`逆向/哔哩哔哩/逆向工作区/bb_show_dec` 里（整合包 `Bili-v8.99.0-x1.27.4@bb_show`，
- * 模块基线 BiliRoamingX + 自研 `kofua` 包）：
+ * 模块基线 上游 + 自研 `kofua` 包）：
  *
  * - 设置项：`kofua/lp.smali` 第 3889 行 `const-string "disable_comm_skin"`，
  *   紧跟在 `skin`（启用自制主题）之后，类型是布尔开关 `kofua.u5`；

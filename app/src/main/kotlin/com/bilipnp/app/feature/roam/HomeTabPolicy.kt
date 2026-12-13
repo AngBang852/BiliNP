@@ -8,7 +8,7 @@ import com.bilipnp.app.core.config.Prefs
  * ## 上游语义（逐行核对 `integrations/.../patches/json/JSONPatch.java`）
  *
  * - 设置项是**固定 7 项多选**，不是自由文本：
- *   `_scratch_brx/arrays.xml` 的 `biliroaming_home_tab_entries` =
+ *   `上游参考/arrays.xml` 的 `biliroaming_home_tab_entries` =
  *   直播 / 推荐 / 热门 / 番剧 / 影视 / 韩综 / 其它；
  *   `biliroaming_home_tab_values` = `live / promo / hottopic / bangumi / movie / korea / other_tabs`。
  * - 运行期在 `customizeHomeTab`（`JSONPatch.java:466-484`）里对**顶部标签列表**做

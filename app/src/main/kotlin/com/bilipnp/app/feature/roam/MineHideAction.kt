@@ -14,7 +14,7 @@ import com.bilipnp.app.feature.adblock.JsonHookFeature
 /**
  * 「我的页 → 需要隐藏的项目」的动作层（上游 `CustomizeDrawerFragment` + `CheckBoxGroupPreference`）。
  *
- * ## 上游语义（`_biliNP_rev\repos\BiliRoamingX`，逐字）
+ * ## 上游语义（`_biliNP_rev\repos\上游`，逐字）
  *
  * `JSONPatch.customizeMine(AccountMine)` 每解析一次就把可配置项收集进 `drawerItems`：
  * ```

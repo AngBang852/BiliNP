@@ -17,7 +17,7 @@ import io.github.libxposed.api.XposedInterface
 import java.util.WeakHashMap
 
 /**
- * site8：试看/充电说明横幅（源自 bili-part-fix `PreviewNotice`）。
+ * site8：试看/充电说明横幅（源自 上游 `PreviewNotice`）。
  *
  * PlayerUniteFix 兜底拿到试看流时，把服务端的试看说明写成详情页
  * 顶部横幅；充电链接只放行 bilibili 官方域，/h5/upower/pay 重写为

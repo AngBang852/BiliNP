@@ -8,7 +8,7 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.entry.PrefKit
 
 /**
- * 主菜单。结构**逐条照抄 BiliRoamingX（哔哩漫游X 整合包）的 `biliroaming_settings.xml`**。
+ * 主菜单。结构**逐条照抄 上游（哔哩漫游X 整合包）的 `biliroaming_settings.xml`**。
  *
  * 用户 2026-10-16（m00605）定案：
  * 「你就完全按照哔哩漫游x的菜单结构包括菜单项目名称都按他的来，功能不能少只能多。
@@ -18,11 +18,11 @@ import com.bilipnp.app.feature.entry.PrefKit
  * 用户 2026-10-16（m01075）追加三条：
  * 1. 「入口和主菜单和漫游X要一样不需要说明小字。有说明小字的也按照漫游X来」
  *    → 本页**所有行一律不写摘要**（上游根菜单 14 条全部没有 `android:summary`，
- *      见 `_scratch_brx/biliroaming_settings.xml`）；子页摘要由 [MenuKit.alignToUpstream] 统一对齐。
+ *      见 `上游参考/biliroaming_settings.xml`）；子页摘要由 [MenuKit.alignToUpstream] 统一对齐。
  * 2. 「最上面的总开关不需要」→ 已从本页移除；用户 m01185 进一步取消了整个「功能总闸」组的 UI。
  * 3. 顺序问题 → 见 [MenuKit.section] 里的显式 order 说明。
  *
- * ## BiliRoamingX 根菜单原样（14 条 / 5 组，无任何摘要）
+ * ## 上游 根菜单原样（14 条 / 5 组，无任何摘要）
  *
  * ```
  * ①  解锁番剧限制                     → UnlockAreaLimitFragment
@@ -38,7 +38,7 @@ import com.bilipnp.app.feature.entry.PrefKit
  * - 「重启」在本模块是真动作（结束宿主进程，由用户自己重进），不是跳转。
  *
  * 与 10-13 版「一列平铺」和 10-16 版「6 个动作型一级入口」都不同：这一版**唯一**的
- * 一级维度是 BiliRoamingX 的「归属页面」。
+ * 一级维度是 上游 的「归属页面」。
  */
 internal object RootMenu {
 
@@ -94,7 +94,7 @@ internal object RootMenu {
     /**
      * 「重启」：`Process.killProcess(myPid())` 把宿主进程干掉。
      *
-     * 上游 BiliRoamingX 的 `reboot` 也是这个语义（游X 里它同样是一个动作行，不是跳转）。
+     * 上游 上游 的 `reboot` 也是这个语义（游X 里它同样是一个动作行，不是跳转）。
      * 先弹一句提示再延迟 700ms 执行，否则用户看不到任何反馈、会以为菜单点坏了。
      * 不做二次确认 —— 上游没有，而且重进客户端本来就是零成本操作。
      */

@@ -4,9 +4,9 @@ package com.bilipnp.app.feature.adblock
  * 搜索结果**类型维度**过滤的纯逻辑（上游 `SearchAll.filterSearchResult` 的类型部分，逐字对齐）。
  *
  * 上游出处（可再读）：
- * - `_scratch_brx\brx_src\integrations\...\patches\protobuf\hooks\SearchAll.kt:52-81`
- * - 取值表 `_scratch_brx\biliroaming_setting_filter_search_type.xml` +
- *   `_scratch_brx\host_arrays.xml` 的 `biliroaming_search_type_entries` / `_values`（15 组）
+ * - `上游参考源码\integrations\...\patches\protobuf\hooks\SearchAll.kt:52-81`
+ * - 取值表 `上游参考\biliroaming_setting_filter_search_type.xml` +
+ *   `上游参考\host_arrays.xml` 的 `biliroaming_search_type_entries` / `_values`（15 组）
  *
  * 上游原文的两条**类型展开**规则（`SearchAll.kt:53-63`）：
  * ```

@@ -75,4 +75,21 @@ class LoggerRedactionTest {
         assertTrue(Logger.isPlainSafe("ui", "bridge write: ui.blur (int)"))
         assertTrue(Logger.isPlainSafe("config", "applied key=sponsor.min_seconds"))
     }
+
+    /**
+     * 2026-12-13 锚点解析：`id=` 是锚点 id（`adblock.splash.model`），
+     * 不是用户标识；这条诊断必须可读，否则真机看不到 `via=cand0/cache`。
+     */
+    @Test
+    fun `anchor diagnostics stay readable`() {
+        assertTrue(
+            Logger.isPlainSafe(
+                "anchor",
+                "id=adblock.splash.model via=cand0 cls=tv.danmaku.bili.ui.splash.brand.model.BrandShowInfo cost=2ms",
+            ),
+        )
+        assertTrue(Logger.isPlainSafe("anchor", "bind host=9210300 sig=93ba270f5521139e spec=1 cached=0"))
+        // 内容判定仍然兜底：锚点 tag 也不能放过真实标识
+        assertFalse(Logger.isPlainSafe("anchor", "id=adblock.splash.model bvid=BV1xx411c7mD"))
+    }
 }

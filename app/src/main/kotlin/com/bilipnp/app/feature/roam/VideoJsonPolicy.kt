@@ -7,7 +7,7 @@ import org.json.JSONObject
  * 批次16「视频详情页」两个 okhttp JSON 改写项的纯逻辑：
  * 「屏蔽关注UP主引导」与「隐藏活动标签」。
  *
- * 上游出处（`_scratch_brx\brx_src\integrations\app\src\main\java\app\revanced\bilibili\patches\`）：
+ * 上游出处（`上游参考源码\integrations\app\src\main\java\app\revanced\bilibili\patches\`）：
  * - 屏蔽关注UP主引导 —— `okhttp\hooks\ViewLikeTriple.kt`（17 行）：
  *   `shouldHook = Settings.BlockFanGuide() && url.contains("/x/v2/view/like/triple") && status.isOk`；
  *   `hook` = `response.toJSONObject().apply { optJSONObject("data")?.put("prompt", false) }.toString()`。

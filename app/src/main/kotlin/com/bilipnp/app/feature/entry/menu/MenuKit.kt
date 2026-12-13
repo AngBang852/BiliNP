@@ -27,9 +27,9 @@ internal object MenuKit {
 
     // ---- 子页路由 id（写进 ARG_FEATURE）----------------------------------------
     //
-    // ★ 2026-10-16 用户 m00605 定案：菜单结构与条目名**完全照 BiliRoamingX（哔哩漫游X 整合包）**，
-    //   所以路由 id 直接采用 BiliRoamingX 那 47 个 Preference XML 里的 `android:key`，
-    //   一页对一页、一一可追溯（`_scratch_brx/BiliRoamingX-菜单全清单.txt`）。
+    // ★ 2026-10-16 用户 m00605 定案：菜单结构与条目名**完全照 上游（哔哩漫游X 整合包）**，
+    //   所以路由 id 直接采用 上游 那 47 个 Preference XML 里的 `android:key`，
+    //   一页对一页、一一可追溯（`上游参考/上游-菜单全清单.txt`）。
     //   例外只有一个：`PAGE_SPONSOR` 是历史 id（不能改，已存在的 Fragment extras 里写的是它）。
 
     const val PAGE_PLAYER = "customize_player"
@@ -47,7 +47,7 @@ internal object MenuKit {
     /**
      * 「播放器 → 视频补帧」子页（2026-12-09）。
      *
-     * 不复用上游 key：BiliRoamingX 没有这一项，它是本模块自己的功能，
+     * 不复用上游 key：上游 没有这一项，它是本模块自己的功能，
      * 用独立 id 才不会与上游将来新增的同名 key 撞车。
      */
     const val PAGE_FX_MEMC = "fx_memc"
@@ -835,7 +835,7 @@ internal object MenuKit {
     }
 
     /**
-     * 把整页的小字统一对齐到上游 BiliRoamingX（用户 m01075-1：「有说明小字的也按照漫游X来」）。
+     * 把整页的小字统一对齐到上游 上游（用户 m01075-1：「有说明小字的也按照漫游X来」）。
      *
      * 逐行读 `getTitle()`，命中 [UPSTREAM_SUMMARY] 就用上游摘要覆盖 —— 上游没有摘要的条目
      * （表里值为空串）会被清空，本模块自己加的说明小字因此全部消失，与游X 一致。
@@ -881,7 +881,7 @@ internal object MenuKit {
         // matched = 命中上游摘要表的行数（= withSummary + cleared）。
         // ★ 之前只打 "summaries=$hits cleared=$cleared"，看到 summaries=0 会误判成
         //   「一行都没匹配上」—— 实际上根菜单命中的 17 行在上游 XML 里本来就没有
-        //   android:summary（BiliRoamingX 的 biliroaming_settings.xml 全部无小字），
+        //   android:summary（上游 的 biliroaming_settings.xml 全部无小字），
         //   所以正确结果就是 cleared=17 / withSummary=0。
         Logger.i(
             "entry",
@@ -965,7 +965,7 @@ internal object MenuKit {
     /**
      * 「漫游X 里有、本模块还没做」的占位行。
      *
-     * 用户 m00605 定案：菜单完全照 BiliRoamingX 铺，「功能不能少只能多」「没有实现的项目也放上去，
+     * 用户 m00605 定案：菜单完全照 上游 铺，「功能不能少只能多」「没有实现的项目也放上去，
      * 后面再实现」。所以这些条目必须出现在菜单里，但**不能**做成可点的开关 ——
      * 可点却没人读的键就是评审 2.2 抓出来的「僵尸开关」（`roam.subtitle_save` / `roam.live_qoe` /
      * `sponsor.submit`），用户点完既没反馈也没效果，比不显示更糟。

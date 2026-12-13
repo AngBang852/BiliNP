@@ -1,9 +1,9 @@
 package com.bilipnp.app.feature.entry.menu
 
 /**
- * BiliRoamingX（哔哩漫游X）各设置条目的**官方摘要文本**，标题 → 摘要。
+ * 上游（哔哩漫游X）各设置条目的**官方摘要文本**，标题 → 摘要。
  *
- * 由 `_scratch_brx/BiliRoamingX-菜单全清单.txt` 机械生成（47 个 Preference XML + host_strings.xml）。
+ * 由 `上游参考/上游-菜单全清单.txt` 机械生成（47 个 Preference XML + host_strings.xml）。
  * 空字符串 = 上游该条目**没有**摘要 —— 此时本模块也不显示小字。
  *
  * 用户 2026-10-16 定案：「入口和主菜单和漫游X要一样不需要说明小字。有说明小字的也按照漫游X来。」

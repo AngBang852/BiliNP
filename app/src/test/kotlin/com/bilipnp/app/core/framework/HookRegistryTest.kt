@@ -90,10 +90,57 @@ class HookRegistryTest {
     }
 
     @Test
-    fun `report lists every feature even when empty`() {
+    fun `report on empty registry is just the summary`() {
         val report = HookRegistry.report()
-        for (f in HookRegistry.ALL_FEATURES) {
-            assertTrue(report, report.contains("[$f]"))
-        }
+        assertTrue(report, report.startsWith("hook report: armed=0/0"))
+        assertFalse(report, report.contains("["))
+    }
+
+    /**
+     * 2026-12-13 日志收敛：`report()` 被 50+ 个 feature 各调一次，
+     * 改为「只输出自上次以来新增的条目」——每条只出现一次，避免刷屏与超长降级。
+     */
+    @Test
+    fun `report emits each entry only once`() {
+        HookRegistry.register("adblock", 47, "sig", true, true, "first")
+        assertTrue(HookRegistry.report().contains("first"))
+
+        HookRegistry.register("adblock", 48, "sig", true, true, "second")
+        val second = HookRegistry.report()
+        assertTrue(second, second.contains("second"))
+        assertFalse(second, second.contains("first"))
+
+        assertFalse(HookRegistry.report().contains("second"))
+    }
+
+    // ---- 2026-12-13 结构化 reason：能力矩阵的输入 ----------------------------
+
+    @Test
+    fun `structured reasons land in statsByKind`() {
+        HookRegistry.register("adblock", 47, "sig", false, false, HookRegistry.Reason.noClass("X"))
+        HookRegistry.register("adblock", 48, "sig", false, false, HookRegistry.Reason.noMethod("Y#z"))
+        HookRegistry.register("adblock", 49, "sig", true, true, HookRegistry.Reason.armed("ok"))
+
+        val byKind = HookRegistry.statsByKind()
+        assertEquals(1, byKind[HookRegistry.ReasonKind.NO_CLASS] ?: 0)
+        assertEquals(1, byKind[HookRegistry.ReasonKind.NO_METHOD] ?: 0)
+        assertEquals(1, byKind[HookRegistry.ReasonKind.ARMED] ?: 0)
+    }
+
+    @Test
+    fun `string overload classifies armed vs raw`() {
+        HookRegistry.register("adblock", 50, "sig", true, true, "plain")
+        HookRegistry.register("adblock", 51, "sig", false, false, "plain miss")
+
+        val byKind = HookRegistry.statsByKind()
+        assertEquals(1, byKind[HookRegistry.ReasonKind.ARMED] ?: 0)
+        assertEquals(1, byKind[HookRegistry.ReasonKind.RAW] ?: 0)
+    }
+
+    @Test
+    fun `report summary carries missed kinds`() {
+        HookRegistry.register("adblock", 52, "sig", false, false, HookRegistry.Reason.noClass("X"))
+        val report = HookRegistry.report()
+        assertTrue(report, report.contains("missed=NO_CLASS:1"))
     }
 }

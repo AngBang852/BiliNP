@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - 设置层：[RoamSettings] 8 开关（默认关）+ 红线回归测试…
  * - 行为…site1…*抑制直播间自动小…* —…DexKit 字符串锚…
  *   `"live_float_window_is_open"` + `"bundle_key_player_params_controller_enable_live_window_play"`
- *   （BiliRoamingX `LiveRoomSetFloatWindowFingerprint` 语义；两串已实测存在…
+ *   （上游 `LiveRoomSetFloatWindowFingerprint` 语义；两串已实测存在…
  *   7.4.0 …classes.dex / classes16 / classes17），命中 `(Z)V` 设定方法后，
  *   开关开启时把入参强制改…false（等价于上游"跳过调用"）…
  *
@@ -95,275 +95,6 @@ object RoamFeature {
             stored = runCatching { Prefs.bool(toggle.key, toggle.default) }.getOrNull(),
         )
 
-    fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
-        // 2026-10-22：install 必须幂等 —— 真机日志出现过 `hook: install start: roam` 之后
-        //   **同一进程内再次执…*（`DUPLICATE hook id=roam.128...`），第二次注册会与第一次的
-        //   hook id 冲突，导致从 site 56 起的 install 全部被跳过（反应在报告里就是
-        //   armed=11/35 …site 53/55/56…一条都没有）…
-        if (!installGuard.compareAndSet(false, true)) {
-            Logger.w("roam", "install() re-entered, skipped (already installed)")
-            return
-        }
-        // ---- site 0：设置层 ------------------------------------------------------
-        HookRegistry.register(
-            feature = F,
-            siteIndex = 0,
-            targetSig = "RoamSettings(settings-layer)",
-            resolved = true,
-            armed = false,
-            reason = "settings layer landed (8 toggles, default off, red-line regression test)",
-        )
-
-        // ---- site 1：live_float 行为钩（DexKit，后台解析） ------------------------
-        resolveLiveFloatAsync(xp, cl)
-
-        // ---- site 5：home_filter 行为钩（pegasus JSON 入参过滤…------------------
-        installHomeFilter(xp, cl, appContext)
-
-        // ---- site 8：dyn_filter 净化动态（DynamicMoss.dynAll，classes11 实测…-----
-        installDynFilter(xp, cl)
-
-        // ---- site 9：hot_filter 热门净化三件套（PopularMoss.list，classes12 实测…--
-        installHotFilter(xp, cl)
-
-        // ---- site 2：playback_speed「记忆」半边（3 个字符串锚点已核验） ------------
-        // 播放器设置已移除记忆倍速，旧导入值不再触发安装。
-
-        // ---- site 3..6 其余开关如…MISSED（home_filter 已上移为 site5 实装…------
-        // site3 = roam.comment_copy…*批次7 已落…*，但上游三条复制类锚点在 7.4.0 全部不可…
-        // （`CommentMoreMenuItemHolder`/`comment3` …dex 字节扫描 0 命中、槽位表类名不一致）…
-        // 因此等价重建…*框架级剪贴板汇聚…+ 调用栈分…* ……CopyGuardFeature（site27/28/29）…
-        // 上游 site3 号位的历史登记（opcode 指纹 MISSED）随之关闭，不重复占号…
-        HookRegistry.register(F, 4, "roam.subtitle_save", false, false,
-            "MISSED (UI row removed 2026-10-16): upstream SubtitleImportSavePatch needs settings-resource injection + widget fingerprints; pending anchor audit")
-        HookRegistry.register(F, 6, "roam.live_qoe", false, false,
-            "MISSED (UI row removed 2026-10-16): upstream 'block live room qoe popup' commit; fingerprint not yet located in BiliRoamingX tree; pending anchor audit")
-
-        // ---- 批次4 site10..15：播放体验（PlayerExperience，锚…7.4.0 实测…-------
-        PlayerExperience.install(xp, cl)
-
-        // ---- 批次5 site16..19+MISSED：界面美化（RoamUiBeautify，锚…7.4.0 实测…--
-        RoamUiBeautify.install(xp, cl)
-
-        // ---- 批次5 site22：进入视频页自动点赞（AutoLikeFeature，7.4.0 替代数据面） -
-        // 自动点赞已按用户要求删除，不再安装 AutoLikeFeature。
-
-        // 批次5 site25「点击首页头像跳转我的」已按用户要求删除，不再安装。
-
-        // ---- 批次7 site27..29：复制治理（CopyGuardFeature，框架锚…+ 栈分类） --------
-        CopyGuardFeature.install(xp, cl)
-
-        // ---- 批次7 site30..31：在外部浏览器打开链接（LinkOpenFeature，框架锚点） -----
-        // 2026-12-11 site250..251：链接可直接点击（View 面 + Compose 面），钩内现查开关。
-        runCatching { LinkClickableFeature.install(xp, cl) }
-            .onFailure { Logger.e("roam", "link_clickable install failed", it) }
-        // 2026-12-11 site254：长按封面保存封面（首页更多菜单里的原生按钮）。
-        runCatching { CoverSaveFeature.install(xp, cl) }
-            .onFailure { Logger.e("roam", "cover_save install failed", it) }
-
-        LinkOpenFeature.install(xp, cl)
-
-        // ---- 2026-11-08：装扮相关四…----
-        Logger.i("roam", "roam install: K10 reach garb")
-        // …每一项都必须 runCatching 包住：它们任一抛异常都会中断本函数…
-        //   后面「启动图 / 启动 Logo」等段落就整段不执行（真机出现过这个事故）…
-        runCatching { GarbPageFeature.install(xp, cl) }
-            .onFailure { Logger.w("roam", "garb_page install failed: " + it.javaClass.simpleName) }
-        runCatching { SkinJsonFeature.install(xp, cl) }
-            .onFailure { Logger.w("roam", "skin_json install failed: " + it.javaClass.simpleName) }
-        runCatching { GarbHookFeature.install(xp, cl) }
-            .onFailure { Logger.w("roam", "garb_hook install failed: " + it.javaClass.simpleName) }
-        runCatching { GarbAutoCapture.install(xp, cl) }
-            .onFailure { Logger.w("roam", "garb_capture install failed: " + it.javaClass.simpleName) }
-        runCatching { GarbBridgeCapture.install(xp, cl) }
-            .onFailure { Logger.w("roam", "garb_bridge install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-11-09：主题颜色页「自定义颜色…---
-        //   不再动任何图…勾选（共享 drawable，改一次连累全表）…
-        //   只改文字 + 记录一条诊断日志，用来定位 adapter …BiliSkin 数据访问器…
-        runCatching { ThemeStoreCustomColor.install(xp, cl) }
-            .onFailure { Logger.w("roam", "theme_store_color install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-11-09：主题商店页让路（否则调色板读不到颜色） ----
-        runCatching { ThemeStoreGuard.install(xp, cl) }
-            .onFailure { Logger.w("roam", "theme_store install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-11-09：头像挂件接管（PendantAvatarFrameLayout#w 是宿主唯一入口…----
-        runCatching { PendantFeature.install(xp, cl) }
-            .onFailure { Logger.w("roam", "pendant install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-11-13：空间头图（7.4.0 的 JSON 改写钩子对空间页不生效，改图片层） ----
-        runCatching { SpaceCoverImageHook.install(xp, cl) }
-            .onFailure { Logger.w("roam", "space_cover install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-12-07：9.21 空间页是 H5（HiloWebView），原生锚点不存在，改网页层替换 ----
-        runCatching { SpaceHeaderWebHook.install(xp, cl) }
-            .onFailure { Logger.w("roam", "space_cover_web install failed: " + it.javaClass.simpleName) }
-
-        // ---- 2026-12-11：评论背景 / 点赞效果 / 加载动画 / 进度条已整体下线 ----
-        //   `CommentBgLocalHook` / `LocalGarbImageHook` / `SvgaLocalHook` / `LocalGarbAssets`
-        //   已删除；评论区只剩头像挂件需要联动，单独拆成 `CommentPendantLocalHook`。
-        runCatching { CommentPendantLocalHook.install(xp, cl) }
-            .onFailure { Logger.w("roam", "comment_pendant install failed: " + it.javaClass.simpleName) }
-
-        // ---- 批次7 site32：图片长按保存（ImageSaveFeature，宿…ImageFragment 锚点…--
-        ImageSaveFeature.install(xp, cl)
-
-        // ---- 批次7 site33：导出已下载视频（VideoExportFeature，框…Activity.onActivityResult…--
-        VideoExportFeature.install(xp, cl)
-
-        // ---- 批次7 site34..35：自定义同时缓存数（DownloadThreadFeature，宿…n.b() + 下载页会员门槛） --
-        DownloadThreadFeature.install(xp, cl)
-
-        // ---- 批次8 A …site37..39：下载权…+ 小窗（DownloadRightsFeature，宿主判定入口） --
-        DownloadRightsFeature.install(xp, cl)
-
-        // 批次8 site40「添加其他地区番剧/影视/韩综」已按用户要求删除，不再安装。
-
-
-        // ---- 批次36 site59..61：无限试用会员画质（TrialVipFeature，playurl 响应上放开会員流） --
-        // 2026-10-30 用户：「开了无限试用会员画质也应该生效」—…这一项此前压根没实现…
-
-        // ---- 批次36 site66..68：开启会员音频（MemberAudioFeature，杜比能力位 + Hi-Res needVip…--
-        // 2026-10-30 用户：「杜比音效启用不了？能不能和会员画质一样加个开关实现会员音频」「还…Hi-Res…
-
-        // ---- 批次8 D …site42：推荐封面比例（CoverRatioFeature，宿主比例应用处…--------
-        CoverRatioFeature.install(xp, cl)
-
-        // ---- 批次8 D …site43：自定义底栏（BottomBarFeature，tabData.bottom 过滤…----
-        // 2026-10-19：第三个参数是读宿主 tab 缓存（home_tab_v2.data）用…Context —…设置页候…
-        // 不能只依赖运行期捕获（宿主冷启动常走磁盘缓存、不…a#k），…BottomBarFeature 类注释…
-        BottomBarFeature.install(xp, cl, appContext)
-
-        // ---- site173：底栏「隐藏关注直播头像」（BottomTabLiveAvatarFeature）----
-        BottomTabLiveAvatarFeature.install(xp, cl)
-
-        // ---- 批次8 D …site44：自定义主题色（ThemeColorFeature，宿主主题取色器…------
-        ThemeColorFeature.install(xp, cl)
-
-        // ---- 批次8 C …site46：字幕控制（SubtitleConfigFeature，播放器设置读取点） ----
-
-        // ---- 批次8 D …site47：启用隐藏功能总闸（HiddenGateFeature，无钩子，只登记状态） ----
-        HiddenGateFeature.install(xp, cl)
-
-        // ---- 批次8 C …site48：自定义字幕样式（SubtitleStyleFeature，libbili cron 字幕画布…--
-
-        // ---- 批次8 C …site49：生成简中字幕（SubtitleInjectFeature，DMMoss.dmView 回包…----
-
-        // ---- 批次8 C …site50：UPOS / CDN 四项（UposFeature，playurl 回包改线路） ----
-        UposFeature.install(xp, cl)
-
-        // ---- 批次8 第八…site51：强制旧版直播间样式（LiveRoomLegacyFeature…----
-        LiveRoomLegacyFeature.install(xp, cl)
-
-        // 过滤渐变色弹幕已按用户要求删除，不再安装 BlockColorfulFeature。
-
-        // ---- 批次8 第八…site54：启动图与启…Logo（SplashFeature…----
-        Logger.i("roam", "roam install: reach splash section")
-        Logger.i("roam", "install-enter: splash")
-        SplashFeature.install(xp, cl, appContext)
-        Logger.i("roam", "install-leave: splash")
-
-        // ---- 2026-11-08 site150：自定义启动页覆盖层（系…SplashScreen 应用侧兜底） ----
-        runCatching { SplashOverlayFeature.install(xp, cl) }
-            .onFailure { Logger.w("roam", "splash_overlay install failed: " + it.javaClass.simpleName) }
-
-        // ---- 批次8 第八…site55：解除播放限制（PlayLimitFeature，playurl 回包…PlayAbilityConf.show_…----
-        Logger.i("roam", "install-enter: play_limit")
-        // 解除播放限制已按用户要求删除，不再安装 PlayLimitFeature。
-        Logger.i("roam", "install-leave: play_limit")
-
-        // ---- 批次8 第九…site56：强制开启番剧评论弹幕（ForceCommentFeature，分…rights bean 构造器…--
-        ForceCommentFeature.install(xp, cl)
-
-
-
-        // ---- 批次9 site70..：把宿主零参 boolean getter 恒置为常量的一族（表驱动，…ProtoGateFeature…----
-        ProtoGateFeature.install(xp, cl)
-
-        // ---- 批次10 site90：复制 UID 去前缀已按用户要求删除（2026-11-30），不再安装 UidCopyFeature。 ----
-
-        // ---- 批次11 site91..93：文本折叠控制（ReplyControl#getMaxLine /
-        //      EllipsizingTextView#setMaxLines / #setLineToAllCount，见 TextFoldFeature…----
-        TextFoldFeature.install(xp, cl)
-
-        // ---- 批次12 site94：允许非会员上传 GIF（okhttp 响应…JSON 改写，见 GifReplyFeature…----
-        GifReplyFeature.install(xp, cl)
-
-        // …2026-10-22 用户定案：「关注页」只留「按类型过滤」「按关键词过滤」，
-        //   原批…3 的动态标签栏八项（DynTabFeature，site59..63）整块下线并删除实现…
-
-        // ---- 批次14 site64..66：首…JSON 面六项（PopularMoss.list / BaseTMApiParser.d /
-        //      fastjson …RecommendModeGuidanceConfig，见 HomeFilterFeature…----
-        HomeFilterFeature.install(xp, cl)
-        // ---- 批次35 site133：首页推荐过滤的 **brpc …*（真机首屏走这条；JSON 面见 site5…---
-        HomeFeedFilterFeature.install(xp, cl, appContext)
-
-        // ---- site136：首…feed 过滤…*真正着力点**（pegasus `convert(Object)`，老漫游同款）----
-        HomeFeedConvertFeature.install(xp, cl, appContext)
-
-        // ---- site137：「我的页样式」在**渲染…*强制（解析出口只赢得第一帧，会被刷新覆盖…---
-        MineStyleFeature.install(xp, cl)
-
-        // ---- site138：「我的」页的模块菜单入口（老漫游同款位置；图标用用户提供的图）----
-        MineEntryFeature.install(xp, cl, appContext)
-
-        // ---- site139/140：「我的」页三件净化（净化红…/ 移除大会员横…/ 屏蔽活动条）----
-        // …2026-10-21：这三项原先挂在 fastjson 面上（JsonHookFeature.dispatch …ACCOUNT_MINE 分支），
-        //   …7.4.0 …AccountMine …prostschema 生成类…*不走 fastjson** …钩子永不触发、开关点了没反应…
-        //   现在改挂在「我的」页 holder 的渲染点（M0 / d2），…MinePurifyFeature 类注释…
-        MinePurifyFeature.install(xp, cl)
-        MineV2Purify.install(xp, cl)
-
-        // ---- site135：修复分区页（接口地址改写，开…+ 可填 host/path…---
-        // 2026-11-05：「解锁番剧」整页重做，旧的 RegionFixFeature（反代改写）已删…
-
-        // ---- 批次15 site67..72：弹幕与播放…protobuf 面六项（DMMoss.dmSegMobile/dmView…
-        //      PlayURLMoss.playConf、ViewMoss.continuousPlay/viewProgress，见 DmPlayerFeature…----
-        DmPlayerFeature.install(xp, cl)
-
-        // ---- 批次16 site100/101：视频详情页 okhttp JSON 面两项（like/triple …data.prompt…
-        //      番剧 season …activity_tab，见 VideoJsonFeature…----
-        VideoJsonFeature.install(xp, cl)
-
-        // ---- 批次16 site104：竖屏模式视频过滤（StoryFeedResponse.getItems …goto 类型过滤…----
-        StoryFilterFeature.install(xp, cl)
-
-        // ---- 批次17 site105：用户空间页 okhttp JSON 面一…
-        //      …x/v2/space 响应…data.hidden_attribute，见 SpaceJsonFeature…----
-        SpaceJsonFeature.install(xp, cl)
-
-        // ---- 批次18 site106：数量精确展示（宿主 com.bilibili.base.util.NumberFormat…----
-        NumberFormatFeature.install(xp, cl)
-        // 批次19：不锁定屏幕旋转方向（site 107 响应侧看 dash 宽高，site 108 追踪详情页实例）----
-        // 不锁定屏幕旋转方向已按用户要求删除，不再安装 NolockOrientationFeature。
-        // 批次20：报告评论审查结果（site 110 观察 POST /x/v2/reply/add，再…ReplyMoss 回查…---
-        CommentCheckFeature.install(xp, cl, appContext)
-        // ★★★ 2026-12-09 表情功能整体删除（用户决定）——
-        //   9.21 dex 里 `IMInputView$k#a(List,boolean,boolean)` 只有接口自身、零实现类
-        //   （DexKit 全 dex 扫描实证），「点表情直接发出去」客观不可能。
-        //   原来的 site 142（长按面板）/ site 147（发图链路取证）一并移除。
-        //   备份：`_scratch/backup-20261209-emote-remove/`
-        // 批次21：默认原画（site 111 直播取流重签 qn=10000 + 只留最…codec；签名走宿主 LibBili…---
-        LiveRoomQnFeature.install(xp, cl)
-        LiveFloatFeature.install(xp, cl)
-        // 批次22：修复UP主空间（site 112 空间接口 code!=0 时用公开账号卡重建，不需要签名）----
-        SpaceFixFeature.install(xp, cl)
-        SpaceOkRetroHook.install(xp, cl)
-        // 批次23：长按播放速度（site 113 长按手势打时间戳 + r0#b(F) 就近替换 2x/3x…---
-        // 批次24：调整显示大小（site 114 钩框…Resources#getDisplayMetrics，按比例…density…---
-        DisplayScaleFeature.install(xp)
-        // 批次26：翻译服务提供商（site 116 …okhttp …zh_converter=en2cn 的字幕响应，逐行译中文）----
-        // 批次27：本地保存泰区视频播放进度（site 117 只看不改，记录进 roam.th.history.<sid>…---
-        ThaiHistoryFeature.install(xp, cl)
-        // 批次28：禁止自动订阅合集（site 118 拦收藏请求体，把 subscribe …0…---
-        // 禁止自动订阅合集已按用户要求删除，不再安装 FavSubscribeFeature。
-        // 批次29：外部视频下载器（site 119 菜单点击 + 120 播放地址缓存…---------------
-        ExternalDownloaderFeature.install(xp, cl, appContext)
-        // 批次30：重定义双指缩放手势（site 121 捕获播放…+ 122/123/124 手势三方法）------
-        // 批次31：导入及保存字幕（site 125 供料 + 126 dmView 注入 + 127 落盘…-------------
-        SubtitleImportFeature.install(xp, cl, appContext)
-    }
 
     /**
      * home_filter：与去广告同锚点（`BaseTMApiParser` …`(JSONArray)->List` 方法），
@@ -494,25 +225,11 @@ object RoamFeature {
      * 9.21 entryOnly 分支原先只调 [installDynFilterOnly]，`RoamUiBeautify` /
      * `CopyGuardFeature` 都没有安装点 —— 菜单里开关能点，但钩子从未装上。
      *
-     * ## ★ 2026-12-04 下线功能清理记录（改代码 / 复查前先读这段）
+     * ## 2026-12-04 下线功能清理
      *
-     * `install()` 里有多处「只有注释、没有 install 调用」的位置，它们**不是漏接线**，
-     * 而是功能已由用户明确删除。2026-12-04 已把这些实现整份移除：
-     *
-     * | 已删除的源文件 | 功能 | 判定依据 |
-     * | --- | --- | --- |
-     * | `roam/TrialVipFeature.kt` | 无限试用会员画质 | 2026-12-02 删除「解锁会员画质」三项 |
-     * | `roam/MemberAudioFeature.kt` + `MemberAudioPolicy.kt` | 会员音频 | 同上；菜单键无引用 |
-     * | `roam/SubtitleConfigFeature.kt` + `SubtitleConfigPolicy.kt` | 字幕语言控制 | 菜单键无引用 |
-     * | `roam/SubtitleStyleFeature.kt` + `SubtitleStyleAction.kt` + `entry/menu/SubtitleStyleMenu.kt` | 自定义字幕样式（整页无入口） | `SubtitleStyleMenu` 全仓无引用 |
-     * | `roam/SubtitleInjectFeature.kt` + `SubtitleInjectPolicy.kt` | 生成简中字幕 | 菜单键无引用 |
-     * | `roam/SubtitleTranslateFeature.kt` + `SubtitleTranslatePolicy.kt` | 字幕翻译 | 菜单键无引用 |
-     * | `roam/PlaybackSpeedFeature.kt` + `PlaybackSpeedPolicy.kt` | 记忆倍速 | `K_ROAM_PLAYBACK_SPEED` 菜单无引用 |
-     * | `roam/PinchRatioFeature.kt` + `PinchRatioPolicy.kt` | 双指缩放 | `K_ROAM_PINCH_RATIO` 菜单无引用 |
-     * | `roam/LongPressSpeedFeature.kt` + `LongPressSpeedPolicy.kt` | 长按倍速 | `K_ROAM_LONG_PRESS_SPEED` 菜单无引用 |
-     * | `roam/DynTypeAction.kt` | 动态页类型多选弹窗 | 随动态页过滤下线 |
-     * | `entry/menu/DynKeywordMenu.kt` | 动态页关键词子页 | 同上 |
-     * | `compat/CommentImageFix` / `SmallStationPostFix` / `UgcSeasonMultipartFix` / `WatchLaterFix` | 四项兼容修复 | `CompatFeature` 内已有删除注释 |
+     * `install()` 里多处「只有注释、没有 install 调用」的位置不是漏接线，是功能已删除。
+     * 完整清单与回退见 `docs/回退/20261204-清理下线功能/`（47 个文件）。
+     * 2026-12-13 起 `install()` 本身也已随「只适配 9.21」删除，本段只解释历史空位。
      *
      * **函数体已删、常量保留**：`PlayerExperience.installNoLongPressSpeed`（site13）、
      * `DmPlayerFeature.armAiSubtitle` / `armSegmented` —— 常量仍被 `PlayerExperienceTest` /
@@ -539,7 +256,9 @@ object RoamFeature {
         // entryOnly 模式下主 install() 不跑，空间 JSON 通道也就没人装 ——
         // 这里补上 okretro 出口（它的拦截器每次现查开关，改完免重启）。
         runCatching { SpaceOkRetroHook.install(xp, cl) }
-        FestivalThemeFeature.install(xp, cl)
+        // 2026-12-13：FestivalThemeFeature 已随「只适配 9.21」下线（该类零调用，
+        // 9.21 entryOnly 也不跑主 install）。节日主题的字段剥离仍由
+        // SpaceJsonPolicy 里的 FestivalThemePolicy 生效。
     }
 
     private fun installDynFilter(xp: XposedInterface, cl: ClassLoader) {

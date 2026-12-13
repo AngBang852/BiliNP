@@ -6,6 +6,7 @@ import android.os.Looper
 import android.widget.Toast
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.util.HostActivity
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
@@ -28,6 +29,12 @@ internal object CommentCheckFeature {
 
     private const val F = HookRegistry.FEATURE_ROAM
     private const val TAG = "comment_check"
+
+    // 2026-12-13 锚点化（anchors/anchors.json）：
+    //   roam.comment.moss.add   -> ReplyMoss#addReply(AddReplyReq, MossResponseHandler)
+    //   roam.comment.kreply.add -> KReplyMoss#addReply(KAddReplyReq, Continuation)
+    private const val ANCHOR_MOSS_ADD = "roam.comment.moss.add"
+    private const val ANCHOR_KREPLY_ADD = "roam.comment.kreply.add"
 
     private val main = Handler(Looper.getMainLooper())
     private val statuses = linkedMapOf<Int, String>()
@@ -80,16 +87,18 @@ internal object CommentCheckFeature {
 
     /** 9.21：挂 ReplyMoss.addReply 的异步 handler + executeAddReply 同步返回。 */
     private fun installMossAddReply(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+        val handlerCls = Class.forName("com.bilibili.lib.moss.api.MossResponseHandler", false, cl)
+        // 下面两处（executeAddReply / suspendAddReply）仍按「类 + 请求类型」筛选，
+        // 暂未锚点化：它们各有独立签名，等主链路验证稳定后再迁。
         val mossCls = Class.forName(CommentCheckPolicy.MOSS_CLASS, false, cl)
         val reqCls = Class.forName("com.bapis.bilibili.main.community.reply.v1.AddReplyReq", false, cl)
-        val handlerCls = Class.forName("com.bilibili.lib.moss.api.MossResponseHandler", false, cl)
         var armed = 0
 
-        val add = mossCls.declaredMethods.firstOrNull {
-            it.name == "addReply" && it.parameterCount == 2 && it.parameterTypes[0] == reqCls
-        }
+        // ★ 2026-12-13 锚点化：`addReply(AddReplyReq, MossResponseHandler)` 的
+        //   参数类型区分由 anchors.json 的 paramTypes 负责，这里不再逐个比对 Class 对象。
+        val add = AnchorResolver.resolveMethod(ANCHOR_MOSS_ADD, cl)
         if (add != null) {
-            Logger.i("roam", "comment_check: ReplyMoss.addReply found, installing")
+            Logger.i("roam", "comment_check: ReplyMoss.addReply found via anchor, installing")
             add.isAccessible = true
             xp.hook(add)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -118,13 +127,7 @@ internal object CommentCheckFeature {
         // 9.21 UI 实际走 Kotlin 版 KReplyMoss.addReply；这里只负责把请求暂存下来，
         // 真正的响应由 KAddReplyResp 构造器观察点拿到（suspend 的返回值是 COROUTINE_SUSPENDED）。
         runCatching {
-            val kMoss = Class.forName("com.bapis.bilibili.main.community.reply.v1.KReplyMoss", false, cl)
-            val kReq = Class.forName("com.bapis.bilibili.main.community.reply.v1.KAddReplyReq", false, cl)
-            val kAdd = kMoss.declaredMethods.firstOrNull {
-                it.name == "addReply" && it.parameterCount == 2 &&
-                    it.parameterTypes[0] == kReq &&
-                    it.parameterTypes[1].name.endsWith("Continuation")
-            }
+            val kAdd = AnchorResolver.resolveMethod(ANCHOR_KREPLY_ADD, cl)
             if (kAdd != null) {
                 kAdd.isAccessible = true
                 xp.hook(kAdd)
@@ -138,7 +141,7 @@ internal object CommentCheckFeature {
                         chain.proceed()
                     }
                 armed++
-                Logger.i("roam", "comment_check: KReplyMoss.addReply hooked")
+                Logger.i("roam", "comment_check: KReplyMoss.addReply hooked via anchor")
             }
         }.onFailure { Logger.w("roam", "comment_check KReplyMoss hook failed: ${it.javaClass.simpleName}") }
 

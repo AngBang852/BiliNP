@@ -16,7 +16,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 /**
- * 宿主内设置入口（§4.3，语义独立重写自 bili-part-fix `SettingsInjection.java`）。
+ * 宿主内设置入口（§4.3，语义独立重写自 上游 `SettingsInjection.java`）。
  *
  * 真实形态（架构评审 A7 修正）：**劫持宿主设置子页**，不是"打开模块设置"——
  * 在根设置 Fragment 插一条原生 Preference，其 `setFragment` 指向宿主自己的

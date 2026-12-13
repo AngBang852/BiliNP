@@ -4,9 +4,9 @@ import android.content.Context
 import com.bilipnp.app.core.config.Prefs
 
 /**
- * 「杂项」页 —— 对应 BiliRoamingX `biliroaming_setting_misc.xml`。
+ * 「杂项」页 —— 对应 上游 `biliroaming_setting_misc.xml`。
  *
- * 上游条目名与分组照抄（清单 `_scratch_brx/BiliRoamingX-菜单全清单.txt` 第 280–340 行）：
+ * 上游条目名与分组照抄（清单 `上游参考/上游-菜单全清单.txt` 第 280–340 行）：
  * ```
  * 关闭青少年模式弹窗 / 隐藏关注按钮 / 文本折叠控制 / 按需下载组件库 / 原生音乐通知样式 /
  * 数量精确展示 / 自动领取卡券及经验 / 调整显示大小 / 显示AV号 / 允许三方APP访问私有存储 /

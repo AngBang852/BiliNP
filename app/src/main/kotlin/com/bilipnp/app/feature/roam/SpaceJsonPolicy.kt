@@ -6,7 +6,7 @@ import org.json.JSONObject
 /**
  * 批次17「用户空间页」okhttp JSON 改写项的纯逻辑：「允许查看拉黑你的UP主空间」。
  *
- * 上游出处（`_scratch_brx\brx_src\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\Space.kt`）：
+ * 上游出处（`上游参考源码\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\Space.kt`）：
  * ```
  * shouldHook = (FixSpace() || SkinJson().isNotEmpty() || IgnoreBlacklist())
  *              && url.contains("/x/v2/space?") && status.isOk

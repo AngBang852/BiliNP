@@ -1,7 +1,7 @@
 package com.bilipnp.app.feature.compat
 
 /**
- * 极简 protobuf wire 编解码（源自 bili-part-fix `ProtoWire` 的独立移植）。
+ * 极简 protobuf wire 编解码（源自 上游 `ProtoWire` 的独立移植）。
  *
  * 只覆盖 wire type 0/1/2/5 的读取与 varint/length-delimited 的写入，
  * 目的不是替换宿主的完整 protobuf 栈，而是为「PlayViewUnite 手拼请求」

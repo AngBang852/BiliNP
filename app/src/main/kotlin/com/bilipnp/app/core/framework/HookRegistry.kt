@@ -13,16 +13,16 @@ import java.util.concurrent.ConcurrentHashMap
  *    `setPriority` 定序**，无需自建单链。
  * 2. 自建单链会**丧失逐 hook 摘钩能力** —— `HookHandle.unhook()` 是已验证的
  *    收益来源（省过桥 + 省该方法的 deopt 税，而 deopt 代价由**所有调用方共担**）。
- * 3. 两来源的 `proceed` 语义**恰好相反**（bili-hook 无改动走 `chain.proceed()`；
- *    bili-part-fix 总是 `chain.proceed(chain.getArgs().toArray())`），自建单链
+ * 3. 两来源的 `proceed` 语义**恰好相反**（上游 无改动走 `chain.proceed()`；
+ *    上游 总是 `chain.proceed(chain.getArgs().toArray())`），自建单链
  *    必须强行裁定唯一语义，否则同名回调在两条链上行为不一致。
  *
  * ⇒ 本表的职责收敛为**只做登记 + 观测**，链交给框架。
  *
  * ⚠️ id 静默覆盖（架构评审 A2）：官方语义为「同一模块在同一可执行体上，
  * **同 id 的新 hook 会原子替换旧 hook，旧 handle 立即失效**」—— 无异常、无日志，
- * 表现为「某功能莫名失效」。而 bili-hook 的 `HookRuntime` **完全不 setId**，
- * bili-part-fix 的 id 里**含 callback 类名**，两套策略不能直接混用。
+ * 表现为「某功能莫名失效」。而 上游 的 `HookRuntime` **完全不 setId**，
+ * 上游 的 id 里**含 callback 类名**，两套策略不能直接混用。
  * ⇒ 本模块统一用 [makeId]，并在注册期做**唯一性断言**，重复即 fail-loud。
  */
 object HookRegistry {
@@ -37,6 +37,56 @@ object HookRegistry {
     val ALL_FEATURES: Set<String> =
         setOf(FEATURE_ADBLOCK, FEATURE_QUALITY, FEATURE_SPONSOR, FEATURE_COMPAT, FEATURE_ROAM, FEATURE_ENTRY)
 
+    /**
+     * 装钩失败的**结构化分类**（2026-12-13）。
+     *
+     * 为什么需要：`reason` 原本是自由字符串，`armed=14` 这类聚合门在「丢了 2 个装钩点」时
+     * 仍会通过（本类注释里自己写过这条教训）。分类之后，`statsByKind()` 能回答
+     * 「这个版本是类名漂了（NO_CLASS）还是方法签名变了（NO_METHOD）」——
+     * 这是后续能力矩阵（FULL / PARTIAL / NONE）的输入。
+     *
+     * 迁移策略：353 处旧调用保持 `String` 重载（归为 [RAW]），按 feature 逐步迁移；
+     * 未迁移的不会被误分类，只是统计里算作 `RAW`。
+     */
+    enum class ReasonKind {
+        /** 成功挂上。 */
+        ARMED,
+        /** 类不存在（R8 改名 / 整类移除）。 */
+        NO_CLASS,
+        /** 类在，但方法/签名找不到。 */
+        NO_METHOD,
+        /** 方法是 abstract，框架不能 hook。 */
+        ABSTRACT,
+        /** 装钩过程抛异常。 */
+        THREW,
+        /** 版本门 / 进程门 / 开关主动拒绝。 */
+        GATE,
+        /** 开关关闭，主动不装（不是失败）。 */
+        DISABLED,
+        /** 锚点解析未命中（类/方法都可能）。 */
+        MISS,
+        /** 旧调用点的自由字符串，未结构化。 */
+        RAW,
+    }
+
+    /** 结构化原因：`kind` 供统计，`text` 供人读（日志/菜单原样展示）。 */
+    data class Reason(val kind: ReasonKind, val text: String) {
+        override fun toString(): String = text
+
+        companion object {
+            fun raw(text: String) = Reason(ReasonKind.RAW, text)
+            fun armed(text: String) = Reason(ReasonKind.ARMED, text)
+            fun noClass(name: String) = Reason(ReasonKind.NO_CLASS, "class not found: $name")
+            fun noMethod(sig: String) = Reason(ReasonKind.NO_METHOD, "method not found: $sig")
+            fun abstractMethod(sig: String) = Reason(ReasonKind.ABSTRACT, "abstract method: $sig")
+            fun threw(sig: String, t: Throwable) =
+                Reason(ReasonKind.THREW, "$sig threw ${t.javaClass.simpleName}: ${t.message}")
+            fun gate(text: String) = Reason(ReasonKind.GATE, text)
+            fun disabled(text: String) = Reason(ReasonKind.DISABLED, text)
+            fun miss(text: String) = Reason(ReasonKind.MISS, text)
+        }
+    }
+
     /** 单个装钩点的登记结果。 */
     data class Entry(
         val id: String,
@@ -48,12 +98,26 @@ object HookRegistry {
         val armed: Boolean,
         /** 未装的真实原因 —— 必须逐条可读，不得被聚合计数掩盖。 */
         val reason: String,
+        /** 结构化分类（旧调用点默认 [ReasonKind.RAW]）。 */
+        val kind: ReasonKind = if (armed) ReasonKind.ARMED else ReasonKind.RAW,
     )
 
     private val entries = ConcurrentHashMap<String, Entry>()
 
     /** 已注册 id 的唯一性守卫：同 id 二次注册是**编程错误**，必须 fail-loud。 */
     private val claimedIds = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * 已输出过的条目 id（2026-12-13 日志收敛）。
+     *
+     * 现状：`report()` 被 50+ 个 feature 各调一次，每次遍历**全部** entries 拼字符串；
+     * 而 `Logger.MAX_PLAIN_LEN = 8192`，全量报告超长会被整条降级成
+     * `<redacted len=...>` —— 既刷屏又看不到内容。
+     *
+     * 改为「只输出自上次以来新增的条目」：调用点零改动，总输出量等于原来的一次全量，
+     * 且每条只出现一次。`reportOf(feature)` 仍保留全量语义（菜单/手动排查用）。
+     */
+    private val reportedIds = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * id 规范：`featureId + '.' + siteIndex + '.' + 目标签名哈希`。
@@ -80,6 +144,25 @@ object HookRegistry {
         armed: Boolean,
         reason: String,
         update: Boolean = false,
+    ): Boolean = register(
+        feature, siteIndex, targetSig, resolved, armed,
+        Reason(if (armed) ReasonKind.ARMED else ReasonKind.RAW, reason),
+        update,
+    )
+
+    /**
+     * 结构化重载（2026-12-13）：`kind` 参与 [statsByKind] 统计，`text` 原样进日志。
+     *
+     * 旧调用点仍走上面的 `String` 版本，行为不变；迁移按 feature 逐步进行。
+     */
+    fun register(
+        feature: String,
+        siteIndex: Int,
+        targetSig: String,
+        resolved: Boolean,
+        armed: Boolean,
+        reason: Reason,
+        update: Boolean = false,
     ): Boolean {
         val id = makeId(feature, siteIndex, targetSig)
         if (!claimedIds.add(id)) {
@@ -88,14 +171,14 @@ object HookRegistry {
                 Logger.e("hook", "DUPLICATE hook id=$id feature=$feature site=$siteIndex")
                 return false
             }
-            entries[id] = Entry(id, feature, siteIndex.toString(), resolved, armed, reason)
+            entries[id] = Entry(id, feature, siteIndex.toString(), resolved, armed, reason.text, reason.kind)
             Logger.i(
                 "hook",
                 "update id=$id site=$siteIndex -> ${if (armed) "ARMED" else "MISSED"} : $reason",
             )
             return true
         }
-        entries[id] = Entry(id, feature, siteIndex.toString(), resolved, armed, reason)
+        entries[id] = Entry(id, feature, siteIndex.toString(), resolved, armed, reason.text, reason.kind)
         return true
     }
 
@@ -107,17 +190,34 @@ object HookRegistry {
      * 因此报告必须逐锚点列出 resolved/missed。
      */
     fun report(): String {
-        val sb = StringBuilder("hook report:")
-        for (f in ALL_FEATURES.sorted()) {
-            val mine = entries.values.filter { it.feature == f }
-            if (mine.isEmpty()) {
-                sb.append("\n  [$f] (no site registered)")
-                continue
-            }
-            val armed = mine.count { it.armed }
-            sb.append("\n  [$f] armed=$armed/${mine.size}")
-            for (e in mine.sortedBy { it.id }) {
+        val all = entries.values
+        val fresh = all.filter { it.id !in reportedIds }
+        if (fresh.isNotEmpty()) reportedIds.addAll(fresh.map { it.id })
+        val armed = all.count { it.armed }
+        val sb = StringBuilder("hook report: armed=$armed/${all.size}")
+        // 失败分类：一眼看出这个版本是「类名漂了」还是「方法签名变了」。
+        val missedKinds = all.filter { !it.armed }.groupingBy { it.kind }.eachCount()
+        if (missedKinds.isNotEmpty()) {
+            sb.append(" missed=")
+            sb.append(
+                missedKinds.entries.sortedBy { it.key.name }
+                    .joinToString(",") { "${it.key.name}:${it.value}" },
+            )
+        }
+        if (fresh.isEmpty()) return sb.toString()
+        // 单次最多列 60 条：再长就有被 Logger 降级的风险（MAX_PLAIN_LEN=8192），
+        // 明细仍可用 reportOf(feature) 查。
+        var shown = 0
+        for (f in fresh.map { it.feature }.distinct().sorted()) {
+            val mine = fresh.filter { it.feature == f }.sortedBy { it.site }
+            sb.append("\n  [$f] armed=${mine.count { it.armed }}/${mine.size} (new)")
+            for (e in mine) {
+                if (shown >= MAX_REPORT_LINES) {
+                    sb.append("\n    … (+").append(fresh.size - shown).append(" more, see reportOf)")
+                    return sb.toString()
+                }
                 sb.append("\n    - ${e.site} ${if (e.armed) "ARMED" else "MISSED"} : ${e.reason}")
+                shown++
             }
         }
         return sb.toString()
@@ -125,6 +225,14 @@ object HookRegistry {
 
     /** (已 armed, 已登记总数) —— 供模块菜单显示一行摘要；明细仍看 [report]。 */
     fun stats(): Pair<Int, Int> = entries.values.count { it.armed } to entries.size
+
+    /**
+     * 按结构化原因聚合的失败分布（2026-12-13）。
+     *
+     * 能力矩阵的输入：`NO_CLASS` 多 = R8 改名/整类移除；`NO_METHOD` 多 = 方法签名漂移；
+     * `GATE`/`DISABLED` 多 = 版本门或开关主动拒绝，不是适配问题。
+     */
+    fun statsByKind(): Map<ReasonKind, Int> = entries.values.groupingBy { it.kind }.eachCount()
 
     /** 单个 feature 的装钩点统计（模块菜单每个功能子页各显示自己那一份）。 */
     fun statsOf(feature: String): Pair<Int, Int> {
@@ -148,5 +256,9 @@ object HookRegistry {
     fun clear() {
         entries.clear()
         claimedIds.clear()
+        reportedIds.clear()
     }
+
+    /** 单次 [report] 最多列出的明细条数（防止超长被 Logger 降级）。 */
+    private const val MAX_REPORT_LINES = 60
 }

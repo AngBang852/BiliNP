@@ -8,7 +8,7 @@ import com.bilipnp.app.feature.roam.PlayLimitPolicy
 import com.bilipnp.app.feature.roam.TextListAction
 
 /**
- * 「视频详情页」页 —— 对应 BiliRoamingX `biliroaming_setting_customize_video_detail.xml`。
+ * 「视频详情页」页 —— 对应 上游 `biliroaming_setting_customize_video_detail.xml`。
  *
  * 上游条目名与顺序照抄，但 ★ 2026-10-23 用户定案：**删掉重复/无效项**。
  *

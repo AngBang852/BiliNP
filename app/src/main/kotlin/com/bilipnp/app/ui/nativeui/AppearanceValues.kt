@@ -5,7 +5,7 @@ package com.bilipnp.app.ui.nativeui
  *
  * The optics defaults are the values the reference page itself ships
  * (`_upstream/xmark-tools/index.html`: sliders `lsStrength=26`, `lsEdge=34`, `lsRimW=4`,
- * `lsRimB=15`, `lsTint=0`, `--blur:4px`), so a fresh install looks like Xmark-Tools before any
+ * `lsRimB=15`, `lsTint=0`, `--blur:4px`), so a fresh install looks like 上游 before any
  * tuning. Aberration has no Xmark counterpart; it follows `rdev/liquid-glass-react`.
  */
 internal data class AppearanceValues(

@@ -11,7 +11,7 @@ import org.junit.Test
  * [GifReplyPage] 的纯逻辑单测 —— 逐条对照上游 okhttp 侧两个文件：
  * `patches/okhttp/hooks/VipPrivilegeInfo.kt`（23 行）与 `patches/okhttp/hooks/ReplyAdd.kt`（41 行）。
  *
- * 上游可再读：`_scratch_brx\brx_src\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\`
+ * 上游可再读：`上游参考源码\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\`
  */
 class GifReplyPageTest {
 

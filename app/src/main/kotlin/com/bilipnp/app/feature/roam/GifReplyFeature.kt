@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * 菜单项「允许非会员用户上传GIF动图」（上游 `Settings.UnlockGif`，键 `unlock_gif`）的纯逻辑。
  *
- * 上游实现在 **okhttp 侧两个文件**（`_scratch_brx\brx_src\integrations\app\src\main\java\
+ * 上游实现在 **okhttp 侧两个文件**（`上游参考源码\integrations\app\src\main\java\
  * app\revanced\bilibili\patches\okhttp\hooks\`）：
  * | 文件 | 判据 | 行为 |
  * |---|---|---|

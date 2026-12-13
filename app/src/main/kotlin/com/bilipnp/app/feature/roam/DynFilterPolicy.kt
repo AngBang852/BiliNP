@@ -5,7 +5,7 @@ package com.bilipnp.app.feature.roam
  *
  * ## 上游依据
  *
- * `_biliNP_rev\repos\BiliRoamingX\integrations\app\src\main\java\app\revanced\bilibili\patches\protobuf\hooks\`
+ * `_biliNP_rev\repos\上游\integrations\app\src\main\java\app\revanced\bilibili\patches\protobuf\hooks\`
  * - `DynListBase.kt#getToRemoveIdxList()`：
  *   ```kotlin
  *   val typeArray = ArrayUtils.toIntArray(Settings.DynPurifyType())
