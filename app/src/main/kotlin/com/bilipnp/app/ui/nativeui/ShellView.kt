@@ -16,6 +16,7 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.entry.ModuleMenu
 import com.bilipnp.app.feature.entry.menu.BeautySubMenus
 import com.bilipnp.app.feature.entry.menu.SponsorServerMenuRefresh
+import kotlin.math.min
 
 /** Framework-only, wallpaper-backed reproduction of the four web pages. All callbacks belong to this opening. */
 internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
@@ -38,6 +39,12 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     private lateinit var dock: DockBar
     private var appearance: AppearanceScreen? = null
     private var logPage: NativeLogPage? = null
+    /** 滑动预览构建出的页面（目标页 + 视图）；提交后 render() 直接接管，不再重建。 */
+    private var previewBuilt: Pair<Tabs.Tab, View>? = null
+    /** 滑动预览时提前构建的日志页；提交时若目标还是 LOG 就复用，避免 close/重建抢跑闪一下。 */
+    private var previewLogPage: NativeLogPage? = null
+    /** 滑动预览时提前构建的设置页（独立缓存面，与 appearance 同一套生命周期）。 */
+    private var previewAppearance: AppearanceScreen? = null
     private var statusInset = 0
     /** 「拉取数据」的全局进度条（2026-12-05）：跨页面可见，任务不活跃时自动隐藏。 */
     private var syncBar: SyncStatusBar? = null
@@ -140,7 +147,8 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         }
         fun geometry(width: Int, top: Int, bottom: Int) {
             if (width <= 0) return
-            val pane = (width * .84f).toInt().coerceAtMost(px(400))
+            // ★ 2026-12-13：液态玻璃模式壳宽贴内容（tab 少时不再撑满 84%），与宿主面同口径。
+            val pane = minOf(dock.contentWidthPx(), (width * .84f).toInt().coerceAtMost(px(400)))
             val gap = ((width-NativeUi.paneWidth(ctx,width))/2).coerceAtLeast(px(12))
             if (content.paddingBottom != bottom) content.setPadding(0, 0, 0, bottom)
             if (statusInset != top) {
@@ -214,11 +222,24 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         if (tab == Tabs.Tab.FEATURE && featureStack.size > 1) return null
         val target = Tabs.Tab.entries.getOrNull(tab.ordinal + direction) ?: return null
         if (target == tab) return null
-        // SETTING/LOG 直接 build 有副作用（缓存页/文件读取/动画）；以前返回 null 会让
-        // SwipePagerFrame 用空白 sheet 或直接不让滑。现在给一个带页名的占位页，
-        // 松手提交后由 pick() 构建真正页面 —— 既能滑动，也不会滑出纯空白。
-        if (target == Tabs.Tab.SETTING || target == Tabs.Tab.LOG) return previewPlaceholder(target)
-        return runCatching { buildPage(target) }.getOrNull() ?: previewPlaceholder(target)
+        // ★ 2026-12-13 用户「滑到日志页会闪一下」：预览直接构建真页面，并把产物缓存进
+        //   [previewBuilt]；提交时 render() 原位接管，不再 close/重建第二遍。
+        return runCatching {
+            val view = when (target) {
+                Tabs.Tab.LOG -> NativeLogPage(ctx, statusInset).also { previewLogPage = it }.build()
+                Tabs.Tab.SETTING -> {
+                    val owner = com.bilipnp.app.core.util.HostActivity.unwrap(ctx)
+                    (if (owner == null) AppearanceScreen(ctx, ::appearanceChanged, statusInset = statusInset)
+                    else AppearanceScreen(ctx, ::appearanceChanged,
+                        onExportConfig = { MenuBackupActions.requestExport(owner) },
+                        onImportConfig = { MenuBackupActions.requestImport(owner, ::afterConfigurationChanged) },
+                        onClearConfig = { MenuBackupActions.requestClear(owner, ::afterConfigurationChanged) },
+                        statusInset = statusInset)).also { previewAppearance = it }.build()
+                }
+                else -> buildPage(target)
+            }
+            view
+        }.getOrNull()?.also { previewBuilt = target to it } ?: previewPlaceholder(target)
     }
 
     private fun previewPlaceholder(target: Tabs.Tab): View = FrameLayout(ctx).apply {
@@ -278,6 +299,27 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         indexTask?.let(handler::removeCallbacks); indexTask = null
         shown?.let { positions[it] = scroll()?.scrollY ?: 0 }
         val k = key(); dock.select(tab); dock.refreshAppearance()
+        // ★ 滑动提交：预览构建的真页面直接接管（Kind.NONE 原位），不再走 buildPage 重建。
+        //   日志页/设置页的状态面对象一并转正（previewLogPage→logPage 等），否则预览期
+        //   已启动的日志异步加载会被 close 掉再启一遍 —— 那就是日志页「闪一下」的根因。
+        val taken = previewBuilt?.takeIf { (target, view) -> swipeSkipMotion && target == tab && view.parent == null }
+        previewBuilt = null
+        if (taken != null) {
+            val view = taken.second
+            view.translationX = 0f; view.alpha = 1f
+            previewLogPage?.let { logPage?.close(); logPage = it; previewLogPage = null }
+            previewAppearance?.let { appearance?.close(); appearance = it; previewAppearance = null }
+            motion.swap(view, NativePageMotion.Kind.NONE, forward = true, enabled = false)
+            activePage = view
+            swipeSkipMotion = false
+            dock.setBackdropSource(view)
+            lastTab = tab; lastDepth = if (tab == Tabs.Tab.FEATURE) featureStack.size else 1; shown = k
+            Logger.i("entry", "native menu: page=$k (preview take-over)")
+            return
+        }
+        // 手势取消（未提交）：预览里建的状态面直接关掉，不留泄漏。
+        previewLogPage?.let { it.close(); previewLogPage = null }
+        previewAppearance?.let { it.close(); previewAppearance = null }
         val view = buildPage(tab)
         val prior=lastTab; val depth=if(tab==Tabs.Tab.FEATURE) featureStack.size else 1
         val kind=if (swipeSkipMotion) NativePageMotion.Kind.NONE else when {

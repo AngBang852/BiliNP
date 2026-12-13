@@ -36,6 +36,13 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
     private fun px(v: Int) = NativeUi.px(ctx, v)
     private fun label(tab: Tabs.Tab) = if (tab == Tabs.Tab.HOME) "首页" else tab.label
 
+    /**
+     * ★ 2026-12-13 用户：「模块 app 界面的液态底栏 3 个项目也觉得宽了」。
+     * 贴内容宽度：格数 × 76.8dp + 两端 16dp，与宿主面 [com.bilipnp.app.feature.roam.HostLiquidDockLayout]
+     * 的 railContentWidth 同口径；调用方用它和屏宽 84% 取 min，tab 少时壳就跟着变窄。
+     */
+    fun contentWidthPx(): Int = px((tabs.size * 76.8f + 16f).roundToInt())
+
     fun build(): View {
         host = TouchDock(ctx).apply {
             // Shape/elevation are confined to this navigation strip. Only the shader draws its visible body.

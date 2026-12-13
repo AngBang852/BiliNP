@@ -22,12 +22,24 @@ internal object HostLiquidDockLayout {
     fun translateX(box: Indicator, formerOrigin: Int, currentOrigin: Int): Indicator =
         box.copy(x = box.x + (formerOrigin - currentOrigin).toFloat())
 
+    // ★ 2026-12-13 用户：「液态底栏的宽度要随着底栏项目的隐藏减少，宽度也要跟着减少」。
+    //   v1（比例递减）在只剩 2 项时用户仍觉得宽；v2 贴内容：壳宽 = 格数 × 单格 76.8dp +
+    //   两端 16dp，但**不超过满格时的 84% 屏宽**（满格观感与旧版完全一致），
+    //   格数越少壳越窄且单调递减，仍以 48dp×格数 与 400dp 为上下限。
+    /** 单格固定宽 dp（与 [indicator] 的 fixedCell 同口径）。 */
+    private const val RAIL_CELL_DP = 76.8f
+    /** 壳两端合计的呼吸边 dp。 */
+    private const val RAIL_EDGE_DP = 16f
+
+    fun railContentWidth(tabCount: Int, dp: Float): Int =
+        ((tabCount.coerceAtLeast(1) * RAIL_CELL_DP + RAIL_EDGE_DP).roundToInt() * dp).roundToInt()
+
     fun nativeRail(width: Int, dp: Float, tabCount: Int, originalHeight: Int): Rail? {
         if (width <= 0 || !dp.isFinite() || dp <= 0f || tabCount <= 0 || originalHeight <= 0) return null
         val minWidth = ((48f * dp).roundToInt().toLong() * tabCount).coerceAtMost(width.toLong()).toInt()
         val maxWidth = (400f * dp).roundToInt().coerceAtMost(width)
-        val ideal = (width * .84f).roundToInt().coerceAtMost(maxWidth)
-        return Rail(maxOf(ideal, minWidth), maxOf(originalHeight, (64f * dp).roundToInt()), (12f * dp).roundToInt())
+        val ideal = minOf(railContentWidth(tabCount, dp), (width * .84f).roundToInt())
+        return Rail(ideal.coerceIn(minWidth, maxWidth), maxOf(originalHeight, (64f * dp).roundToInt()), (12f * dp).roundToInt())
     }
 
     fun measuredIndicator(width: Int, height: Int, dp: Float, left: Int, top: Int, cellWidth: Int, cellHeight: Int): Indicator? {

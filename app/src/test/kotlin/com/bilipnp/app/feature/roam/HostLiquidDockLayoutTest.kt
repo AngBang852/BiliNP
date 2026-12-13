@@ -94,6 +94,25 @@ class HostLiquidDockLayoutTest {
         assertNull(HostLiquidDockLayout.nativeRail(0, 1f, 5, 48))
     }
 
+    @Test fun railWidthShrinksAsHiddenTabsReduceTheTabCount() {
+        // ★ 2026-12-13 v3：壳宽贴内容（格数 × 76.8dp + 16dp），但不超过满格 84% 屏宽。
+        assertEquals(400, HostLiquidDockLayout.railContentWidth(5, 1f))  // 5×76.8+16
+        assertEquals(170, HostLiquidDockLayout.railContentWidth(2, 1f))  // 2×76.8+16 = 169.6 → 170
+        assertEquals(93, HostLiquidDockLayout.railContentWidth(1, 1f))
+        assertEquals(93, HostLiquidDockLayout.railContentWidth(0, 1f))   // 公式兜底
+        // 真机口径（1440px、4x 密度）：5 项 2000px < 84%×1440=1209？否 → 取 84%=1210（满格观感不变）；
+        // 2 项 676px < 1210 → 贴内容生效。
+        val full = requireNotNull(HostLiquidDockLayout.nativeRail(1440, 3.5f, 5, 168)).width
+        val four = requireNotNull(HostLiquidDockLayout.nativeRail(1440, 3.5f, 4, 168)).width
+        val three = requireNotNull(HostLiquidDockLayout.nativeRail(1440, 3.5f, 3, 168)).width
+        val two = requireNotNull(HostLiquidDockLayout.nativeRail(1440, 3.5f, 2, 168)).width
+        assertEquals(1210, full)  // 旧版同款满格宽（84%×1440=1209.6→1210）
+        assertTrue(full > four); assertTrue(four > three); assertTrue(three > two)
+        assertEquals(595, two)    // (2×76.8+16)dp=170dp ×3.5 = 595px，约屏宽 41%
+        // 下限保护：内容宽不会小于 48dp×格数。
+        assertTrue(requireNotNull(HostLiquidDockLayout.nativeRail(1440, 3.5f, 2, 48)).width >= 48 * 2 * 3.5f)
+    }
+
     @Test fun featureIsOptInAndPersistable() {
         val key = Prefs.K_ROAM_BOTTOM_LIQUID_DOCK
         assertEquals("roam.bottom.liquid_dock", key)

@@ -19,12 +19,18 @@ import java.lang.ref.WeakReference
 class SettingsActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var body: SwipePagerFrame
+    /** 最近一次预览构建出的页面视图；手势取消时用它判断是否要关闭预览里创建的资源。 */
+    private var previewPage: Pair<Tabs.Tab, View>? = null
     private lateinit var dock: DockBar
     private var appearance: AppearanceScreen?=null
+    /** 滑动预览时提前构建的设置页；render() 时若目标还是 SETTING 就直接复用它，避免二次 close。 */
+    private var previewAppearance: AppearanceScreen?=null
     private val bars by lazy { MenuSystemBars(window) }
     private lateinit var motion:NativePageMotion
     private var lastTab:Tabs.Tab?=null
     private var current=Tabs.Tab.HOME
+    /** 滑动手势提交后置位：render() 用 Kind.NONE 原位接管预览页，不再重播切换动画。 */
+    private var swipeSkipMotion = false
     private var statusInset = 0
     private var updateGeometry: () -> Unit = {}
     /** 独立 App 没有「日志」页，滑动顺序必须跳过 LOG，否则功能页→设置页要滑两次。 */
@@ -74,15 +80,19 @@ class SettingsActivity : Activity() {
             onSwipe = { direction ->
                 val idx = appTabs.indexOf(current)
                 val next = appTabs.getOrNull(idx + direction)
-                if (next != null && next != current) { current = next; render() }
+                if (next != null && next != current) {
+                    // ★ 拖拽已把预览页放到位，render() 直接原位接管，不再重播滑动动画。
+                    swipeSkipMotion = true
+                    current = next; render()
+                }
             }
-            // 独立 App 没有 ShellView 的 previewPage；给相邻页一个带页名的占位页，
-            // 松手后 render() 再构建真实页面。顺序用 appTabs（HOME/FEATURE/SETTING），
-            // 不能直接用 Tabs.Tab.entries，否则中间夹着 LOG 会多滑一次。
+            // ★ 2026-12-13 用户「滑动切换页面，先显示页名再才切换」：滑动预览直接构建
+            //   真实页面（与 render() 同一构建路径），松手提交后 motion.swap 只是把
+            //   preview 构建的页面原位接住（Kind.NONE），不再先看到页名占位。
             pageProvider = { direction ->
                 val idx = appTabs.indexOf(current)
                 val target = appTabs.getOrNull(idx + direction)
-                if (target == null || target == current) null else previewPlaceholder(target)
+                if (target == null || target == current) null else buildPreviewPage(target)
             }
         };root.addView(body,FrameLayout.LayoutParams(-1,-1))
         motion=NativePageMotion(body);if(Build.VERSION.SDK_INT>=29)root.isForceDarkAllowed=false
@@ -102,7 +112,9 @@ class SettingsActivity : Activity() {
             // The page reaches the top of the window. Only its title reserves room for status icons.
             if (body.paddingBottom != bottom) body.setPadding(0, 0, 0, bottom)
             val mode = StyleOptions.dockMode(this)
-            val w = if (mode == StyleOptions.DOCKED) root.width else (root.width * .84f).toInt().coerceAtMost(NativeUi.px(this, 400))
+            // ★ 2026-12-13：液态玻璃模式壳宽贴内容（tab 少时不再撑满 84%）。
+            val w = if (mode == StyleOptions.DOCKED) root.width
+                else minOf(dock.contentWidthPx(), (root.width * .84f).toInt().coerceAtMost(NativeUi.px(this, 400)))
             bar.visibility = if (mode == StyleOptions.HIDDEN) View.GONE else View.VISIBLE
             val margin = if (mode == StyleOptions.DOCKED) bottom else bottom + NativeUi.px(this, 12)
             if (lp.width != w || lp.bottomMargin != margin) {
@@ -115,6 +127,45 @@ class SettingsActivity : Activity() {
         setContentView(root);active=WeakReference(this);runCatching { bindOnce() };render()
         root.requestApplyInsets()
     }
+    /** 滑动预览页：直接按 [render] 的分支构建真实页面；构建产物存入 [previewPage] 供 render() 接管。 */
+    private fun buildPreviewPage(target: Tabs.Tab): View = runCatching {
+        when (target) {
+            Tabs.Tab.SETTING -> {
+                appearance?.close()
+                AppearanceScreen(this, ::updateAppearance, statusInset = statusInset, sharedActions = false)
+                    .also { previewAppearance = it }.build()
+            }
+            Tabs.Tab.HOME -> {
+                val svc = service
+                val scoped = runCatching { svc?.scope?.contains(HOST_PACKAGE) == true }.getOrDefault(false)
+                @Suppress("DEPRECATION")
+                val hostVersion = runCatching {
+                    val p = packageManager.getPackageInfo(HOST_PACKAGE, 0)
+                    "${p.versionName} (${p.versionCode})"
+                }.getOrNull() ?: "未安装"
+                val fw = runCatching { svc?.frameworkName }.getOrNull()
+                val env = SysInfoFields.frameworkVersion(fw, runCatching { svc?.frameworkVersion }.getOrNull()) +
+                    " · API " + SysInfoFields.frameworkApi(runCatching { svc?.apiVersion }.getOrNull())
+                OverviewScreen.build(
+                    this,
+                    navigate = { current = it; render() },
+                    hostVersion = hostVersion,
+                    activeOverride = scoped,
+                    frameworkLabel = fw,
+                    environment = env,
+                    statusInset = statusInset,
+                    sharedActions = false,
+                )
+            }
+            Tabs.Tab.FEATURE -> buildFeaturePage()
+            Tabs.Tab.LOG -> previewPlaceholder(target)
+        }
+    }.getOrDefault(previewPlaceholder(target)).also { previewPage = target to it }
+
+    /** 占位页没有独立状态面；预览产物若只是占位页（SETTING 时 previewAppearance 为空）则照旧重建。 */
+    private fun previewIsPlaceholder(target: Tabs.Tab): Boolean =
+        target == Tabs.Tab.SETTING && previewAppearance == null
+
     private fun previewPlaceholder(target: Tabs.Tab): View = FrameLayout(this).apply {
         setBackgroundColor(UiTheme.sheet(this@SettingsActivity))
         addView(
@@ -143,6 +194,14 @@ class SettingsActivity : Activity() {
         updateGeometry()
     }
 
+    /** 滑动预览的页面被手势取消时（未提交）会从视图树移除；此时要么复用到 render，要么关闭。 */
+    private fun onPreviewDiscarded(view: View?) {
+        val pending = previewAppearance ?: return
+        if (view?.parent != null) return // 页面仍挂在树上（提交路径），render() 会接管
+        pending.close()
+        if (previewAppearance === pending) previewAppearance = null
+    }
+
     private fun render() {
         if (isFinishing || isDestroyed) return
         val previous = lastTab
@@ -151,11 +210,41 @@ class SettingsActivity : Activity() {
         }
         dock.select(current)
         updateAppearance()
+        // ★ 2026-12-13 用户「滑动过去又重建一下页面」：滑动提交时 SwipePagerFrame 已把
+        //   预览构建的真实页面移出视图树，这里直接把它接回 motion（Kind.NONE 原位），
+        //   不再走 when 分支重新构建 —— 避免松手瞬间「闪一下的重build」。
+        //   预览是占位页（构建失败回退）时照旧走 when 重建。
+        val taken = previewPage?.takeIf { (target, view) ->
+            swipeSkipMotion && target == current && view.parent == null && !previewIsPlaceholder(target)
+        }
+        previewPage = null
+        if (taken != null) {
+            val view = taken.second
+            view.translationX = 0f; view.alpha = 1f
+            if (current == Tabs.Tab.SETTING) {
+                val pending = previewAppearance
+                previewAppearance = null
+                if (pending != null) { appearance?.close(); appearance = pending }
+            }
+            motion.swap(view, NativePageMotion.Kind.NONE, forward = true, enabled = false)
+            dock.setBackdropSource(view)
+            lastTab = current
+            swipeSkipMotion = false
+            return
+        }
         val page = when (current) {
             Tabs.Tab.SETTING -> {
-                appearance?.close()
-                AppearanceScreen(this, ::updateAppearance, statusInset = statusInset, sharedActions = false)
-                    .also { appearance = it }.build()
+                // 滑动预览已经构建过设置页就直接复用（同一状态面，不再 close/重建）。
+                val reused = previewAppearance
+                previewAppearance = null
+                if (reused != null) {
+                    appearance?.close(); appearance = reused
+                    reused.build() // build() 只是 render()+return root，幂等；补一次保证内容就绪
+                } else {
+                    appearance?.close()
+                    AppearanceScreen(this, ::updateAppearance, statusInset = statusInset, sharedActions = false)
+                        .also { appearance = it }.build()
+                }
             }
             Tabs.Tab.HOME -> {
                 val svc = service
@@ -182,7 +271,12 @@ class SettingsActivity : Activity() {
             Tabs.Tab.FEATURE -> buildFeaturePage()
             Tabs.Tab.LOG -> return // This tab belongs to the host menu only.
         }.apply { scrollShortContent = true }
-        val kind = if (previous != null && previous != current) NativePageMotion.Kind.TAB else NativePageMotion.Kind.NONE
+        // ★ 滑动提交后不再重播切换动画：SwipePagerFrame 已把预览页放到位，
+        //   但松手时它把预览页移除了，render() 重建的页面用 Kind.NONE 原位淡入接管。
+        //   （与宿主 ShellView 的 swipeSkipMotion 同一套机制。）
+        val kind = if (swipeSkipMotion) NativePageMotion.Kind.NONE
+            else if (previous != null && previous != current) NativePageMotion.Kind.TAB else NativePageMotion.Kind.NONE
+        swipeSkipMotion = false
         motion.swap(page, kind, previous == null || current.ordinal > previous.ordinal,
             UiPrefs.motionOn(), StyleOptions.pageMotion(this).uppercase(java.util.Locale.ROOT))
         dock.setBackdropSource(page)
@@ -201,7 +295,11 @@ class SettingsActivity : Activity() {
         return FadeHeaderScaffold(this, scroll, scroll,
             FeatureOverview.header(this, "功能", "", null, sharedActions = false), statusInset)
     }
-    override fun onDestroy(){if(active?.get()===this)active=null;appearance?.close();motion.clear();dock.close();bars.restore();root.removeAllViews();super.onDestroy()}
+    override fun onDestroy(){
+        if(active?.get()===this)active=null
+        previewAppearance?.close(); previewAppearance=null
+        appearance?.close();motion.clear();dock.close();bars.restore();root.removeAllViews();super.onDestroy()
+    }
     private companion object {
         private var active:WeakReference<SettingsActivity>?=null
         @Volatile private var service:XposedService?=null
