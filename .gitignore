@@ -36,6 +36,12 @@ docs/**/*.ttf
 docs/**/*.otf
 tools/fonts/
 
+# ---- 本地数据集（运行时抓取的装扮/动态卡元数据，体积大且随时变化）----
+data/skins/
+data/dcards/
+data/_journal/
+data/*.jsonl
+
 # ---- One-off local probe scripts ----
 tools/_*
 
