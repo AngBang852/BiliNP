@@ -133,6 +133,12 @@ dependencies {
     compileOnly(files("libs/libxposed-interface-102.0.0.jar"))
     implementation(files("libs/libxposed-service-102.0.0.jar"))
 
+    // 免 root 打包（第三注入方案）：
+    //   · ARSCLib —— 读写二进制 AndroidManifest.xml（插入补丁入口 provider，只改 manifest 不碰宿主 dex）；
+    //   · apksig-only —— Android SDK 官方签名库，打包产物 v1+v2+v3 重签名（来自 SBPlus 已验证版本）。
+    implementation("io.github.reandroid:ARSCLib:1.4.0")
+    implementation(files("libs/apksig-only.jar"))
+
     // DexKit 结构发现：按稳定字符串/方法特征定位混淆类，抗混淆与宿主更新
     implementation("org.luckypray:dexkit:2.2.0")
 

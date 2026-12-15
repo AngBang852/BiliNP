@@ -52,7 +52,10 @@ internal object UiPrefs {
         }
         // A package context can have no Application. Use it directly, and keep the host-local
         // store as a fallback if Android denies access to the module's preferences.
-        if (ctx.packageName != MODULE_PKG) {
+        // 2026-12-15 共存版修复：注入宿主进程（RuntimeEnv.active）里 createPackageContext 可能成功，
+        //   选到模块 SP 会写不进去（宿主 uid 无法写模块数据目录）→ 外观设置不生效/重启丢失。
+        //   与 Prefs.init 同口径：注入宿主进程一律用宿主本地 SP。
+        if (ctx.packageName != MODULE_PKG && !com.bilipnp.app.zygisk.RuntimeEnv.active) {
             val module = runCatching {
                 val store = ctx.createPackageContext(MODULE_PKG, 0).getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
                 store to AppearanceValues.fromMap(store.all)

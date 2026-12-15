@@ -26,6 +26,13 @@ object RuntimeEnv {
     var moduleClassLoader: ClassLoader? = null
         private set
 
+    /**
+     * 当前宿主包名（共存版/改名包时是实际 applicationId，如 tv.danmaku.bil2）。
+     * 非补丁模式保持默认值 HOST_PACKAGE。
+     */
+    @Volatile
+    var hostPackage: String = "tv.danmaku.bili"
+
     /** 模块 App 的 SharedPreferences XML（native 在 pre 阶段经 root companion 读到的）。 */
     @Volatile
     var prefsXml: ByteArray? = null

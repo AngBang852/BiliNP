@@ -1,0 +1,187 @@
+package com.bilipnp.app.ui.nativeui
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.bilipnp.app.patcher.PatchController
+import com.bilipnp.app.patcher.PatchTarget
+import com.bilipnp.app.patcher.PatchTargets
+import java.util.Locale
+
+/**
+ * 模块 App「功能」页：免 root 打包（第三注入方案）的流程入口。
+ *
+ * 顶部下拉菜单选择「适配目标」（数据源 [PatchTargets.ALL]，以后加适配版本只加数据）；
+ * 其余文案与按钮不写死任何版本号。界面只做三件事：选目标/APK → 看校验结论与进度 →
+ * 打包完成后安装。重活全部在 [PatchController] 的后台线程里。
+ */
+internal class PatchFeatureScreen(
+    private val ctx: Context,
+    statusInset: Int = 0,
+) {
+    private val page = NativeUi.page(ctx, UiTheme.DOCK_HEIGHT + 40)
+    private val scroll: ScrollView = page.first
+    private val column: LinearLayout = page.second
+    private val root = FadeHeaderScaffold(
+        ctx, scroll, scroll,
+        FeatureOverview.header(ctx, "功能", "", null, sharedActions = false),
+        statusInset,
+    )
+
+    private val rows = WeKitSettingsRows(ctx)
+    private val targetMenu = AnchoredLogMenu(ctx)
+    private val targetHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+    private val infoView: TextView = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MAIN)
+    private val statusView: TextView = NativeUi.text(ctx, "", 12f, NativeUi.Tone.MUTED)
+    private val progressView: TextView = NativeUi.text(ctx, "", 12f, NativeUi.Tone.ACCENT)
+    private val pickButton = NativeUi.button(ctx, "选择 APK", false) {
+        hostActivity()?.let { PatchController.requestPick(it) }
+    }
+    private val patchButton = NativeUi.button(ctx, "开始打包", true) {
+        hostActivity()?.let { PatchController.startPatch(it) }
+    }
+    private val installButton = NativeUi.button(ctx, "安装补丁版", true) {
+        hostActivity()?.let { PatchController.install(it) }
+    }
+    private val listener: (PatchController.State) -> Unit = { render(it) }
+    private var closed = false
+    private var renderedTarget: PatchTarget? = null
+
+    init {
+        buildCards()
+    }
+
+    private fun hostActivity(): android.app.Activity? {
+        var c: Context? = ctx
+        while (c != null && c !is android.app.Activity) {
+            c = (c as? ContextWrapper)?.baseContext
+        }
+        return c as? android.app.Activity
+    }
+
+    private fun buildCards() {
+        val card = NativeUi.card(ctx, "免 root 打包")
+        card.addView(targetHolder)
+        card.addView(
+            NativeUi.text(
+                ctx,
+                "把哔哩NP 运行时注入官方哔哩哔哩 APK 并重签名，产出可独立安装的包：不需要 root、LSPosed 或 Zygisk（本机的第三种注入方式）。",
+                13f, NativeUi.Tone.MUTED,
+            ).apply { setPadding(0, 0, 0, NativeUi.px(ctx, 10)) }
+        )
+        val buttons = NativeUi.row(ctx)
+        buttons.addView(pickButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        buttons.addView(
+            patchButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = NativeUi.px(ctx, 8)
+            },
+        )
+        card.addView(buttons)
+        card.addView(infoView.apply { setPadding(0, NativeUi.px(ctx, 10), 0, 0) })
+        card.addView(statusView.apply { setPadding(0, NativeUi.px(ctx, 6), 0, 0) })
+        card.addView(progressView.apply { setPadding(0, NativeUi.px(ctx, 4), 0, 0) })
+        column.addView(card)
+
+        val outCard = NativeUi.card(ctx, "产物")
+        outCard.addView(installButton)
+        outCard.addView(
+            NativeUi.note(
+                ctx,
+                "输出到本应用的私有外部目录 bilipnp-patch/；点「安装补丁版」会拉起系统安装器。",
+            )
+        )
+        column.addView(outCard)
+
+        val tip = NativeUi.card(ctx, "打包前必看")
+        tip.addView(NativeUi.note(ctx, "① 先从上方下拉菜单选择适配目标，再选择对应的官方原版 APK。"))
+        tip.addView(NativeUi.note(ctx, "② 重签名与官方证书不同：安装前先卸载官方 B 站，会清掉登录与缓存。"))
+        tip.addView(NativeUi.note(ctx, "③ 已打过补丁的包会被拒绝；请使用官方原版 APK。"))
+        tip.addView(NativeUi.note(ctx, "④ 250MB+ 的包复制、重打包与签名要几十秒，期间别锁屏或杀掉本应用。"))
+        tip.addView(NativeUi.note(ctx, "⑤ 装好后功能配置在 B 站的「设置 → 哔哩NP」里管理；不要再把 B 站加进 LSPosed 作用域。"))
+        column.addView(tip)
+    }
+
+    private fun renderTargetRow(target: PatchTarget) {
+        targetHolder.removeAllViews()
+        targetHolder.addView(
+            rows.choice("patch:target", "build", "适配目标", target.label, "") { anchor ->
+                openTargetMenu(anchor)
+            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+    }
+
+    private fun openTargetMenu(anchor: View) {
+        if (closed || !anchor.isAttachedToWindow) return
+        if (PatchController.state.busy) return
+        val current = PatchController.state.target
+        targetMenu.dismiss()
+        val items = PatchTargets.ALL.map { t ->
+            AnchoredLogMenu.Item(t.label, selected = t.id == current.id) {
+                targetMenu.dismiss()
+                PatchController.selectTarget(ctx.applicationContext, t)
+            }
+        }
+        targetMenu.showOptions(anchor, "patch:target", items)
+    }
+
+    fun build(): FadeHeaderScaffold {
+        PatchController.setListener(listener)
+        return root
+    }
+
+    private fun render(s: PatchController.State) {
+        if (closed) return
+        if (renderedTarget != s.target) {
+            renderedTarget = s.target
+            renderTargetRow(s.target)
+        }
+        val info = s.info
+        infoView.text = when {
+            s.selectedName == null -> "未选择 APK"
+            info == null -> "已选择：${s.selectedName}\n校验未完成"
+            else -> buildString {
+                append("已选择：").append(s.selectedName).append('\n')
+                append("包名：").append(info.packageName.ifEmpty { "?" }).append('\n')
+                append("构建：").append(info.versionName.ifEmpty { "?" })
+                    .append(" (").append(info.versionCode).append(")").append('\n')
+                append("大小：")
+                    .append(String.format(Locale.US, "%.1f MB", info.sizeBytes / 1048576.0))
+                    .append('\n')
+                append("签名：").append(
+                    when {
+                        info.signatureDigest == null -> "读不到"
+                        info.signatureMatches -> "官方证书"
+                        else -> "非官方（${info.signatureDigest.take(12)}…）"
+                    }
+                ).append('\n')
+                append("结论：").append(if (info.ok) "可打包" else "不能打包")
+            }
+        }
+        statusView.text = s.status
+        progressView.text = if (s.progress in 0..100) "进度 ${s.progress}%" else ""
+        patchButton.isEnabled = s.canPatch
+        patchButton.alpha = if (s.canPatch) 1f else 0.5f
+        val idle = !s.busy
+        pickButton.isEnabled = idle
+        pickButton.alpha = if (idle) 1f else 0.5f
+        installButton.visibility = if (idle && s.outputPath != null) View.VISIBLE else View.GONE
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        targetMenu.dismiss()
+        PatchController.clearListener(listener)
+        column.removeAllViews()
+        root.removeAllViews()
+    }
+}

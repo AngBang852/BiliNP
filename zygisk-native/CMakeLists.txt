@@ -25,10 +25,10 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 get_filename_component(BILINP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(THIRD_PARTY "${BILINP_ROOT}/third_party")
-set(LSPLANT_PREFAB "${THIRD_PARTY}/prebuilt/lsplant_standalone_60")
+set(LSPLANT_PREFAB "${THIRD_PARTY}/prebuilt/lsplant_master_prefab")
 
 if (NOT EXISTS "${LSPLANT_PREFAB}/libs/android.arm64-v8a/liblsplant.so")
-    message(FATAL_ERROR "缺少 LSPlant 6.0 prefab（probe 里解出来的）")
+    message(FATAL_ERROR "缺少 LSPlant master prefab: ${LSPLANT_PREFAB}（用 tools/build_lsplant.ps1 构建）")
 endif()
 
 # ---- XZ Embedded（只解压 .gnu_debugdata）----

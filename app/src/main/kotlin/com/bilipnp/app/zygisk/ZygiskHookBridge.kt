@@ -14,7 +14,10 @@ import java.lang.reflect.Executable
  * 于是同一个 APK 里 `io.github.libxposed.api` 可以保持 `compileOnly`（不打包），
  * LSPosed 的 "Xposed API classes are compiled into the module's APK" 检查也就不再触发。
  */
-class ZygiskHookBridge : IHookBridge {
+class ZygiskHookBridge(
+    label: String = "Zygisk",
+    version: String = "bilipnp-zygisk-1",
+) : IHookBridge {
 
     override fun hook(executable: Executable): IHookBridge.HookBuilder = Builder(executable)
 
@@ -23,8 +26,8 @@ class ZygiskHookBridge : IHookBridge {
     override fun hookClassInitializer(clazz: Class<*>): IHookBridge.HookBuilder =
         throw UnsupportedOperationException("class initializer hook is not supported in Zygisk mode")
 
-    override val frameworkName: String = "Zygisk"
-    override val frameworkVersion: String = "bilipnp-zygisk-1"
+    override val frameworkName: String = label
+    override val frameworkVersion: String = version
     override val frameworkVersionCode: Long = 1L
     override val apiVersion: Int = 102
 

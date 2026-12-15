@@ -1,6 +1,6 @@
 # 哔哩NP
 
-哔哩哔哩 Android 客户端的模块（LSPosed / Zygisk 双模式，同一份 APK）。
+哔哩哔哩 Android 客户端的模块（LSPosed / Zygisk / 免 root 打包 三种注入方式）。
 
 ## 状态
 
@@ -37,15 +37,35 @@ powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
 | `out/bilipnp-zygisk.zip` | Root 管理器刷入 → 重启 |
 | `out/bilipnp-zygisk.apk` | 直接安装当模块 App；改名 `.zip` 也可刷入做 Zygisk 模块 |
 
-## 双模式
+## 三种注入方式
 
-同一份 APK 可被 LSPosed 或 Zygisk 加载：业务代码只依赖自研 `IHookBridge`，
-两种模式各一套桥接实现；`libxposed-api` / `libxposed-interface` 为 `compileOnly`（不打包），
-`libxposed-service` 为 `implementation`。
+| 方式 | 怎么用 | 是否需要 root |
+| --- | --- | --- |
+| LSPosed | 装模块 APK，在 LSPosed 里启用并勾选 B 站作用域 | 否（需 LSPosed） |
+| Zygisk | Root 管理器刷 `out/bilipnp-zygisk.zip` 后重启 | 是 |
+| 免 root 打包 | 模块 App「功能」页 → 选择官方 9.21.0 APK → 开始打包 → 安装补丁版 | 否 |
 
-- 同一台机器**不要同时启用**两种模式：刷 Zygisk 包前先把「哔哩NP」移出 LSPosed 作用域。
-- `-SkipApk` 只能用于纯 native 改动（loader 与 module.apk 必须同批构建）。
+同一台机器**不要同时启用**多种注入方式：用 LSPosed 时把「哔哩NP」从作用域里移除再刷 Zygisk 包；
+装了打包版 B 站就不要再把 B 站勾进 LSPosed 作用域。打包版与官方版签名不同，安装前必须先卸载官方 B 站。
+
+### 免 root 打包（第三种注入方式）
+
+参考 Morphe / ReVanced 的「把运行时整包注入 APK」路线，并沿用 SBPlus 已验证的
+「ARSCLib 改 manifest + 自拼 ZIP 重打包 + apksig 签名」实现：
+
+1. 在模块 App「功能」页选择官方哔哩哔哩 9.21.0 APK（arm64-v8a，官方签名校验通过才会放行）；
+2. 模块把自己的 `classes*.dex` 追加为 `classesN.dex`，把 `libbilipnp_patch.so` /
+   `liblsplant.so` / `libdexkit.so` 放进 `lib/arm64-v8a/`，并在 manifest 注入启动用的
+   ContentProvider（主进程 + `:web`）；
+3. 用本机随机自签证书（首次打包生成，存模块私有目录）做 v1/v2/v3 重签名，产物在
+   `Android/data/com.bilipnp.app/files/bilipnp-patch/`，功能页可一键拉起系统安装器。
+
+免 root 打包模式仍然使用同一套 `IHookBridge` / `ArtHookBridge`（LSPlant），业务代码零改动。
+技术细节、验证与风险见 `docs/技术-免root打包注入.md`。
+
 - 构建脚本保持纯 ASCII（PowerShell 5.1 按 ANSI 读无 BOM 的 `.ps1`）。
+- `-SkipApk` 只能用于纯 native 改动（loader 与 module.apk 必须同批构建）。
+- 原生库只在 `-SkipNative` 之外构建；只改 Kotlin 时 `-SkipNative` 复用已有 `.so`。
 
 ## 许可
 

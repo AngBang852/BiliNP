@@ -48,6 +48,12 @@ object HostSignature {
      * 否则一个读取失败就会让整个模块静默死亡，而"读不到"并不等于"被重打包"。
      */
     fun verify(ctx: Context): Boolean {
+        // 免 root 打包模式（第三注入方案）：宿主 APK 本身就是本模块注入后重签名的产物，
+        // 证书必然与官方不同；真正的来源校验在「选择 APK」打包前做（官方签名 + 9.21.0）。
+        if (com.bilipnp.app.patch.PatchRuntime.active) {
+            Logger.i("gate", "signature gate skipped: root-free patch mode")
+            return true
+        }
         val actual = digest(ctx)
         if (actual == null) {
             Logger.w("gate", "signature unreadable -> not enforced (cannot judge != judged bad)")

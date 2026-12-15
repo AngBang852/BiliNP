@@ -21,3 +21,11 @@
 # DexKit：按方法特征/字符串做结构发现，注解与签名信息需保留
 -keep class org.luckypray.dexkit.** { *; }
 -dontwarn org.luckypray.dexkit.**
+
+# 免 root 打包（第三注入方案）：PatchInitProvider / PatchWebInitProvider 只出现在
+# 「补丁版宿主的 manifest」里（模块自身 manifest 没有它们），R8 看不到引用会裁掉/改名；
+# 补丁运行时与 JNI 入口同样按名使用。整包保名。
+-keep class com.bilipnp.app.patch.** { *; }
+-keep class com.bilipnp.app.zygisk.ZygiskEntry { *; }
+-keep class com.bilipnp.app.zygisk.ArtHookBridge { *; }
+-keep class com.bilipnp.app.zygisk.ZygiskHookBridge { *; }

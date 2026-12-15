@@ -87,7 +87,7 @@ class ModuleCore(
             com.bilipnp.app.core.hook.HookMeter.setEnabled(com.bilipnp.app.BuildConfig.DEBUG)
             com.bilipnp.app.core.hook.HookMeter.startPeriodicReport()
         }
-        proc = ProcessPolicy.classify(processName)
+        proc = ProcessPolicy.classify(processName, com.bilipnp.app.zygisk.RuntimeEnv.hostPackage)
         procKnown = true
         // 框架信息：`this` 就是 IHookBridge，直接问它，不写死常量。
         runCatching {
@@ -109,7 +109,7 @@ class ModuleCore(
     }
 
     fun onPackageLoaded(packageName: String, appInfo: ApplicationInfo, defaultClassLoader: ClassLoader) {
-        if (packageName != HOST_PACKAGE) return
+        if (packageName != com.bilipnp.app.zygisk.RuntimeEnv.hostPackage) return
         // 宿主的插件化框架会重复触发 Application.onCreate（参考实现实测 13 次），
         // 因此初始化必须幂等。
         if (!initGuard.compareAndSet(false, true)) return
@@ -775,7 +775,7 @@ class ModuleCore(
 
     @Suppress("DEPRECATION")
     private fun readHostVersion(ctx: Context): Pair<Long, String> = runCatching {
-        val pi = ctx.packageManager.getPackageInfo(HOST_PACKAGE, 0)
+        val pi = ctx.packageManager.getPackageInfo(com.bilipnp.app.zygisk.RuntimeEnv.hostPackage, 0)
         @Suppress("DEPRECATION")
         val code = pi.versionCode.toLong()
         val name = pi.versionName ?: ""

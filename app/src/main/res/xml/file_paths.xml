@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 免 root 打包产物目录：外部私有目录 Android/data/com.bilipnp.app/files/bilipnp-patch/ -->
+<paths>
+    <external-files-path
+        name="bilipnp_patch"
+        path="bilipnp-patch/" />
+</paths>

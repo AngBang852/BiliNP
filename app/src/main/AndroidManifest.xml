@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 免 root 打包：产物需要拉起系统安装器（Android 8+ 需「安装未知应用」授权）。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- ★ 包可见性声明：Android 11（API 30）起应用默认只能看到自己，
          查询宿主包名会抛 NameNotFoundException（即使确实装着）。
@@ -100,6 +102,17 @@
             android:authorities="${applicationId}.XposedService"
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
+
+        <!-- 免 root 打包产物安装：把私有目录里的补丁版 APK 以 content:// 交给系统安装器。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- 框架识别模块身份。xposedminversion 为模块声明的**最低可运行**版本
              （传统 API 51）；实际运行在 libxposed Modern API 102，

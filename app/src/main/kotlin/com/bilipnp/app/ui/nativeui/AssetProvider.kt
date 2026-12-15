@@ -95,7 +95,8 @@ class AssetProvider : ContentProvider() {
         val pkgs = runCatching {
             context?.packageManager?.getPackagesForUid(uid)
         }.getOrNull() ?: return false
-        return pkgs.any { it == HOST_PACKAGE || it == MODULE_PACKAGE }
+        // 补丁版 / 改名共存版宿主（tv.danmaku.bili*，含 tv.danmaku.bil2）都允许读取模块资源
+        return pkgs.any { it == HOST_PACKAGE || it == MODULE_PACKAGE || it.startsWith("tv.danmaku.bil") }
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {

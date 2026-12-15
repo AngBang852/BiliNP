@@ -313,8 +313,10 @@ internal object AutoLikeFeature {
             Logger.w(F, "auto-like click: no decorView")
             return true
         }
-        val main = activity.resources.getIdentifier(LIKE_ID_MAIN, "id", HOST_PACKAGE)
-        val alt = activity.resources.getIdentifier(LIKE_ID_ALT, "id", HOST_PACKAGE)
+        // 共存版/改名包的资源表包名 = 实际 packageName，不能用固定 HOST_PACKAGE
+        val pkgName = activity.packageName
+        val main = activity.resources.getIdentifier(LIKE_ID_MAIN, "id", pkgName)
+        val alt = activity.resources.getIdentifier(LIKE_ID_ALT, "id", pkgName)
         // ★ 2026-10-22 真机：`decor.findViewById` 查不到 `frame_like`（id 解析正常，
         //   2131301410 = 0x7f091422）。
         //   根因：点赞栏位于**懒加载的容器**里，`decorView.findViewById` 只在当前已挂载的

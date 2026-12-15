@@ -1,0 +1,208 @@
+package com.bilipnp.app.patcher;
+
+import com.reandroid.arsc.chunk.xml.AndroidManifestBlock;
+import com.reandroid.arsc.chunk.xml.ResXmlAttribute;
+import com.reandroid.arsc.chunk.xml.ResXmlElement;
+import com.reandroid.arsc.value.ValueType;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
+/**
+ * AndroidManifest.xml（二进制 AXML）改写：插入补丁入口 ContentProvider。
+ *
+ * <p>为什么走 ContentProvider 而不改 Application：
+ * <pre>
+ *   Application.attachBaseContext()
+ *     ↓
+ *   安装全部 ContentProvider（逐个调 onCreate）
+ *     ↓
+ *   Application.onCreate()
+ * </pre>
+ * Provider 的 onCreate 早于 Application.onCreate，正是 hook 该装好的时机；且只需改
+ * manifest（二进制 XML），<b>不需要改宿主任何 dex 的字节码</b>，代价与风险都最低。
+ *
+ * <p>要点（SBPlus 已验证过的 ARSCLib 行为）：
+ * <ul>
+ *   <li>改完必须 {@code refreshFull()}，否则块链长度过期，系统解析 manifest 直接失败；</li>
+ *   <li>新建的 {@code <provider>} 必须显式写 {@code android:enabled=true}
+ *       （{@code ValueType.BOOLEAN + data=0xFFFFFFFF}），只调 setValueAsBoolean 可能写回 0；</li>
+ *   <li>重新读取一次、二次确认 enabled，和 SBPlus 同一套两段式流程。</li>
+ * </ul>
+ */
+public final class ManifestPatcher {
+
+    /** 主进程的注入 provider 类名（必须在被注入 APK 的 dex 里）。 */
+    public static final String PROVIDER_CLASS = "com.bilipnp.app.patch.PatchInitProvider";
+    /** :web 子进程的注入 provider 类名（独立子类，避免两个 provider 组件同名）。 */
+    public static final String PROVIDER_CLASS_WEB = "com.bilipnp.app.patch.PatchWebInitProvider";
+    /** 主进程 provider authority（全局唯一）。 */
+    public static final String PROVIDER_AUTHORITY = "com.bilipnp.app.patchinit";
+    /** :web 子进程 provider authority。 */
+    public static final String PROVIDER_AUTHORITY_WEB = "com.bilipnp.app.patchinit.web";
+
+    private static final String NS_ANDROID = "http://schemas.android.com/apk/res/android";
+
+    private ManifestPatcher() {
+    }
+
+    /** 在 manifest 里插入 provider 节点，返回新的二进制 XML。已包含则抛 IOException。 */
+    public static byte[] patchManifest(byte[] rawManifest) throws IOException {
+        return patchManifest(rawManifest, "");
+    }
+
+    /**
+     * @param authoritySuffix 非空时给注入的 provider authority 追加 ".&lt;suffix&gt;"（共存版/改名包必须唯一，
+     *                        否则与已安装的 tv.danmaku.bili 补丁版冲突 INSTALL_FAILED_CONFLICTING_PROVIDER）
+     */
+    public static byte[] patchManifest(byte[] rawManifest, String authoritySuffix) throws IOException {
+        String suffix = (authoritySuffix == null || authoritySuffix.isEmpty())
+                ? "" : "." + authoritySuffix;
+        AndroidManifestBlock manifest = new AndroidManifestBlock();
+        manifest.readBytes(new ByteArrayInputStream(rawManifest));
+
+        ResXmlElement root = manifest.getDocumentElement();
+        if (root == null) {
+            throw new IOException("manifest 没有根元素");
+        }
+        ResXmlElement application = null;
+        for (ResXmlElement e : root.listElements("application")) {
+            application = e;
+            break;
+        }
+        if (application == null) {
+            throw new IOException("manifest 里没有 <application>");
+        }
+        if (hasProvider(application)) {
+            throw new IOException("AndroidManifest 已包含哔哩NP补丁入口，请选择官方原版 APK");
+        }
+        // 主进程 + :web（ProcessPolicy 在 :web 只放行 compat/entry 两个 feature；
+        // provider 只在其声明的进程里实例化，所以 :web 需要单独声明一条，authority 必须不同）。
+        addProvider(application, PROVIDER_CLASS, PROVIDER_AUTHORITY + suffix, null);
+        addProvider(application, PROVIDER_CLASS_WEB, PROVIDER_AUTHORITY_WEB + suffix, ":web");
+
+        manifest.refreshFull();
+        byte[] out = writeManifest(manifest, rawManifest.length + 8192);
+        return forceProviderEnabled(out);
+    }
+
+    /** 判断 manifest 字节里是否已有本模块的 provider。 */
+    public static boolean hasProvider(byte[] rawManifest) throws IOException {
+        AndroidManifestBlock manifest = new AndroidManifestBlock();
+        manifest.readBytes(new ByteArrayInputStream(rawManifest));
+        ResXmlElement root = manifest.getDocumentElement();
+        if (root == null) return false;
+        for (ResXmlElement app : root.listElements("application")) {
+            if (hasProvider(app)) return true;
+        }
+        return false;
+    }
+
+    /** 直接查 APK 里的 AndroidManifest.xml。 */
+    public static boolean hasProviderInApk(File apk) throws IOException {
+        byte[] raw = ApkInjector.readEntry(apk, "AndroidManifest.xml");
+        if (raw == null) throw new IOException("APK 里没有 AndroidManifest.xml");
+        return hasProvider(raw);
+    }
+
+    private static boolean hasProvider(ResXmlElement application) {
+        for (ResXmlElement p : application.listElements("provider")) {
+            ResXmlAttribute name = p.searchAttribute(NS_ANDROID, "name");
+            if (name != null) {
+                String cls = name.getValueAsString();
+                if (PROVIDER_CLASS.equals(cls) || PROVIDER_CLASS_WEB.equals(cls)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void addProvider(ResXmlElement application, String cls, String authority,
+                                    String process) {
+        ResXmlElement provider = application.newElement("provider");
+
+        ResXmlAttribute name = provider.getOrCreateAndroidAttribute("name", 0x01010003);
+        name.setValueAsString(cls);
+
+        ResXmlAttribute authorities = provider.getOrCreateAndroidAttribute("authorities", 0x01010018);
+        authorities.setValueAsString(authority);
+
+        ResXmlAttribute exported = provider.getOrCreateAndroidAttribute("exported", 0x01010010);
+        exported.setValueAsBoolean(false);
+
+        if (process != null) {
+            // android:process 的属性资源 id（aapt2 dump 宿主 manifest 实测 0x01010011）。
+            ResXmlAttribute proc = provider.getOrCreateAndroidAttribute("process", 0x01010011);
+            proc.setValueAsString(process);
+        }
+
+        ResXmlAttribute initOrder = provider.getOrCreateAndroidAttribute("initOrder", 0x0101001a);
+        initOrder.setData(1000);
+        initOrder.setValueType(ValueType.DEC);
+
+        // <provider> 默认 enabled=true，但 ARSCLib 对新建节点自动补 enabled 时会写 0（false）
+        // ⇒ 必须显式写 BOOLEAN + 0xFFFFFFFF（只调 setValueAsBoolean(true) 无效）。
+        ResXmlAttribute enabled = provider.getOrCreateAndroidAttribute("enabled", 0x0101000e);
+        enabled.setValueType(ValueType.BOOLEAN);
+        enabled.setData(0xFFFFFFFF);
+    }
+
+    /** 二次修复：重新读一遍，确保注入的 provider enabled=true。 */
+    private static byte[] forceProviderEnabled(byte[] manifestBytes) throws IOException {
+        AndroidManifestBlock manifest = new AndroidManifestBlock();
+        manifest.readBytes(new ByteArrayInputStream(manifestBytes));
+        boolean changed = false;
+        ResXmlElement root = manifest.getDocumentElement();
+        if (root != null) {
+            for (ResXmlElement app : root.listElements("application")) {
+                for (ResXmlElement p : app.listElements("provider")) {
+                    ResXmlAttribute name = p.searchAttribute(NS_ANDROID, "name");
+                    if (name == null) continue;
+                    String cls = name.getValueAsString();
+                    if (!PROVIDER_CLASS.equals(cls) && !PROVIDER_CLASS_WEB.equals(cls)) continue;
+                    ResXmlAttribute enabled = p.getOrCreateAndroidAttribute("enabled", 0x0101000e);
+                    if (enabled.getData() != -1) {
+                        enabled.setValueType(ValueType.BOOLEAN);
+                        enabled.setData(0xFFFFFFFF);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if (!changed) return manifestBytes;
+        manifest.refreshFull();
+        return writeManifest(manifest, manifestBytes.length + 4096);
+    }
+
+    /** ARSCLib 的 writeBytes 只接受 File，用临时文件中转并立刻删除。 */
+    private static byte[] writeManifest(AndroidManifestBlock manifest, int expectedSize)
+            throws IOException {
+        File tmp = File.createTempFile("bilipnp-manifest", ".xml");
+        try {
+            manifest.writeBytes(tmp);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(expectedSize);
+            InputStream in = new FileInputStream(tmp);
+            try {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            } finally {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            return bos.toByteArray();
+        } finally {
+            try {
+                if (!tmp.delete()) tmp.deleteOnExit();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+}

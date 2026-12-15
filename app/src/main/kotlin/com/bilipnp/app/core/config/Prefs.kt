@@ -2218,7 +2218,11 @@ object Prefs {
         //   实测证据：模块的 bilipnp.xml 修改时间停在 2026-11-11 05:43，
         //   而最近所有写入（roam.list.comment_bg 等）全都没出现在里面。
         //   修法：统一用**模块自己的 Context**，两个进程读写同一份文件。
-        val target = runCatching {
+        // 2026-12-15 共存版修复：补丁/改名宿主进程里 createPackageContext(MODULE_PKG) 可能「成功」
+        //   （如 tv.danmaku.bil2 实测成功，而 tv.danmaku.bili 失败）→ 会选到模块 App 的 SP：
+        //   宿主 uid 写不了模块的数据目录，菜单读到的又是空模块 SP ⇒ 设置不生效、重启恢复原状。
+        //   只要运行在注入宿主进程（RuntimeEnv.active：patch/zygisk），一律用宿主自己的 SP。
+        val target = if (com.bilipnp.app.zygisk.RuntimeEnv.active) ctx else runCatching {
             ctx.createPackageContext(MODULE_PKG, 0)
         }.getOrNull() ?: ctx
         val opened = target.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)

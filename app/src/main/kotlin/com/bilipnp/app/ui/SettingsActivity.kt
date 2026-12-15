@@ -295,16 +295,25 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /** 模块 App「功能」页：免 root 打包（第三注入方案）流程。 */
+    private var patchScreen: PatchFeatureScreen? = null
+
     private fun buildFeaturePage(): FadeHeaderScaffold {
-        val (scroll, column) = NativeUi.page(this)
-        val card = NativeUi.card(this, "宿主功能")
-        card.addView(NativeUi.text(this, "在哔哩哔哩中打开「设置 → 哔哩NP」管理功能。独立应用不会覆盖宿主配置。", 15f))
-        column.addView(card)
-        return FadeHeaderScaffold(this, scroll, scroll,
-            FeatureOverview.header(this, "功能", "", null, sharedActions = false), statusInset)
+        patchScreen?.close()
+        return PatchFeatureScreen(this, statusInset).also { patchScreen = it }.build()
     }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == com.bilipnp.app.patcher.PatchController.REQ_PICK_APK) {
+            com.bilipnp.app.patcher.PatchController.handlePickResult(this, resultCode, data)
+        }
+    }
+
     override fun onDestroy(){
         if(active?.get()===this)active=null
+        patchScreen?.close(); patchScreen = null
         previewAppearance?.close(); previewAppearance=null
         appearance?.close();motion.clear();dock.close();bars.restore();root.removeAllViews();super.onDestroy()
     }
