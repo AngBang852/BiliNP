@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「移除水印」（直播）—— 9.21 装钩层。
  *
@@ -26,7 +25,7 @@ internal object LiveWatermark921Feature {
     private fun on(): Boolean =
         Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_ROAM_REMOVE_LIVE_WATERMARK, false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
         val viewCls = runCatching { Class.forName(VIEW, false, cl) }.getOrNull()
         if (viewCls != null) {
@@ -57,13 +56,13 @@ internal object LiveWatermark921Feature {
     }
 
     private fun hook(
-        xp: XposedInterface,
+        xp: IHookBridge,
         method: java.lang.reflect.Method,
         label: String,
         value: () -> Any?,
     ): Int = if (runCatching {
         xp.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE, "$SIG#$label"))
             .intercept { chain -> if (on()) value() else chain.proceed() }
         true

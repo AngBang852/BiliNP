@@ -6,7 +6,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.resolve.DexWarmUp
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.util.ProtoListFilter
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.util.concurrent.atomic.AtomicBoolean
@@ -102,7 +102,7 @@ object RoamFeature {
      * 由框架按优先级定序（HookRegistry 机制推翻后的正确姿势）…
      * 无任何关键词/阈值配置时过滤器零动作（[HomeFilterConfig.isConfigured]）…
      */
-    private fun installHomeFilter(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+    private fun installHomeFilter(xp: IHookBridge, cl: ClassLoader, appContext: Context) {
         val sig = "roam.home_filter(pegasus-json)"
         runCatching {
             val parser = Class.forName("com.bilibili.pegasus.api.BaseTMApiParser", false, cl)
@@ -119,10 +119,12 @@ object RoamFeature {
             }
             val id = HookRegistry.makeId(F, 5, sig)
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(id)
                 .intercept { chain ->
-                    val config = HomeFilterConfig.read(appContext)
+                    // ★ 2026-12-14 性能：按代次缓存的快照（原来每次重读 20+ SP 键 + 重编正则）。
+                    val snapshot = HomeFilterConfig.readCached(appContext)
+                    val config = snapshot.config
                     // 2026-10-19 用户定案：过滤推荐内…*没有总开…*，生效与否只看有没有配置…
                     if (!enabled() || !HomeFilterConfig.isConfigured(config)) {
                         return@intercept chain.proceed()
@@ -151,7 +153,7 @@ object RoamFeature {
                                 "types=${config.filterTypes.size} configured=${HomeFilterConfig.isConfigured(config)}",
                         )
                     }
-                    val regexes = HomeFilterConfig.compileRegexes(config)
+                    val regexes = snapshot.regexes
                     val out = org.json.JSONArray()
                     var dropped = 0
                     for (i in 0 until srcList.length()) {
@@ -215,7 +217,7 @@ object RoamFeature {
      * - 红线：新建列表（[ProtoListFilter]）；判定失败不过滤；两项配置全空 = 零动作…
      */
     /** 入口先行模式只装动态页过滤（不装其它漫游功能）。 */
-    internal fun installDynFilterOnly(xp: XposedInterface, cl: ClassLoader) {
+    internal fun installDynFilterOnly(xp: IHookBridge, cl: ClassLoader) {
         installDynFilter(xp, cl)
     }
 
@@ -243,7 +245,7 @@ object RoamFeature {
      *
      * 回退：`docs/回退/20261204-清理下线功能/`（47 个文件，`main__` / `test__` 前缀）。
      */
-    internal fun installMiscOnly(xp: XposedInterface, cl: ClassLoader) {
+    internal fun installMiscOnly(xp: IHookBridge, cl: ClassLoader) {
         RoamUiBeautify.install(xp, cl)
         CopyGuardFeature.install(xp, cl)
         // 2026-12-11：链接可直接点击（View 面 + Compose 面），钩子内部每次现查开关。
@@ -261,7 +263,7 @@ object RoamFeature {
         // SpaceJsonPolicy 里的 FestivalThemePolicy 生效。
     }
 
-    private fun installDynFilter(xp: XposedInterface, cl: ClassLoader) {
+    private fun installDynFilter(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.dyn_filter(dynAll+dynVideo)"
         // ★★ 2026-12-03 用户定案：动态页六项过滤（类型/关键词/时长/播放/评论/点赞）**已整块删除**，
         //   菜单里只剩「移除 up主的推荐」（见 `DynamicMenu.kt` 类注释；`PAGE_DYN_TYPES` /
@@ -314,7 +316,7 @@ object RoamFeature {
                     .getOrNull()
                 if (m != null && getDynamicList != null) {
                     val id = HookRegistry.makeId(F, 8, "$sig#$method")
-                    xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                    xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                         .intercept { chain ->
                             if (dynAsyncDiag.compareAndSet(false, true)) {
                                 Logger.i("roam", "dyn sync enter: $method")
@@ -336,7 +338,7 @@ object RoamFeature {
                 }
                 if (async != null && handlerCls != null) {
                     val asyncId = HookRegistry.makeId(F, 8, "$sig#$method-async")
-                    xp.hook(async).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    xp.hook(async).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(asyncId).intercept { chain ->
                             val origin = chain.getArg(1) ?: return@intercept chain.proceed() ?: null
                             val proxy = java.lang.reflect.Proxy.newProxyInstance(
@@ -378,7 +380,7 @@ object RoamFeature {
                     if (m.parameterCount != 2 || !streamObserver.isAssignableFrom(m.parameterTypes[1])) continue
                     val id = HookRegistry.makeId(F, 8, "$sig#grpc#${m.name}")
                     runCatching {
-                        xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                             .setId(id).intercept { chain ->
                                 val origin = chain.getArg(1)
                                 if (origin == null) return@intercept chain.proceed() ?: null
@@ -866,7 +868,7 @@ object RoamFeature {
      * 异步 (Req, MossResponseHandler) 递回路径未验，先不钩（同 site8/site17 纪律）…
      * 红线：新建列表（[ProtoListFilter]）；枚举读取失败一律不过滤；配置空 = 零动作…
      */
-    private fun installHotFilter(xp: XposedInterface, cl: ClassLoader) {
+    private fun installHotFilter(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.hot_filter(PopularMoss.list)"
         val items = Prefs.string(Prefs.K_ROAM_HOT_ITEMS)
             .split(',', '，', '\n', '、')
@@ -889,7 +891,7 @@ object RoamFeature {
             val m = moss.getDeclaredMethod("list", reqCls)
             val getItems = replyCls.getDeclaredMethod("getItemsList")
             val id = HookRegistry.makeId(F, 9, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val r = chain.proceed() ?: return@intercept null
                     ProtoListFilter.refilterProtoList(
@@ -917,7 +919,7 @@ object RoamFeature {
      * 后台解析直播间小窗设定方法并挂钩…
      * DexKit 查询必须离开主线程（§3.2.3）…
      */
-    private fun resolveLiveFloatAsync(xp: XposedInterface, cl: ClassLoader) {
+    private fun resolveLiveFloatAsync(xp: IHookBridge, cl: ClassLoader) {
         Thread({
             val sig = "live.float.setWindow(Z)V"
             val method = runCatching {
@@ -953,7 +955,7 @@ object RoamFeature {
 
             val armed = runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 1, sig))
                     .intercept { chain ->
                         if (enabled() && toggleEnabled(RoamToggle.LIVE_FLOAT)) {
@@ -982,7 +984,7 @@ object RoamFeature {
      * `MenuService$createSpeed$1` + `theseus-united` 锚点…7.4.0 不存在（实测），
      * 对应路径如实 MISSED…
      */
-    private fun resolvePlaybackSpeedAsync(xp: XposedInterface, cl: ClassLoader) {
+    private fun resolvePlaybackSpeedAsync(xp: IHookBridge, cl: ClassLoader) {
         val anchors = listOf(
             "player.player.choose-speed.0.player",
             "player.player.option-more.speed.player",
@@ -1017,7 +1019,7 @@ object RoamFeature {
                 }
                 val armed = runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, 2, anchor))
                         .intercept { chain ->
                             val speed = (chain.getArg(0) as? Float) ?: 0f

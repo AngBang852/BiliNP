@@ -5,7 +5,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.io.ByteArrayInputStream
 
 /**
@@ -85,7 +85,7 @@ internal object SpaceHeaderWebHook {
     @Volatile
     private var urlProbe = 0
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         SelfMid.install(cl)
         val cls = runCatching { Class.forName(HILO_CLIENT, false, cl) }.getOrNull()
         if (cls == null) {
@@ -108,7 +108,7 @@ internal object SpaceHeaderWebHook {
                 WebResourceRequest::class.java,
             ).also { it.isAccessible = true }
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG))
                 .intercept { chain ->
                     val req = chain.getArg(1) as? WebResourceRequest
@@ -135,7 +135,7 @@ internal object SpaceHeaderWebHook {
                 String::class.java,
             ).also { it.isAccessible = true }
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#js"))
                 .intercept { chain ->
                     val ret = chain.proceed()
@@ -187,7 +187,7 @@ internal object SpaceHeaderWebHook {
      * 宿主源码（9.21，`_scratch/host921-search`）：
      * `long longExtra = intent.getLongExtra("mid", 0L);`
      */
-    private fun installOwnSpaceProbe(xp: XposedInterface, cl: ClassLoader) {
+    private fun installOwnSpaceProbe(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching {
             Class.forName("com.bilibili.app.authorspace.local.LocalAuthorSpaceActivity", false, cl)
         }.getOrNull()
@@ -205,10 +205,10 @@ internal object SpaceHeaderWebHook {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#mid"))
                 .intercept { chain ->
-                    val act = chain.thisObject
+                    val act = chain.thisObject!!
                     val mid = runCatching {
                         val intent = act.javaClass.getMethod("getIntent").invoke(act)
                             as? android.content.Intent
@@ -233,7 +233,7 @@ internal object SpaceHeaderWebHook {
      * `onCreate` 的 mid extra 拿不到时（类/方法改名、或 Activity 由别的入口起），
      * 用页面 URL 判定；两者结果都写同一个 [ownSpace]。
      */
-    private fun installLoadUrlProbe(xp: XposedInterface, cl: ClassLoader) {
+    private fun installLoadUrlProbe(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching {
             Class.forName("com.bilibili.common.hilowebview.view.HiloWebView", false, cl)
         }.getOrNull() ?: return
@@ -245,7 +245,7 @@ internal object SpaceHeaderWebHook {
             runCatching {
                 m.isAccessible = true
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#url" + m.parameterCount))
                     .intercept { chain ->
                         updateOwnSpaceFromUrl(chain.getArg(0) as? String)
@@ -302,7 +302,7 @@ internal object SpaceHeaderWebHook {
      * 但基类 `Activity#onCreate` 一定会被调到（子类 `super.onCreate` 链）。
      * 从 Intent 的 data URI `activity://main/authorspace?mid=<mid>` 取 mid。
      */
-    private fun installActivityProbe(xp: XposedInterface, cl: ClassLoader) {
+    private fun installActivityProbe(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName("android.app.Activity", false, cl) }.getOrNull() ?: return
         val m = runCatching {
             cls.getDeclaredMethod("onCreate", android.os.Bundle::class.java)
@@ -310,10 +310,10 @@ internal object SpaceHeaderWebHook {
         }.getOrNull() ?: return
         runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#act"))
                 .intercept { chain ->
-                    val act = chain.thisObject
+                    val act = chain.thisObject!!
                     if (act != null && act.javaClass.name.contains("LocalAuthorSpaceActivity")) {
                         runCatching {
                             val intent = act.javaClass.getMethod("getIntent").invoke(act)
@@ -344,7 +344,7 @@ internal object SpaceHeaderWebHook {
      * 但 `WebView.loadUrl` 与 `WebViewClient.onPageFinished/shouldInterceptRequest`
      * 一定会被调到。注入与本地供给都走这条路。
      */
-    private fun installBaseWebHooks(xp: XposedInterface, cl: ClassLoader) {
+    private fun installBaseWebHooks(xp: IHookBridge, cl: ClassLoader) {
         // 1) WebView.loadUrl：记录 URL + 延迟注入（页面可能是 SPA，渲染晚于 load）
         val wv = runCatching { Class.forName("android.webkit.WebView", false, cl) }.getOrNull()
         if (wv != null) {
@@ -355,7 +355,7 @@ internal object SpaceHeaderWebHook {
                 runCatching {
                     m.isAccessible = true
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#wvload"))
                         .intercept { chain ->
                             val url = chain.getArg(0) as? String
@@ -387,7 +387,7 @@ internal object SpaceHeaderWebHook {
                 android.graphics.Bitmap::class.java,
             ).also { it.isAccessible = true }
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#wcstart"))
                 .intercept { chain ->
                     val ret = chain.proceed()
@@ -424,7 +424,7 @@ internal object SpaceHeaderWebHook {
             val m = wc.getDeclaredMethod("onPageFinished", WebView::class.java, String::class.java)
                 .also { it.isAccessible = true }
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#wcfin"))
                 .intercept { chain ->
                     val ret = chain.proceed()
@@ -445,7 +445,7 @@ internal object SpaceHeaderWebHook {
                 "shouldInterceptRequest", WebView::class.java, WebResourceRequest::class.java,
             ).also { it.isAccessible = true }
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#wcint"))
                 .intercept { chain ->
                     val req = chain.getArg(1) as? WebResourceRequest

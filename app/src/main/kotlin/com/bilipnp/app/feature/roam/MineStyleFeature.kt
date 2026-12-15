@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.adblock.JsonHookFeature
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -39,7 +39,7 @@ internal object MineStyleFeature {
     /** install 级幂等守卫（2026-10-22：Module.kt 会早装一次、registerFeatures 再装一次）。 */
     private val installedGuard = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!installedGuard.compareAndSet(false, true)) return
         val cls = runCatching { Class.forName(HOLDER_CLASS, false, cl) }.getOrNull()
         val m = cls?.declaredMethods?.firstOrNull {
@@ -56,7 +56,7 @@ internal object MineStyleFeature {
         m.isAccessible = true
         val armed = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val menuGroup = chain.getArg(0)

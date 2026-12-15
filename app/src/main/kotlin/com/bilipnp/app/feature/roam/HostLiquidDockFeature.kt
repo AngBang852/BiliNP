@@ -12,7 +12,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.ui.nativeui.NativeDockOptics
 import com.bilipnp.app.ui.nativeui.UiPrefs
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 
@@ -33,8 +33,26 @@ internal object HostLiquidDockFeature {
 
     private fun enabled() = RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_BOTTOM_LIQUID_DOCK)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (armed) return
+        // ★★ 2026-12-14 真机定案（这是本轮最贵的一课）：
+        //   这个 feature 的钩子面**比它自己看起来大得多** ——
+        //     ① `androidx.compose.foundation.BackgroundKt.background-bw27NRU$default`
+        //        是 Compose 的**通用背景修饰符**，全 app 每个 Composable 背景每帧都会
+        //        经过它；hook 上去之后每个调用点都要付一次隧道开销。
+        //     ② `slp0.a` / `h0q0.a` 是宿主底栏的 Compose 组合入口，为了让 hook 收得到
+        //        回调，这一段还调了 `xp.deoptimize(entry)` —— 代价是这两个方法
+        //        **永久退出 AOT/JIT**，之后每次组合都走解释器（比编译后慢十几倍）。
+        //   而 `install()` 原来只判 `armed`，**不看开关**：用户把「液态底栏」关掉，
+        //   这两笔税照样在交。现在：开关关着 ⇒ 一个宿主方法都不碰。
+        if (!enabled()) {
+            HookRegistry.register(
+                F, SITE, SIG, resolved = true, armed = false,
+                reason = "liquid dock switch off — no host methods touched",
+            )
+            Logger.i("roam", "bottom liquid dock skipped (switch off)")
+            return
+        }
         val result = runCatching {
             fun type(name: String) = Class.forName(name, false, cl)
             val owner = type(OWNER)
@@ -51,7 +69,7 @@ internal object HostLiquidDockFeature {
             val stateGet = state.getMethod("getValue")
             val stateSet = state.getMethod("setValue", Any::class.java)
             fun hook(method: Method, tag: String) = xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "$SIG/$tag"))
 
             hook(bg, "background").intercept { chain ->
@@ -79,7 +97,10 @@ internal object HostLiquidDockFeature {
                     java.lang.reflect.Modifier.isStatic(it.modifiers) && it.name == "a" &&
                         it.parameterCount == 10 && it.returnType == Void.TYPE
                 } ?: continue
-                runCatching { xp.deoptimize(entry) }
+                // ★ 2026-12-14：留证据。这一行 deoptimize 是「底栏变卡」的可查痕迹：
+                //   deopt 之后该入口永久退出 AOT/JIT，每次组合都解释执行。
+                val deopt = runCatching { xp.deoptimize(entry) }.getOrDefault(false)
+                Logger.i("roam", "dock deoptimize $container=$deopt host=$entry")
                 hook(entry, "row:$container").intercept { chain ->
                     if (rowProbe.compareAndSet(false, true)) {
                         Logger.i(
@@ -184,6 +205,8 @@ internal object HostLiquidDockFeature {
         private var start = 0f
         private var last = 0f
         private var lastAt = 0L
+        /** 上一次把 MOVE 送给光学层的时间（16ms 节流，见 [touch]）。 */
+        private var lastContactAt = 0L
         private var overlay: ThemeDockOverlay? = null
 
         init {
@@ -281,6 +304,15 @@ internal object HostLiquidDockFeature {
                 MotionEvent.ACTION_MOVE -> {
                     val i = event.findPointerIndex(pointer)
                     if (i < 0) return
+                    // ★★ 2026-12-14 真机实测（本轮最贵的一条）：
+                    //   `AndroidComposeView#dispatchTouchEvent` 这条钩子 32 次触摸花了
+                    //   **1460ms（平均 45.6ms、峰值 1240ms）**，同期首页/我的页掉帧
+                    //   46.55%、90th 百分位 350ms。手势每秒产生几十个 MOVE，每一次
+                    //   都在重算光学参数并 `invalidate()` 整条底栏 —— 手指在屏上，
+                    //   UI 线程就没有一帧是空的。
+                    //   现在 MOVE 降到 16ms 一档（60fps 上限），视觉上完全一样。
+                    if (event.eventTime - lastContactAt < 16L) return
+                    lastContactAt = event.eventTime
                     val x = event.getX(i)
                     val span = owner.width.coerceAtLeast(1)
                     val dt = (event.eventTime - lastAt).coerceAtLeast(1)

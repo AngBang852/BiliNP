@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.sponsor
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -15,7 +15,7 @@ internal object HiloSpaceCards {
     private const val MAX_BODY_BYTES = 512L * 1024
     private val responseProbe = AtomicInteger()
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val ok = runCatching {
             val cls = Class.forName(CLS, false, cl)
             val m = cls.declaredMethods.firstOrNull {
@@ -24,7 +24,7 @@ internal object HiloSpaceCards {
             } ?: return@runCatching false
             m.isAccessible = true
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "hilo.space.cards"))
                 .intercept { chain ->
                     if (HomeFeedLabels.enabled()) runCatching { take(chain.getArg(1)) }

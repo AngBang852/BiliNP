@@ -5,7 +5,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.feature.roam.RoamFeature
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.WeakHashMap
 
 /**
@@ -71,8 +71,11 @@ internal object FxMemcFeature {
      * 打开后必须重启宿主才生效，而本功能恰恰是「随手开一下看效果」的类型。
      * 代价只是关着的时候每帧多一次 `intercept` 早退（几十纳秒），可以接受。
      */
-    fun install(xp: XposedInterface, cl: ClassLoader) {
-        probeExternalRender(xp, cl)
+    fun install(xp: IHookBridge, cl: ClassLoader) {
+        // ★ 2026-12-14：`probeExternalRender` 只用于判定「宿主是否走 IJK 外部渲染」，
+        //   结论已拿到（arm=1 已在日志里出现过）。它挂在播放器每次开启外部渲染的路径上，
+        //   留着纯属多一层分发。需要重新取证时放开。
+        // probeExternalRender(xp, cl)
 
         val cls = runCatching {
             Class.forName(FxMemcPolicy.CLASS_EXTERNAL_RENDER, false, cl)
@@ -117,7 +120,7 @@ internal object FxMemcFeature {
         }
         val drawFailure = runCatching {
             xp.hook(draw)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, FxMemcPolicy.SITE, FxMemcPolicy.SIG))
                 .intercept { chain -> onDrawFrame(chain) }
         }.exceptionOrNull()
@@ -141,7 +144,7 @@ internal object FxMemcFeature {
         }.getOrNull()
         val resetArmed = reset != null && runCatching {
             xp.hook(reset)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, FxMemcPolicy.SITE_RESET, FxMemcPolicy.SIG_RESET))
                 .intercept { chain ->
                     val self = chain.thisObject
@@ -184,7 +187,7 @@ internal object FxMemcFeature {
      * `chain.proceed()` **先**跑完（宿主出画），之后我们才读画面；
      * 整个混合过程包在 `runCatching` 里 —— 补帧失败绝不能让宿主播放崩掉。
      */
-    private fun onDrawFrame(chain: XposedInterface.Chain): Any? {
+    private fun onDrawFrame(chain: IHookBridge.Chain): Any? {
         val result = chain.proceed()
         val first = firstCall.compareAndSet(false, true)
         if (first) {
@@ -356,7 +359,7 @@ internal object FxMemcFeature {
      *
      * 只打日志，不做任何改写。返回 void，异常全吞（不能让探针影响播放）。
      */
-    private fun probeExternalRender(xp: XposedInterface, cl: ClassLoader) {
+    private fun probeExternalRender(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(FxMemcPolicy.CLASS_IJK_PLAYER, false, cl) }.getOrNull()
         if (cls == null) {
             registerProbe(resolved = false, armed = false, reason = "IjkMediaPlayer not found")
@@ -373,7 +376,7 @@ internal object FxMemcFeature {
         }
         val err = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, FxMemcPolicy.SITE_PROBE, FxMemcPolicy.SIG_PROBE))
                 .intercept { chain ->
                     if (probeLogged.compareAndSet(false, true)) {

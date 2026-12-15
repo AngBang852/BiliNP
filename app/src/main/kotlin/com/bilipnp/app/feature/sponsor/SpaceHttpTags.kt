@@ -4,7 +4,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.compat.PlayerUniteFix
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -16,14 +16,14 @@ internal object SpaceHttpTags {
     private val bvidPattern = Regex("BV[1-9A-HJ-NP-Za-km-z]{10}")
     private val responseProbe = AtomicInteger()
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val armed = runCatching {
             val cls = Class.forName(PlayerUniteFix.OKHTTP_INTERCEPTOR, false, cl)
             val method = CompatReflect.findMethod(cls, "intercept", 1)
                 ?: return@runCatching false
             val bodyClass = Class.forName("okhttp3.ResponseBody", false, cl)
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "sponsor.space_http_tags"))
                 .intercept { chain ->
                     val response = chain.proceed() ?: return@intercept null

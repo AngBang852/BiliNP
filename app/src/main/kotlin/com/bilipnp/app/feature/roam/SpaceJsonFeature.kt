@@ -4,8 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.MossOkHttpBridge
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「允许查看拉黑你的UP主空间」（site 105）的装钩层。
  *
@@ -57,7 +56,7 @@ internal object SpaceJsonFeature {
      */
     private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, forceOn: Boolean = false) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, forceOn: Boolean = false) {
         if (!installed.compareAndSet(false, true)) return
         statuses.clear()
         // ★★ 2026-12-07：entry-only 宿主（9.21）的早装发生在 `onPackageLoaded`，

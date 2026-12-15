@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.home
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -94,7 +94,7 @@ internal object HomeSearchTextFeature {
      * 早装入口（`Module.onPackageLoaded` 调用）。不读任何开关/上下文 ——
      * 装上三条钩，开关判定全部推迟到 intercept 内（[enabled] 现查）。
      */
-    internal fun installEarly(xp: XposedInterface, cl: ClassLoader) {
+    internal fun installEarly(xp: IHookBridge, cl: ClassLoader) {
         if (!armed.compareAndSet(false, true)) return
         if (!armAll(xp, cl, "early")) {
             // 一条都没装上（典型：宿主类还没进 classloader）——放开闸，让晚装兜底重试。
@@ -106,7 +106,7 @@ internal object HomeSearchTextFeature {
      * 晚装兜底（`registerFeatures` 调用）：早装已成功则只补登记缺失的通道；
      * 早装没跑过/失败则按老语义装（此刻 Prefs 已 init，可以先判开关）。
      */
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (armed.get()) {
             // 早装已把唯一通道处理完（无论 armed 还是如实 MISSED），补钩会撞同 id。
             Logger.i("hook", "home.rm_search_text already handled by early install; skip")
@@ -124,7 +124,7 @@ internal object HomeSearchTextFeature {
      * 装 site58 兜底通道。返回 true = 装上（9.21 上唯一有效通道）。
      * 独立 runCatching + PROTECTIVE，失败如实登记。
      */
-    private fun armAll(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean {
+    private fun armAll(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean {
         var anyArmed = false
 
         // ---- site 58：TextView#setText(CharSequence) 按 receiver 过滤置空（兜底） -----------
@@ -136,7 +136,7 @@ internal object HomeSearchTextFeature {
             val switch = Class.forName(SWITCH_TV, false, cl)
             val method = textView.getDeclaredMethod("setText", CharSequence::class.java)
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_SETTEXT, SIG_SETTEXT))
                 .intercept { chain ->
                     val isCapsule = chain.thisObject?.let { switch.isInstance(it) } == true

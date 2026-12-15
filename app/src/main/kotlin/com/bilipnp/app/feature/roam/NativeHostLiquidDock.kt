@@ -31,8 +31,7 @@ import com.bilipnp.app.ui.nativeui.DockPageStrip
 import com.bilipnp.app.ui.nativeui.NativeDockOptics
 import com.bilipnp.app.ui.nativeui.NativeMenuDialog
 import com.bilipnp.app.ui.nativeui.UiPrefs
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /** Style the view-based 9.21 home frame without replacing the host tab controls. */
 internal object NativeHostLiquidDock {
     private const val SITE = 176
@@ -58,12 +57,12 @@ internal object NativeHostLiquidDock {
     private const val STOCK_DOCK_HEIGHT_RES = 0x7f07017a // bottom_navigation_height
     private val bindings = WeakHashMap<View, WeakReference<Binding>>()
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val type = Class.forName("com.bilibili.lib.homepage.widget.TabHost", false, cl)
         val attached = type.getDeclaredMethod("onAttachedToWindow")
         val currentItem = type.getMethod("getCurrentItem").also { check(it.returnType == Integer.TYPE) }
         xp.hook(attached)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(HookRegistry.FEATURE_ROAM, SITE, SIG))
             .intercept { chain ->
                 val result = chain.proceed()
@@ -80,7 +79,7 @@ internal object NativeHostLiquidDock {
         runCatching {
             val main = Class.forName("tv.danmaku.bili.MainActivityV2", false, cl)
             val dispatch = main.getMethod("dispatchTouchEvent", MotionEvent::class.java)
-            xp.hook(dispatch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            xp.hook(dispatch).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_ROAM, SITE, "$SIG/drag"))
                 .intercept { chain ->
                     val activity = chain.thisObject as? Activity
@@ -203,6 +202,9 @@ internal object NativeHostLiquidDock {
         private var lens: Drawable? = null
         private var dividerAlpha: Float? = null
         private var lastPill: HostLiquidDockLayout.Indicator? = null
+        /** 复用折射墨迹 bitmap（切 tab 时不再每次新建）。 */
+        private var inkBuf: Bitmap? = null
+        private var inkStamp: String = ""
         private var lastRailOrigin: Int? = null
         private var railLayout: RailLayout? = null
         private var mallFeed: ViewGroup? = null
@@ -641,19 +643,29 @@ internal object NativeHostLiquidDock {
         private fun captureInk(optics: NativeDockOptics) {
             if (lens == null || row.foreground !== lens || android.os.Build.VERSION.SDK_INT < 33 || !UiPrefs.values.refractionOn || row.width < 8 || row.height < 8) return
             val scale = minOf(1f, 960f / row.width, 192f / row.height)
-            val ink = try {
-                val image = Bitmap.createBitmap((row.width * scale).toInt().coerceAtLeast(1),
-                    (row.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(image)
-                canvas.scale(image.width.toFloat() / row.width, image.height.toFloat() / row.height)
-                for (i in 0 until row.childCount) {
-                    val tab = row.getChildAt(i)
-                    if (tab.visibility != View.VISIBLE) continue
-                    val save = canvas.save()
-                    try { canvas.translate(tab.x, tab.y); tab.draw(canvas) } finally { canvas.restoreToCount(save) }
-                }
-                image
-            } catch (_: RuntimeException) { null } catch (_: OutOfMemoryError) { null }
+            // ★ 2026-12-14 性能：原来每次切 tab 都 `Bitmap.createBitmap` + 逐个子 View `draw`，
+            //   切页瞬间直接掉帧。这里做两件事：①按尺寸复用 bitmap；②只在内容真的可能变时才重建
+            //   （tab 数量/宽度/选中态不变就复用上一张）。
+            val w = (row.width * scale).toInt().coerceAtLeast(1)
+            val h = (row.height * scale).toInt().coerceAtLeast(1)
+            val stamp = "${row.width}x${row.height}:${row.childCount}:${lastPill?.x?.toInt()}:${lastPill?.width}"
+            var ink = inkBuf
+            if (ink == null || ink.isRecycled || ink.width != w || ink.height != h) {
+                runCatching { ink?.recycle() }
+                ink = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                inkBuf = ink
+                inkStamp = ""
+            }
+            if (stamp == inkStamp) { optics.atlas(ink); return }
+            val canvas = Canvas(ink)
+            canvas.scale(ink.width.toFloat() / row.width, ink.height.toFloat() / row.height)
+            for (i in 0 until row.childCount) {
+                val tab = row.getChildAt(i)
+                if (tab.visibility != View.VISIBLE) continue
+                val save = canvas.save()
+                try { canvas.translate(tab.x, tab.y); tab.draw(canvas) } finally { canvas.restoreToCount(save) }
+            }
+            inkStamp = stamp
             optics.atlas(ink)
         }
 

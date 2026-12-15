@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import android.app.Activity
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * **主题商店页面让路**（2026-11-09）。
  *
@@ -26,7 +25,7 @@ internal object ThemeStoreGuard {
 
     private const val ACT = "tv.danmaku.bili.ui.theme.ThemeStoreActivity"
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(ACT, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "class not found: $ACT")
@@ -47,7 +46,7 @@ internal object ThemeStoreGuard {
             } ?: continue
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, SIG + "/" + name))
                     .intercept { chain ->
                         GarbHookFeature.setThemeStoreForeground(flag)

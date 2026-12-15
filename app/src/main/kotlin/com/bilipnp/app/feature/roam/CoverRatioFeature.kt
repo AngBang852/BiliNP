@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 推荐封面比例：钩 `PegasusConfigHandleKt#d(float)`（7.4.0 classes4.dex），
  * 把宿主"应用封面宽高比"的入参换成本模块配置的值；配置为「跟随云控」时原样放行。
@@ -34,7 +33,7 @@ internal object CoverRatioFeature {
     internal fun wantedRatio(): Float =
         CoverRatioPolicy.ratioOf(Prefs.string(Prefs.K_ROAM_COVER_RATIO, CoverRatioPolicy.OFF_VALUE))
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!RoamFeature.enabled()) {
             HookRegistry.register(
                 F, SITE, SIG,
@@ -63,7 +62,7 @@ internal object CoverRatioFeature {
 
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val hostRatio = (chain.args.getOrNull(0) as? Float) ?: 0f

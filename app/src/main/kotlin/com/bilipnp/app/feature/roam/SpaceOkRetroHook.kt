@@ -2,8 +2,7 @@ package com.bilipnp.app.feature.roam
 
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 9.20+ 空间页的 **okretro 出口**：`BiliCall#a(okhttp3.Response)`。
  *
@@ -30,12 +29,12 @@ internal object SpaceOkRetroHook {
      */
     private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader): Boolean {
+    internal fun install(xp: IHookBridge, cl: ClassLoader): Boolean {
         if (!installed.compareAndSet(false, true)) return true
         return installOnce(xp, cl)
     }
 
-    private fun installOnce(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun installOnce(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val callCls = Class.forName(BILI_CALL, false, cl)
         val responseCls = Class.forName(OKHTTP_RESPONSE, false, cl)
         val method = callCls.declaredMethods.firstOrNull {
@@ -49,7 +48,7 @@ internal object SpaceOkRetroHook {
         }
         method.isAccessible = true
         xp.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(HookRegistry.FEATURE_ROAM, SITE, SIG))
             .intercept { chain ->
                 val original = chain.args.getOrNull(0)

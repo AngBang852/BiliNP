@@ -7,7 +7,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
@@ -68,7 +68,7 @@ internal object ImageSaveFeature {
 
     // ------------------------------------------------------------------ 安装
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!RoamFeature.enabled() || !saveImageOn()) {
             register(
                 // F14 语义统一：开关关闭 = 锚点**已知**（resolved=true）但没有武装（armed=false），
@@ -91,7 +91,7 @@ internal object ImageSaveFeature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val fragment = chain.thisObject

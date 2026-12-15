@@ -18,7 +18,7 @@ import android.widget.Toast
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -60,7 +60,7 @@ internal object CoverSaveFeature {
 
     fun enabled(): Boolean = Prefs.bool(Prefs.K_ROAM_SAVE_COVER)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(FRAGMENT, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "$FRAGMENT not in host classloader")
@@ -73,7 +73,7 @@ internal object CoverSaveFeature {
         }
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val result = chain.proceed()
@@ -91,7 +91,7 @@ internal object CoverSaveFeature {
     }
 
     /** 长按那一刻把卡片上的封面抓成位图（弹窗自己不带封面地址）。 */
-    private fun installLongPress(xp: XposedInterface) {
+    private fun installLongPress(xp: IHookBridge) {
         val m = runCatching { View::class.java.getDeclaredMethod("performLongClick") }.getOrNull()
         if (m == null) {
             HookRegistry.register(F, SITE_LONG, SIG_LONG, false, false, "View#performLongClick not resolvable")
@@ -99,7 +99,7 @@ internal object CoverSaveFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_LONG, SIG_LONG))
                 .intercept { chain ->
                     val view = chain.thisObject as? View

@@ -8,7 +8,7 @@ import com.bilipnp.app.core.framework.HostSignature
 import com.bilipnp.app.core.resolve.DexWarmUp
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.adblock.JsonHookFeature
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.io.File
@@ -195,7 +195,7 @@ internal object BottomBarFeature {
     internal fun summary(ctx: Context? = null): String =
         BottomBarPolicy.summary(hiddenRaw(), candidates(ctx), drawerOn())
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, ctx: Context? = null) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, ctx: Context? = null) {
         if (ctx != null) appContext = ctx
         if (!RoamFeature.enabled()) {
             HookRegistry.register(
@@ -250,7 +250,7 @@ internal object BottomBarFeature {
      * 只在网络 tab 响应到达时跑；**不再承担过滤职责**（过滤在 [installJsonFilter]）。
      * 保留它的唯一价值：给设置页一份「不经我们手改过」的完整候选。
      */
-    private fun installCapture(xp: XposedInterface, cl: ClassLoader) {
+    private fun installCapture(xp: IHookBridge, cl: ClassLoader) {
         val hostClass = runCatching { Class.forName(BottomBarPolicy.HOST_HOOK_CLASS, false, cl) }.getOrNull()
         val method = hostClass?.declaredMethods?.firstOrNull {
             it.name == BottomBarPolicy.HOST_HOOK_METHOD && it.parameterCount == 1
@@ -265,7 +265,7 @@ internal object BottomBarFeature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_CAPTURE, "$SIG/l${System.identityHashCode(cl) % 1000}"))
                 .intercept { chain ->
                     val result = chain.proceed()
@@ -301,7 +301,7 @@ internal object BottomBarFeature {
      * 这里照同一套：先按类名试（未混淆时就是它），再用 DexKit 锚点找真正的那个类并补钩。
      * DexKit 查询必须离开主线程（本项目纪律），所以走后台线程。
      */
-    private fun installJsonFilter(xp: XposedInterface, cl: ClassLoader) {
+    private fun installJsonFilter(xp: IHookBridge, cl: ClassLoader) {
         val responseCls = runCatching {
             Class.forName(BottomBarPolicy.HOST_TAB_RESPONSE_CLASS, false, cl)
         }.getOrNull()
@@ -327,7 +327,7 @@ internal object BottomBarFeature {
      * 上游同款锚点定位：`"toJSON error"` → 声明类 → 该类上的 `parseObject` 全部重载补钩。
      * 解析成功后记一条日志（类名可读与否都照实打，便于后续版本核对）。
      */
-    private fun resolveJsonClassByAnchor(xp: XposedInterface, cl: ClassLoader, responseCls: Class<*>) {
+    private fun resolveJsonClassByAnchor(xp: IHookBridge, cl: ClassLoader, responseCls: Class<*>) {
         if (!anchorStarted.compareAndSet(false, true)) return
         Thread({
             val anchor = BottomBarPolicy.JSON_CLASS_ANCHOR
@@ -373,7 +373,7 @@ internal object BottomBarFeature {
     /** 经过解析出口的类名探针（最多 40 个，只打一次）。 */
     private val parsedClassNames: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private fun hookParseObjectAll(
-        xp: XposedInterface,
+        xp: IHookBridge,
         jsonCls: Class<*>,
         responseCls: Class<*>,
         tag: String,
@@ -387,7 +387,7 @@ internal object BottomBarFeature {
         for (m in targets) {
             runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(
                         HookRegistry.makeId(
                             F, SITE_JSON,
@@ -449,7 +449,7 @@ internal object BottomBarFeature {
      * 说明这条转换路确实被宿主走过（每次会话触发一次，时机偏晚 —— 首页首帧之后）。
      * 因此它和 [installJsonFilter] 两处都保留：谁先到谁生效，重复删除是幂等的（第二次已无项可删）。
      */
-    private fun installConvertFilter(xp: XposedInterface, cl: ClassLoader) {
+    private fun installConvertFilter(xp: IHookBridge, cl: ClassLoader) {
         val sig = BottomBarPolicy.CONVERT_SIG
         val host = runCatching { Class.forName(BottomBarPolicy.HOST_CONVERT_CLASS, false, cl) }.getOrNull()
         val method = host?.declaredMethods?.firstOrNull {
@@ -467,7 +467,7 @@ internal object BottomBarFeature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_CONVERT, "$sig/l${System.identityHashCode(cl) % 1000}"))
                 .intercept { chain ->
                     val list = chain.getArg(0)
@@ -500,7 +500,7 @@ internal object BottomBarFeature {
      * 触发时**再判（`android.app.ActivityThread#getApplication` 在 ContentProvider 阶段已可用）。
      * 早装成功后，[install] 里就不再重复装这两条（避免双重钩子），只留转换器那条。
      */
-    internal fun installEarly(xp: XposedInterface, cl: ClassLoader) {
+    internal fun installEarly(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
         // ① a#k：捕获（并在配置就绪时先过滤一次内存对象）
         runCatching {
@@ -509,7 +509,7 @@ internal object BottomBarFeature {
                 it.name == BottomBarPolicy.HOST_HOOK_METHOD && it.parameterCount == 1
             } ?: return@runCatching
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_EARLY, "early.k"))
                 .intercept { chain ->
                     val result = chain.proceed()

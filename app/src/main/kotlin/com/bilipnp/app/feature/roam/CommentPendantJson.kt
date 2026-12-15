@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.MossOkHttpBridge
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 
 /**
@@ -54,6 +54,8 @@ internal object CommentPendantJson {
      * 统一收敛到一个函数，将来要清探针只删调用点即可。
      */
     private fun probe(name: String, text: String) {
+        // 2026-12-14：探针已全部关闭（每条评论都走这里，同步文件 I/O 在主线程）。
+        if (true) return
         if (!com.bilipnp.app.BuildConfig.DEBUG) return
         runCatching {
             val d = Prefs.appContext?.getExternalFilesDir("probe") ?: return
@@ -79,7 +81,7 @@ internal object CommentPendantJson {
     @Volatile
     private var pathProbe = 0
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         // ★★ 2026-12-07：`Logger` 会去重/脱敏（多次出现「改了但日志里什么都没有」），
         //   这里直接**写文件**，确认 install() 到底有没有被调用。
         probe(
@@ -147,7 +149,7 @@ internal object CommentPendantJson {
      * 评论可能自己 `new OkHttpClient()`，那样 moss handler 收不到。
      * `newCall` 是 okhttp 的公共入口，任何 client 都会经过。
      */
-    private fun installOkhttpPathProbe(xp: XposedInterface, cl: ClassLoader) {
+    private fun installOkhttpPathProbe(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName("okhttp3.OkHttpClient", false, cl) }.getOrNull()
         if (cls == null) {
             Logger.w(TAG, "comment_pendant: okhttp3.OkHttpClient not found")
@@ -165,7 +167,7 @@ internal object CommentPendantJson {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#newcall"))
                 .intercept { chain ->
                     runCatching {

@@ -11,8 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 我的页「设置图标」切换页面时缩放一下的修复（2026-12-02 用户反馈）。
  *
@@ -39,7 +38,7 @@ internal object MineChrome921 {
 
     private fun on(): Boolean = Prefs.bool(Prefs.K_MASTER)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, ctx: Context) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, ctx: Context) {
         hookStart(xp, cl)
         val app = ctx.applicationContext as? Application
         if (app == null) {
@@ -128,7 +127,7 @@ internal object MineChrome921 {
      * 真正的入口：启动设置页时**不带 ActivityOptions**，只取消 shared element 过渡，
      * 保留宿主自己的进入/退出页面动画。只对 `BiliPreferencesActivity` 生效。
      */
-    private fun hookStart(xp: XposedInterface, cl: ClassLoader) {
+    private fun hookStart(xp: IHookBridge, cl: ClassLoader) {
         val bundle = Bundle::class.java
         val intent = Intent::class.java
         for ((name, params) in listOf(
@@ -138,7 +137,7 @@ internal object MineChrome921 {
             val method = runCatching { Activity::class.java.getMethod(name, *params) }.getOrNull() ?: continue
             runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "$SIG#$name"))
                     .intercept { chain ->
                         val target = (chain.getArg(0) as? Intent)?.component?.className

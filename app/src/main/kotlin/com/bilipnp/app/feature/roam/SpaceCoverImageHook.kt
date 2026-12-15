@@ -4,7 +4,7 @@ import android.widget.TextView
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Field
 
 /**
@@ -98,7 +98,7 @@ internal object SpaceCoverImageHook {
      */
     const val K_APPLIED_NAME = "roam.space_bg_name"
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(FRAGMENT, false, cl) }.getOrNull()
         val model = runCatching { Class.forName(SPACE_MODEL, false, cl) }.getOrNull()
         if (cls == null || model == null) {
@@ -148,10 +148,10 @@ internal object SpaceCoverImageHook {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG))
                 .intercept { chain ->
-                    val frag = chain.getThisObject()
+                    val frag = chain.thisObject
                     val space = chain.getArg(0)
                     if (SpaceCoverOverride.enabled()) {
                         runCatching { rewrite(space) }

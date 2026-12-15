@@ -7,7 +7,7 @@ import com.bilipnp.app.core.util.HttpText
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.roam.OkHttpJsonRewrite
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -158,7 +158,7 @@ object SponsorFeature {
 
     fun enabled(): Boolean = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_SPONSOR)
 
-    internal fun install921(xp: XposedInterface, cl: ClassLoader, context: android.content.Context) {
+    internal fun install921(xp: IHookBridge, cl: ClassLoader, context: android.content.Context) {
         currentHost921 = true
         SponsorThumbScan.hookApi = xp
         SponsorThumbScan.hostClassLoader = cl
@@ -441,7 +441,7 @@ object SponsorFeature {
      * 任何一环失败都只是「搜索页没有角标」，不影响搜索本身。
      */
 
-    private fun installAdapterBinds(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun installAdapterBinds(xp: IHookBridge, cl: ClassLoader): Int {
         val sig = "sponsor.thumb_label(onBindViewHolder)"
         val holderCls = runCatching {
             Class.forName("androidx.recyclerview.widget.RecyclerView\$ViewHolder", false, cl)
@@ -469,7 +469,7 @@ object SponsorFeature {
                 for (m in candidates) {
                     runCatching {
                         xp.hook(m)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                             .setId(
                                 HookRegistry.makeId(
                                     HookRegistry.FEATURE_SPONSOR, 4,
@@ -919,7 +919,7 @@ object SponsorFeature {
      * **只看不改**：命中 `/x/space/wbi/arc/search` 或 `/x/space/arc/search`
      * 时解析 `data.list.vlist[]`，把 `bvid` + `title` 追加进空间页索引。
      */
-    private fun installSpaceFeedObserver(xp: XposedInterface, cl: ClassLoader): Boolean {
+    private fun installSpaceFeedObserver(xp: IHookBridge, cl: ClassLoader): Boolean {
         if (spaceFeedObserved) return spaceFeedObserved
         val ok = runCatching {
             val out = OkHttpJsonRewrite.armObserve(
@@ -1107,6 +1107,14 @@ object SponsorFeature {
      *
      * 任何一步拿到的 aid 都用 [BvConverter] 换算（该算法已用 150 条真实数据校验）。
      */
+    // ★ 2026-12-15 性能：这几个常量原来每次 bind 都在函数里重新创建
+    //   （`Regex("""^\d{4,}$""")` 每次编译正则、`listOf(...)` 每次分配列表）。
+    //   真机 LSPosed 计量：`n6y1#onBindViewHolder {sponsor.4}` 两个钩子合计
+    //   **6.3ms + 2.7ms / 卡**，是首页滚动掉帧的最大单点。
+    private val AID_PARAM_RE = Regex("""^\d{4,}$""")
+    private val URI_FIELDS = arrayOf("uri", "stringUriCache", "clickUrl", "shareUrl", "param")
+    private val AID_URI_FIELDS = arrayOf("uri", "stringUriCache", "clickUrl")
+
     private fun bvidFromItemStrict(item: Any): String? {
         // 9.20 新卡片（zyh2 等）字段私有：先走 getter（getBvid / getArgs().getAid()）
         SponsorThumbScan.directBvidOf(item)?.takeIf { it.isNotBlank() }?.let { return it }
@@ -1115,7 +1123,7 @@ object SponsorFeature {
         runCatching { CompatReflect.getField(item, "bvid") as? String }.getOrNull()
             ?.takeIf { it.isNotBlank() }?.let { return it }
         // ① uri 里现成的 BV 号（最可靠，等于插件的 href 属性）
-        for (name in listOf("uri", "stringUriCache", "clickUrl", "shareUrl", "param")) {
+        for (name in URI_FIELDS) {
             val s = runCatching { CompatReflect.getField(item, name) as? String }.getOrNull()
                 ?: continue
             SponsorUtil.BVID_IN_VIEW.find(s)?.let { return it.value }
@@ -1125,13 +1133,13 @@ object SponsorFeature {
         if (goTo == "-") return null
         // ③ uri / param / args.aid 里的 aid
         val candidates = ArrayList<Long>(4)
-        for (name in listOf("uri", "stringUriCache", "clickUrl")) {
+        for (name in AID_URI_FIELDS) {
             val s = runCatching { CompatReflect.getField(item, name) as? String }.getOrNull()
                 ?: continue
             SponsorUtil.AID_IN_URI.find(s)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { candidates.add(it) }
         }
         runCatching { CompatReflect.getField(item, "param") as? String }.getOrNull()
-            ?.takeIf { it.matches(Regex("""^\d{4,}$""")) }
+            ?.takeIf { it.matches(AID_PARAM_RE) }
             ?.toLongOrNull()?.let { candidates.add(it) }
         runCatching {
             CompatReflect.getField(item, "args")
@@ -1214,7 +1222,7 @@ object SponsorFeature {
      * 两处都是**只读旁听**（`proceed()` 之后处理，绝不改返回值），
      * 所以就算锚点猜错最坏结果也只是「没有角标」，不会影响首页加载。
      */
-    private fun installThumbnailLabels(xp: XposedInterface, cl: ClassLoader, currentHost: Boolean = false) {
+    private fun installThumbnailLabels(xp: IHookBridge, cl: ClassLoader, currentHost: Boolean = false) {
         // ★ 2026-11-04：读回磁盘上的分类缓存（对齐上游 `chrome.storage.local`）。
         //   没有这一层，每次进 App 都要重新拉（单次 ~1s），用户滚动比网络快
         //   ⇒ 标签回来时卡片已滚出屏幕 ⇒ 体感「后面的视频永远没标记」。
@@ -1271,7 +1279,7 @@ object SponsorFeature {
             val titleField = cls.getDeclaredField("title_").apply { isAccessible = true }
             val models = java.util.WeakHashMap<Any, String>()
             xp.hook(cover)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "sponsor.thumb_label(dyn.cover)"))
                 .intercept { chain ->
                     val original = chain.proceed()
@@ -1366,7 +1374,7 @@ object SponsorFeature {
      * 把每条 `BiliSpaceVideo` 的 `(bvid, title)` 记进 [HomeFeedLabels] 的**空间页**分区，
      * 视图层扫到空间页的 RecyclerView 时按 position 对齐。
      */
-    private fun installSpaceArchiveData(xp: XposedInterface, cl: ClassLoader) {
+    private fun installSpaceArchiveData(xp: IHookBridge, cl: ClassLoader) {
         val sig = "sponsor.thumb_label(SpaceMoss.archive)"
         var armed = 0
         // ★★★ 2026-11-02 前几版都没拿到数据（`space feed cards` 一行都没有）：
@@ -1378,7 +1386,7 @@ object SponsorFeature {
             val reply = Class.forName(SPACE_ARCHIVE_REPLY, false, cl)
             val m = reply.getDeclaredMethod("getItemList")
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 8, "$sig#getItemList"))
                 .intercept { chain ->
                     val r = chain.proceed()
@@ -1402,7 +1410,7 @@ object SponsorFeature {
                 if (m.parameterTypes[0] != req) continue
                 if (m.returnType == Void.TYPE) continue
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 8, "$sig/1"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -1428,7 +1436,7 @@ object SponsorFeature {
             val cls = Class.forName(SPACE_VIDEO_CLASS, false, cl)
             val m = cls.getDeclaredMethod("getBvid")
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 8, "$sig#BiliSpaceVideo.getBvid"))
                 .intercept { chain ->
                     val r = chain.proceed()
@@ -1460,7 +1468,7 @@ object SponsorFeature {
                 val cls = Class.forName(clsName, false, cl)
                 val m = cls.getDeclaredMethod("getBvid")
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 8, "$sig#${cls.simpleName}.getBvid"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -1496,7 +1504,7 @@ object SponsorFeature {
                 if (!pts[0].name.contains("ViewHolder")) continue
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 8, "$sig#${m.name}"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -1544,7 +1552,7 @@ object SponsorFeature {
                 if (pts[2].name.endsWith("BiliSpaceVideo")) continue   // 上面已处理
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 8, "$sig#k:${m.name}"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -1605,7 +1613,7 @@ object SponsorFeature {
                 }.getOrNull() ?: continue
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 8, "$sig#bind:${cls.simpleName}"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -1676,7 +1684,7 @@ object SponsorFeature {
                 if (!isTarget) continue
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 8, "$sig#list:${m.name}"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -1729,7 +1737,7 @@ object SponsorFeature {
                     if (!pts[0].name.endsWith("BiliSpaceVideoList")) continue
                     runCatching {
                         xp.hook(m)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                             .setId(
                                 HookRegistry.makeId(
                                     HookRegistry.FEATURE_SPONSOR, 8,
@@ -1799,7 +1807,7 @@ object SponsorFeature {
                 if (pts[1] != Any::class.java && pts[1] != Object::class.java) continue
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(
                             HookRegistry.makeId(
                                 HookRegistry.FEATURE_SPONSOR, 8,
@@ -1888,6 +1896,9 @@ object SponsorFeature {
      * 这里在数据就绪后主动再扫一次。
      */
     internal fun scheduleRescan() {
+        // ★ 2026-12-14 性能：数据回来往往正好撞上切 tab/翻页动画，
+        //   把这次数据事件记为「页面切换」，让 SponsorThumbScan 的滚动扫描推迟 400ms。
+        com.bilipnp.app.feature.sponsor.SponsorThumbScan.markPageSwitch()
         // ★★★ 2026-11-04 性能（用户：「优化封面标签的性能」）。
         //
         // 旧版每个前缀块/每条分类回来都 `post` 一次全量重扫 —— 一次搜索会回 20 条分类，
@@ -2177,7 +2188,7 @@ object SponsorFeature {
                 Integer.TYPE, Integer.TYPE, Integer.TYPE, Integer.TYPE,
             )
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 9, "sponsor.list_scan(RecyclerView.onLayout)"))
                 .intercept { chain ->
                     val r = chain.proceed()
@@ -2304,7 +2315,7 @@ object SponsorFeature {
             SponsorUtil.BVID_IN_VIEW.find(str(name))?.let { return it.value }
         }
         // ② uri 里的 aid（`bilibili://video/12345` / `aid=12345`）
-        for (name in listOf("uri", "stringUriCache", "clickUrl")) {
+        for (name in AID_URI_FIELDS) {
             val s = str(name)
             if (s.isEmpty()) continue
             val aid = SponsorUtil.AID_IN_URI.find(s)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: continue
@@ -2315,7 +2326,7 @@ object SponsorFeature {
         if (goTo == "av" || goTo == "video" || goTo.isEmpty()) {
             for (name in listOf("param", "id")) {
                 val s = str(name)
-                if (!s.matches(Regex("""^\d{4,}$"""))) continue
+                if (!s.matches(AID_PARAM_RE)) continue
                 com.bilipnp.app.core.util.BvConverter.toBvid(s.toLong())
                     ?.let { return it }
             }
@@ -2415,7 +2426,7 @@ object SponsorFeature {
      * `ViewReply.getArc().getBvid()` 是**服务端下发的真实 bvid**，不经过任何换算。
      * 这个锚点 `AutoLikeFeature` 已经在用（7.4.0 实测在位），可靠。
      */
-    private fun installBvidSource(xp: XposedInterface, cl: ClassLoader) {
+    private fun installBvidSource(xp: IHookBridge, cl: ClassLoader) {
         val ok = runCatching blk@{
             val moss = Class.forName(VIEW_MOSS, false, cl)
             val reqCls = Class.forName(VIEW_REQ, false, cl)
@@ -2432,7 +2443,7 @@ object SponsorFeature {
                 if (pts.isEmpty() || pts[0] != reqCls) continue
                 val sig = "sponsor.bvid(ViewMoss.view/${pts.size})"
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 6, sig))
                     .intercept { chain ->
                         if (pts.size == 2) {
@@ -2687,7 +2698,7 @@ object SponsorFeature {
      * 宿主实际走这条重载（同步 `executePlayView` 只是生成的阻塞包装，没人调用）。
      * 用动态代理替换 handler：`onNext(reply)` 时先取时长、触发身份识别，再原样转发。
      */
-    private fun hookAsyncIdentity(xp: XposedInterface, mossCls: Class<*>, reqCls: Class<*>) {
+    private fun hookAsyncIdentity(xp: IHookBridge, mossCls: Class<*>, reqCls: Class<*>) {
         val handlerCls = runCatching {
             Class.forName("com.bilibili.lib.moss.api.MossResponseHandler", false, mossCls.classLoader)
         }.getOrNull() ?: return
@@ -2701,7 +2712,7 @@ object SponsorFeature {
         m.isAccessible = true
         runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 0, "playView.async"))
                 .intercept { chain ->
                     val req = chain.getArg(0)
@@ -2880,7 +2891,7 @@ object SponsorFeature {
      * 开销：`setProgress` 调用频率约每秒数次，钩子里只做「是不是 seek 条」的判断，
      * 命中才做一次乘除，可忽略。
      */
-    private fun installProgressFeed(xp: XposedInterface, cl: ClassLoader) {
+    private fun installProgressFeed(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
         // ★ 2026-11-02：**两个重载都要钩**。真机实测 `setProgress(int)` 只被调用
         //   一次（p=0），宿主实际用的是带动画的 `setProgress(int, boolean)`。
@@ -2898,7 +2909,7 @@ object SponsorFeature {
                     val pb = Class.forName("android.widget.ProgressBar", false, cl)
                     val m = pb.getDeclaredMethod(sig, *p)
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(
                             HookRegistry.makeId(
                                 HookRegistry.FEATURE_SPONSOR, 7,
@@ -2947,7 +2958,7 @@ object SponsorFeature {
                 val ok = runCatching blk2@{
                     val m = tv.getDeclaredMethod("setText", *pts)
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(
                             HookRegistry.makeId(
                                 HookRegistry.FEATURE_SPONSOR, 7,
@@ -3019,7 +3030,7 @@ object SponsorFeature {
                     if (m.parameterCount == 0 || m.parameterCount > 2) continue
                     val ok = runCatching blk2@{
                         xp.hook(m)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                             .setId(
                                 HookRegistry.makeId(
                                     HookRegistry.FEATURE_SPONSOR, 7,
@@ -3074,7 +3085,7 @@ object SponsorFeature {
             for (ctor in cls.declaredConstructors) {
                 val ok = runCatching blk2@{
                     xp.hook(ctor)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(
                             HookRegistry.makeId(
                                 HookRegistry.FEATURE_SPONSOR, 7,
@@ -3120,7 +3131,7 @@ object SponsorFeature {
                 if (m.name != "getCurrentPosition" && m.name != "getDuration") continue
                 val ok = runCatching blk2@{
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(
                             HookRegistry.makeId(
                                 HookRegistry.FEATURE_SPONSOR, 7,
@@ -3161,7 +3172,7 @@ object SponsorFeature {
             val cls = Class.forName("android.media.MediaPlayer", false, cl)
             val m = cls.getDeclaredMethod("getCurrentPosition")
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 7, "sponsor.progress(MediaPlayer)"))
                 .intercept { chain ->
                     val r = chain.proceed()
@@ -3187,7 +3198,7 @@ object SponsorFeature {
             val cls = Class.forName("tv.danmaku.biliplayerv2.service.business.background.a", false, cl)
             val m = cls.getDeclaredMethod("getCurrentPosition")
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 7, "sponsor.progress(bg.a)"))
                 .intercept { chain ->
                     val r = chain.proceed()
@@ -3215,7 +3226,7 @@ object SponsorFeature {
             val cls = Class.forName("android.graphics.drawable.Drawable", false, cl)
             val m = cls.getDeclaredMethod("setLevel", Integer.TYPE)
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 7, "sponsor.progress(Drawable.setLevel)"))
                 .intercept { chain ->
                     val r = chain.proceed()
@@ -3258,7 +3269,7 @@ object SponsorFeature {
                 if (m.parameterCount == 0 || m.parameterCount > 2) continue
                 val ok = runCatching blk2@{
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(
                             HookRegistry.makeId(
                                 HookRegistry.FEATURE_SPONSOR, 7,

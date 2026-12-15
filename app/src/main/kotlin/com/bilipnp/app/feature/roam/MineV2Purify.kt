@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.adblock.JsonHookFeature
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
@@ -75,7 +75,7 @@ internal object MineV2Purify {
     private val hits = java.util.concurrent.atomic.AtomicInteger(0)
     private val logged = AtomicBoolean(false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
         val cls = runCatching { Class.forName(ACCOUNT_MINE_V2, false, cl) }.getOrNull()
         if (cls == null) {
@@ -96,7 +96,7 @@ internal object MineV2Purify {
             ctor.isAccessible = true
             val ok = runCatching {
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "$ACCOUNT_MINE_V2#<init>${ctor.parameterCount}"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -455,7 +455,7 @@ internal object MineV2Purify {
     // 构造器和 copy 方法 `a(...)` 都 hook，保证不漏。
     private val sw0Hooked = AtomicBoolean(false)
 
-    private fun hookSw0(xp: XposedInterface, cl: ClassLoader) {
+    private fun hookSw0(xp: IHookBridge, cl: ClassLoader) {
         if (!sw0Hooked.compareAndSet(false, true)) return
         val sw0 = runCatching { Class.forName("sw0", false, cl) }.getOrNull()
         if (sw0 == null) {
@@ -472,7 +472,7 @@ internal object MineV2Purify {
             m.isAccessible = true
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE + 1, "sw0#${m.name}${m.parameterCount}"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -492,7 +492,7 @@ internal object MineV2Purify {
             c.isAccessible = true
             val ok = runCatching {
                 xp.hook(c)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE + 1, "sw0#<init>${c.parameterCount}"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -541,7 +541,7 @@ internal object MineV2Purify {
      */
     private val av5Hooked = AtomicBoolean(false)
 
-    private fun hookAv5(xp: XposedInterface, cl: ClassLoader) {
+    private fun hookAv5(xp: IHookBridge, cl: ClassLoader) {
         if (!av5Hooked.compareAndSet(false, true)) return
         val cls = runCatching { Class.forName("av5", false, cl) }.getOrNull()
         if (cls == null) {
@@ -559,7 +559,7 @@ internal object MineV2Purify {
             if (qa != null) {
                 qa.isAccessible = true
                 xp.hook(qa)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE + 2, "q1n1#a"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -584,7 +584,7 @@ internal object MineV2Purify {
         m.isAccessible = true
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE + 2, "av5#invoke"))
                 .intercept { chain ->
                     val r = chain.proceed()

@@ -2,8 +2,7 @@ package com.bilipnp.app.feature.compat
 
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 兼容修复（源自 上游 语义，独立重写）。
  *
@@ -32,7 +31,7 @@ object CompatFeature {
     fun enabled(): Boolean = Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_COMPAT)
 
     /** 仅由 9.21.0 主进程调用，不连带安装其他兼容修复。 */
-    fun installDecoder921(xp: XposedInterface, cl: ClassLoader) = DecodeMode921.install(xp, cl)
+    fun installDecoder921(xp: IHookBridge, cl: ClassLoader) = DecodeMode921.install(xp, cl)
 
     // 2026-12-13：完整路径的 `install(proc)` 已随「只适配 9.21」删除。
     // 它调用的 DecodeModeFeature / PartFixResumeHub / DynamicCommentFix / PlayerUniteFix /

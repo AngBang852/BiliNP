@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 
 /**
@@ -69,12 +69,12 @@ internal object ProtoGateFeature {
         ),
     )
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         GATES.forEachIndexed { i, gate -> arm(xp, cl, SITE_BASE + i, gate) }
         Logger.i("roam", HookRegistry.report())
     }
 
-    private fun arm(xp: XposedInterface, cl: ClassLoader, site: Int, gate: Gate) {
+    private fun arm(xp: IHookBridge, cl: ClassLoader, site: Int, gate: Gate) {
         val sig = "${gate.className}#${gate.methodName}()Z"
         if (!Prefs.bool(gate.key)) {
             HookRegistry.register(F, site, sig, false, false, "${gate.key}=false（开关关闭，未装钩）")
@@ -88,7 +88,7 @@ internal object ProtoGateFeature {
         method.isAccessible = true
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, site, sig))
                 .intercept { chain ->
                     val original = chain.proceed()

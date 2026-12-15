@@ -9,7 +9,7 @@ import com.bilipnp.app.core.util.HttpText
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.roam.OkHttpJsonRewrite
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -47,7 +47,7 @@ internal object SponsorFeedIngest {
      * 顺带解决「热门/关注」：这三个 tab 都走 pegasus 同一套 parser，
      * 只是 service 不同 ⇒ 同一个钩子就能覆盖。
      */
-    internal fun installPegasusFeedData(xp: XposedInterface, cl: ClassLoader): Boolean {
+    internal fun installPegasusFeedData(xp: IHookBridge, cl: ClassLoader): Boolean {
         val sig = "sponsor.thumb_label(pegasus.convert)"
         var armed = 0
         for (clsName in SponsorFeature.PEGASUS_PARSERS) {
@@ -59,7 +59,7 @@ internal object SponsorFeedIngest {
                     if (m.parameterCount != 1) continue
                     runCatching {
                         xp.hook(m)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                             .setId(
                                 HookRegistry.makeId(
                                     HookRegistry.FEATURE_SPONSOR, 4,
@@ -142,7 +142,7 @@ internal object SponsorFeedIngest {
     }
 
     /** 空间页 `BiliSpaceVideo.displayedTitle()` 是渲染必经点：在这里补封面角标字段。 */
-    internal fun installSpaceModelLabel(xp: XposedInterface, cl: ClassLoader): Boolean {
+    internal fun installSpaceModelLabel(xp: IHookBridge, cl: ClassLoader): Boolean {
         val cls = runCatching {
             Class.forName("com.bilibili.app.authorspace.api.BiliSpaceVideo", false, cl)
         }.getOrNull() ?: return false
@@ -151,12 +151,12 @@ internal object SponsorFeedIngest {
         m.isAccessible = true
         return runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(space.model)"))
                 .intercept { chain ->
                     val r = chain.proceed()
                     runCatching {
-                        val self = chain.thisObject
+                        val self = chain.thisObject!!
                         val bv = CompatReflect.getField(self, "bvid") as? String
                         if (!bv.isNullOrBlank()) rememberModelLabel(self, bv)
                     }
@@ -168,11 +168,11 @@ internal object SponsorFeedIngest {
             if (ctor != null) {
                 ctor.isAccessible = true
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(space.ctor)"))
                     .intercept { chain ->
                         val r = chain.proceed()
-                        val self = chain.thisObject
+                        val self = chain.thisObject!!
                         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                             runCatching {
                                 val bv = CompatReflect.getField(self, "bvid") as? String
@@ -190,7 +190,7 @@ internal object SponsorFeedIngest {
      * 空间页列表容器（`BiliSpaceVideoList` / `BiliSpaceArchiveVideo`）构造后，
      * fastjson 才把 `videos` 字段灌进去；延迟 200ms 统一给每个卡片补角标字段。
      */
-    internal fun installSpaceListHook(xp: XposedInterface, cl: ClassLoader): Boolean {
+    internal fun installSpaceListHook(xp: IHookBridge, cl: ClassLoader): Boolean {
         var ok = false
         for (clsName in listOf(
             "com.bilibili.app.authorspace.api.BiliSpaceVideoList",
@@ -201,11 +201,11 @@ internal object SponsorFeedIngest {
             ctor.isAccessible = true
             runCatching {
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(${cls.simpleName}.ctor)"))
                     .intercept { chain ->
                         val r = chain.proceed()
-                        val self = chain.thisObject
+                        val self = chain.thisObject!!
                         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                             runCatching {
                                 val videos = CompatReflect.getField(self, "videos") as? List<*> ?: return@runCatching
@@ -228,7 +228,7 @@ internal object SponsorFeedIngest {
         return ok
     }
 
-    internal fun installPegasusResponseHook(xp: XposedInterface, cl: ClassLoader): Boolean {
+    internal fun installPegasusResponseHook(xp: IHookBridge, cl: ClassLoader): Boolean {
         var ok = false
         for (clsName in listOf(
             "com.bilibili.pegasus.data.base.PegasusResponse",
@@ -244,7 +244,7 @@ internal object SponsorFeedIngest {
                 runCatching {
                     getter.isAccessible = true
                     xp.hook(getter)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(${cls.simpleName}.getItems)"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -260,7 +260,7 @@ internal object SponsorFeedIngest {
                 runCatching {
                     c.isAccessible = true
                     xp.hook(c)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "thumb_label(${cls.simpleName}.ctor${c.parameterCount})"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -420,7 +420,7 @@ internal object SponsorFeedIngest {
      *
      * 真机实测：点「热门」后 `pegasus.api.b0` 不再触发，说明热门是独立链路。
      */
-    internal fun installPopularData(xp: XposedInterface, cl: ClassLoader): Boolean {
+    internal fun installPopularData(xp: IHookBridge, cl: ClassLoader): Boolean {
         val sig = "sponsor.thumb_label(PopularMoss.index)"
         var armed = 0
         runCatching {
@@ -431,7 +431,7 @@ internal object SponsorFeedIngest {
                 if (m.returnType == Void.TYPE) continue
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "$sig/1"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -453,7 +453,7 @@ internal object SponsorFeedIngest {
                 if (m.parameterTypes[0] != req) continue
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "$sig/2"))
                         .intercept { chain ->
                             val orig = chain.args.getOrNull(1)
@@ -477,12 +477,12 @@ internal object SponsorFeedIngest {
     }
 
     /** Observe actual lists, including cached/coroutine responses, without replacing the reply. */
-    internal fun install921FollowingData(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install921FollowingData(xp: IHookBridge, cl: ClassLoader) {
         val seen = java.util.WeakHashMap<Any, Boolean>()
         for (name in listOf("DynamicList", "CardVideoDynList")) runCatching {
             val type = Class.forName("com.bapis.bilibili.app.dynamic.v2.$name", false, cl)
             val getter = type.getDeclaredMethod("getListList")
-            xp.hook(getter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            xp.hook(getter).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 4, "sponsor.following.$name"))
                 .intercept { chain ->
                     val result = chain.proceed()
@@ -534,7 +534,7 @@ internal object SponsorFeedIngest {
      * 这里用 9.20+ 可用的 `MossOkHttpBridge`（`RuntimeHelper#getOkhttpWrapper`）旁听，
      * **只读不改**（rewrite 恒返回 null），把 `(title, bvid)` 补进标题表。
      */
-    internal fun installFollowingFeed(xp: XposedInterface, cl: ClassLoader) {
+    internal fun installFollowingFeed(xp: IHookBridge, cl: ClassLoader) {
         val bridge = runCatching { MossOkHttpBridge.install(xp, cl) }.getOrDefault(false)
         if (!bridge) {
             Logger.w("sponsor", "following feed: moss bridge unavailable")

@@ -4,7 +4,7 @@ import android.content.Context
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -50,13 +50,13 @@ internal object HomeFeedFilterFeature {
     private val earlyInstalled = AtomicBoolean(false)
 
     /** 入口先行模式：在 onPackageLoaded 就先挂，避免首屏缓存数据在 onHostReady 前已装配。 */
-    internal fun installEarly(xp: XposedInterface, cl: ClassLoader) {
+    internal fun installEarly(xp: IHookBridge, cl: ClassLoader) {
         if (!earlyInstalled.compareAndSet(false, true)) return
         runCatching { armPegasusResponse(xp, cl, null) }
             .onFailure { Logger.w("roam", "home_filter early arm failed: ${it.javaClass.simpleName}") }
     }
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, appContext: Context) {
         Logger.i("roam", "home_filter install begin")
         // 先装实际出口：9.21 的 PegasusFeedResponse.onDataSuccess 必须在回包到达前挂上，
         // 即使总闸读取异常，也不能让首页过滤完全失效。
@@ -72,7 +72,7 @@ internal object HomeFeedFilterFeature {
                     java.util.List::class.java.isAssignableFrom(it.parameterTypes[0])
             } ?: return@blk false
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val r = chain.proceed()
@@ -128,7 +128,7 @@ internal object HomeFeedFilterFeature {
      * 9.20+ 首页真正的卡列表出口：`PegasusResponse#getItems()`。
      * `BrpcRespConverterKt` 在 9.21 已不存在；只靠旧 brpc 钩点会 `armed=false`。
      */
-    private fun armPegasusResponse(xp: XposedInterface, cl: ClassLoader, appContext: Context?) {
+    private fun armPegasusResponse(xp: IHookBridge, cl: ClassLoader, appContext: Context?) {
         Logger.i("roam", "home_filter arm begin")
         // 9.21 首页实际可能走 PegasusResponseWrapper（及 PegasusResponse），两个都接。
         // 数据对象构造时先过滤一次：比等 UI 调 getItems 更早，适用于缓存/首屏。
@@ -140,7 +140,7 @@ internal object HomeFeedFilterFeature {
                 ) continue
                 ctor.isAccessible = true
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 135, "roam.home_filter(PegasusResponse.ctor${ctor.parameterCount})"))
                     .intercept { chain ->
                         val args = chain.args
@@ -164,7 +164,7 @@ internal object HomeFeedFilterFeature {
             } ?: return@runCatching
             callback.isAccessible = true
             xp.hook(callback)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 136, "roam.home_filter(PegasusFeedResponse.onDataSuccess)"))
                 .intercept { chain ->
                     val response = chain.args.getOrNull(0)
@@ -199,7 +199,7 @@ internal object HomeFeedFilterFeature {
                 } ?: return@runCatching
                 getter.isAccessible = true
                 xp.hook(getter)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 134, "roam.home_filter($className.getItems)"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -222,7 +222,12 @@ internal object HomeFeedFilterFeature {
         if (checkCaller && isNonHomeCaller()) return null
         val ctx = appContext ?: return null
         // 没有「过滤推荐内容」总开关：只看有没有配置（用户 2026-10-19 定案）。
-        val config = HomeFilterConfig.read(ctx)
+        // ★ 2026-12-14 性能：read + compileRegexes 改成按代次缓存的快照。
+        //   原来这里每次调用都重读 20+ 个 SP 键 + 重编正则，实测单次 13~15ms，
+        //   而 getItems 是每页/每帧都会进的路径（90+51 次调用 = 2 秒纯模块开销）。
+        val snapshot = HomeFilterConfig.readCached(ctx)
+        val config = snapshot.config
+        val regexes = snapshot.regexes
         if (firstCall.compareAndSet(false, true)) {
             Logger.i(
                 "roam",
@@ -234,7 +239,11 @@ internal object HomeFeedFilterFeature {
             )
         }
         if (!HomeFilterConfig.isConfigured(config)) return null
-        val regexes = HomeFilterConfig.compileRegexes(config)
+        // ★★ 2026-12-14 第三轮：同一批卡会被宿主反复取（真机 `getItems` 每 10 秒 50+ 次，
+        //   每次我们自己 1.29ms，全花在 [factsOf] 的逐卡反射上）。
+        //   输入列表**同一个实例、同长度、首尾元素也是同一批对象、配置代次没变**时，
+        //   直接返回上次的结果 —— 严格来说只跳过"输入确实没变"的重复计算。
+        cachedFilterOf(src, Prefs.generation)?.let { return it }
         val out = ArrayList<Any?>(src.size)
         var dropped = 0
         for (item in src) {
@@ -280,7 +289,33 @@ internal object HomeFeedFilterFeature {
             Logger.w("roam", "home_filter brpc would empty the page -> keep original (${src.size})")
             return null
         }
+        rememberFilter(src, Prefs.generation, out)
         return out
+    }
+
+    // ---- 过滤结果缓存（同一批卡反复 getItems 时不重复反射）----
+    @Volatile private var fSrc: List<*>? = null
+    @Volatile private var fOut: List<*>? = null
+    @Volatile private var fGen: Long = Long.MIN_VALUE
+    @Volatile private var fSize: Int = -1
+    @Volatile private var fFirst: Any? = null
+    @Volatile private var fLast: Any? = null
+
+    private fun cachedFilterOf(src: List<*>, gen: Long): List<*>? {
+        if (fSrc !== src) return null
+        if (fGen != gen) return null
+        if (src.size != fSize) return null
+        if (src.isNotEmpty() && (src[0] !== fFirst || src[src.size - 1] !== fLast)) return null
+        return fOut
+    }
+
+    private fun rememberFilter(src: List<*>, gen: Long, out: List<*>) {
+        fFirst = if (src.isEmpty()) null else src[0]
+        fLast = if (src.isEmpty()) null else src[src.size - 1]
+        fSize = src.size
+        fOut = out
+        fGen = gen
+        fSrc = src
     }
 
     /**
@@ -296,9 +331,8 @@ internal object HomeFeedFilterFeature {
         val playerArgs = read(item, "playerArgs", "player_args")
         // 9.20+ 的卡对象是 `PegasusHolderData` 实现，类型在 `getHolderType()` 里；
         // 普通字段读不到时用它兜底，避免「按类型过滤」在新模型上整条失效。
-        val holderType = runCatching {
-            item.javaClass.getMethod("getHolderType").invoke(item) as? String
-        }.getOrNull()
+        // 2026-12-14：走缓存（原来每次 getMethod，未命中还抛异常）。
+        val holderType = callGetter(item, "getHolderType") as? String
         return HomeCardFilter.CardFacts(
             cardGoto = asText(read(item, "cardGoto", "card_goto")),
             cardType = asText(read(item, "cardType", "card_type")) ?: holderType,
@@ -317,20 +351,62 @@ internal object HomeFeedFilterFeature {
         )
     }
 
+    /**
+     * 反射成员缓存（2026-12-14 性能事故修复）。
+     *
+     * ## 为什么
+     *
+     * 真机热点统计：`PegasusResponse#getItems` 我们自己 **27.9ms/次**（64 次 = 1.79 秒），
+     * `PegasusResponseWrapper#getItems` 16ms/次。这些时间**不在配置读取上**，
+     * 而在 [factsOf] 的逐卡反射：每张卡 8 个维度 × 每个维度 1~2 个候选名字 ×
+     * （`getField` + `getMethod` 两次查找）。
+     *
+     * `Class.getField` / `getMethod` **找不到时会抛 NoSuchFieldException /
+     * NoSuchMethodException**，异常构造（填栈）在 ART 上是微秒级，一页 20 张卡
+     * 就是几百次异常 ⇒ 十几毫秒。这里把「找到的成员」和「确实不存在」都缓存住，
+     * 稳态下零查找、零异常。
+     */
+    private object ReflectCache {
+        /** 找到：Field/Executable；找不到：MISS。 */
+        private val MISS = Any()
+
+        private val fields = java.util.concurrent.ConcurrentHashMap<String, Any>()
+        private val methods = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+        fun fieldOrNull(cls: Class<*>, name: String): java.lang.reflect.Field? {
+            val key = cls.name + "#" + name
+            val cached = fields[key]
+            if (cached != null) return cached as? java.lang.reflect.Field
+            val f = runCatching { cls.getField(name) }.getOrNull()
+            fields[key] = f ?: MISS
+            return f
+        }
+
+        fun methodOrNull(cls: Class<*>, name: String): java.lang.reflect.Method? {
+            val key = cls.name + "#" + name
+            val cached = methods[key]
+            if (cached != null) return cached as? java.lang.reflect.Method
+            val m = runCatching { cls.getMethod(name) }.getOrNull()
+            methods[key] = m ?: MISS
+            return m
+        }
+    }
+
     /** 依名字顺序读公有字段，再退回 `getXxx()` getter（9.21 的 PegasusHolderData 走 getter）。 */
     private fun read(target: Any, vararg names: String): Any? {
+        val cls = target.javaClass
         for (name in names) {
-            val v = runCatching { target.javaClass.getField(name).get(target) }.getOrNull()
-            if (v != null) return v
+            ReflectCache.fieldOrNull(cls, name)?.let { return runCatching { it.get(target) }.getOrNull() }
             val getter = "get" + name.replaceFirstChar { it.uppercaseChar() }
-            val g = runCatching { target.javaClass.getMethod(getter).invoke(target) }.getOrNull()
-            if (g != null) return g
+            ReflectCache.methodOrNull(cls, getter)?.let { return runCatching { it.invoke(target) }.getOrNull() }
         }
         return null
     }
 
     private fun callGetter(target: Any, name: String): Any? =
-        runCatching { target.javaClass.getMethod(name).invoke(target) }.getOrNull()
+        ReflectCache.methodOrNull(target.javaClass, name)?.let {
+            runCatching { it.invoke(target) }.getOrNull()
+        }
 
     private fun asText(v: Any?): String? = when (v) {
         null -> null

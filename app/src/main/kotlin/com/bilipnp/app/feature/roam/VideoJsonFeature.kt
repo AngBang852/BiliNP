@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「屏蔽关注UP主引导」（site 100）与「隐藏活动标签」（site 101）的装钩层。
  *
@@ -37,7 +36,7 @@ internal object VideoJsonFeature {
     internal fun activityTabOn(): Boolean =
         RoamFeature.enabled() && Prefs.bool(Prefs.K_VIDEO_HIDE_ACTIVITY_TAB)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         statuses.clear()
         arm(
             xp, cl, SITE_FAN_GUIDE, SIG_FAN_GUIDE, fanGuideOn(),
@@ -61,7 +60,7 @@ internal object VideoJsonFeature {
     }
 
     private fun arm(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         site: Int,
         sig: String,

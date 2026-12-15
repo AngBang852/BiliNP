@@ -13,8 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * **在 B站 官方「主题颜色」页末尾补一项「自定义颜色」**（2026-11-09）。
  *
@@ -38,7 +37,7 @@ internal object ThemeStoreCustomColor {
     /** 我们自己插进宿主 item 的 view 的 tag（复用时靠它清掉）。 */
     private const val EXTRA_TAG = "bilinp-extra"
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(ACT, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "class not found: $ACT")
@@ -54,7 +53,7 @@ internal object ThemeStoreCustomColor {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val out = chain.proceed()
@@ -90,7 +89,7 @@ internal object ThemeStoreCustomColor {
      *
      * 宿主一设适配器，我们立刻包一层尾巴 —— 位置就是列表最后一项之后，天然「挨着」。
      */
-    private fun hookSetAdapter(xp: XposedInterface, cl: ClassLoader) {
+    private fun hookSetAdapter(xp: IHookBridge, cl: ClassLoader) {
         val rvCls = runCatching {
             Class.forName("androidx.recyclerview.widget.RecyclerView", false, cl)
         }.getOrNull() ?: return
@@ -100,7 +99,7 @@ internal object ThemeStoreCustomColor {
         val m = runCatching { rvCls.getMethod("setAdapter", adapterCls) }.getOrNull() ?: return
         runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE + 1, "RecyclerView#setAdapter"))
                 .intercept { chain ->
                     val out = chain.proceed()
@@ -383,7 +382,7 @@ internal object ThemeStoreCustomColor {
     }
 
     /** 已记住的 xp 实例（供 tryInject 里的 adapter 钩子使用）。 */
-    @Volatile private var xpRef: XposedInterface? = null
+    @Volatile private var xpRef: IHookBridge? = null
 
     /**
      * 诊断：把 adapter 数据列表第一个元素的字段打出来（2026-11-09）。
@@ -626,7 +625,7 @@ internal object ThemeStoreCustomColor {
      *
      * 这样它就是真的 item：滚动、高度、分隔线、卡片底色全部沿用宿主自己那套。
      */
-    private fun attachAsListItem(xp: XposedInterface, act: Activity, rv: ViewGroup) {
+    private fun attachAsListItem(xp: IHookBridge, act: Activity, rv: ViewGroup) {
         val adapter = runCatching {
             rv.javaClass.getMethod("getAdapter").invoke(rv)
         }.getOrNull() ?: return
@@ -649,7 +648,7 @@ internal object ThemeStoreCustomColor {
         for ((key, m) in found) {
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE + 2, key))
                     .intercept { chain ->
                         val self = chain.thisObject
@@ -730,7 +729,7 @@ internal object ThemeStoreCustomColor {
      * 这一层是唯一入口，钩住它就一定能改写内容。
      */
     private fun hookBindViewHolder(
-        xp: XposedInterface,
+        xp: IHookBridge,
         act: Activity,
         rv: ViewGroup,
         adapter: Any,
@@ -747,10 +746,10 @@ internal object ThemeStoreCustomColor {
         }
         runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE + 3, "bindViewHolder"))
                 .intercept { chain ->
-                    val target = chain.thisObject
+                    val target = chain.thisObject!!
                     val pos = (chain.getArg(1) as? Int) ?: -1
                     val sameAdapter = runCatching {
                         target.javaClass.getMethod("getAdapter").invoke(target) === adapter

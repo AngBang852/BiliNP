@@ -7,8 +7,7 @@ import android.os.Bundle
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 在外部浏览器打开链接（批次7 E 区第 4 项，上游键 `force_browser`）。
  *
@@ -59,7 +58,7 @@ internal object LinkOpenFeature {
 
     // ------------------------------------------------------------------ 安装
 
-    fun install(xp: XposedInterface, @Suppress("UNUSED_PARAMETER") cl: ClassLoader) {
+    fun install(xp: IHookBridge, @Suppress("UNUSED_PARAMETER") cl: ClassLoader) {
         // 框架锚点，不需要宿主 ClassLoader（`Instrumentation`/`Activity` 都在 bootclasspath）。
         if (!RoamFeature.enabled()) {
             registerBoth(resolved = true, armed = false, reason = "roam master/feature off (gate)")
@@ -91,7 +90,7 @@ internal object LinkOpenFeature {
     // ------------------------------------------------------------------ site30
 
     /** @return 是否至少挂上一个 `execStartActivity` 重载。 */
-    private fun installInstrumentHook(xp: XposedInterface): Boolean {
+    private fun installInstrumentHook(xp: IHookBridge): Boolean {
         val overloads = runCatching {
             Instrumentation::class.java.declaredMethods
                 .filter { it.name == "execStartActivity" }
@@ -122,7 +121,7 @@ internal object LinkOpenFeature {
             }
             val ok = runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_INSTRUMENT, sig))
                     .intercept { chain -> interceptStartActivity(chain, intentIndex) }
                 true
@@ -147,7 +146,7 @@ internal object LinkOpenFeature {
     private fun sigOf(paramCount: Int): String = "$SIG_INSTRUMENT/$paramCount"
 
     /** 单次 `execStartActivity` 调用的改写逻辑（与上游 `Q0` case11 一一对应）。 */
-    private fun interceptStartActivity(chain: XposedInterface.Chain, intentIndex: Int): Any? {
+    private fun interceptStartActivity(chain: IHookBridge.Chain, intentIndex: Int): Any? {
         val intent = chain.args.getOrNull(intentIndex) as? Intent ?: return chain.proceed()
         val uri = intent.data
         val action = LinkOpenPolicy.decide(
@@ -173,7 +172,7 @@ internal object LinkOpenFeature {
      * 兜底路径：内置浏览器 Activity 已经建起来了，就在 `onCreate` 之后把用户送出门再关掉自己。
      * 只在 site30 完全没挂上时安装。
      */
-    private fun installActivityFallback(xp: XposedInterface) {
+    private fun installActivityFallback(xp: IHookBridge) {
         val onCreate = runCatching {
             Activity::class.java.getDeclaredMethod("onCreate", Bundle::class.java)
         }.getOrNull()
@@ -186,7 +185,7 @@ internal object LinkOpenFeature {
         }
         val armed = runCatching {
             xp.hook(onCreate)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_FALLBACK, SIG_FALLBACK))
                 .intercept { chain ->
                     val result = chain.proceed()

@@ -10,8 +10,7 @@ import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.util.HostActivity
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「报告评论审查结果」的装钩层（site 110）。
  *
@@ -48,7 +47,7 @@ internal object CommentCheckFeature {
 
     internal fun enabled(): Boolean = RoamFeature.enabled() && Prefs.bool(CommentCheckPolicy.KEY)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, appContext: Context) {
         statuses.clear()
         pendingChecks.clear()
         lastAddReq = null
@@ -86,7 +85,7 @@ internal object CommentCheckFeature {
     }
 
     /** 9.21：挂 ReplyMoss.addReply 的异步 handler + executeAddReply 同步返回。 */
-    private fun installMossAddReply(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun installMossAddReply(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val handlerCls = Class.forName("com.bilibili.lib.moss.api.MossResponseHandler", false, cl)
         // 下面两处（executeAddReply / suspendAddReply）仍按「类 + 请求类型」筛选，
         // 暂未锚点化：它们各有独立签名，等主链路验证稳定后再迁。
@@ -101,7 +100,7 @@ internal object CommentCheckFeature {
             Logger.i("roam", "comment_check: ReplyMoss.addReply found via anchor, installing")
             add.isAccessible = true
             xp.hook(add)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#ReplyMoss.addReply"))
                 .intercept { chain ->
                     val req = chain.args.getOrNull(0)
@@ -131,7 +130,7 @@ internal object CommentCheckFeature {
             if (kAdd != null) {
                 kAdd.isAccessible = true
                 xp.hook(kAdd)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#KReplyMoss.addReply"))
                     .intercept { chain ->
                         chain.args.getOrNull(0)?.let {
@@ -152,7 +151,7 @@ internal object CommentCheckFeature {
             for (ctor in respCls.declaredConstructors) {
                 ctor.isAccessible = true
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#KAddReplyResp.ctor${ctor.parameterCount}"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -174,7 +173,7 @@ internal object CommentCheckFeature {
             if (suspend != null) {
                 suspend.isAccessible = true
                 xp.hook(suspend)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#suspendAddReply"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -193,7 +192,7 @@ internal object CommentCheckFeature {
             Logger.i("roam", "comment_check: executeAddReply found, installing")
             exec.isAccessible = true
             xp.hook(exec)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, CommentCheckPolicy.SITE, "comment_check#ReplyMoss.executeAddReply"))
                 .intercept { chain ->
                     val r = chain.proceed()

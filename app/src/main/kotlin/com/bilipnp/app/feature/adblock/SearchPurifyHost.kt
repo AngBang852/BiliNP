@@ -5,7 +5,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
@@ -112,12 +112,12 @@ internal object SearchPurifyHost {
         (type == TYPE_TRENDING && hideTrending) ||
             (type == TYPE_RECOMMEND && hideDiscover)
 
-    internal fun installEarly(xp: XposedInterface, cl: ClassLoader) {
+    internal fun installEarly(xp: IHookBridge, cl: ClassLoader) {
         if (!armed.compareAndSet(false, true)) return
         if (!armAll(xp, cl, "early")) armed.set(false)
     }
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (armed.get()) {
             Logger.i("hook", "adblock.search.hide_blocks already handled by early install; skip")
             return
@@ -137,7 +137,7 @@ internal object SearchPurifyHost {
         armAll(xp, cl, "deferred")
     }
 
-    private fun armAll(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean {
+    private fun armAll(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean {
         var any = installSquareJson(xp, cl, phase)
         any = installSquareModel(xp, cl, phase) || any
         any = installRecommendFeed(xp, cl, phase) || any
@@ -175,7 +175,7 @@ internal object SearchPurifyHost {
 
     // ---- site 59：okhttp/JSON 面（兜底；9.21 主要走 site64） --------------------------
 
-    private fun installSquareJson(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean = arm(
+    private fun installSquareJson(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean = arm(
         SITE_SQUARE, SIG_SQUARE,
         "[$phase] armed on $SQUARE_PARSER#a(ResponseBody) after（命中区块 SearchSquareType.list 置空）",
     ) {
@@ -190,7 +190,7 @@ internal object SearchPurifyHost {
         val getType = squareCls.getMethod("getType")
         val setList = squareCls.getMethod("setList", List::class.java)
         xp.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_SQUARE, SIG_SQUARE))
             .intercept { chain ->
                 val result = chain.proceed()
@@ -218,7 +218,7 @@ internal object SearchPurifyHost {
 
     // ---- site 64：SearchSquareType#getList（9.21 真正读点，热搜/发现都在这） ------------
 
-    private fun installSquareModel(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean = arm(
+    private fun installSquareModel(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean = arm(
         SITE_SQUARE_MODEL, SIG_SQUARE_MODEL,
         "[$phase] armed on $SQUARE_MODEL#getList（trending/recommend 返回空表）",
     ) {
@@ -227,7 +227,7 @@ internal object SearchPurifyHost {
         val squareCls = getList.declaringClass
         val getType = squareCls.getMethod("getType")
         xp.hook(getList)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_SQUARE_MODEL, SIG_SQUARE_MODEL))
             .intercept { chain ->
                 val original = chain.proceed()
@@ -247,14 +247,14 @@ internal object SearchPurifyHost {
 
     // ---- site 60：SearchReferral#getList（猜你想搜 / 发现 feed） ------------------------
 
-    private fun installRecommendFeed(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean = arm(
+    private fun installRecommendFeed(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean = arm(
         SITE_RECOMMEND_FEED, SIG_RECOMMEND_FEED,
         "[$phase] armed on $RECOMMEND_MODEL#getList after（SearchReferral\$Guess 列表清空）",
     ) {
         val method = AnchorResolver.resolveMethod(ANCHOR_SEARCH_REFERRAL, cl)
             ?: return@arm "anchor miss: $ANCHOR_SEARCH_REFERRAL"
         xp.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_RECOMMEND_FEED, SIG_RECOMMEND_FEED))
             .intercept { chain ->
                 val original = chain.proceed()
@@ -270,7 +270,7 @@ internal object SearchPurifyHost {
 
     // ---- site 61：默认词同步（SearchMoss#executeDefaultWords -> 空回包） ----------------
 
-    private fun installWordsSync(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean = arm(
+    private fun installWordsSync(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean = arm(
         SITE_WORDS_SYNC, SIG_WORDS_SYNC,
         "[$phase] armed on $SEARCH_MOSS#executeDefaultWords -> 空 DefaultWordsReply",
     ) {
@@ -280,7 +280,7 @@ internal object SearchPurifyHost {
         val emptyReply = replyCls.getMethod("getDefaultInstance").invoke(null)
             ?: return@arm "$WORDS_REPLY.getDefaultInstance() returned null"
         xp.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_WORDS_SYNC, SIG_WORDS_SYNC))
             .intercept { chain -> if (inputTextOn()) emptyReply else chain.proceed() }
         null
@@ -288,7 +288,7 @@ internal object SearchPurifyHost {
 
     // ---- site 62：默认词异步（SearchMoss#defaultWords -> 丢弃 onNext） ----------------
 
-    private fun installWordsAsync(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean = arm(
+    private fun installWordsAsync(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean = arm(
         SITE_WORDS_ASYNC, SIG_WORDS_ASYNC,
         "[$phase] armed on $SEARCH_MOSS#defaultWords(req, handler)（onNext 丢弃式代理）",
     ) {
@@ -296,7 +296,7 @@ internal object SearchPurifyHost {
             ?: return@arm "anchor miss: $ANCHOR_SEARCH_WORDS_ASYNC"
         val handlerCls = Class.forName(WORDS_HANDLER, false, cl)
         xp.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_WORDS_ASYNC, SIG_WORDS_ASYNC))
             .intercept { chain ->
                 if (!inputTextOn()) return@intercept chain.proceed()
@@ -324,7 +324,7 @@ internal object SearchPurifyHost {
 
     // ---- site 63：search_default_word 路由参数（首页胶囊直填） -------------------------
 
-    private fun installIntentExtra(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean = arm(
+    private fun installIntentExtra(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean = arm(
         SITE_INTENT_EXTRA, SIG_INTENT_EXTRA,
         "[$phase] armed on BiliMainSearchActivity#J9 / BiliMainSearchCoreFragment#onStart" +
             "（移除 search_default_word extra）",
@@ -337,7 +337,7 @@ internal object SearchPurifyHost {
                     it.parameterTypes[0] == Intent::class.java
             } ?: return@runCatching
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_INTENT_EXTRA, "$SIG_INTENT_EXTRA#J9"))
                 .intercept { chain ->
                     if (inputTextOn()) (chain.getArg(0) as? Intent)?.removeExtra(EXTRA_WORD)
@@ -349,12 +349,12 @@ internal object SearchPurifyHost {
             val cls = Class.forName(SEARCH_FRAGMENT, false, cl)
             val method = cls.getDeclaredMethod("onStart")
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_INTENT_EXTRA, "$SIG_INTENT_EXTRA#onStart"))
                 .intercept { chain ->
                     if (inputTextOn()) {
                         runCatching {
-                            val fragment = chain.thisObject
+                            val fragment = chain.thisObject!!
                             val activity = fragment.javaClass.getMethod("getActivity").invoke(fragment)
                             val intent = activity?.javaClass?.getMethod("getIntent")?.invoke(activity) as? Intent
                             intent?.removeExtra(EXTRA_WORD)
@@ -369,7 +369,7 @@ internal object SearchPurifyHost {
 
     // ---- site 65：DefaultWordsReply 读点兜底（word/value/show 置空） ------------------
 
-    private fun installWordsGetters(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean = arm(
+    private fun installWordsGetters(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean = arm(
         SITE_WORDS_GETTER, SIG_WORDS_GETTER,
         "[$phase] armed on $WORDS_REPLY getWord/getValue/getShow（空串兜底）",
     ) {
@@ -397,7 +397,7 @@ internal object SearchPurifyHost {
                 continue
             }
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_WORDS_GETTER, "$SIG_WORDS_GETTER#$name"))
                 .intercept { chain -> if (inputTextOn()) emptyValue else chain.proceed() }
             armedCount++
@@ -407,7 +407,7 @@ internal object SearchPurifyHost {
 
     // ---- site 66：搜索结果广告卡（SearchReply#getItemsList 过滤） --------------------
 
-    private fun installResultClean(xp: XposedInterface, cl: ClassLoader, phase: String): Boolean = arm(
+    private fun installResultClean(xp: IHookBridge, cl: ClassLoader, phase: String): Boolean = arm(
         SITE_RESULT_CLEAN, SIG_RESULT_CLEAN,
         "[$phase] armed on $SEARCH_REPLY#getItemsList / $K_SEARCH_REPLY#getItems（广告卡过滤）",
     ) {
@@ -422,7 +422,7 @@ internal object SearchPurifyHost {
                 val cls = Class.forName(className, false, cl)
                 val method = cls.getMethod(methodName)
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_RESULT_CLEAN, "$SIG_RESULT_CLEAN#$className#$methodName"))
                     .intercept { chain ->
                         val original = chain.proceed()
@@ -456,7 +456,7 @@ internal object SearchPurifyHost {
     // ---- site 68：搜索框默认词 setter（nhi#b，所有写入路径的漏斗） ------------------
 
     private fun installDefaultWordSetter(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         phase: String,
     ): Boolean = arm(
@@ -469,7 +469,7 @@ internal object SearchPurifyHost {
                 it.parameterTypes[1] == String::class.java
         } ?: return@arm "nhi#b(LifecycleOwner,String,ltt0) not resolvable"
         xp.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_DEFAULT_WORD_SETTER, SIG_DEFAULT_WORD_SETTER))
             .intercept { chain ->
                 if (inputTextOn()) {
@@ -484,7 +484,7 @@ internal object SearchPurifyHost {
     // ---- site 70：默认词模型 nyd2#a()（搜索框最终读点） ----------------------------
 
     private fun installDefaultWordModel(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         phase: String,
     ): Boolean = arm(
@@ -494,7 +494,7 @@ internal object SearchPurifyHost {
         val cls = Class.forName("nyd2", false, cl)
         val method = cls.getMethod("a")
         xp.hook(method)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_DEFAULT_WORD_MODEL, SIG_DEFAULT_WORD_MODEL))
             .intercept { chain -> if (inputTextOn()) "" else chain.proceed() }
         null

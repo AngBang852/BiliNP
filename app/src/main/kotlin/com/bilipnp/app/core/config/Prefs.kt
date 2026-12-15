@@ -3,7 +3,7 @@ package com.bilipnp.app.core.config
 import android.content.Context
 import android.content.SharedPreferences
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -2192,7 +2192,7 @@ object Prefs {
      *
      * 历史：2026-12-12 曾判断「宿主菜单开关不生效」的总根因是宿主进程里
      * `createPackageContext(MODULE_PKG)` 失败（包可见性）⇒ 回落到宿主自己的
-     * `bilipnp.xml`，于是想用 `XposedInterface#getRemotePreferences` 直连模块 SP。
+     * `bilipnp.xml`，于是想用 `IHookBridge#getRemotePreferences` 直连模块 SP。
      *
      * 但实测 remote 优先会把宿主原有配置（空间头图 / 挂件 / 底栏 …）全部读成空
      * ⇒ 现有功能失效，当天已回退成「模块 Context 优先、失败回落宿主」（见 [init]）。
@@ -2221,8 +2221,39 @@ object Prefs {
         val target = runCatching {
             ctx.createPackageContext(MODULE_PKG, 0)
         }.getOrNull() ?: ctx
-        sp = target.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+        val opened = target.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+        sp = opened
         appContext = target.applicationContext ?: target
+        // ★ 2026-12-14 真机取证：打印「到底读到哪个 SP、有多少键」。
+        //   之前所有「配置不生效」的判断都缺这一条，只能靠猜。
+        runCatching {
+            val keys = opened.all.size
+            val from = if (target === ctx) "host" else "module"
+            com.bilipnp.app.core.util.Logger.i(
+                "config", "prefs init from=$from pkg=${target.packageName} keys=$keys " +
+                    "zygisk=${com.bilipnp.app.zygisk.RuntimeEnv.active}",
+            )
+            if (com.bilipnp.app.BuildConfig.DEBUG) {
+                com.bilipnp.app.core.util.Logger.i(
+                    "config", "prefs keys=" + opened.all.keys.sorted().joinToString(","),
+                )
+            }
+        }
+        // ★ 2026-12-14 事故恢复：Zygisk 模式的早期版本用 `editor.clear()` 导入配置，
+        //   把宿主 SP 里用户已有的开关清掉了（真机实测从 50+ 键掉到 10 键）。
+        //   这里做一次性自愈：键数过少且存在配置备份 JSON 时，从备份恢复。
+        if (com.bilipnp.app.zygisk.RuntimeEnv.active) {
+            restoreFromBackupIfSparse(target, opened)
+        }
+        // ★ 2026-12-14 Zygisk 模式：宿主进程拿不到模块 Context（包可见性），
+        //   上面的 createPackageContext 会失败并回落到宿主自己的 SP ⇒ 读到的全是默认值，
+        //   表现为「配置没生效」。native 在 pre 阶段（root）已经把模块的 prefs XML
+        //   读进内存，这里把它灌进宿主 SP，行为与 LSPosed 模式一致。
+        // ★ 2026-12-14 真机定案：**不要**从模块 SP 导入功能开关。
+        //   功能开关的权威存储一直是宿主进程自己的 SharedPreferences（putLocal 的注释：
+        //   「宿主进程内的 SP 就是冷启动权威源」），LSPosed 模式也写这里。
+        //   模块 App 的 bilipnp.xml 实测只有 5 个键（repo 名/私钥/card 开关），
+        //   从这里导入既没用，早期版本的 clear() 还会把宿主的 50+ 个键清掉。
         // 23:00 诊断：确认到底用哪个 Context 取 SP（写文件，绕开日志脱敏）
         // 2026-12-12 审核 P1-1：仅在 debug 包落盘，发布包不写 /sdcard。
         if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
@@ -2234,6 +2265,130 @@ object Prefs {
                 )
             }
         }
+    }
+
+    /**
+     * Zygisk 模式的自愈：宿主 SP 被清空过（键数 < [SPARSE_THRESHOLD]）时，
+     * 从外部私有目录里的 `bilipnp-config.json` 恢复一次。
+     *
+     * 只在 Zygisk 模式跑（LSPosed 模式读的是模块 SP，不存在这个问题），
+     * 且恢复后写一个标记键，避免把用户后来主动删掉的配置又灌回来。
+     */
+    private fun restoreFromBackupIfSparse(ctx: Context, target: SharedPreferences) {
+        if (target.all.size >= SPARSE_THRESHOLD) return
+        if (target.getBoolean(K_RESTORED_MARK, false)) return
+        val file = runCatching {
+            java.io.File(ctx.getExternalFilesDir(null), "bilipnp/bilipnp-config.json")
+        }.getOrNull()
+        if (file == null || !file.isFile) return
+        val parsed = runCatching {
+            com.bilipnp.app.core.config.ConfigBackup.parse(file.readText())
+        }.getOrNull() ?: return
+        if (!parsed.ok || parsed.values.isEmpty()) return
+        val editor = target.edit()
+        var written = 0
+        for ((key, value) in parsed.values) {
+            if (!isAllowedKey(key) && key !in DEFAULTS) continue
+            when (value) {
+                is String -> editor.putString(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                else -> continue
+            }
+            written++
+        }
+        editor.putBoolean(K_RESTORED_MARK, true)
+        editor.commit()
+        com.bilipnp.app.core.util.Logger.i(
+            "config", "zygisk: restored $written prefs from backup (host sp was sparse)",
+        )
+    }
+
+    private const val SPARSE_THRESHOLD = 20
+    private const val K_RESTORED_MARK = "maint.zygisk_restored"
+
+    /**
+     * Zygisk 模式专用：把模块 App 的 prefs 灌进宿主 SP。
+     *
+     * 背景（2026-12-14 真机）：Zygisk 注入时模块代码跑在宿主进程里，`createPackageContext`
+     * 因包可见性失败 ⇒ [init] 回落到宿主自己的 SP ⇒ 用户设置全部读不到，功能「没生效」。
+     * native 侧在 pre 阶段（zygote/root）经 root companion 读走模块的
+     * `shared_prefs/bilipnp.xml` 字节，这里解析后写入宿主 SP。
+     * LSPosed 模式下 [com.bilipnp.app.zygisk.RuntimeEnv.active] 为 false，这段完全不执行。
+     */
+    private fun importZygiskPrefs(target: SharedPreferences) {
+        if (!com.bilipnp.app.zygisk.RuntimeEnv.active) return
+        val xml = com.bilipnp.app.zygisk.ZygiskEntry.modulePrefsXml() ?: return
+        if (xml.isEmpty()) return
+        val parsed = runCatching { parsePrefsXml(xml) }.getOrElse {
+            com.bilipnp.app.core.util.Logger.w("config", "zygisk prefs parse failed: ${it.javaClass.simpleName}: ${it.message}")
+            return
+        }
+        if (parsed.isEmpty()) {
+            com.bilipnp.app.core.util.Logger.w("config", "zygisk: parsed 0 prefs, keep host sp as-is")
+            return
+        }
+        applyImportedPrefs(target, parsed)
+        com.bilipnp.app.core.util.Logger.i("config", "zygisk: imported ${parsed.size} prefs into host sp")
+    }
+
+    /** 写入导入结果。**不清空**：宿主自己与 ConfigReceiver 写入的值要保留。 */
+    private fun applyImportedPrefs(target: SharedPreferences, parsed: Map<String, Any>) {
+        val editor = target.edit()
+        var written = 0
+        for ((key, value) in parsed) {
+            // 只写本模块声明过的键，防止把宿主的同名键（若有）覆盖掉。
+            if (!isAllowedKey(key) && key !in DEFAULTS) continue
+            when (value) {
+                is String -> editor.putString(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                else -> continue
+            }
+            written++
+        }
+        editor.commit()
+        // ★ 2026-12-14：导入同样算一次配置变更 —— 让按 generation 缓存的读方失效，
+        //   否则「Zygisk 模式下导入的开关」对已经算过一遍的功能不可见。
+        if (written > 0) bumpGeneration()
+        if (written == 0) {
+            com.bilipnp.app.core.util.Logger.w("config", "zygisk: no key passed the whitelist")
+        }
+    }
+
+    /**
+     * 解析 Android SharedPreferences XML。
+     *
+     * ★ 2026-12-14 真机事故（65 个开关只进来 5 个）：只遍历一层 `START_TAG` 用
+     * `parser.nextText()` 会把 `<set>` 与嵌套结构读丢，而且布尔键在读文本后指针
+     * 已经跳到下一个标签。改成**按标签名分派 + 只对 string 读文本**。
+     */
+    private fun parsePrefsXml(xml: ByteArray): Map<String, Any> {
+        val out = LinkedHashMap<String, Any>()
+        val parser = android.util.Xml.newPullParser()
+        parser.setInput(java.io.ByteArrayInputStream(xml), "utf-8")
+        var event = parser.eventType
+        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (event == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                val name = parser.getAttributeValue(null, "name")
+                val raw = parser.getAttributeValue(null, "value")
+                when (parser.name) {
+                    "string" -> if (name != null) out[name] = parser.nextText()
+                    "int" -> if (name != null) raw?.toIntOrNull()?.let { out[name] = it }
+                    "long" -> if (name != null) raw?.toLongOrNull()?.let { out[name] = it }
+                    "float" -> if (name != null) raw?.toFloatOrNull()?.let { out[name] = it }
+                    "boolean" -> if (name != null) out[name] = raw == "true"
+                    // 本模块约定集合类键存 String（见 tokenSet 注释）；set 忽略即可。
+                    else -> Unit
+                }
+            }
+            event = parser.next()
+        }
+        return out
     }
 
     /**
@@ -2415,7 +2570,12 @@ object Prefs {
             }
             applied++
         }
-        if (applied > 0) runCatching { e.apply() }
+        if (applied > 0) {
+            runCatching { e.apply() }
+            // ★ 2026-12-14：批量写入同样要让 generation 失效 —— 否则 GarbHookFeature
+            //   / HomeFilterConfig 这类「按 generation 做零分配快路径」的缓存会读到旧值。
+            bumpGeneration()
+        }
         Logger.i("config", "batch applied=$applied rejected=${rejected.size}")
         return BatchResult(applied, rejected)
     }
@@ -2512,6 +2672,23 @@ object Prefs {
         return !key.contains("path", ignoreCase = true) && !key.contains("dir", ignoreCase = true)
     }
 
+    /**
+     * 配置代次：每次写入 +1。
+     *
+     * ★ 2026-12-14 性能：`HomeFilterConfig.read()` / `compileRegexes()` 原来**每次调用**都
+     *   重读 20+ 个 SharedPreferences 键并重新编译正则 —— 热点统计实测
+     *   `PegasusResponse#getItems` 单次调用我们自己就花 **13ms**（141 次 = 2 秒）。
+     *   调用方（首页过滤）是每帧/每页都会进的路径，必须缓存。
+     *   这里给一个单调递增的版本号，缓存方用它判失效；写入路径统一走 [write]。
+     */
+    @Volatile
+    var generation: Long = 0L
+        private set
+
+    fun bumpGeneration() {
+        generation++
+    }
+
     private fun write(key: String, value: Any?): Boolean {
         if (!withinDomain(value)) {
             Logger.w("config", "drop out-of-domain value")
@@ -2526,7 +2703,9 @@ object Prefs {
                 is Long -> e.putLong(key, value)
                 else -> return false
             }
+            // 写入成功：让缓存方（HomeFilterConfig 等）失效
             e.apply()
+            bumpGeneration()
             Logger.i("config", "applied key=${key}")
             true
         }.getOrDefault(false)

@@ -9,8 +9,7 @@ import android.view.ViewTreeObserver
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 直播间新版浮窗的**视图层**净化（2026-12-02 用户点名四项）：
  *
@@ -128,7 +127,7 @@ internal object LiveChrome921 {
         "fl_rank", "rank_count_ll", "rank_count_popularity_entrance",
     )
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, ctx: Context) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, ctx: Context) {
         val app = ctx.applicationContext as? Application
         if (app == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "no application context")

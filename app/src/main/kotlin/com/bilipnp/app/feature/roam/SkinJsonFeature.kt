@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.PlayerUniteFix
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 
 /**
@@ -29,7 +29,7 @@ internal object SkinJsonFeature {
     private const val PATH_SKIN = "/x/resource/show/skin"
     private const val PATH_GARB = "/x/garb/"
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val skinRaw = Prefs.string(Prefs.K_ROAM_THEME_JSON)
         val skinOn = Prefs.bool(Prefs.K_ROAM_SKIN) && skinRaw.isNotBlank()
 

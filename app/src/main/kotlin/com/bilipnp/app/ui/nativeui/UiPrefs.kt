@@ -26,6 +26,30 @@ internal object UiPrefs {
     @Synchronized fun init(ctx: Context) {
         if (sp != null) return
         val local = ctx.applicationContext ?: ctx
+        // Zygisk 模式：模块 Context 拿不到（包可见性），外观设置由 native 经 root companion
+        // 读成 XML 传进来（2026-12-14）。先吃这份，读不到再走宿主本地 SP。
+        val injected = com.bilipnp.app.zygisk.RuntimeEnv.uiPrefsXml
+        if (injected != null && injected.isNotEmpty()) {
+            val map = runCatching { parseXml(injected) }.getOrNull()
+            val store = local.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+            if (map != null) {
+                store.edit().apply {
+                    for ((k, v) in map) {
+                        when (v) {
+                            is String -> putString(k, v)
+                            is Int -> putInt(k, v)
+                            is Float -> putFloat(k, v)
+                            is Boolean -> putBoolean(k, v)
+                            is Long -> putLong(k, v)
+                            else -> Unit
+                        }
+                    }
+                }.commit()
+            }
+            sp = store
+            values = AppearanceValues.fromMap(store.all)
+            return
+        }
         // A package context can have no Application. Use it directly, and keep the host-local
         // store as a fallback if Android denies access to the module's preferences.
         if (ctx.packageName != MODULE_PKG) {
@@ -104,6 +128,34 @@ internal object UiPrefs {
         values = AppearanceValues.fromMap(map)
         save()
     }
+    /**
+     * 解析模块的 `bilipnp_ui.xml`（Zygisk 模式下由 native 经 root companion 传入）。
+     *
+     * 只取 value 型条目：外观键全是 int/boolean/string，没有 string set。
+     */
+    private fun parseXml(xml: ByteArray): Map<String, Any> {
+        val out = LinkedHashMap<String, Any>()
+        val parser = android.util.Xml.newPullParser()
+        parser.setInput(java.io.ByteArrayInputStream(xml), "utf-8")
+        var event = parser.eventType
+        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (event == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                val name = parser.getAttributeValue(null, "name")
+                val raw = parser.getAttributeValue(null, "value")
+                when (parser.name) {
+                    "string" -> if (name != null) out[name] = parser.nextText()
+                    "int" -> if (name != null) raw?.toIntOrNull()?.let { out[name] = it }
+                    "long" -> if (name != null) raw?.toLongOrNull()?.let { out[name] = it }
+                    "float" -> if (name != null) raw?.toFloatOrNull()?.let { out[name] = it }
+                    "boolean" -> if (name != null) out[name] = raw == "true"
+                    else -> Unit
+                }
+            }
+            event = parser.next()
+        }
+        return out
+    }
+
     fun themeMode() = values.theme
     fun accentIndex() = values.accent
     /** 自定义色优先；未设置（0）时回落到预设。 */

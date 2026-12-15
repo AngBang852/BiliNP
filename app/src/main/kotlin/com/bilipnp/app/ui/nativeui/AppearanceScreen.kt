@@ -105,7 +105,7 @@ internal class AppearanceScreen(
         val accentKey = "settings:accent"
         val accent = UiPrefs.ACCENTS.getOrNull(v.accent)?.first ?: "自定义"
         ui += rows.choice(accentKey, "color", "主题色", accent, "用于选中项和界面控件") { anchor ->
-            options(anchor, UiPrefs.ACCENTS.map { it.first } + "自定义颜色…", v.accent) { i ->
+            options(anchor, UiPrefs.ACCENTS.map { it.first } + "自定义", v.accent) { i ->
                 if (i == XmarkTheme.ACCENT_CUSTOM_INDEX) chooseCustomColor()
                 else if (i != v.accent) { UiPrefs.setAccentIndex(i); repaint(accentKey) }
             }

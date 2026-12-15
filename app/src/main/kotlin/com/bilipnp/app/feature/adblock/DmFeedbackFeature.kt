@@ -5,8 +5,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.compat.PlayerUniteFix
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 菜单项「屏蔽弹幕氛围反馈」（漫游X `misc/…/patch/…` 的 `Settings.BlockDmFeedback` +
  * `patches/okhttp/hooks/DmQoeShow.kt`）的装钩层。
@@ -60,7 +59,7 @@ internal object DmFeedbackFeature {
     /** 纯函数：只认这一个路径（抽出来便于单测）。 */
     internal fun isTarget(path: String?): Boolean = path == TARGET_PATH
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!enabled()) {
             register(false, false, "master/roam feature off or 屏蔽弹幕氛围反馈关")
             return

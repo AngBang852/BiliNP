@@ -2,8 +2,7 @@ package com.bilipnp.app.feature.compat
 
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 9.20.0 的 **moss okhttp 汇聚点**。
  *
@@ -88,7 +87,7 @@ internal object MossOkHttpBridge {
         requestHandlers.add(key to handler)
     }
 
-    fun install(xp: XposedInterface, cl: ClassLoader): Boolean {
+    fun install(xp: IHookBridge, cl: ClassLoader): Boolean {
         if (installed.get()) return true
         val helper = runCatching { Class.forName(RUNTIME_HELPER, false, cl) }.getOrNull()
         val wrapper = runCatching { Class.forName(OKHTTP_WRAPPER, false, cl) }.getOrNull()
@@ -107,7 +106,7 @@ internal object MossOkHttpBridge {
         }
         val ok = runCatching {
             xp.hook(getWrapper)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val original = chain.proceed() ?: return@intercept null

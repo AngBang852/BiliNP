@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「默认原画」（直播）—— 9.21 装钩层。
  *
@@ -29,7 +28,7 @@ internal object LiveQn921Feature {
     private fun on(): Boolean =
         RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_LIVE_MAX_QN, false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(API, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "$API not found")
@@ -42,7 +41,7 @@ internal object LiveQn921Feature {
             if (qnIndex < 0) continue
             val ok = runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "$SIG#${method.parameterCount}p"))
                     .intercept { chain ->
                         val args = chain.args.toMutableList()
@@ -78,7 +77,7 @@ internal object LiveQn921Feature {
      * 2026-12-03 真机：`livebase.api.a#c` 与 moss bridge 都没命中，直播请求走 ktor；
      * 这里直接 hook 接口方法，把 `Integer` 参数（qn）抬到 10000。找不到类/方法时只记日志，不影响其他钩子。
      */
-    private fun armService(xp: XposedInterface, cl: ClassLoader) {
+    private fun armService(xp: IHookBridge, cl: ClassLoader) {
         val svc = runCatching { Class.forName(SERVICE, false, cl) }.getOrNull()
         if (svc == null) {
             Logger.i("roam", "live_qn921 service missing")
@@ -92,7 +91,7 @@ internal object LiveQn921Feature {
             if (idx < 0) continue
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "$SIG#svc${m.parameterCount}p"))
                     .intercept { chain ->
                         val args = chain.args.toMutableList()

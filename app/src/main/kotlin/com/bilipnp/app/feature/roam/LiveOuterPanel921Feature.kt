@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 直播间底部右侧「动态按钮面板」净化（2026-12-02）。
  *
@@ -42,7 +41,7 @@ internal object LiveOuterPanel921Feature {
     /** 连麦：服务端文案可能是「连麦」「连线」。 */
     private val LINK_MIC_KEYS = listOf("连麦", "连线")
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(VIEW, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "$VIEW not found")
@@ -58,7 +57,7 @@ internal object LiveOuterPanel921Feature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val list = chain.getArg(0) as? List<*> ?: return@intercept chain.proceed()

@@ -13,7 +13,7 @@ import android.widget.Toast
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.WeakHashMap
 
 /**
@@ -63,7 +63,7 @@ internal object PreviewNotice {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val notices = NoticeCache(CACHE_MAX_ENTRIES, CACHE_TTL_MS, CACHE_NEGATIVE_TTL_MS)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$ACTIVITY#resume+preview-notice"
         if (!Prefs.bool(Prefs.K_COMPAT_CHARGE_ENTRY)) {
             HookRegistry.register(F, SITE, sig, resolved = true, armed = false, reason = "toggle off (compat.charge_entry)")

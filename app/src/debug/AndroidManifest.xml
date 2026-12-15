@@ -2,5 +2,12 @@
     <application>
         <activity android:name="com.bilipnp.app.ui.nativeui.DockPreviewActivity"
             android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- 仅 debug：原生链路自测（Zygisk 符号解析 / Dobby / LSPlant Init） -->
+        <receiver android:name="com.bilipnp.app.zygisk.SelfTestReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.bilipnp.app.SELFTEST" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -5,7 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 
 /**
@@ -52,7 +52,7 @@ internal object Eva3ArticleFix {
     /** 注入脚本（上游逐字移植；无 `$`，模板安全；幂等守卫在 JS 内）。 */
     internal const val SCRIPT = """(function(){try{var s=window.__INITIAL_STATE__,r=s&&s.readInfo;if(!r||r.type!==4||!r.opus||!r.opus.content)return;var root=document.querySelector('.eva3-content');if(!root||root.getAttribute('data-bili740-fixed')==='1')return;var ps=r.opus.content.paragraphs||[];if(!ps.length)return;var dark=(new URLSearchParams(location.search).get('theme')==='2')||(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);var box=document.createElement('div');box.className='bili740-eva3-body';box.style.cssText='padding:8px 18px 26px;color:'+(dark?'#e3e5e7':'#18191c')+';font-size:17px;line-height:1.75;word-break:break-word;';function words(p){var ns=p&&p.text&&p.text.nodes||[],f=document.createDocumentFragment();ns.forEach(function(n){var w=n.word;if(!w)return;var x=document.createElement('span');x.textContent=w.words||'';var st=w.style||{};if(st.bold)x.style.fontWeight='700';if(st.italic)x.style.fontStyle='italic';if(st.strikethrough)x.style.textDecoration='line-through';if(w.font_size)x.style.fontSize=w.font_size+'px';var c=dark?(w.dark_color||''):(w.color||'');if(c)x.style.color=c;f.appendChild(x);});return f;}ps.forEach(function(p){if(!p)return;var e;if(p.para_type===2&&p.pic&&p.pic.pics){e=document.createElement('div');e.style.cssText='margin:14px 0 18px;';p.pic.pics.forEach(function(pic){var im=document.createElement('img'),u=pic.url||'';if(u.indexOf('http:')===0)u='https:'+u.slice(5);im.src=u;im.loading='lazy';im.style.cssText='display:block;width:100%;height:auto;border-radius:4px;margin:8px 0;';e.appendChild(im);if(pic.comment){var cap=document.createElement('div');cap.textContent=pic.comment;cap.style.cssText='font-size:13px;opacity:.65;text-align:center;';e.appendChild(cap);}});}else if(p.para_type===3){e=document.createElement('hr');e.style.cssText='border:0;border-top:1px solid '+(dark?'#3a3d42':'#e3e5e7')+';margin:22px 0;';}else{e=document.createElement(p.para_type===4?'blockquote':'div');e.appendChild(words(p));e.style.cssText='margin:0 0 14px;white-space:pre-wrap;';if(p.para_type===4)e.style.cssText+='padding-left:12px;border-left:3px solid #fb7299;opacity:.9;';}box.appendChild(e);});root.innerHTML='';root.appendChild(box);root.setAttribute('data-bili740-fixed','1');}catch(e){console.error('eva3 fix',e);}})();"""
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val sig = "eva3:PAGE$URL_MARK#4-surfaces"
         val webViewCls = runCatching { Class.forName(WEB_VIEW, false, cl) }.getOrNull()
         // 9.20.0 有 `evaluateJavascript(String, interfaces.ValueCallback)` 与
@@ -122,13 +122,13 @@ internal object Eva3ArticleFix {
 
     /** 单面 hook；失败 = 0，不抛。 */
     private fun hookSurface(
-        xp: XposedInterface,
+        xp: IHookBridge,
         m: Method,
         label: String,
-        after: (XposedInterface.Chain) -> Unit,
+        after: (IHookBridge.Chain) -> Unit,
     ): Int = runCatching {
         val id = HookRegistry.makeId(F, SITE, label)
-        xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+        xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
             .intercept { chain ->
                 val r = chain.proceed()
                 runCatching { after(chain) }

@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -61,7 +61,7 @@ internal object VideoExportFeature {
 
     // ------------------------------------------------------------------ 安装
 
-    fun install(xp: XposedInterface, @Suppress("UNUSED_PARAMETER") cl: ClassLoader) {
+    fun install(xp: IHookBridge, @Suppress("UNUSED_PARAMETER") cl: ClassLoader) {
         if (!RoamFeature.enabled()) {
             register(
                 // F14 语义统一：开关关闭 = 锚点**已知**（resolved=true）但未武装（armed=false）。
@@ -87,7 +87,7 @@ internal object VideoExportFeature {
         }
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val result = chain.proceed()

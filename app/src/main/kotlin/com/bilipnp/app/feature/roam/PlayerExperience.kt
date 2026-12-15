@@ -4,7 +4,7 @@ import android.view.MotionEvent
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Proxy
 
 /**
@@ -59,7 +59,7 @@ internal object PlayerExperience {
         "com.bilibili.bililive.room.ui.doubleclicklike.a"
     internal const val BRIDGE_GETTER = "getPlayerCommonBridge"
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         installDanmakuFilter(xp, cl)   // site10
         registerStoryMissed()          // site11（7.4.0 无 PlayConfig，如实登记）
         installFakeMultiWindow(xp)     // site12
@@ -69,7 +69,7 @@ internal object PlayerExperience {
     }
 
     /** 9.21 entryOnly 主进程单独安装直播手势两项（不装整套 PlayerExperience）。 */
-    internal fun installLiveGestures921(xp: XposedInterface, cl: ClassLoader) {
+    internal fun installLiveGestures921(xp: IHookBridge, cl: ClassLoader) {
         installLiveDoublePause(xp, cl)
         installLiveDoubleTapExtra(xp, cl)
         installLiveNoSwitch(xp, cl)
@@ -80,7 +80,7 @@ internal object PlayerExperience {
      * 9.21 双击点赞还有两个实际手势入口：chronos 远程服务 handler 与 blps GestureView。
      * 与容器钩子一起，命中哪个都返回 true 消费双击。
      */
-    private fun installLiveDoubleTapExtra(xp: XposedInterface, cl: ClassLoader) {
+    private fun installLiveDoubleTapExtra(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.live.double_pause(chronos/gesture)"
         var armed = 0
         for (name in listOf(LIVE_CHRONOS_DOUBLE, LIVE_GESTURE_DOUBLE)) {
@@ -88,7 +88,7 @@ internal object PlayerExperience {
                 val cls = Class.forName(name, false, cl)
                 val method = cls.getDeclaredMethod("onDoubleTap", MotionEvent::class.java)
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 211, "$sig#$name"))
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_MASTER) &&
@@ -117,7 +117,7 @@ internal object PlayerExperience {
             val fd = cls.declaredMethods.firstOrNull { it.name == "Fd" && it.parameterCount == 2 }
             if (fd != null) {
                 xp.hook(fd)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 214, "$likeSig#Fd"))
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_MASTER) &&
@@ -136,7 +136,7 @@ internal object PlayerExperience {
                         it.parameterTypes[1] == java.lang.Float.TYPE
                 } ?: continue
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 214, "$likeSig#$name"))
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_MASTER) &&
@@ -159,7 +159,7 @@ internal object PlayerExperience {
      * 不是 9.20 的 `LiveRoomBaseViewPager`。它暴露 `setUserInputEnabled` / `setRoomCanScroll`
      * 两个布尔开关；开关打开时把它们钉成 false，并在构造后主动补一次。
      */
-    private fun installLiveNoSwitch921(xp: XposedInterface, cl: ClassLoader) {
+    private fun installLiveNoSwitch921(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.live.no_switch(9.21 LiveVerticalPagerView)"
         val cls = runCatching { Class.forName(LIVE_VERTICAL_PAGER, false, cl) }.getOrNull()
         if (cls == null) {
@@ -175,7 +175,7 @@ internal object PlayerExperience {
             ) continue
             val ok = runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 208, "$sig#${method.name}"))
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_ROAM_LIVE_NO_SWITCH, false)) {
@@ -191,7 +191,7 @@ internal object PlayerExperience {
         for (ctor in cls.declaredConstructors) {
             val ok = runCatching {
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 208, "$sig#ctor${ctor.parameterCount}"))
                     .intercept { chain ->
                         val result = chain.proceed()
@@ -232,7 +232,7 @@ internal object PlayerExperience {
      * site10 弹幕屏蔽等级（漫游 case5/C0248l6 同义）：同步重载 after 就地过滤；
      * 异步重载以 Proxy 包装 handler 的 onNext。`roam.danmaku.weight`<=0 = 关。
      */
-    private fun installDanmakuFilter(xp: XposedInterface, cl: ClassLoader) {
+    private fun installDanmakuFilter(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.danmaku.weight(DMMoss.dmSegMobile)"
         val threshold = Prefs.int(Prefs.K_ROAM_DANMAKU_WEIGHT, 0)
         if (threshold <= 0) {
@@ -257,7 +257,7 @@ internal object PlayerExperience {
                 val id = HookRegistry.makeId(F, 10, subSig)
                 val hooked = runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(id)
                         .intercept { chain ->
                             if (!RoamFeature.enabled()) return@intercept chain.proceed()
@@ -356,7 +356,7 @@ internal object PlayerExperience {
     /** 伪装非多窗口：isInMultiWindowMode→false；onMultiWindowModeChanged 入参强制 false。 */
     internal fun shouldFakeMultiWindow(reporting: Boolean, enabled: Boolean): Boolean = enabled && reporting
 
-    private fun installFakeMultiWindow(xp: XposedInterface) {
+    private fun installFakeMultiWindow(xp: IHookBridge) {
         val sig = "roam.player.fake_multiwindow(Activity)"
         val ok = runCatching {
             val act = android.app.Activity::class.java
@@ -364,7 +364,7 @@ internal object PlayerExperience {
             runCatching {
                 val m = act.getMethod("isInMultiWindowMode")
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 12, "$sig#isIn"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -382,7 +382,7 @@ internal object PlayerExperience {
             act.methods.filter { it.name == "onMultiWindowModeChanged" }.forEach { m ->
                 val hooked = runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, 12, "$sig#changed${m.parameterTypes.size}"))
                         .intercept { chain ->
                             val first = (chain.getArg(0) as? Boolean) ?: false
@@ -420,7 +420,7 @@ internal object PlayerExperience {
      * 直播双击改为 暂停/恢复（漫游 C0308o0(15) 同义）：bridge 缺失或反射失败
      * 一律 proceed（保留原双击点赞）。
      */
-    private fun installLiveDoublePause(xp: XposedInterface, cl: ClassLoader) {
+    private fun installLiveDoublePause(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.live.double_pause(LiveRoomPlayerContainerView)"
         val ok = runCatching {
             val c = Class.forName(LIVE_CONTAINER, false, cl)
@@ -432,7 +432,7 @@ internal object PlayerExperience {
                 return
             }
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 14, sig))
                 .intercept { chain ->
                     if (Prefs.bool(Prefs.K_MASTER) &&
@@ -455,7 +455,7 @@ internal object PlayerExperience {
 
     // ---------------------------------------------------------------- site15
 
-    private fun installLiveNoSwitch(xp: XposedInterface, cl: ClassLoader) {
+    private fun installLiveNoSwitch(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.live.no_switch(LiveRoomBaseViewPager)"
         val ok = runCatching {
             val c = Class.forName(LIVE_PAGER, false, cl)
@@ -467,7 +467,7 @@ internal object PlayerExperience {
                 return
             }
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 15, sig))
                 .intercept { chain ->
                     if (Prefs.bool(Prefs.K_MASTER) &&

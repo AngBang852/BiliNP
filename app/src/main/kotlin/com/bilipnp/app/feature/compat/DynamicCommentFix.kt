@@ -2,8 +2,7 @@ package com.bilipnp.app.feature.compat
 
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 新式动态详情页评论请求修复（源自 上游 `DynamicCommentFix`，独立重写）。
  *
@@ -32,7 +31,7 @@ object DynamicCommentFix {
     internal const val MAX_BUSINESS_ID = 999_999_999_999L
     internal val RETRY_DELAYS_MS = longArrayOf(300L, 900L, 2200L)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$VM_CLASS#D2+resume"
         var armed = false
         val vmCls = runCatching { Class.forName(VM_CLASS, false, cl) }.getOrNull()
@@ -45,7 +44,7 @@ object DynamicCommentFix {
         if (d2 != null) {
             runCatching {
                 val id = HookRegistry.makeId(F, SITE, "$VM_CLASS#D2")
-                xp.hook(d2).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                xp.hook(d2).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                     .intercept { chain ->
                         val result = chain.proceed()
                         runCatching { applyQuickFix(chain.thisObject, result) }

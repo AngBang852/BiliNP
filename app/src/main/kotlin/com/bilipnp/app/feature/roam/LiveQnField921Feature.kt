@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「默认原画」的最终落点（2026-12-03）：`LiveRoomApiHandler$loadRoomPlayInfo$5` 的 `$qn` 字段。
  *
@@ -30,7 +29,7 @@ internal object LiveQnField921Feature {
     private fun on(): Boolean =
         RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_LIVE_MAX_QN, false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(LAMBDA, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "loadRoomPlayInfo lambda not found")
@@ -52,7 +51,7 @@ internal object LiveQnField921Feature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     if (on()) {

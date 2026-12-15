@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 直播间「运营位」按**位置**净化（2026-12-02 用户澄清：右上角小卡片/右下角大卡片可能显示别的活动）。
  *
@@ -28,7 +27,7 @@ internal object LiveOperating921Feature {
 
     private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(CONTAINER, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "$CONTAINER not found")
@@ -44,7 +43,7 @@ internal object LiveOperating921Feature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     if (!on()) return@intercept chain.proceed()

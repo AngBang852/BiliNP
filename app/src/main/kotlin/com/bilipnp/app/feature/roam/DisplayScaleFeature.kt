@@ -5,7 +5,7 @@ import android.util.DisplayMetrics
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.WeakHashMap
 
 /**
@@ -37,7 +37,7 @@ internal object DisplayScaleFeature {
     internal fun enabled(): Boolean = RoamFeature.enabled() && configured() != null
 
     @Synchronized
-    internal fun install(xp: XposedInterface) {
+    internal fun install(xp: IHookBridge) {
         applied.clear()
         base.clear()
         var resolved = false
@@ -53,7 +53,7 @@ internal object DisplayScaleFeature {
             //   现在拦截器每次都把「当前配置」传进去：开着就施加，关着（null）就还原。
             armed = runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, DisplayScalePolicy.SITE, DisplayScalePolicy.SIG))
                     .intercept { chain ->
                         val metrics = chain.proceed()

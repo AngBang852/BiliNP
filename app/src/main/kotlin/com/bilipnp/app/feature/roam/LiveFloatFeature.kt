@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「禁止自动开启小窗播放」（直播，`roam.live_float`）—— 9.21 装钩层。
  *
@@ -30,7 +29,7 @@ internal object LiveFloatFeature {
     private fun on(): Boolean =
         RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_LIVE_FLOAT, false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
         armed += hookBoolean(
             xp, cl, SHARE_MANAGER, "setForbiddenShowFloatWindow", true,
@@ -49,7 +48,7 @@ internal object LiveFloatFeature {
     }
 
     private fun hookBoolean(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         className: String,
         methodName: String,
@@ -63,7 +62,7 @@ internal object LiveFloatFeature {
         } ?: return 0
         return if (runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "$SIG#$methodName"))
                 .intercept { chain ->
                     if (on()) chain.proceed(arrayOf(value)) else chain.proceed()

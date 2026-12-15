@@ -1,3 +1,7 @@
+# ---- 2026-12-14：Zygisk 模式的本地产物与第三方源码（体积大，可由脚本重建）----
+out/
+third_party/
+
 # ---- Build and IDE state ----
 **/build/
 .gradle/
@@ -88,3 +92,12 @@ tools/tg_send_all.py
 tools/Audit-Anchors.ps1
 tools/tg_send_dcard.py
 docs/phone-status.xml
+
+# 模型速查（不上传 git）
+README.MODEL.md
+
+# 2026-12-15：Zygisk 构建产物（由 build_zygisk.ps1 生成，可重建）
+app/src/main/jniLibs/
+
+# 本地分发待办（含本机路径/Telegram 消息 id，不入库）
+TODO-分发.md

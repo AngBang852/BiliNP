@@ -5,7 +5,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.adblock.JsonHookFeature
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -129,7 +129,7 @@ internal object MinePurifyFeature {
             java.util.Collections.newSetFromMap(java.util.WeakHashMap()),
         )
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
         val adapter = hookSectionAdapter(xp, cl)
         val rows = hookRowBind(xp, cl)
@@ -177,7 +177,7 @@ internal object MinePurifyFeature {
      * 横幅 View 可能是延迟绑定的，所以同时钩 `MineVipEntranceView#setVipSectionV2UI(..)`
      * （它一被调就说明横幅要显示了）→ after 直接把自己 GONE，两道一起封死。
      */
-    private fun hookVipBannerView(xp: XposedInterface, cl: ClassLoader): Boolean {
+    private fun hookVipBannerView(xp: IHookBridge, cl: ClassLoader): Boolean {
         var ok = false
         // ★ 9.21：旧的 MineVipEntranceView 整类消失，改由 `MineVipModuleManager`
         //   （modularvip 包）驱动；字段 a 是 `e2i` 视图持有者，getRoot() 就是横幅根视图。
@@ -193,7 +193,7 @@ internal object MinePurifyFeature {
                 update.isAccessible = true
                 runCatching {
                     xp.hook(update)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, SITE, "$SIG/vip manager update"))
                         .intercept { chain ->
                             if (vipBannerOn()) {
@@ -223,7 +223,7 @@ internal object MinePurifyFeature {
                 m.isAccessible = true
                 val hooked = runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, SITE, "$SIG/vip onViewCreated"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -241,7 +241,7 @@ internal object MinePurifyFeature {
                 m.isAccessible = true
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, SITE, "$SIG/vip setVipSectionV2UI"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -307,7 +307,7 @@ internal object MinePurifyFeature {
      * ★ 不假设形参的确切泛型：`it.parameterCount == 2 && List.isAssignableFrom(pt[0])` 定位，
      * 改动只走「按字段名反射」，列表结构一个字节都不动。
      */
-    private fun hookSectionAdapter(xp: XposedInterface, cl: ClassLoader): Boolean {
+    private fun hookSectionAdapter(xp: IHookBridge, cl: ClassLoader): Boolean {
         // ★ 2026-12-13 真机取证（SM-S9180 / 9.21.0）：`tv/danmaku/bili/ui/main2/mine/` 下
         //   **没有 holder 子包** —— 用 dexdump 扫 9.21 的 classes9.dex 实测，该包只有
         //   `a`..`h` / `fansachievement/*` / `HomeUserCenterFragment*` 等。
@@ -327,7 +327,7 @@ internal object MinePurifyFeature {
             } ?: return@runCatching false
             m.isAccessible = true
             xp.hook(m)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE, "$SIG/adapter"))
             .intercept { chain ->
                 runCatching {
@@ -550,7 +550,7 @@ internal object MinePurifyFeature {
      * `c` = 分区标题文字（`MineNightTextView`）、`e` = 右侧按钮容器、`i` = 条目 `RecyclerView`。
      * 只动 `b`，不碰 `i`。
      */
-    private fun hookSectionBind(xp: XposedInterface, cl: ClassLoader): Boolean {
+    private fun hookSectionBind(xp: IHookBridge, cl: ClassLoader): Boolean {
         // 2026-12-13：与 [hookSectionAdapter] 同因 —— `main2.mine.holder.t` 在 9.21 里也不存在
         // （该包整体没有 holder 子包，dexdump 实证）。类缺失按「锚点不适用」记 i 级。
         val cls = runCatching { Class.forName("tv.danmaku.bili.ui.main2.mine.holder.t", false, cl) }
@@ -566,7 +566,7 @@ internal object MinePurifyFeature {
             } ?: return@runCatching false
             m.isAccessible = true
             xp.hook(m)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE, "$SIG/section bind"))
             .intercept { chain ->
                 // ★ 必须先改再 proceed：`k2` 内部会按 `title` 是否为空给 `b` 设 0/8，
@@ -637,7 +637,7 @@ internal object MinePurifyFeature {
 
     // ---- 行绑定（每次绑定兜一次） ---------------------------------------------
 
-    private fun hookRowBind(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun hookRowBind(xp: IHookBridge, cl: ClassLoader): Int {
         var armed = 0
         for (name in HOLDER_ROW_CLASSES) {
             val cls = runCatching { Class.forName(name, false, cl) }.getOrNull() ?: continue
@@ -648,7 +648,7 @@ internal object MinePurifyFeature {
             m.isAccessible = true
             runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "$SIG/bind:${cls.simpleName}"))
                     .intercept { chain ->
                         // ★ 段级 try：反射在**方法进入前**失败（字段持有者类型漂移等）时本段整个跳过，
@@ -799,7 +799,7 @@ internal object AccountMineHooks {
     private val installed = AtomicBoolean(false)
     private val hits = java.util.concurrent.atomic.AtomicInteger(0)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
         val cls = runCatching { Class.forName(ACCOUNT_MINE, false, cl) }.getOrNull()
         if (cls == null) {
@@ -821,7 +821,7 @@ internal object AccountMineHooks {
         ctor.isAccessible = true
         val armed = runCatching {
             xp.hook(ctor)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(
                     HookRegistry.makeId(
                         HookRegistry.FEATURE_ROAM, MinePurifyFeature.SITE + 1, "$ACCOUNT_MINE#<init>",

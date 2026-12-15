@@ -117,8 +117,20 @@ dependencies {
     //   api       → compileOnly（由 LSPosed 运行时注入）
     //   interface → 随 APK 打包
     //   service   → 随 APK 打包，XposedProvider 走反射，必须 keep
+    // ★★ 2026-12-15 单包双模式（对齐蓝本 WeKit 的 app/build.gradle.kts）：
+    //     compileOnly(libs.legacyxposed.api)
+    //     compileOnly(libs.libxposed.api)
+    //     implementation(libs.libxposed.service)
+    //   api / interface 必须 compileOnly —— 打进 APK 会被 LSPosed 直接拒绝：
+    //     "The Xposed API classes are compiled into the module's APK / Cannot load module"
+    //   service 保留 implementation：它是模块设置页（SettingsActivity）用的，不是 api 包，
+    //   不会触发那条检查（WeKit 同样 implementation）。
+    //   业务代码已改走自研 IHookBridge（core/hook/IHookBridge.kt）：
+    //     LSPosed 实现 = LsposedHookBridge（引用框架，只在 Module 入口实例化）
+    //     Zygisk  实现 = ZygiskHookBridge（零框架类型引用，ArtHookBridge/LSPlant 支撑）
+    //   Zygisk 模式下只加载 Zygisk 那半，Java 懒解析 ⇒ 不会解析框架类型。
     compileOnly(files("libs/libxposed-api-102.0.0.jar"))
-    implementation(files("libs/libxposed-interface-102.0.0.jar"))
+    compileOnly(files("libs/libxposed-interface-102.0.0.jar"))
     implementation(files("libs/libxposed-service-102.0.0.jar"))
 
     // DexKit 结构发现：按稳定字符串/方法特征定位混淆类，抗混淆与宿主更新

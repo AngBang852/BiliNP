@@ -17,7 +17,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.util.dialogThemeOf
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.ref.WeakReference
 
 /**
@@ -265,7 +265,7 @@ internal object CopyGuardFeature {
 
     // ------------------------------------------------------------------ 安装
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         // 框架锚点不需要宿主 ClassLoader（三个目标类都在 bootclasspath 上，
         // 用 `Xxx::class.java` 直接解析 —— 这也正是本方案"抗混淆"的根据）。
         if (!RoamFeature.enabled()) {
@@ -303,7 +303,7 @@ internal object CopyGuardFeature {
      * 钩 `android.app.Activity#onResume`：宿主绝大多数 Activity 都会 `super.onResume()`，
      * 因此这条路径足以拿到"前台页面"；拿不到就退化为"只拦截、不弹框"。
      */
-    private fun installActivityTracking(xp: XposedInterface) {
+    private fun installActivityTracking(xp: IHookBridge) {
         val onResume = runCatching { Activity::class.java.getDeclaredMethod("onResume") }.getOrNull()
         if (onResume == null) {
             HookRegistry.register(
@@ -314,7 +314,7 @@ internal object CopyGuardFeature {
         }
         val armed = runCatching {
             xp.hook(onResume)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_ACTIVITY, SIG_ACTIVITY))
                 .intercept { chain ->
                     val result = chain.proceed()
@@ -334,7 +334,7 @@ internal object CopyGuardFeature {
 
     // ------------------------------------------------------------------ site27
 
-    private fun installClipboardHook(xp: XposedInterface) {
+    private fun installClipboardHook(xp: IHookBridge) {
         val method = runCatching {
             ClipboardManager::class.java.getDeclaredMethod("setPrimaryClip", ClipData::class.java)
         }.getOrNull()
@@ -347,7 +347,7 @@ internal object CopyGuardFeature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_CLIPBOARD, SIG_CLIPBOARD))
                 .intercept { chain ->
                     val clip = chain.args.getOrNull(0) as? ClipData
@@ -402,7 +402,7 @@ internal object CopyGuardFeature {
 
     // ------------------------------------------------------------------ site28
 
-    private fun installTextMenuHook(xp: XposedInterface) {
+    private fun installTextMenuHook(xp: IHookBridge) {
         val method = runCatching {
             TextView::class.java.getDeclaredMethod("onTextContextMenuItem", Int::class.javaPrimitiveType)
         }.getOrNull()
@@ -415,7 +415,7 @@ internal object CopyGuardFeature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_TEXT_MENU, SIG_TEXT_MENU))
                 .intercept { chain ->
                     val id = chain.args.getOrNull(0) as? Int
@@ -474,7 +474,7 @@ internal object CopyGuardFeature {
      * 开关开 → **不 proceed**（复制不发生、toast 也不弹）+ 弹「自由复制内容」框
      * （正文 = 参数 desc）；开关关 → 原样放行。
      */
-    private fun installDescCopyHook(xp: XposedInterface, cl: ClassLoader) {
+    private fun installDescCopyHook(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(CLS_DESC_SECTION, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE_DESC_COPY, SIG_DESC_COPY, false, false,
@@ -495,7 +495,7 @@ internal object CopyGuardFeature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_DESC_COPY, SIG_DESC_COPY))
                 .intercept { chain ->
                     if (!enabled()) return@intercept chain.proceed()
@@ -524,7 +524,7 @@ internal object CopyGuardFeature {
      * 原实现「返回 true 吞掉长按 + 立刻弹框」，导致官方菜单永远不出现。
      * 用户要的是「长按 → 官方菜单 → 点复制 → 弹自由复制框」，所以改成只记账 + 放行。
      */
-    private fun installCommentLongClickHook(xp: XposedInterface, cl: ClassLoader) {
+    private fun installCommentLongClickHook(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(CLS_COMMENT_LONG, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE_COMMENT_LONG, SIG_COMMENT_LONG, false, false,
@@ -539,7 +539,7 @@ internal object CopyGuardFeature {
         }
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_COMMENT_LONG, SIG_COMMENT_LONG))
                 .intercept { chain ->
                     // 只记账：官方长按菜单照常弹出（用户要「菜单里的复制 → 弹自由复制框」）。
@@ -572,7 +572,7 @@ internal object CopyGuardFeature {
      * 官方菜单照常弹出；用户点菜单里的「复制」时，剪贴板钩子（site27）凭账本
      * 认出「这是长按派生的复制」，吞掉原写入并弹框。
      */
-    private fun installCommentLongClick921(xp: XposedInterface, cl: ClassLoader) {
+    private fun installCommentLongClick921(xp: IHookBridge, cl: ClassLoader) {
         val sig = SIG_COMMENT_LONG_921
         val cls = runCatching { Class.forName(CLS_COMMENT_LONG_921, false, cl) }.getOrNull()
         if (cls == null) {
@@ -593,7 +593,7 @@ internal object CopyGuardFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_COMMENT_LONG_921, sig))
                 .intercept { chain ->
                     // 只记账：让官方长按菜单照常弹出（用户要的交互）。
@@ -618,7 +618,7 @@ internal object CopyGuardFeature {
      * （`hxsVar.c` / `hxsVar.i` / `s0()`）。评论正文是 `hxsVar.i` → `vuu`。
      * 这里三个都挂；取不到文本就放行，不会误吞头像/整卡的长按。
      */
-    private fun installComment3LongPress(xp: XposedInterface, cl: ClassLoader) {
+    private fun installComment3LongPress(xp: IHookBridge, cl: ClassLoader) {
         val sig = SIG_COMMENT3_LONG_PRESS
         var armed = 0
         for (clsName in listOf("tuu", "vuu", "muu")) {
@@ -631,7 +631,7 @@ internal object CopyGuardFeature {
             } ?: continue
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_COMMENT3_LONG_PRESS, "$sig#$clsName"))
                     .intercept { chain ->
                         // 只记账：官方长按菜单照常弹出（用户要「菜单里的复制 → 弹自由复制框」）。
@@ -681,7 +681,7 @@ internal object CopyGuardFeature {
         return false
     }
 
-    private fun installTextLongPressHook(xp: XposedInterface) {        val sig = SIG_TEXT_LONG_PRESS
+    private fun installTextLongPressHook(xp: IHookBridge) {        val sig = SIG_TEXT_LONG_PRESS
         val m = runCatching { View::class.java.getDeclaredMethod("performLongClick") }.getOrNull()
         if (m == null) {
             HookRegistry.register(F, SITE_TEXT_LONG_PRESS, sig, false, false,
@@ -690,7 +690,7 @@ internal object CopyGuardFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_TEXT_LONG_PRESS, sig))
                 .intercept { chain ->
                     if (!enabled() || freeCopyDialog?.isShowing == true) return@intercept chain.proceed()
@@ -751,7 +751,7 @@ internal object CopyGuardFeature {
      * 认定长按并复制了，我们等 550ms 才开始 —— 时序错开，永远慢一拍。
      * 现在直接取系统值，位移阈值取 `touchSlop * 2`，与宿主同一把尺子。
      */
-    private fun installActivityLongPressHook(xp: XposedInterface) {
+    private fun installActivityLongPressHook(xp: IHookBridge) {
         val sig = SIG_TOUCH_LONG_PRESS
         val m = runCatching {
             Activity::class.java.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java)
@@ -763,7 +763,7 @@ internal object CopyGuardFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_TOUCH_LONG_PRESS, sig))
                 .intercept { chain ->
                     val ev = chain.args.getOrNull(0) as? MotionEvent
@@ -781,13 +781,8 @@ internal object CopyGuardFeature {
                                 lpBaselineWindows = windowCount()
                                 lpSeqAtDown = clipWriteSeq.get()
                                 lpLedgerAtDown = lastLongPressAt
-                                lpTimeoutMs = runCatching {
-                                    // 静态方法：`ViewConfiguration.getLongPressTimeout()`（API 1 起）。
-                                    android.view.ViewConfiguration.getLongPressTimeout().toLong()
-                                }.getOrDefault(500L)
-                                lpSlopPx = runCatching {
-                                    android.view.ViewConfiguration.get(act0).scaledTouchSlop.toFloat()
-                                }.getOrDefault(24f) * 2f
+                                lpTimeoutMs = downTimeoutMs()
+                                lpSlopPx = downSlopPx(act0)
                             }
                             MotionEvent.ACTION_MOVE -> {
                                 if (lpDownAt > 0 &&
@@ -941,7 +936,7 @@ internal object CopyGuardFeature {
      * 双重限定：① 距上一次吞掉复制 ≤ [TOAST_SUPPRESS_WINDOW_MS]；② 文案含「复制」。
      * 因此「已复制 BV 号」「复制链接失败」「投币成功」之类不受影响。
      */
-    private fun installToastSuppressHook(xp: XposedInterface, cl: ClassLoader) {
+    private fun installToastSuppressHook(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
 
         // ---- 1) 平台 Toast ----
@@ -951,7 +946,7 @@ internal object CopyGuardFeature {
         if (platform != null) {
             val ok = runCatching {
                 xp.hook(platform)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_TOAST, "$SIG_TOAST#Toast"))
                     .intercept { chain ->
                         val toast = chain.thisObject as? android.widget.Toast
@@ -985,7 +980,7 @@ internal object CopyGuardFeature {
                 if (!isTextShow && !isToastShow) continue
                 val ok = runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, SITE_TOAST, "$SIG_TOAST#BToastV3${m.parameterCount}"))
                         .intercept { chain ->
                             val text = when {
@@ -1075,6 +1070,34 @@ internal object CopyGuardFeature {
 
     /** 位移阈值（`scaledTouchSlop * 2`），超过即视为滑动、不算长按。 */
     @Volatile private var lpSlopPx = 48f
+
+    /**
+     * 触摸参数只取一次（2026-12-14）。
+     *
+     * 原来每次 `ACTION_DOWN` 都 `ViewConfiguration.get(act)` —— 它每次**新建对象**
+     * 并重读系统设置（真机热点：`Activity#dispatchTouchEvent` 自身 245µs/次）。
+     * 这两个值在整个进程生命周期内不会变，缓存掉。
+     */
+    @Volatile private var vcTimeoutMs = -1L
+    @Volatile private var vcSlop = -1f
+
+    private fun downTimeoutMs(): Long {
+        val c = vcTimeoutMs
+        if (c > 0) return c
+        val v = runCatching { android.view.ViewConfiguration.getLongPressTimeout().toLong() }
+            .getOrDefault(500L)
+        vcTimeoutMs = v
+        return v
+    }
+
+    private fun downSlopPx(ctx: android.content.Context): Float {
+        val c = vcSlop
+        if (c > 0) return c
+        val v = runCatching { android.view.ViewConfiguration.get(ctx).scaledTouchSlop.toFloat() }
+            .getOrDefault(24f) * 2f
+        vcSlop = v
+        return v
+    }
 
     /** 从坐标找最深的可见 TextView（后加入的子 View 优先）。 */
     private fun findTextViewAt(v: View, x: Int, y: Int): TextView? {
@@ -1280,12 +1303,25 @@ internal object CopyGuardFeature {
      * 数量增加 ⇒ 宿主新加了弹层（BottomSheet/Dialog）。用增量而不是绝对值，
      * 是因为 B站 常驻有弹幕层/悬浮窗等额外窗口，绝对值判断必然误报。
      */
-    private fun windowCount(): Int = runCatching {
-        val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-        val wmg = wmgClass.getMethod("getInstance").invoke(null)
-        val viewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
-        (viewsField.get(wmg) as? List<*>)?.size ?: 0
-    }.getOrDefault(0)
+    // 200ms TTL：`windowCount()` 每次 `ACTION_DOWN` 都调（反射 WindowManagerGlobal.mViews），
+    // 真机计量 `Activity#dispatchTouchEvent` 145µs/次。窗口数在 200ms 内的变化
+    // （长按弹层）不需要精确到毫秒级，缓存可接受。
+    @Volatile private var windowCountAt = 0L
+    @Volatile private var windowCountCached = 0
+
+    private fun windowCount(): Int {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - windowCountAt < 200L) return windowCountCached
+        val v = runCatching {
+            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+            val wmg = wmgClass.getMethod("getInstance").invoke(null)
+            val viewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+            (viewsField.get(wmg) as? List<*>)?.size ?: 0
+        }.getOrDefault(0)
+        windowCountCached = v
+        windowCountAt = now
+        return v
+    }
 
     /** 宿主是否在 [baseline] 之后新加了弹层。 */
     private fun hostPopupAppeared(baseline: Int): Boolean {

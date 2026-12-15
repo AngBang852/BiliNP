@@ -9,7 +9,7 @@ import android.graphics.Paint
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 
 /**
@@ -124,7 +124,7 @@ internal object SplashFeature {
     /** 9.21 的位图钩是否挂上（挂上了就由它兼做「深色填充」，7.4 的 helper 钩可退休）。 */
     @Volatile private var bitmap921Armed = false
 
-    fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context?) {
+    fun install(xp: IHookBridge, cl: ClassLoader, appContext: Context?) {
         if (installed) return
         installed = true
         // 2026-11-08 诊断：先确认进入 install、以及开关/键值到底读到什么。
@@ -262,7 +262,7 @@ internal object SplashFeature {
      *
      * @return 实际挂上的条数（0..3）
      */
-    private fun armShowInfo921(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun armShowInfo921(xp: IHookBridge, cl: ClassLoader): Int {
         val showInfo = runCatching { Class.forName(SplashPolicy.BRAND_SHOW_INFO_CLASS, false, cl) }
             .getOrNull()
         if (showInfo == null) {
@@ -281,7 +281,7 @@ internal object SplashFeature {
             var failure: Throwable? = null
             val ok = runCatching {
                 xp.hook(logoMethod)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SplashPolicy.SITE, SplashPolicy.SIG_921_LOGO))
                     .intercept { chain ->
                         val replacement = logoOverride()
@@ -303,7 +303,7 @@ internal object SplashFeature {
             var failure: Throwable? = null
             val ok = runCatching {
                 xp.hook(modeMethod)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SplashPolicy.SITE, SplashPolicy.SIG_921_MODE))
                     .intercept { chain ->
                         if (SplashPolicy.forceFullMode(forceFullOn())) SplashPolicy.MODE_FULL
@@ -337,7 +337,7 @@ internal object SplashFeature {
             var failure: Throwable? = null
             val ok = runCatching {
                 xp.hook(bitmapMethod)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SplashPolicy.SITE, SplashPolicy.SIG_921_BITMAP))
                     .intercept { chain ->
                         val mine = localSplashBitmap()
@@ -373,7 +373,7 @@ internal object SplashFeature {
      * 注意返回值可能是 null（宿主自己的字段就是 null），所以判据是「有没有替换值」而不是「原值空不空」。
      */
     private fun armStringGetter(
-        xp: XposedInterface,
+        xp: IHookBridge,
         hostClass: Class<*>,
         methodName: String,
         sig: String,
@@ -387,7 +387,7 @@ internal object SplashFeature {
         var failure: Throwable? = null
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SplashPolicy.SITE, sig))
                 .intercept { chain ->
                     val replacement = override()
@@ -403,7 +403,7 @@ internal object SplashFeature {
         return ok
     }
 
-    private fun armMode(xp: XposedInterface, hostClass: Class<*>): Boolean {
+    private fun armMode(xp: IHookBridge, hostClass: Class<*>): Boolean {
         val sig = SplashPolicy.SIG_MODE
         val method = findZeroArgString(hostClass, SplashPolicy.METHOD_GET_MODE)
         if (method == null) {
@@ -413,7 +413,7 @@ internal object SplashFeature {
         var failure: Throwable? = null
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SplashPolicy.SITE, sig))
                 .intercept { chain ->
                     if (SplashPolicy.forceFullMode(forceFullOn())) SplashPolicy.MODE_FULL
@@ -430,7 +430,7 @@ internal object SplashFeature {
         return ok
     }
 
-    private fun armDarkBackground(xp: XposedInterface, cl: ClassLoader): Boolean {
+    private fun armDarkBackground(xp: IHookBridge, cl: ClassLoader): Boolean {
         val sig = SplashPolicy.SIG_DARK
         val helperClass = runCatching { Class.forName(SplashPolicy.HELPER_CLASS, false, cl) }.getOrNull()
         if (helperClass == null) {
@@ -458,7 +458,7 @@ internal object SplashFeature {
         var failure: Throwable? = null
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SplashPolicy.SITE, sig))
                 .intercept { chain ->
                     // ★ 2026-11-08 关键（dex 实证）：`j()` 是启动图**真正的加载点**：

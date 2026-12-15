@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.compat
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 解码模式（site0）运行期半边：在 IJK 参数对象下发前改写 `mEnableHwCodec`。
  *
@@ -28,7 +27,7 @@ internal object DecodeModeFeature {
     private const val CLASS_MISSING = "IjkMediaPlayerItem not found in host"
     private const val METHOD_MISSING = "neither setItemOptions()V nor setConfigParams()V found"
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!CompatFeature.enabled()) {
             register(DecodeModePolicy.SIG, resolved = false, armed = false, reason = GATE_OFF)
             register(DecodeModePolicy.SIG_FALLBACK, resolved = false, armed = false, reason = GATE_OFF)
@@ -70,7 +69,7 @@ internal object DecodeModeFeature {
                 !java.lang.reflect.Modifier.isStatic(m.modifiers)
         }
 
-    private fun arm(xp: XposedInterface, method: java.lang.reflect.Method?, sig: String) {
+    private fun arm(xp: IHookBridge, method: java.lang.reflect.Method?, sig: String) {
         if (method == null) {
             register(sig, resolved = false, armed = false, reason = "method not found")
             return
@@ -78,7 +77,7 @@ internal object DecodeModeFeature {
         method.isAccessible = true
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, DecodeModePolicy.SITE, sig))
                 .intercept { chain -> applyOverride(chain) }
         }.exceptionOrNull()
@@ -105,7 +104,7 @@ internal object DecodeModeFeature {
      * 注意这里**不吞异常**：`runCatching` 只包住我们自己的读取/写入，
      * `chain.proceed()` 的异常照旧上抛，交给 PROTECTIVE 模式与宿主处理。
      */
-    private fun applyOverride(chain: XposedInterface.Chain): Any? {
+    private fun applyOverride(chain: IHookBridge.Chain): Any? {
         var restore: Pair<Any, Boolean>? = null
         runCatching {
             val item = chain.thisObject ?: return@runCatching

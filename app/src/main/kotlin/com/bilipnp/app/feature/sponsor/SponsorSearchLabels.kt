@@ -7,7 +7,7 @@ import com.bilipnp.app.core.util.HttpText
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.roam.OkHttpJsonRewrite
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object SponsorSearchLabels {
 
-    internal fun installSearchLabelData(xp: XposedInterface, cl: ClassLoader): Boolean {
+    internal fun installSearchLabelData(xp: IHookBridge, cl: ClassLoader): Boolean {
         val cls = runCatching { Class.forName(SEARCH_MOSS, false, cl) }.getOrNull()
         if (cls == null) {
             Logger.i("sponsor", "search label data: $SEARCH_MOSS not found")
@@ -51,7 +51,7 @@ internal object SponsorSearchLabels {
             if (sync != null) {
                 val ok = runCatching {
                     xp.hook(sync)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(
                             HookRegistry.makeId(
                                 HookRegistry.FEATURE_SPONSOR, 30,
@@ -75,7 +75,7 @@ internal object SponsorSearchLabels {
             if (async != null) {
                 val ok = runCatching {
                     xp.hook(async)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(
                             HookRegistry.makeId(
                                 HookRegistry.FEATURE_SPONSOR, 31,

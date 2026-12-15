@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.framework.HostVersion
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -31,7 +31,7 @@ internal object MiniNext921Feature {
     private val legacyItems = MiniNextRelatedItems()
     private val completingLegacyManager = ThreadLocal<Any>()
 
-    fun install(xp: XposedInterface, cl: ClassLoader, version: HostVersion) {
+    fun install(xp: IHookBridge, cl: ClassLoader, version: HostVersion) {
         if (!MiniNext921Policy.supports(version)) return
         installTheseus2(xp, cl)
         installLegacy(xp, cl)
@@ -39,7 +39,7 @@ internal object MiniNext921Feature {
 
     private fun enabled() = RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_DM_NO_AUTO_NEXT)
 
-    private fun installTheseus2(xp: XposedInterface, cl: ClassLoader) {
+    private fun installTheseus2(xp: IHookBridge, cl: ClassLoader) {
         arm(xp, "theseus2.related-mapper", {
             cl.type("l7n1").method("a", cl.type("w7q2"), true, cl.type("com.bapis.bilibili.app.view.v1.x2"), cl.type("w7q2"))
         }) { chain -> chain.proceed()?.also(modernItems::record) }
@@ -83,7 +83,7 @@ internal object MiniNext921Feature {
         }
     }
 
-    private fun installLegacy(xp: XposedInterface, cl: ClassLoader) {
+    private fun installLegacy(xp: IHookBridge, cl: ClassLoader) {
         for (owner in legacyMappers) {
             arm(xp, "$owner.related-mapper", {
                 cl.type(owner).method("b", cl.type(GEMINI_PARAMS), true, cl.type(RELATED_PROTO), cl.type(PLAYABLE))
@@ -145,14 +145,14 @@ internal object MiniNext921Feature {
     }
 
     private fun arm(
-        xp: XposedInterface,
+        xp: IHookBridge,
         label: String,
         resolve: () -> Method,
-        intercept: (XposedInterface.Chain) -> Any?,
+        intercept: (IHookBridge.Chain) -> Any?,
     ) {
         val method = runCatching(resolve)
         val hook = method.mapCatching {
-            xp.hook(it).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            xp.hook(it).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(FEATURE, SITE, label)).intercept { chain -> intercept(chain) }
         }
         val reason = if (hook.isSuccess) "$label on ${method.getOrThrow().declaringClass.name}#${method.getOrThrow().name}"

@@ -4,8 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 批次7 E 区第 8 项「自定义同时缓存数」的**装钩层**（上游键 `custom_download_thread`，清单行 251）。
  *
@@ -62,7 +61,7 @@ internal object DownloadThreadFeature {
 
     // ------------------------------------------------------------------ 安装
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!RoamFeature.enabled() || !downloadThreadOn()) {
             registerBoth(
                 // F14 语义统一：开关关闭 = 锚点已知（resolved=true）但未武装（armed=false）。
@@ -97,7 +96,7 @@ internal object DownloadThreadFeature {
 
     // ------------------------------------------------------------------ site34
 
-    private fun installGetter(xp: XposedInterface, host: Class<*>) {
+    private fun installGetter(xp: IHookBridge, host: Class<*>) {
         val getter = CompatReflect.findMethod(host, DownloadThreadPolicy.HOST_GETTER, 0)
         if (getter == null) {
             HookRegistry.register(
@@ -108,7 +107,7 @@ internal object DownloadThreadFeature {
         }
         val armed = runCatching {
             xp.hook(getter)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_GETTER, SIG_GETTER))
                 .intercept { chain ->
                     val on = downloadThreadOn()
@@ -138,7 +137,7 @@ internal object DownloadThreadFeature {
 
     // ------------------------------------------------------------------ site35
 
-    private fun installVipGate(xp: XposedInterface, cl: ClassLoader) {
+    private fun installVipGate(xp: IHookBridge, cl: ClassLoader) {
         val activity = runCatching { Class.forName(DownloadThreadPolicy.HOST_ACTIVITY, false, cl) }.getOrNull()
         val gate = activity?.let { cls ->
             runCatching {
@@ -155,7 +154,7 @@ internal object DownloadThreadFeature {
         }
         val armed = runCatching {
             xp.hook(gate)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_VIP_GATE, SIG_VIP_GATE))
                 .intercept { chain ->
                     val count = storedCount()
@@ -190,7 +189,7 @@ internal object DownloadThreadFeature {
      *
      * 行为：开启且自定义值 > 宿主入参 → 用我的值 `proceed(newArgs)`；否则原样放行（只往大处改）。
      */
-    private fun installPoolGuard(xp: XposedInterface, cl: ClassLoader) {
+    private fun installPoolGuard(xp: IHookBridge, cl: ClassLoader) {
         val manager = runCatching { Class.forName(DownloadThreadPolicy.HOST_MANAGER_CLASS, false, cl) }.getOrNull()
         val setter = manager?.let { cls ->
             runCatching {
@@ -207,7 +206,7 @@ internal object DownloadThreadFeature {
         }
         val armed = runCatching {
             xp.hook(setter)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_MANAGER, SIG_MANAGER))
                 .intercept { chain ->
                     val incoming = (chain.args.getOrNull(0) as? Int) ?: -1

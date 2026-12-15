@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 import java.lang.reflect.Field
 import java.util.concurrent.atomic.AtomicInteger
@@ -127,6 +127,9 @@ internal object PendantFeature {
     private const val LAYER_TAG_PENDANT = "PENDENT_LAYER"
 
     private const val LAYOUT = "tv.danmaku.bili.widget.PendantAvatarFrameLayout"
+
+    /** 探针总开关（2026-12-14 默认关闭：热路径上的同步文件 I/O）。 */
+    private const val PENDANT_PROBE = false
 
     /** 7.4.x 的混淆内部类名（`ShowParam`）。9.21 已改成明文 `ShowParams`。 */
     private const val SHOW_PARAM_OLD = "tv.danmaku.bili.widget.PendantAvatarFrameLayout\$a"
@@ -277,7 +280,7 @@ internal object PendantFeature {
      * 1. 把所有 `/bfs/garb/` 图片 URL 记到 `garburls.txt`（找出「自己那份官方挂件」）；
      * 2. 命中官方挂件 URL 时返回本地挂件 URL（Compose 头像就换掉了）。
      */
-    private fun installComposeImageHook(xp: XposedInterface, cl: ClassLoader) {
+    private fun installComposeImageHook(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching {
             Class.forName("kntr.base.imageloader.ImmutableImageRequest", false, cl)
         }.getOrNull()
@@ -292,7 +295,7 @@ internal object PendantFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#takeurl"))
                 .intercept { chain ->
                     val ret = chain.proceed() as? String
@@ -330,7 +333,7 @@ internal object PendantFeature {
      * 这一层同时覆盖 View 与 Compose（`BiliImagePainter` 内部也走它），
      * 所以评论区、动态、空间页、我的页会一起生效。
      */
-    private fun installImageUrlHook(xp: XposedInterface, cl: ClassLoader) {
+    private fun installImageUrlHook(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching {
             Class.forName("com.bilibili.lib.image2.ImageRequestBuilder", false, cl)
         }.getOrNull()
@@ -348,7 +351,7 @@ internal object PendantFeature {
             runCatching {
                 m.isAccessible = true
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#img" + m.name + m.parameterCount))
                     .intercept { chain ->
                         if (!enabled()) return@intercept chain.proceed()
@@ -374,15 +377,27 @@ internal object PendantFeature {
         Logger.i(TAG, "pendant: image url hook armed=" + n)
     }
 
+    // ---- enabled() 的 1 秒 TTL 缓存（2026-12-15）----
+    // `ImageRequestBuilder#url` 每次图片请求都会进拦截器，而 `enabled()` 原来要读
+    // 3 个 SharedPreferences 键（string + 2 bool）。真机 LSPosed 计量：该钩子 184µs/次、
+    // 57 次/10s。1 秒内复用上一次判定，改开关最多延迟 1 秒生效（可接受）。
+    @Volatile private var enabledCachedAt = 0L
+    @Volatile private var enabledCached = false
+
     fun enabled(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - enabledCachedAt < 1000L) return enabledCached
         val u = GarbImageKeys.normalize(Prefs.string(K_PENDANT_URL))
         // `/bfs/face/…` 是所有套装共用的默认头像（旧版本误当挂件图写进来过），
         // 这种值渲染出来就是"一张脸"而不是头像框，直接判为无效。
-        return u.startsWith("http") && !u.contains("/bfs/face/") &&
+        val v = u.startsWith("http") && !u.contains("/bfs/face/") &&
             (Prefs.bool(K_PENDANT_ON) || Prefs.bool(K_LEGACY_ON))
+        enabledCached = v
+        enabledCachedAt = now
+        return v
     }
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         // ★ 2026-12-07：叠画前要判断「是不是自己的头像」，需要 selfMid。
         SelfMid.install(cl)
         // ★ 2026-12-06：早装（entry-only 的 onPackageLoaded）+ 晚装（RoamFeature）会各调一次，
@@ -442,7 +457,7 @@ internal object PendantFeature {
 
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val param = chain.getArg(0)
@@ -506,9 +521,14 @@ internal object PendantFeature {
         //   → `ImmutableImageRequest#takeImageUrl(): String` 就是最终 URL。
         //   View 层的 `ImageRequestBuilder` 与 Compose 层是两套，所以钩这里才能覆盖评论区。
         installComposeImageHook(xp, cl)
-        // ★ 2026-12-07：评论区头像链路未知（两个现有钩子都零命中），
-        //   先挂 View 挂载探针把真实类名抓出来。
-        installViewProbe(xp, cl)
+        // ★★ 2026-12-14 性能事故修复：`installViewProbe` 是 2026-12-07 加的**一次性诊断探针**
+        //   （把 addView 的 View 类名写进 allviews.txt），当时为了搞清评论区渲染者。
+        //   它一直留在生产路径上：`ViewGroup#addView` 是**每次加任何 View 都走**的入口，
+        //   真机实测一个进程被调用 **5327 次**，每次都要 `chain.getArg(0)` + `javaClass.name`
+        //   + 字符串拼接 `"all:" + n`（5327 次分配）。热点统计里它排第 4（own=3s）。
+        //   探针的结论早已拿到（评论区只有 Compose），这里不再安装。
+        //   需要重新取证时把下面一行放开即可。
+        // installViewProbe(xp, cl)
         installLayerAvatar(xp, cl)
     }
 
@@ -524,7 +544,7 @@ internal object PendantFeature {
      * - 挂件图字段：两代都是 **`c`**（`getPendantImgUrl()` 返回的就是它）；
      * - 挂件动图开关：`i`（`getAutoPlayPendantAnimation()`）。
      */
-    private fun installAvatarView(xp: XposedInterface, cl: ClassLoader) {
+    private fun installAvatarView(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(AVATAR_VIEW, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG_AVATAR, false, false, "class not found: $AVATAR_VIEW")
@@ -583,7 +603,7 @@ internal object PendantFeature {
 
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR))
                 .intercept { chain ->
                     val param = chain.getArg(0)
@@ -609,7 +629,7 @@ internal object PendantFeature {
                     //   表现就是「应用了、日志命中了、头像上没变化」。
                     //   补一次 `h()`：`show()` 路径本来就会调，多调一次无害（只是多渲染一帧）。
                     runCatching {
-                        val view = chain.thisObject
+                        val view = chain.thisObject!!
                         view.javaClass.getMethod("h").invoke(view)
                     }.onFailure {
                         Logger.w(TAG, "pendant: avatar render-after-set failed ${it.javaClass.simpleName}")
@@ -638,7 +658,7 @@ internal object PendantFeature {
      * `setPendantImgUrl` 是**公开 setter**（不像 `show`/`z` 会随版本改名），
      * 钩它比钩 `show` 稳得多，而且能拿到「刚被设置成官方 URL」的那一刻。
      */
-    private fun installPendantUrlSetter(xp: XposedInterface, cl: ClassLoader) {
+    private fun installPendantUrlSetter(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(AVATAR_PARAM_921, false, cl) }.getOrNull()
         if (cls == null) {
             Logger.w(TAG, "pendant: setter param class not found")
@@ -654,7 +674,7 @@ internal object PendantFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#setter"))
                 .intercept { chain ->
                     val n = setterProbe.incrementAndGet()
@@ -685,7 +705,7 @@ internal object PendantFeature {
      * 钩 `android.view.View#onAttachedToWindow`：只在视图挂到窗口时触发一次，
      * 开销可接受；过滤类名含 avatar/pendant/face 的，写文件（日志会脱敏）。
      */
-    private fun installViewProbe(xp: XposedInterface, cl: ClassLoader) {
+    private fun installViewProbe(xp: IHookBridge, cl: ClassLoader) {
         // ★★ 2026-12-07：评论区实证是 **Compose**（`allviews.txt` 只有
         //   `ComposeView` / `AndroidComposeView`），所以先在 Compose 的
         //   `AndroidComposeView#onDraw` 之外找数据层。
@@ -712,7 +732,7 @@ internal object PendantFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#probe"))
                 .intercept { chain ->
                     val ret = chain.proceed()
@@ -746,13 +766,13 @@ internal object PendantFeature {
      * 而 `allviews.txt` 显示评论区只有 Compose。
      * 用构造器探针能一次性判定「某个候选类到底实例化没有」。
      */
-    private fun probeHolderCtor(xp: XposedInterface, cl: ClassLoader, className: String) {
+    private fun probeHolderCtor(xp: IHookBridge, cl: ClassLoader, className: String) {
         val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: return
         for (ctor in cls.declaredConstructors) {
             runCatching {
                 ctor.isAccessible = true
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#ctor" + ctor.parameterCount))
                     .intercept { chain ->
                         if (probeSeen.add("ctor:" + className)) {
@@ -778,7 +798,7 @@ internal object PendantFeature {
      *
      * 只改**自己的评论**：`MemberV2#getMid()` 与登录 mid 比对。
      */
-    private fun installCommentProtoPendant(xp: XposedInterface, cl: ClassLoader) {
+    private fun installCommentProtoPendant(xp: IHookBridge, cl: ClassLoader) {
         // ★★ 2026-12-07 **最终链路**（反编译实证）：
         //   评论列表是 gRPC（`/x/v2/reply` 走 okhttp 的是另一套，实测零命中），
         //   头像数据在 protobuf `MemberV2`：
@@ -809,13 +829,14 @@ internal object PendantFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#sailing"))
                 .intercept { chain ->
                     val ret = chain.proceed()
-                    // ★ 2026-12-07：`Logger` 会去重/脱敏，命中证据落文件。
-                    // 2026-12-12 审核 P1-1：该探针只在 debug 包写盘。
-                    if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
+                    // ★ 2026-12-14：`getPendant` 是**每条评论**都要走的路径，
+                    //   这里原来每次都 appendText 写盘（最多 200 次），主线程同步文件 I/O。
+                    //   命中证据早已拿到，探针关闭。
+                    if (false) runCatching {
                         val d = Prefs.appContext?.getExternalFilesDir("probe")
                         if (d != null && sailingProbe < 200) {
                             sailingProbe++
@@ -898,7 +919,7 @@ internal object PendantFeature {
      * 所以这里在 `proceed()` **之后**，若发现自己的评论且 `mVar.e` 为空，
      * 直接把它设成本地挂件 URL —— 不依赖任何 protobuf 构造。
      */
-    private fun installCommentBindHook(xp: XposedInterface, cl: ClassLoader) {
+    private fun installCommentBindHook(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching {
             Class.forName(
                 "com.bilibili.app.comm.comment2.comments.viewmodel.l", false, cl,
@@ -920,17 +941,21 @@ internal object PendantFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#bind"))
                 .intercept { chain ->
                     val ret = chain.proceed()
-                    val n = bindProbe
-                    if (com.bilipnp.app.BuildConfig.DEBUG && n < 50) {
-                        bindProbe = n + 1
-                        runCatching {
-                            val d = Prefs.appContext?.getExternalFilesDir("probe")
-                            if (d != null) {
-                                java.io.File(d, "bind.txt").appendText("bind #" + (n + 1) + "\n")
+                    // ★ 2026-12-14：`l#e` 是**每条评论**的绑定入口，这里原来每次写盘
+                    //   （最多 50 次，主线程同步 I/O）。探针早已完成，关闭。
+                    if (false) {
+                        val n = bindProbe
+                        if (com.bilipnp.app.BuildConfig.DEBUG && n < 50) {
+                            bindProbe = n + 1
+                            runCatching {
+                                val d = Prefs.appContext?.getExternalFilesDir("probe")
+                                if (d != null) {
+                                    java.io.File(d, "bind.txt").appendText("bind #" + (n + 1) + "\n")
+                                }
                             }
                         }
                     }
@@ -995,7 +1020,7 @@ internal object PendantFeature {
      *
      * 每个方法只记一次（`stackSeen`），避免刷屏。
      */
-    private fun installCommentStackProbe(xp: XposedInterface, cl: ClassLoader) {
+    private fun installCommentStackProbe(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching {
             Class.forName("com.bilibili.app.comm.comment2.model.BiliComment", false, cl)
         }.getOrNull()
@@ -1011,7 +1036,7 @@ internal object PendantFeature {
             runCatching {
                 gm.isAccessible = true
                 xp.hook(gm)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#stk" + gm.name))
                     .intercept { chain ->
                         val key = "bili:" + gm.name
@@ -1070,7 +1095,7 @@ internal object PendantFeature {
      *
      * 只处理**自己的评论**（`ps22` 里有 mid）；判断不出来就放行，不糊到别人头像上。
      */
-    private fun installCommentWidget(xp: XposedInterface, cl: ClassLoader) {
+    private fun installCommentWidget(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching {
             Class.forName("com.bilibili.app.comm.comment2.phoenix.view.CommentWrapAvatarWidget", false, cl)
         }.getOrNull()
@@ -1089,7 +1114,7 @@ internal object PendantFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#comment"))
                 .intercept { chain ->
                     val n = commentProbe.incrementAndGet()
@@ -1207,9 +1232,13 @@ internal object PendantFeature {
      * 这里直接写宿主外部目录（同 uid 可写），并保留模块目录兜底。
      */
     private fun probeFile(name: String, text: String) {
-        // ★ 2026-12-12 审核 P1-1：探针只在 debug 包写盘。
-        //   发布包也写 /sdcard/Android/data/<宿主>/files/probe/ 会与 Logger 的
-        //   「明文绝不落 /sdcard」纪律冲突，且 garburls.txt 含用户自己的装扮 URL。
+        // ★★ 2026-12-14 性能：这里是**同步文件 I/O + 三个目录 mkdir/append**，
+        //   而调用点在 `takeImageUrl`（486 次）、`setImageUrl`、`onDraw`（每帧）、
+        //   `isMyAvatar`（每帧每头像）等热路径上。真机热点统计里
+        //   `LayerAvatarView#onDraw` 我们自己 26.6ms/次、`GarbManager#getCurGarb`
+        //   2.9ms/166 次，很大一部分就是这里。探针结论早已拿到，全部关闭。
+        //   需要重新取证：把 PENDANT_PROBE 改成 true。
+        if (!PENDANT_PROBE) return
         if (!com.bilipnp.app.BuildConfig.DEBUG) return
         runCatching {
             val dirs = ArrayList<java.io.File>()
@@ -1275,7 +1304,7 @@ internal object PendantFeature {
      * `PendantAvatarFrameLayout` / `PendantAvatarView` 都是 `vis=8`（GONE）——
      * 旧实现只挂了那两个隐藏视图，`LayerAvatarView` 一个入口都没有。
      */
-    private fun installLayerAvatar(xp: XposedInterface, cl: ClassLoader) {
+    private fun installLayerAvatar(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(LAYER_VIEW, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(F, SITE, SIG_LAYER, false, false, "class not found: $LAYER_VIEW")
@@ -1299,7 +1328,7 @@ internal object PendantFeature {
 
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_LAYER))
                 .intercept { chain ->
                     val model = chain.getArg(0)
@@ -1365,7 +1394,7 @@ internal object PendantFeature {
      * URL 可改；`defpackage.k0x2` 的 Class 在 LSPosed 下模块 ClassLoader 看不到。叠画
      * 完全不碰模型类与 ClassLoader，只依赖一个公开的 `onDraw(Canvas)` 方法签名。
      */
-    private fun installLayerDraw(xp: XposedInterface, cls: Class<*>) {
+    private fun installLayerDraw(xp: IHookBridge, cls: Class<*>) {
         val m = cls.declaredMethods.firstOrNull {
             it.name == "onDraw" && it.parameterCount == 1 &&
                 it.parameterTypes[0] == android.graphics.Canvas::class.java
@@ -1380,10 +1409,10 @@ internal object PendantFeature {
         runCatching { m.isAccessible = true }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG_LAYER_DRAW))
                 .intercept { chain ->
-                    val view = chain.thisObject as? android.view.View
+                    val view = chain.thisObject!! as? android.view.View
                     // ★★★ 2026-12-07 **严重 bug 修复**：叠画原来对所有头像生效 ——
                     //   动态流/评论区的**别人**头像也被画上了我的挂件（用户实测）。
                     //   `LayerAvatarView#avatar`（`gdb`）的 `a` 字段就是 mid，
@@ -1436,34 +1465,61 @@ internal object PendantFeature {
      */
     private fun isMyAvatar(view: android.view.View): Boolean {
         val self = SelfMid.get()
-        val r = runCatching {
-            val f = view.javaClass.declaredFields.firstOrNull {
-                !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                    it.type.simpleName == "gdb"
-            }?.also { it.isAccessible = true }
-            if (f == null) return@runCatching "no gdb field"
-            val model = f.get(view)
-            if (model == null) return@runCatching "avatar=null self=" + self
-            // ★ 2026-12-07：评论区那条路已把 `gdb` 登记进 [allowOverlay]，
-            //   这里优先看登记表（mid 读不到也能正确判断）。
-            if (allowOverlay.contains(model)) return@runCatching "allow-list hit"
-            val longField = model.javaClass.declaredFields.firstOrNull {
-                !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == java.lang.Long.TYPE
-            }?.also { it.isAccessible = true }
-            if (longField == null) return@runCatching "no long field"
-            val mid = longField.getLong(model)
-            "mid=" + mid + " field=" + longField.name + " self=" + self
-        }.getOrElse { "err=" + it.javaClass.simpleName }
-        val probe = mineProbe.incrementAndGet()
-        if (probe <= 20) {
-            // ★ 2026-12-07：`Logger` 会脱敏，且 `Prefs.appContext` 可能为 null；
-            //   用 [probeFile] 写宿主外部目录最可靠。
-            probeFile("ismine.txt", "isMyAvatar: $r\n")
-            android.util.Log.e("BiliNP-DIAG", "isMyAvatar: $r")
+        // ★★ 2026-12-14 性能：这里在 `onDraw` 里**每帧每个头像**都会跑，原来是：
+        //   ① 每次 `declaredFields.firstOrNull{...}` 全量扫字段（两个类 × 每帧）；
+        //   ② 把结果拼成字符串 `"mid=123 field=x self=456"`；
+        //   ③ 再用 `Regex.find` **正则解析回来**取 mid；
+        //   ④ 每条都 `Log.e` + `probeFile` 同步写盘。
+        //   真机热点：`LayerAvatarView#onDraw` 我们自己 26.6ms/次。
+        //   现在：Field 按 Class 缓存一次；直接读 long 比较，不做字符串往返、不写盘。
+        val model = avatarModelGetter.apply(view) ?: return false
+        if (allowOverlay.contains(model)) return true
+        val midGetter = longFieldGetter.apply(model) ?: return false
+        val mid = runCatching { midGetter.getLong(model) }.getOrNull() ?: return false
+        if (self.isBlank()) return false
+        return runCatching { mid == self.toLong() }.getOrDefault(false)
+    }
+
+    /** `LayerAvatarView` / `gdb` 的字段访问按 Class 缓存（WeakHashMap 不阻止类卸载）。 */
+    private val modelFieldCache =
+        java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<Class<*>, java.lang.reflect.Field?>(),
+        )
+
+    private val longFieldCache =
+        java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<Class<*>, java.lang.reflect.Field?>(),
+        )
+
+    /** 取 `LayerAvatarView#avatar`（`gdb`）模型对象。 */
+    private val avatarModelGetter = object : java.util.function.Function<android.view.View, Any?> {
+        override fun apply(view: android.view.View): Any? {
+            val cls = view.javaClass
+            val f = if (modelFieldCache.containsKey(cls)) {
+                modelFieldCache[cls]
+            } else {
+                val found = cls.declaredFields.firstOrNull {
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                        it.type.simpleName == "gdb"
+                }?.also { runCatching { it.isAccessible = true } }
+                modelFieldCache[cls] = found
+                found
+            } ?: return null
+            return runCatching { f.get(view) }.getOrNull()
         }
-        if (r == "allow-list hit") return true
-        val mid = Regex("""mid=(\d+)""").find(r)?.groupValues?.get(1)
-        return mid != null && self.isNotBlank() && mid == self
+    }
+
+    /** 取模型里的 mid（第一个 `long` 字段）。 */
+    private val longFieldGetter = object : java.util.function.Function<Any, java.lang.reflect.Field?> {
+        override fun apply(model: Any): java.lang.reflect.Field? {
+            val cls = model.javaClass
+            if (longFieldCache.containsKey(cls)) return longFieldCache[cls]
+            val found = cls.declaredFields.firstOrNull {
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == java.lang.Long.TYPE
+            }?.also { runCatching { it.isAccessible = true } }
+            longFieldCache[cls] = found
+            return found
+        }
     }
 
     /** `isMyAvatar` 诊断计数。 */
@@ -1492,12 +1548,21 @@ internal object PendantFeature {
      * 保证任何情况下都能画上去。
      */
     private fun drawPendantOverlay(view: android.view.View, canvas: android.graphics.Canvas) {
-        val probe = drawProbe.incrementAndGet()
-        if (!enabled()) {
-            if (probe <= 3) Logger.i(TAG, "pendant: overlay skip enabled=false")
+        // ★★ 2026-12-14 第三轮（真机 A/B 实测）：挂件开着时首页滚动掉帧 **49.6%**，
+        //   关掉同一套操作只有 **15.5%** —— 34 个百分点是这个叠画吃掉的。
+        //   原因不是逻辑，是**每帧在 308×308 的头像上绘制一张 1.35MB 的动图**：
+        //   `AnimatedImageDrawable` 自带 ValueAnimator，每帧 invalidate 一次，
+        //   每次 draw 都在做「大图 → 小框」的采样缩放（~400µs/次）。
+        //   三处改动：① 解码时就 setTargetSize 到视图尺寸（draw 变成接近 1:1 拷贝）；
+        //   ② 挂件 URL / 开关按 `Prefs.generation` 缓存（原来每帧读 3 个 SP 键）；
+        //   ③ 诊断计数器只在 profiling 时自增。
+        val profiling = com.bilipnp.app.zygisk.ArtHookBridge.profiling
+        val probe = if (profiling) drawProbe.incrementAndGet() else 0
+        if (!pendantState()) {
+            if (probe in 1..3) Logger.i(TAG, "pendant: overlay skip enabled=false")
             return
         }
-        val url = GarbImageKeys.normalize(Prefs.string(K_PENDANT_URL))
+        val url = stateUrl
         if (!url.startsWith("http")) return
 
         val w = view.width
@@ -1561,6 +1626,32 @@ internal object PendantFeature {
     /** 叠画调用计数（诊断用：确认 `onDraw` 钩子在动态/评论页也被调到）。 */
     private val drawProbe = AtomicInteger(0)
 
+    // ---- 挂件状态缓存（按配置代次失效；避免每帧读 3 个 SharedPreferences 键）----
+    @Volatile private var stateGen: Long = Long.MIN_VALUE
+    /** LSPosed 模式下 generation 不可靠（配置写入不经过 Prefs.write），用 1 秒 TTL 兜底。 */
+    @Volatile private var stateCachedAt: Long = 0L
+    /** 当前挂件图 URL（规范化后）；只有 [pendantState] 返回 true 时才有意义。 */
+    @Volatile private var stateUrl: String = ""
+    @Volatile private var stateEnabled: Boolean = false
+
+    /** 挂件是否可以叠画（等价于 [enabled]），但命中缓存时不碰 SharedPreferences。 */
+    private fun pendantState(): Boolean {
+        val g = Prefs.generation
+        // ⚠️ 同 GarbHookFeature：代次缓存只在 Zygisk 模式启用（LSPosed 的配置写入
+        //   不经过 Prefs.write，代次不会变，靠它会「改了开关不刷新」）。
+        if (com.bilipnp.app.zygisk.RuntimeEnv.active && g == stateGen) return stateEnabled
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - stateCachedAt < 1000L) return stateEnabled
+        val u = GarbImageKeys.normalize(Prefs.string(K_PENDANT_URL))
+        val on = u.startsWith("http") && !u.contains("/bfs/face/") &&
+            (Prefs.bool(K_PENDANT_ON) || Prefs.bool(K_LEGACY_ON))
+        stateUrl = u
+        stateEnabled = on
+        stateGen = g
+        stateCachedAt = now
+        return on
+    }
+
     /**
      * **抑制宿主自己的挂件层**，避免原框和我们的叠画叠在一起。
      *
@@ -1573,7 +1664,35 @@ internal object PendantFeature {
      * `fallbackGroup`（单个 rdb）。这里把三处都扫到，逐个找标签含 `PENDENT_LAYER`
      * 的 `a`，置其 `f21545c = false`。
      */
+    /**
+     * 每个 LayerAvatarView 只做一次反射搜索，结果缓存在这里。
+     *
+     * ★ 2026-12-14 性能事故：`onDraw` 每帧都调，而 [suppressPendantLayers] 原来
+     *   **每次都要**遍历视图的全部声明字段、再对每个对象递归遍历它的 List 字段
+     *   （纯反射 + HashSet 分配）。真机热点统计：`LayerAvatarView#onDraw`
+     *   **我们自己 26.6ms/次**，一帧都画不完。
+     *   视图的层结构与 Field 引用是稳定的，缓存成 `(layer, 可见标志 Field)` 后
+     *   每帧只剩几次 `setBoolean`。
+     */
+    private val layerCache =
+        java.util.WeakHashMap<android.view.View, List<Pair<Any, java.lang.reflect.Field>>>()
+
     private fun suppressPendantLayers(view: android.view.View) {
+        var cached = synchronized(layerCache) { layerCache[view] }
+        if (cached == null) {
+            cached = scanPendantLayers(view)
+            synchronized(layerCache) { layerCache[view] = cached }
+        }
+        for ((layer, visField) in cached) {
+            runCatching { visField.setBoolean(layer, false) }
+        }
+    }
+
+    /** 一次性反射搜索：找出「挂件层对象 + 它的可见标志 Field」。 */
+    private fun scanPendantLayers(
+        view: android.view.View,
+    ): List<Pair<Any, java.lang.reflect.Field>> {
+        val out = ArrayList<Pair<Any, java.lang.reflect.Field>>(4)
         runCatching {
             val seen = java.util.HashSet<Any?>()
             val queue = ArrayDeque<Any?>()
@@ -1619,9 +1738,10 @@ internal object PendantFeature {
                             it.type == java.lang.Boolean.TYPE
                     }?.also { it.isAccessible = true }
                     ?: continue
-                runCatching { visField.setBoolean(layer, false) }
+                runCatching { out.add(layer to visField) }
             }
         }
+        return out
     }
 
     /**
@@ -1721,11 +1841,16 @@ internal object PendantFeature {
             }
 
             // 动图优先：ImageDecoder 解 Drawable（API 28+）。
-            val drawable = decodeDrawable(bytes)
+            // ★ 2026-12-14：按**视图尺寸**解码（setTargetSize），别把 1000px 的动图
+            //   每帧在 308px 的头像上采样缩放 —— 那是 400µs/帧的来源。
+            val side = maxOf(view.width, view.height).let {
+                if (it > 0) it.coerceIn(64, 768) else 320
+            }
+            val drawable = decodeDrawable(bytes, side)
             if (drawable != null) {
                 pendantDrawables[url] = drawable
                 startAnimated(drawable, view)
-                Logger.i(TAG, "pendant: layer loaded(anim) " + bytes.size + "B")
+                Logger.i(TAG, "pendant: layer loaded(anim) " + bytes.size + "B side=" + side)
                 wakeWaiters()
                 return@Thread
             }
@@ -1753,14 +1878,33 @@ internal object PendantFeature {
      * 动图 WebP/GIF/APNG 会解出 `AnimatedImageDrawable`（能播动效），静态图解出普通 Drawable。
      * API < 28 或解失败返回 null，由调用方回落 `BitmapFactory` 静帧。
      */
-    private fun decodeDrawable(bytes: ByteArray): android.graphics.drawable.Drawable? {
+    private fun decodeDrawable(
+        bytes: ByteArray,
+        sidePx: Int = 0,
+    ): android.graphics.drawable.Drawable? {
         if (android.os.Build.VERSION.SDK_INT < 28) return null
         // `ImageDecoder.Source` 的 stub 不暴露 `close()`，且字节数组源是短生命周期，
         // 解码完即由 GC 回收，这里直接解码不显式关闭。
         return runCatching {
             android.graphics.ImageDecoder.decodeDrawable(
                 android.graphics.ImageDecoder.createSource(bytes),
-            )
+            ) { decoder, info, _ ->
+                // ★ 2026-12-14：解码期缩放。动图每帧都要绘制，原图（常见 1000px+）
+                //   在 308px 头像上做 bilinear 采样，单次 draw 实测约 400µs；
+                //   缩到目标尺寸后每帧接近 1:1 拷贝。内存也按平方级下降。
+                if (sidePx > 0) {
+                    val w = info.size.width
+                    val h = info.size.height
+                    val longest = maxOf(w, h)
+                    if (longest > sidePx) {
+                        val scale = sidePx.toFloat() / longest
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1),
+                        )
+                    }
+                }
+            }
         }.getOrNull()
     }
 

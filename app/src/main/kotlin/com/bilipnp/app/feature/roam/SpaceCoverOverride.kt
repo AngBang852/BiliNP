@@ -184,6 +184,12 @@ internal object SpaceCoverOverride {
         if (!PendantFeature.enabled()) return false
         val url = Prefs.string(PendantFeature.K_PENDANT_URL)
         if (!url.startsWith("http")) return false
+        // ★ 2026-12-14：挂件层也只改自己的空间。
+        val ownerMidP = data.optLong("mid", 0L).takeIf { it > 0L }
+            ?: data.optJSONObject("card")?.optLong("mid", 0L)?.takeIf { it > 0L }
+            ?: 0L
+        val selfP = SelfMid.get()
+        if (ownerMidP > 0L && selfP.isNotBlank() && ownerMidP.toString() != selfP) return false
 
         var changed = false
         fun walk(obj: Any?, depth: Int) {
@@ -297,6 +303,12 @@ internal object SpaceCoverOverride {
             )
         }
         if (!off && !custom) return false
+        // ★ 2026-12-14：名称/编号同样只改自己的空间（与 [apply] 同一条纪律）。
+        val ownerMidName = data.optLong("mid", 0L).takeIf { it > 0L }
+            ?: data.optJSONObject("card")?.optLong("mid", 0L)?.takeIf { it > 0L }
+            ?: 0L
+        val selfName = SelfMid.get()
+        if (ownerMidName > 0L && selfName.isNotBlank() && ownerMidName.toString() != selfName) return false
 
         val name = if (custom) {
             Prefs.string(SpaceCoverImageHook.K_NAME)
@@ -406,6 +418,13 @@ internal object SpaceCoverOverride {
         // 开关关掉就不动（同 [apply] 的运行时判定）。
         if (!switchOn()) return false
         if (localFile() == null) return false
+        // ★ 2026-12-14：与 [apply] 同一条「只替换自己空间」纪律 ——
+        //   响应体带 mid 且不是自己时绝不改写。
+        val ownerMid = data.optLong("mid", 0L).takeIf { it > 0L }
+            ?: data.optJSONObject("card")?.optLong("mid", 0L)?.takeIf { it > 0L }
+            ?: 0L
+        val selfMid = SelfMid.get()
+        if (ownerMid > 0L && selfMid.isNotBlank() && ownerMid.toString() != selfMid) return false
         val header = data.optJSONObject("header")
         if (header == null) {
             Logger.i(TAG, "space_cover: web no header, data keys=" + data.keys().asSequence().joinToString(","))
@@ -536,6 +555,21 @@ internal object SpaceCoverOverride {
         //   关闭开关后钩子仍在跑，而 `apply()` / `applyForWeb()` 里没有二次检查。
         //   这里补上运行时判定：开关关掉就一律不动。
         if (!switchOn()) return false
+        // ★★ 2026-12-14 用户：「空间头图替换把别人的空间头图都替换了」——
+        //   根因：这里**只判开关、没判空间主人**。`/x/v2/space` 是所有用户空间共用
+        //   的接口，别人空间的数据流进来时同样命中这些 URL 字段，整页被换成本地图。
+        //   修法：响应体里带 `mid`（`data.mid` / `data.card.mid`）时，必须等于
+        //   自己的 mid 才改写；`SelfMid` 拿不到自己 mid 时宁可不动（不能错杀别人空间）。
+        val ownerMid = data.optLong("mid", 0L).takeIf { it > 0L }
+            ?: data.optJSONObject("card")?.optLong("mid", 0L)?.takeIf { it > 0L }
+            ?: 0L
+        val self = SelfMid.get()
+        if (ownerMid > 0L && self.isNotBlank() && ownerMid.toString() != self) {
+            if (probe++ < 6) {
+                Logger.i(TAG, "space_cover: skip other's space mid=$ownerMid self=$self")
+            }
+            return false
+        }
         dumpImagePaths(data)
         val local = serveUrl() ?: return false
         var changed = false

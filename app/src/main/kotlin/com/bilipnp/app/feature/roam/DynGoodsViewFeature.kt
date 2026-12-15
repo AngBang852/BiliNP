@@ -5,8 +5,7 @@ import android.widget.TextView
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「移除 up主的推荐」的**视图层**实现（2026-12-03 05:10）。
  *
@@ -37,7 +36,7 @@ internal object DynGoodsViewFeature {
         java.util.WeakHashMap<View, Boolean>(),
     )
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val setText = runCatching {
             TextView::class.java.getMethod("setText", CharSequence::class.java)
         }.getOrNull()
@@ -47,7 +46,7 @@ internal object DynGoodsViewFeature {
         }
         val armed = runCatching {
             xp.hook(setText)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val r = chain.proceed()

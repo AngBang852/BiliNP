@@ -7,7 +7,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -247,7 +247,7 @@ internal object MineEntryFeature {
     @Volatile
     private var hostLoader: ClassLoader? = null
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, ctx: Context? = null) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, ctx: Context? = null) {
         if (ctx != null) appContext = ctx
         hostLoader = cl
         if (!installedGuard.compareAndSet(false, true)) return
@@ -318,7 +318,7 @@ internal object MineEntryFeature {
     @Volatile
     private var v2ListProbe = 0
 
-    private fun hookV2ItemList(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun hookV2ItemList(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val cls = Class.forName(V2_GROUP, false, cl)
         val m = cls.declaredMethods.firstOrNull {
             it.name == "getItemList" && it.parameterCount == 0 &&
@@ -326,11 +326,11 @@ internal object MineEntryFeature {
         } ?: return@runCatching false
         m.isAccessible = true
         xp.hook(m)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE_V2_ITEM_LIST, "mine_entry_v2_getItemList"))
             .intercept { chain ->
                 val orig = chain.proceed() as? List<*> ?: return@intercept null
-                val group = chain.getThisObject()
+                val group = chain.thisObject
                 val title = readField(group, "title") as? String
                 // 9.20/9.21 真机：真正的「更多服务」组 title 可能为空，但一定含「设置」/「联系客服」。
                 val hasSettings = orig.any { readField(it, "title") == HOST_SETTINGS_TITLE }
@@ -377,7 +377,7 @@ internal object MineEntryFeature {
             }
         Logger.i("roam", "mine_entry v2list hooked: MenuGroupV2#getItemList")
         true
-    }.getOrDefault(false)
+    }.onFailure { Logger.w("roam", "mine_entry v2list hook threw: ${it.javaClass.simpleName}: ${it.message}") }.getOrDefault(false)
 
     // ========================================================================
     // 旧管线：HomeUserCenterFragment#Uf(AccountMine) -> List<MenuGroup>
@@ -392,7 +392,7 @@ internal object MineEntryFeature {
     @Volatile
     private var legacyProbe = 0
 
-    private fun hookLegacyMineUpdate(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun hookLegacyMineUpdate(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val cls = Class.forName(LEGACY_FRAGMENT, false, cl)
         // 9.21 的 `Uf` 是主数据入口；再兜住同类单参 AccountMine 方法（dg/ig/kg/ng 等），
         // 宿主重构入口名时仍能命中。全部按「方法返回后 f1 里有没有设置组」判断，幂等去重。
@@ -411,12 +411,12 @@ internal object MineEntryFeature {
             m.isAccessible = true
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_LEGACY, "mine_entry_legacy_${m.name}"))
                     .intercept { chain ->
                         val r = chain.proceed()
                         runCatching {
-                            val frag = chain.getThisObject()
+                            val frag = chain.thisObject
                             val f1 = readField(frag, "f1") as? MutableList<Any?>
                             if (f1 != null) {
                                 dumpLegacyGroups(f1)
@@ -436,7 +436,7 @@ internal object MineEntryFeature {
                         r
                     }
                 true
-            }.getOrDefault(false)
+}.onFailure { Logger.w("roam", "mine_entry hook threw: ${it.javaClass.simpleName}: ${it.message}") }.getOrDefault(false)
             if (ok) armed++
         }
         if (armed > 0) Logger.i("roam", "mine_entry legacy hooked armed=$armed/${candidates.size}")
@@ -450,13 +450,13 @@ internal object MineEntryFeature {
     private const val LEGACY_CALLBACK = "tv.danmaku.bili.ui.main2.mine.HomeUserCenterFragment\$e"
     private const val SITE_LEGACY_CLICK = 160
 
-    private fun hookLegacyClick(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun hookLegacyClick(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         var armed = 0
         fun hookOne(owner: Class<*>, m: java.lang.reflect.Method, selfIsFragment: Boolean) {
             m.isAccessible = true
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_LEGACY_CLICK, "mine_entry_legacy_click_${m.name}"))
                     .intercept { chain ->
                         val item = chain.args.firstOrNull {
@@ -477,7 +477,7 @@ internal object MineEntryFeature {
                         chain.proceed()
                     }
                 true
-            }.getOrDefault(false)
+}.onFailure { Logger.w("roam", "mine_entry hook threw: ${it.javaClass.simpleName}: ${it.message}") }.getOrDefault(false)
             if (ok) armed++
         }
         val callback = runCatching { Class.forName(LEGACY_CALLBACK, false, cl) }.getOrNull()
@@ -495,7 +495,7 @@ internal object MineEntryFeature {
         // 真正的点击回调是 HomeUserCenterFragment$e.c/b，上面已经处理。
         if (armed > 0) Logger.i("roam", "mine_entry legacy click hooked armed=$armed")
         armed > 0
-    }.getOrDefault(false)
+}.onFailure { Logger.w("roam", "mine_entry hook threw: ${it.javaClass.simpleName}: ${it.message}") }.getOrDefault(false)
 
     private fun dumpLegacyGroups(groups: List<*>) {
         if (legacyProbe++ > 3) return
@@ -551,7 +551,7 @@ internal object MineEntryFeature {
     /** 9.21 Compose 条目点击：最终都走 `BLRouter.routeTo(RouteRequest, Context)`。 */
     private const val SITE_V2_CLICK = 158
 
-    private fun hookV2Click(xp: XposedInterface, cl: ClassLoader): Boolean {
+    private fun hookV2Click(xp: IHookBridge, cl: ClassLoader): Boolean {
         var armed = 0
         // ① 稳定锚点：BLRouter（包名/类名跨版本稳定，7.4~9.21 都在）。
         runCatching {
@@ -564,7 +564,7 @@ internal object MineEntryFeature {
             } ?: return@runCatching
             m.isAccessible = true
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_V2_CLICK, "mine_entry_v2_router"))
                 .intercept { chain ->
                     val request = chain.args.getOrNull(0)
@@ -595,7 +595,7 @@ internal object MineEntryFeature {
             } ?: return@runCatching
             m.isAccessible = true
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_V2_CLICK, "mine_entry_v2_click_delegate"))
                 .intercept { chain ->
                     if (isOurs(chain.args.getOrNull(1))) {
@@ -671,7 +671,7 @@ internal object MineEntryFeature {
             val hit = runCatching {
                 cls!!.getDeclaredField(field).apply { isAccessible = true }.set(target, value)
                 true
-            }.getOrDefault(false)
+}.onFailure { Logger.w("roam", "mine_entry hook threw: ${it.javaClass.simpleName}: ${it.message}") }.getOrDefault(false)
             if (hit) return
             cls = cls.superclass
         }
@@ -848,7 +848,7 @@ internal object MineEntryFeature {
     }
 
     /** 绑定后兜底设图（真图异步加载完成后会覆盖，两者都是同一张图，无副作用）。 */
-    private fun hookIconBind(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun hookIconBind(xp: IHookBridge, cl: ClassLoader): Int {
         var armed = 0
         for (name in listOf(
             "tv.danmaku.bili.ui.main2.mine.holder.f",
@@ -863,7 +863,7 @@ internal object MineEntryFeature {
             m.isAccessible = true
             runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "$SIG/icon:${cls.simpleName}"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -920,7 +920,7 @@ internal object MineEntryFeature {
     // ---- 点击 ------------------------------------------------------------------
 
     /** 点击：`mine.holder.a#onClick(View)`（两种样式的 holder 都 super 到这里，真机确证命中）。 */
-    private fun hookClick(xp: XposedInterface, cl: ClassLoader): Boolean {
+    private fun hookClick(xp: IHookBridge, cl: ClassLoader): Boolean {
         val cls = runCatching {
             Class.forName("tv.danmaku.bili.ui.main2.mine.holder.a", false, cl)
         }.getOrNull() ?: return false
@@ -931,7 +931,7 @@ internal object MineEntryFeature {
         m.isAccessible = true
         return runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "$SIG/click"))
                 .intercept { chain ->
                     val self = chain.thisObject
@@ -961,7 +961,7 @@ internal object MineEntryFeature {
     }
 
     /** 宫格/按钮样式：适配器数据入口 `holder/b#M0(List, MenuGroup)`。 */
-    private fun hookGridAdapter(xp: XposedInterface, cl: ClassLoader): Boolean {
+    private fun hookGridAdapter(xp: IHookBridge, cl: ClassLoader): Boolean {
         val cls = runCatching {
             Class.forName("tv.danmaku.bili.ui.main2.mine.holder.b", false, cl)
         }.getOrNull() ?: return false
@@ -972,7 +972,7 @@ internal object MineEntryFeature {
         m.isAccessible = true
         return runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "$SIG/grid"))
                 .intercept { chain ->
                     // 真机诊断（2026-10-21）：只插 `MenuGroup.itemList` 时 `oursInAdapter=0` ——

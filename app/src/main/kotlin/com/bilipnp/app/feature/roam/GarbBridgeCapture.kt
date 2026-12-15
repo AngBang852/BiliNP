@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 
 /**
@@ -31,7 +31,7 @@ internal object GarbBridgeCapture {
 
     @Volatile private var toJson: java.lang.reflect.Method? = null
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         // 2026-11-08 诊断：先看清宿主给 h5 页注册了哪些 JS 桥（名字 + 类名），
         // 才能确定装扮页真正走的是哪个对象。
         runCatching {
@@ -40,7 +40,7 @@ internal object GarbBridgeCapture {
                 "addJavascriptInterface", Any::class.java, String::class.java,
             )
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .intercept { chain ->
                     runCatching {
                         val name = chain.getArg(1) as? String ?: "-"
@@ -66,7 +66,7 @@ internal object GarbBridgeCapture {
             if (!hasDetail) continue
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, SIG + "/" + m.name))
                     .intercept { chain ->
                         runCatching { capture(chain.args) }

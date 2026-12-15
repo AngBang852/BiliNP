@@ -4,7 +4,7 @@ import android.util.Base64
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.WeakHashMap
@@ -81,7 +81,7 @@ internal object PlayerUniteFix {
     /** playView 命中 87002 且正在进行兜底调用（窗口内才放行头部改写）。 */
     private val unitCallActive = AtomicBoolean(false)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$PLAY_URL_MOSS#$PLAY_VIEW_METHOD+unite-fallback"
         if (!Prefs.bool(Prefs.K_COMPAT_PLAYER_UNITE)) {
             HookRegistry.register(F, SITE, sig, resolved = true, armed = false, reason = "toggle off (compat.player_unite)")
@@ -102,7 +102,7 @@ internal object PlayerUniteFix {
         }
         val id = HookRegistry.makeId(F, SITE, sig)
         xp.hook(playView)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(id)
             .intercept { chain ->
                 val reply = chain.proceed()
@@ -110,7 +110,7 @@ internal object PlayerUniteFix {
                 val request = chain.getArg(0)
                 if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return@intercept reply
                 runCatching {
-                    if (shouldFallback(reply, request)) fallback(moss, request, reply) else null
+                    if (shouldFallback(reply!!, request!!)) fallback(moss, request!!, reply!!) else null
                 }.getOrNull() ?: reply
             }
         val surfaces = installHeaders(xp, cl)
@@ -159,12 +159,12 @@ internal object PlayerUniteFix {
      * 改为向 `com.bilibili.lib.moss.utils.di.OkHttpWrapper#get()` 返回的 OkHttpClient
      * 追加一个动态 `okhttp3.Interceptor`，在 playViewUnite 请求期间打开头部改写窗口。
      */
-    private fun installOkHttpWrapper(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun installOkHttpWrapper(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val wrapper = Class.forName("com.bilibili.lib.moss.utils.di.OkHttpWrapper", false, cl)
         val get = CompatReflect.findMethod(wrapper, "get", 0) ?: return@runCatching false
         val interceptorIface = Class.forName("okhttp3.Interceptor", false, cl)
         val id = HookRegistry.makeId(F, SITE, "OkHttpWrapper#get+interceptor")
-        xp.hook(get).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+        xp.hook(get).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
             .intercept { chain ->
                 val result = chain.proceed()
                 runCatching {
@@ -206,7 +206,7 @@ internal object PlayerUniteFix {
     }.getOrDefault(false)
 
     /** 头部四钩面：okhttp 标记 → grpc ClientCall 标记 → 内层发射标记 → HeadersKt 改写。 */
-    private fun installHeaders(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun installHeaders(xp: IHookBridge, cl: ClassLoader): Int {
         var hooked = 0
         // ①' 9.20.0：旧 interceptor 整包消失 → 向 OkHttpWrapper#get() 的 OkHttpClient 追加动态拦截器。
         if (installOkHttpWrapper(xp, cl)) hooked++
@@ -215,7 +215,7 @@ internal object PlayerUniteFix {
             val cls = Class.forName(OKHTTP_INTERCEPTOR, false, cl)
             val m = CompatReflect.findMethod(cls, "intercept", 1) ?: return@runCatching
             val id = HookRegistry.makeId(F, SITE, "$OKHTTP_INTERCEPTOR#intercept")
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val arg = chain.getArg(0)
                     val url = runCatching {
@@ -239,7 +239,7 @@ internal object PlayerUniteFix {
             val cls = Class.forName(GRPC_INTERCEPTOR, false, cl)
             val m = CompatReflect.findMethod(cls, "a", 3) ?: return@runCatching
             val id = HookRegistry.makeId(F, SITE, "$GRPC_INTERCEPTOR#a")
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val result = chain.proceed()
                     if (desc != null && chain.getArg(0) === desc && result != null) {
@@ -254,7 +254,7 @@ internal object PlayerUniteFix {
             val cls = Class.forName(GRPC_INNER, false, cl)
             val m = CompatReflect.findMethod(cls, "e", 2) ?: return@runCatching
             val id = HookRegistry.makeId(F, SITE, "$GRPC_INNER#e")
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val owned = synchronized(grpcCalls) { grpcCalls.remove(chain.thisObject) } ?: false
                     if (owned) uniteHeaders.set(true)
@@ -272,7 +272,7 @@ internal object PlayerUniteFix {
                 val cls = Class.forName(HEADERS_KT, false, cl)
                 val m = CompatReflect.findMethod(cls, spec.method, 0) ?: return@runCatching
                 val id = HookRegistry.makeId(F, SITE, "$HEADERS_KT#${spec.method}")
-                xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                     .intercept { chain ->
                         val result = chain.proceed()
                         if (uniteHeaders.get() != true || result == null) return@intercept result

@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -90,7 +90,7 @@ internal object SearchPurifyPageFeature {
             (Prefs.bool(Prefs.K_ADBLOCK_SEARCH_HIDE_TRENDING) ||
                 Prefs.bool(Prefs.K_ADBLOCK_SEARCH_HIDE_DISCOVER))
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!enabled()) {
             register(false, false, "两个搜索净化开关都关或总闸关闭（未装钩）")
             return

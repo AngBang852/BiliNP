@@ -5,7 +5,7 @@ import android.view.ViewTreeObserver
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 
@@ -55,7 +55,7 @@ internal object PlayerChrome921 {
     private fun followOn() = on(Prefs.K_ROAM_HIDE_PLAYER_FOLLOW)
     private fun recommendOn() = on(Prefs.K_ROAM_HIDE_PLAYER_RECOMMEND)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         var followArmed = 0
         followArmed += hideView(xp, cl, FOLLOW_FACE, "follow_face", ::followOn)
         followArmed += hideView(xp, cl, FOLLOW_CAPSULE, "follow_capsule", ::followOn)
@@ -79,7 +79,7 @@ internal object PlayerChrome921 {
 
     /** 直接是 View 的 widget：构造完就置 GONE，并持续压住。 */
     private fun hideView(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         className: String,
         label: String,
@@ -94,14 +94,14 @@ internal object PlayerChrome921 {
     }
 
     private fun hookConstructor(
-        xp: XposedInterface,
+        xp: IHookBridge,
         ctor: Constructor<*>,
         label: String,
         enabled: () -> Boolean,
     ): Boolean = runCatching {
         ctor.isAccessible = true
         xp.hook(ctor)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE, "$label#ctor${ctor.parameterCount}"))
             .intercept { chain ->
                 val result = chain.proceed()
@@ -120,7 +120,7 @@ internal object PlayerChrome921 {
 
     /** AbsFunctionWidget 子类：拦 `createContentView(Context)` 的返回值。 */
     private fun hideContent(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         className: String,
         label: String,
@@ -133,7 +133,7 @@ internal object PlayerChrome921 {
         return if (runCatching {
             method.isAccessible = true
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "$label#createContentView"))
                 .intercept { chain ->
                     val view = chain.proceed() as? View

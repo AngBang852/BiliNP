@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.sponsor
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * **弹幕空降**（2026-12-12 从 `SponsorFeature` 拆出，第二刀）。
  *
@@ -36,7 +35,7 @@ internal object SponsorDanmaku {
     private const val DM_ELEM_CLASS = "com.bapis.bilibili.community.service.dm.v1.DanmakuElem"
 
     /** 装钩：`DMMoss.dmSegMobile(DmSegMobileReq)`。 */
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val method = runCatching {
             Class.forName(PlayerHook.DM_MOSS, false, cl)
                 .getDeclaredMethod(PlayerHook.DM_SEG_METHOD, Class.forName(PlayerHook.DM_SEG_REQ, false, cl))
@@ -47,7 +46,7 @@ internal object SponsorDanmaku {
         }
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, 3, SIG))
                 .intercept { chain ->
                     val r = chain.proceed()

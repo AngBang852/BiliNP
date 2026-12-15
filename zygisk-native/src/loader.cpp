@@ -1,0 +1,445 @@
+// 哔哩NP · Zygisk 模式加载器（arm64-v8a）。
+//
+// 流水线（对齐 WeKit 的成熟实现，本仓库按 C++ 重写）：
+//   1. zygisk_module_entry 注册模块（API v5 头文件，registerModule 由框架回调）
+//   2. preAppSpecialize（zygote 权限）：
+//        · 读 nice_name / app_data_dir
+//        · 只保留模块目录 fd（getModuleDir），此时不读文件
+//        · 用 fd 路径 dlopen 预编译的 liblsplant.so
+//   3. postAppSpecialize（app 沙箱）：
+//        · 复制 module.apk 到宿主私有目录 → 读出 classes*.dex
+//        · InMemoryDexClassLoader（父 = 系统 ClassLoader）
+//        · LSPlant 初始化 + 信任内存 DexFile（必须在跑任何模块 Java 代码之前）
+//        · RegisterNatives(ZygiskEntry / ArtHookBridge) → ZygiskEntry.init(...)
+//   4. 之后全部逻辑在 Kotlin：XposedInterface 垫片 + 现有 Module
+
+#include <jni.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <zygisk-api.hpp>
+
+#include "art.h"
+#include "elf_symbols.h"
+#include "log.h"
+#include "payload.h"
+
+namespace {
+
+constexpr const char *kHostPackage = "tv.danmaku.bili";
+constexpr const char *kEntryClass = "com.bilipnp.app.zygisk.ZygiskEntry";
+constexpr const char *kBridgeClass = "com.bilipnp.app.zygisk.ArtHookBridge";
+
+struct State {
+    zygisk::internal::api_table *table = nullptr;
+    JNIEnv *env = nullptr;
+    int module_dir_fd = -1;
+    int apk_fd = -1;
+    std::string process_name;
+    std::string data_dir;
+    bool target = false;
+    bilinp::payload::Published published;
+    std::string module_prefs;     // bilipnp.xml（功能开关）
+    std::string module_ui_prefs;  // bilipnp_ui.xml（外观/主题）
+    jobject module_loader = nullptr;  // global ref
+};
+
+State g_state;
+
+std::string jstring_to_std(JNIEnv *env, jstring value) {
+    if (value == nullptr) return {};
+    const char *chars = env->GetStringUTFChars(value, nullptr);
+    std::string out = chars != nullptr ? chars : "";
+    if (chars != nullptr) env->ReleaseStringUTFChars(value, chars);
+    return out;
+}
+
+// 用 InMemoryDexClassLoader 的 loadClass 找类（FindClass 在这个阶段不可用）。
+jclass load_class(JNIEnv *env, jobject loader, const char *dot_name) {
+    jclass loader_cls = env->GetObjectClass(loader);
+    jmethodID load = env->GetMethodID(loader_cls, "loadClass",
+                                      "(Ljava/lang/String;)Ljava/lang/Class;");
+    jclass result = nullptr;
+    if (load != nullptr) {
+        jstring name = env->NewStringUTF(dot_name);
+        result = static_cast<jclass>(env->CallObjectMethod(loader, load, name));
+        env->DeleteLocalRef(name);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        result = nullptr;
+    }
+    env->DeleteLocalRef(loader_cls);
+    return result;
+}
+
+jobject jni_hook_method(JNIEnv *env, jclass, jobject target, jobject hooker, jobject callback) {
+    return bilinp::art::hook(env, target, hooker, callback);
+}
+
+jboolean jni_deoptimize(JNIEnv *env, jclass, jobject target) {
+    return bilinp::art::deoptimize(env, target) ? JNI_TRUE : JNI_FALSE;
+}
+
+jobject jni_allocate_instance(JNIEnv *env, jclass, jclass clazz) {
+    return bilinp::art::allocate_instance(env, clazz);
+}
+
+bool register_bridge_natives(JNIEnv *env, jobject loader) {
+    jclass bridge = load_class(env, loader, kBridgeClass);
+    if (bridge == nullptr) {
+        LOGE("class %s not found in module dex", kBridgeClass);
+        return false;
+    }
+    JNINativeMethod methods[] = {
+        {const_cast<char *>("nativeHookMethod"), const_cast<char *>("(Ljava/lang/reflect/Executable;Ljava/lang/Object;Ljava/lang/reflect/Method;)Ljava/lang/reflect/Method;"),
+         reinterpret_cast<void *>(jni_hook_method)},
+        {const_cast<char *>("nativeDeoptimize"), const_cast<char *>("(Ljava/lang/reflect/Executable;)Z"),
+         reinterpret_cast<void *>(jni_deoptimize)},
+        {const_cast<char *>("nativeAllocateInstance"), const_cast<char *>("(Ljava/lang/Class;)Ljava/lang/Object;"),
+         reinterpret_cast<void *>(jni_allocate_instance)},
+    };
+    const int ret = env->RegisterNatives(bridge, methods, sizeof(methods) / sizeof(methods[0]));
+    env->DeleteLocalRef(bridge);
+    if (ret != 0) {
+        env->ExceptionClear();
+        LOGE("RegisterNatives(ArtHookBridge) failed: %d", ret);
+        return false;
+    }
+    LOGI("ArtHookBridge natives registered");
+    return true;
+}
+
+bool register_entry_natives(JNIEnv *env, jobject loader) {
+    jclass entry = load_class(env, loader, kEntryClass);
+    if (entry == nullptr) {
+        LOGE("class %s not found in module dex", kEntryClass);
+        return false;
+    }
+    JNINativeMethod methods[] = {
+        {const_cast<char *>("nativeTrustClassLoader"), const_cast<char *>("(Ljava/lang/ClassLoader;)Z"),
+         reinterpret_cast<void *>(+[](JNIEnv *e, jclass, jobject cl) {
+             return bilinp::art::trust_class_loader(e, cl) ? JNI_TRUE : JNI_FALSE;
+         })},
+    };
+    const int ret = env->RegisterNatives(entry, methods, sizeof(methods) / sizeof(methods[0]));
+    if (ret != 0) {
+        // 把 JNI 异常原样打出来：只报 "-1" 无法定位（2026-12-14 真机踩过）。
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        LOGE("RegisterNatives(ZygiskEntry) failed: %d", ret);
+        env->DeleteLocalRef(entry);
+        return false;
+    }
+    env->DeleteLocalRef(entry);
+    LOGI("ZygiskEntry natives registered");
+    return true;
+}
+
+void call_entry_init(JNIEnv *env, jobject loader) {
+    jclass entry = load_class(env, loader, kEntryClass);
+    if (entry == nullptr) return;
+    jmethodID init = env->GetStaticMethodID(
+        entry, "init",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;[B[B)V");
+    if (init == nullptr) {
+        env->ExceptionClear();
+        LOGE("ZygiskEntry.init(...,byte[],byte[]) missing");
+        env->DeleteLocalRef(entry);
+        return;
+    }
+    jstring process = env->NewStringUTF(g_state.process_name.c_str());
+    jstring data_dir = env->NewStringUTF(g_state.data_dir.c_str());
+    jstring apk_path = env->NewStringUTF(g_state.published.apk_path.c_str());
+    // 模块配置直接作为参数传进去：不走额外的 JNI 方法注册（那条路在宿主里会失败）。
+    auto to_array = [env](const std::string &data) -> jbyteArray {
+        if (data.empty()) return nullptr;
+        auto array = env->NewByteArray(static_cast<jsize>(data.size()));
+        if (array != nullptr) {
+            env->SetByteArrayRegion(array, 0, static_cast<jsize>(data.size()),
+                                    reinterpret_cast<const jbyte *>(data.data()));
+        }
+        return array;
+    };
+    jbyteArray prefs = to_array(g_state.module_prefs);
+    jbyteArray ui_prefs = to_array(g_state.module_ui_prefs);
+    env->CallStaticVoidMethod(entry, init, process, data_dir, apk_path, loader, prefs, ui_prefs);
+    if (ui_prefs != nullptr) env->DeleteLocalRef(ui_prefs);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        LOGE("ZygiskEntry.init threw");
+    } else {
+        LOGI("ZygiskEntry.init completed for %s (prefs=%zu bytes)",
+             g_state.process_name.c_str(), g_state.module_prefs.size());
+    }
+    if (prefs != nullptr) env->DeleteLocalRef(prefs);
+    env->DeleteLocalRef(apk_path);
+    env->DeleteLocalRef(data_dir);
+    env->DeleteLocalRef(process);
+    env->DeleteLocalRef(entry);
+}
+
+// 直接用 api_table 的 C 函数指针，不构造 zygisk::Api：
+// 注册版本要自己定（见文件末尾），而 Api 的构造是私有的、且绑定头文件的版本号。
+void set_option(zygisk::Option option) {
+    if (g_state.table != nullptr && g_state.table->setOption != nullptr) {
+        g_state.table->setOption(g_state.table->impl, option);
+    }
+}
+
+int get_module_dir() {
+    if (g_state.table == nullptr || g_state.table->getModuleDir == nullptr) return -1;
+    return g_state.table->getModuleDir(g_state.table->impl);
+}
+
+// ---- 模块配置桥（Zygisk root companion）------------------------------------
+//
+// zygote 域读不了 app 私有目录（SELinux），但 Zygisk 的 companion 进程是 root 域。
+// 协议极简：client 发 1 字节 op，server 回 u32 长度 + 原始字节。
+constexpr uint8_t kOpReadPrefs = 1;
+constexpr uint8_t kOpReadUiPrefs = 2;
+
+bool read_full(int fd, void *buf, size_t len) {
+    auto *p = static_cast<uint8_t *>(buf);
+    size_t done = 0;
+    while (done < len) {
+        const ssize_t n = read(fd, p + done, len - done);
+        if (n <= 0) return false;
+        done += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+bool write_full(int fd, const void *buf, size_t len) {
+    const auto *p = static_cast<const uint8_t *>(buf);
+    size_t done = 0;
+    while (done < len) {
+        const ssize_t n = write(fd, p + done, len - done);
+        if (n <= 0) return false;
+        done += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+std::string read_file(const char *path) {
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return {};
+    std::string data;
+    char buffer[8192];
+    ssize_t n = 0;
+    while ((n = read(fd, buffer, sizeof(buffer))) > 0) {
+        data.append(buffer, static_cast<size_t>(n));
+        if (data.size() > (1u << 20)) break;
+    }
+    close(fd);
+    return data;
+}
+
+// 两个 SP 文件都要带过来：功能开关在 bilipnp.xml，外观/主题在 bilipnp_ui.xml。
+std::string load_module_prefs(uint8_t op) {
+    const char *name = op == kOpReadUiPrefs ? "bilipnp_ui.xml" : "bilipnp.xml";
+    const char *candidates[] = {
+        "/data/user/0/com.bilipnp.app/shared_prefs/",
+        "/data/data/com.bilipnp.app/shared_prefs/",
+        "/data/user/150/com.bilipnp.app/shared_prefs/",
+        "/data/user_de/0/com.bilipnp.app/shared_prefs/",
+    };
+    for (const char *dir : candidates) {
+        const std::string path = std::string(dir) + name;
+        std::string data = read_file(path.c_str());
+        if (!data.empty()) {
+            LOGI("companion: %s -> %zu bytes", path.c_str(), data.size());
+            return data;
+        }
+    }
+    LOGW("companion: %s not found", name);
+    return {};
+}
+
+void companion_main(int fd) {
+    uint8_t op = 0;
+    if (!read_full(fd, &op, 1) || (op != kOpReadPrefs && op != kOpReadUiPrefs)) {
+        close(fd);
+        return;
+    }
+    const std::string data = load_module_prefs(op);
+    const uint32_t length = static_cast<uint32_t>(data.size());
+    if (write_full(fd, &length, sizeof(length))) {
+        if (length > 0) write_full(fd, data.data(), data.size());
+    }
+    close(fd);
+}
+
+std::string fetch_via_companion(uint8_t op) {
+    if (g_state.table == nullptr || g_state.table->connectCompanion == nullptr) return {};
+    const int fd = g_state.table->connectCompanion(g_state.table->impl);
+    if (fd < 0) return {};
+    std::string out;
+    bool ok = write_full(fd, &op, 1);
+    uint32_t length = 0;
+    if (ok) ok = read_full(fd, &length, sizeof(length));
+    if (ok && length > 0 && length <= (1u << 20)) {
+        out.resize(length);
+        if (!read_full(fd, out.data(), length)) out.clear();
+    }
+    close(fd);
+    return out;
+}
+
+void fetch_module_prefs() {
+    g_state.module_prefs = fetch_via_companion(kOpReadPrefs);
+    g_state.module_ui_prefs = fetch_via_companion(kOpReadUiPrefs);
+    if (g_state.module_prefs.empty()) {
+        LOGW("pre: module prefs empty, features will use defaults");
+    } else {
+        LOGI("pre: module prefs %zu bytes, ui prefs %zu bytes via companion",
+             g_state.module_prefs.size(), g_state.module_ui_prefs.size());
+    }
+}
+
+class BiliNpZygisk : public zygisk::ModuleBase {
+public:
+    void preAppSpecialize(zygisk::AppSpecializeArgs *args) override {
+        JNIEnv *env = g_state.env;
+        g_state.process_name = jstring_to_std(env, args->nice_name);
+        g_state.data_dir = jstring_to_std(env, args->app_data_dir);
+        // 只看包名前缀：主进程与 :xxx 子进程都注入，进程策略交给 Kotlin 侧 ProcessPolicy。
+        g_state.target =
+            g_state.process_name.compare(0, strlen(kHostPackage), kHostPackage) == 0;
+        // ★ 2026-12-14 性能修复：只注入主进程与 :web。
+        //   ProcessPolicy 里只有 MAIN / WEB 会装业务钩子，其余子进程（:download、
+        //   :pushservice、:widgetProvider…）装了也全部 reject，却要付完整代价
+        //   （APK 落盘 + dex 解析 + LSPlant init），用户实测「比 LSPosed 卡多了」。
+        if (g_state.target) {
+            const size_t colon = g_state.process_name.find(':');
+            if (colon != std::string::npos && g_state.process_name.substr(colon + 1) != "web") {
+                g_state.target = false;
+            }
+        }
+        if (!g_state.target) {
+            // 非目标进程：别把自己留在内存里。
+            set_option(zygisk::DLCLOSE_MODULE_LIBRARY);
+            return;
+        }
+        g_state.module_dir_fd = get_module_dir();
+        if (g_state.module_dir_fd < 0) {
+            FLOGE("getModuleDir failed");
+            g_state.target = false;
+            return;
+        }
+        const std::string lsplant_path =
+            "/proc/self/fd/" + std::to_string(g_state.module_dir_fd) + "/lib/liblsplant.so";
+        if (!bilinp::art::load(lsplant_path.c_str())) {
+            FLOGE("load lsplant failed, injection aborted");
+            g_state.target = false;
+            return;
+        }
+        // APK 必须现在（root/zygote 权限）打开：post 阶段降权后 openat 模块目录会 EACCES。
+        g_state.apk_fd = openat(g_state.module_dir_fd, "module.apk", O_RDONLY | O_CLOEXEC);
+        if (g_state.apk_fd < 0) {
+            FLOGE("openat module.apk failed in pre stage");
+            g_state.target = false;
+            return;
+        }
+        // 符号表在这里（zygote/root 权限）预热：post 阶段读 /apex 受 SELinux 影响，
+        // 而且同一进程 fork 出来的 libart 映射地址不变，预热结果在 post 直接可用。
+        std::string symbol_err;
+        if (!bilinp::prepare_art_symbols(&symbol_err)) {
+            FLOGE("prepare art symbols failed: %s", symbol_err.c_str());
+        }
+
+        // 模块 App 的配置：宿主进程读不到（包可见性），zygote 域也读不了 app 私有目录
+        // （2026-12-14 真机：`pre: module prefs not readable`，SELinux 拦的）。
+        // ⇒ 走 Zygisk 的 root companion：那个进程是 root 域，能读 /data/user/0/<模块包>/。
+        fetch_module_prefs();
+        FLOG("pre: process=%s data=%s", g_state.process_name.c_str(), g_state.data_dir.c_str());
+    }
+
+    void postAppSpecialize(const zygisk::AppSpecializeArgs *) override {
+        if (!g_state.target) return;
+        JNIEnv *env = g_state.env;
+        // post 阶段是 app 权限，/data/local/tmp 写不了；改写到宿主外部存储，
+        // adb shell 直接可读，方便每次排查不必再连 logcat。
+        std::string package = g_state.process_name;
+        const size_t colon = package.find(':');
+        if (colon != std::string::npos) package = package.substr(0, colon);
+        std::string log_path = "/storage/emulated/0/Android/data/" + package +
+                               "/files/bilipnp_native.log";
+        bilinp::set_log_path(log_path.c_str());
+        std::string err;
+        if (!bilinp::payload::publish(g_state.apk_fd, g_state.data_dir, &g_state.published,
+                                      &err)) {
+            FLOGE("publish payload failed: %s", err.c_str());
+            return;
+        }
+        // 顺序不能换：LSPlant 必须在模块 Java 代码第一次执行前初始化。
+        if (!bilinp::art::init(env)) {
+            FLOGE("lsplant init failed");
+            return;
+        }
+        jobject loader = bilinp::payload::make_loader(env, g_state.published, &err);
+        if (loader == nullptr) {
+            FLOGE("InMemoryDexClassLoader failed: %s", err.c_str());
+            return;
+        }
+        bilinp::art::trust_class_loader(env, loader);
+        if (!register_bridge_natives(env, loader) || !register_entry_natives(env, loader)) {
+            env->DeleteLocalRef(loader);
+            return;
+        }
+        call_entry_init(env, loader);
+        g_state.module_loader = env->NewGlobalRef(loader);
+        env->DeleteLocalRef(loader);
+        FLOG("post complete for %s", g_state.process_name.c_str());
+    }
+
+    void preServerSpecialize(zygisk::ServerSpecializeArgs *) override {
+        set_option(zygisk::DLCLOSE_MODULE_LIBRARY);
+    }
+};
+
+}  // namespace
+
+// 自定义入口（不用 REGISTER_ZYGISK_MODULE 宏）：
+//   ① 先打一条日志 —— 只要这条出现，就证明 .so 已被 Zygisk 加载，问题在注册/生命周期；
+//   ② 注册版本优先 4：本机 Zygisk Next（WeKit 同环境）实测只保证到 v4，
+//      而 Magisk master 头文件是 v5 —— 直接用宏会注册 5，被框架拒绝后**没有任何日志**。
+extern "C" [[gnu::visibility("default"), maybe_unused]]
+void zygisk_module_entry(zygisk::internal::api_table *table, JNIEnv *env) {
+    FLOG("entry invoked (header api v%d)", ZYGISK_API_VERSION);
+    if (table == nullptr || table->registerModule == nullptr) {
+        FLOGE("entry: invalid api table");
+        return;
+    }
+    static BiliNpZygisk module;
+    static zygisk::internal::module_abi abi(&module);
+    bool registered = false;
+    for (long version : {4L, 5L}) {
+        abi.api_version = version;
+        if (table->registerModule(table, &abi)) {
+            registered = true;
+            FLOG("registered api_version=%ld", version);
+            break;
+        }
+        LOGW("registerModule rejected api_version=%ld", version);
+    }
+    if (!registered) {
+        FLOGE("entry: registerModule failed for every api version");
+        return;
+    }
+    g_state.table = table;
+    g_state.env = env;
+}
+
+// Zygisk root companion：只有它读得到模块 App 的私有 prefs。
+extern "C" [[gnu::visibility("default"), maybe_unused]]
+void zygisk_companion_entry(int fd) {
+    companion_main(fd);
+}

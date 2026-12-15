@@ -1,6 +1,6 @@
 package com.bilipnp.app.feature.roam
 
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
@@ -107,7 +107,7 @@ internal object UposFeature {
         speedRaw = Prefs.string(Prefs.K_ROAM_UPOS_SPEED_RESULT),
     )
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!enabled()) {
             // resolved 的语义是「锚点是否解析到了」（对抗审查 E5）：门控关闭时根本没去解析，
             // 记 true 会让运行信息面板显示「已解析、只是没装」，与事实不符。
@@ -136,7 +136,7 @@ internal object UposFeature {
     // ------------------------------------------------------------------ 装钩
 
     private fun arm(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         mossClassName: String,
         reqClassName: String,
@@ -163,7 +163,7 @@ internal object UposFeature {
         var failure: Throwable? = null
         try {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, sig))
                 .intercept { chain ->
                     val original = chain.proceed()

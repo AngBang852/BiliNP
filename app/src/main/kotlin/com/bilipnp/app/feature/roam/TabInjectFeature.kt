@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 首页 tab 注入：钩 `tv.danmaku.bili.ui.main2.resource.a#k(MainResourceManager$TabResponse)`（after），
  * 把「追番/影视/韩综」的其它地区入口补进 `tabData.tab`。
@@ -23,7 +22,7 @@ internal object TabInjectFeature {
 
     internal fun anyOn(): Boolean = addBangumiOn() || addMovieOn() || addKoreaOn()
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!RoamFeature.enabled() || !anyOn()) {
             HookRegistry.register(
                 F, SITE, SIG,
@@ -45,7 +44,7 @@ internal object TabInjectFeature {
 
         val armed = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val result = chain.proceed()

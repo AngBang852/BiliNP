@@ -10,7 +10,7 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.compat.PartFixResumeHub
 import com.bilipnp.app.feature.compat.PreviewNotice
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -86,7 +86,7 @@ internal object AutoLikeFeature {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private var armed = false
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$VIEW_MOSS#$VIEW_METHOD"
         if (!Prefs.bool(Prefs.K_ROAM_AUTO_LIKE)) {
             HookRegistry.register(F, SITE, sig, resolved = true, armed = false, reason = "toggle off (roam.auto_like)")
@@ -104,7 +104,7 @@ internal object AutoLikeFeature {
             seen[if (paramCount == 1) 0 else 1] = true
             runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId("$F.$SITE.$VIEW_METHOD.p$paramCount")
                     .intercept { chain ->
                         val reply = chain.proceed()
@@ -120,7 +120,10 @@ internal object AutoLikeFeature {
         // ★ 2026-10-22 诊断：`ViewMoss#view` 装了钩但真机一次都没触发（打开视频页无 `auto-like reply`），
         //   所以顺手把 **LegacyViewMoss** 与两个类上所有名为 `view` 的重载都挂上探针，
         //   只用来看「宿主到底走哪个入口」，命中后打一行日志（每条签名一次）。
-        probeAllViewEntries(xp, cl)
+        // ★ 2026-12-14 性能：下面是 2026-10-22 的入口探针（给所有 `view` 重载挂钩只为打一行日志）。
+        //   诊断目的早已达成，留着只是给几个 ViewMoss 入口增加一层分发开销。
+        //   需要重新取证时放开即可。
+        // probeAllViewEntries(xp, cl)
 
         // ★ 2026-10-22 真机：「auto-like: no activity snapshot, skip」——`PreviewNotice.resumeSnapshot()`
         //   一直是空的，因为登记活动的那条链（`PreviewNotice.install`）受**充电按钮**开关控制，
@@ -147,7 +150,7 @@ internal object AutoLikeFeature {
      *
      * 只读不写：proceed 原样返回，不参与任何判定。用来定位「详情页到底走哪个入口」。
      */
-    private fun probeAllViewEntries(xp: XposedInterface, cl: ClassLoader) {
+    private fun probeAllViewEntries(xp: IHookBridge, cl: ClassLoader) {
         for (clsName in VIEW_MOSS_CLASSES) {
             val cls = runCatching { cl.loadClass(clsName) }.getOrNull() ?: continue
             for (m in cls.declaredMethods) {
@@ -155,7 +158,7 @@ internal object AutoLikeFeature {
                 runCatching {
                     m.isAccessible = true
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId("$F.$SITE.probe.${cls.simpleName}.${m.parameterCount}")
                         .intercept { chain ->
                             if (probed.add("${cls.simpleName}/${m.parameterCount}")) {

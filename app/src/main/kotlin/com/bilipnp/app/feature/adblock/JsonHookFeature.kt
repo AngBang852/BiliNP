@@ -7,7 +7,7 @@ import com.bilipnp.app.feature.roam.HiddenGateFeature
 import com.bilipnp.app.feature.roam.HomeFilterFeature
 import com.bilipnp.app.feature.roam.HomeFilterPolicy
 import com.bilipnp.app.feature.roam.HomeTabPolicy
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -193,7 +193,7 @@ object JsonHookFeature {
     /** 候选条目上限（与 `Prefs.MAX_STRSET_ITEMS` 同量级）。 */
     internal const val MAX_MINE_ENTRIES = 64
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$FASTJSON#parse-entries"
         val drawerMode = Prefs.string(Prefs.K_ROAM_DRAWER_STYLE)
         val drawerOn = drawerStyleValue(drawerMode) != null
@@ -230,7 +230,7 @@ object JsonHookFeature {
                 val paramSig = m.parameterTypes.joinToString(",") { it.name }
                 val id = HookRegistry.makeId(F, 22, "$FASTJSON#${m.name}($paramSig)")
                 runCatching {
-                    xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                    xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                         .intercept { chain ->
                             val r = chain.proceed()
                             runCatching { dispatch(r) }

@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.adblock
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Proxy
 
 /**
@@ -49,7 +49,7 @@ internal object SearchPurifyFeature {
     internal fun summary(): String =
         "按类型净化搜索结果：" + SearchTypeFilter.summary(Prefs.tokenSet(Prefs.K_ADBLOCK_SEARCH_TYPES))
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!enabled()) {
             register(SITE_SYNC, SIG_SYNC, false, false, "adblock.search.types 为空或总闸关闭（未装钩）")
             register(SITE_ASYNC, SIG_ASYNC, false, false, "adblock.search.types 为空或总闸关闭（未装钩）")
@@ -74,7 +74,7 @@ internal object SearchPurifyFeature {
                 it.name == "searchAll" && it.parameterTypes.size == 1
             } ?: return@runCatching false
             xp.hook(target)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_SYNC, SIG_SYNC))
                 .intercept { chain ->
                     filterReply(chain.proceed())
@@ -95,7 +95,7 @@ internal object SearchPurifyFeature {
                 it.name == "searchAll" && it.parameterTypes.size == 2
             } ?: return@runCatching false
             xp.hook(target)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_ASYNC, SIG_ASYNC))
                 .intercept { chain ->
                     val delegate = chain.args.getOrNull(1)

@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * **评论头像挂件本地替换**（从已删除的 `CommentBgLocalHook` 中拆出，2026-12-11）。
  *
@@ -26,7 +25,7 @@ internal object CommentPendantLocalHook {
     @Volatile
     private var getHits = 0
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         SelfMid.install(cl)
         val cls = runCatching { Class.forName(BILI_COMMENT, false, cl) }.getOrNull()
         if (cls == null) {
@@ -40,7 +39,7 @@ internal object CommentPendantLocalHook {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val ret = chain.proceed()

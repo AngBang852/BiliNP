@@ -5,8 +5,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.HttpText
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.MossOkHttpBridge
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「修复UP主空间」（site 112）的装钩层。
  *
@@ -37,7 +36,7 @@ internal object SpaceFixFeature {
     internal fun enabled(): Boolean =
         RoamFeature.enabled() && Prefs.bool(SpaceFixPolicy.KEY)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         statuses.clear()
         fixNote = ""
         var outcome = OkHttpJsonRewrite.armTransform(

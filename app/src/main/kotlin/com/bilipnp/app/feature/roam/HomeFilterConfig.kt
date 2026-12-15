@@ -93,6 +93,33 @@ object HomeFilterConfig {
             runCatching { sp.all[key]?.toString() }.getOrNull()
         }
 
+    /**
+     * 缓存：配置代次 + 解析结果 + 编译后的正则。
+     *
+     * ★ 2026-12-14 性能修复（真机热点统计）：`PegasusResponse#getItems` 单次调用
+     *   我们自己就要花 **13ms**（90 次 = 1.2 秒），`PegasusResponseWrapper#getItems`
+     *   15ms（51 次 = 0.77 秒）—— 全是这里每次重读 20+ 个 SP 键 + 重编正则造成的。
+     *   首页过滤是每页/每帧都会进的路径，必须按 [Prefs.generation] 缓存。
+     */
+    internal class Cached(
+        val generation: Long,
+        val config: Config,
+        val regexes: CompiledRegexes,
+    )
+
+    @Volatile
+    private var cached: Cached? = null
+
+    /** 取当前配置与正则（同一快照，保证两者一致）。 */
+    internal fun readCached(ctx: Context): Cached {
+        val gen = Prefs.generation
+        cached?.let { if (it.generation == gen) return it }
+        val config = read(ctx)
+        val fresh = Cached(gen, config, compileRegexes(config))
+        cached = fresh
+        return fresh
+    }
+
     fun read(ctx: Context): Config {
         // ★★ 2026-12-04 修（首页过滤「从未生效」的第一根因）：
         //   原来这里是 `ctx.getSharedPreferences("bilipnp", …)`，而当调用方传进来的是

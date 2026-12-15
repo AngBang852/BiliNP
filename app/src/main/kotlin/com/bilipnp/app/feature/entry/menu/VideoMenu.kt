@@ -4,7 +4,6 @@ import android.content.Context
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.feature.entry.PrefKit
 import com.bilipnp.app.feature.roam.BlockColorfulPolicy
-import com.bilipnp.app.feature.roam.PlayLimitPolicy
 import com.bilipnp.app.feature.roam.TextListAction
 
 /**
@@ -28,7 +27,7 @@ import com.bilipnp.app.feature.roam.TextListAction
  * ## 保留结构（4 组）
  *
  * ```
- * [视频详情页] 自动点赞 / 笔记图片长按预览保存 / 解除播放限制 / 移除视频浮窗 /
+ * [视频详情页] 自动点赞 / 笔记图片长按预览保存 / 移除视频浮窗 /
  *              屏蔽弹幕氛围反馈 / 屏蔽关注UP主引导 / 移除充电按钮 / 屏蔽直播预约横幅 /
  *              隐藏活动标签 / 不锁定屏幕旋转方向 / 时间点空降 / 恢复旧版弹幕设置面板 /
  *              移除推广 / 移除视频下方的分集列表 / 仅UP主投稿视频 / 移除所有内容 /

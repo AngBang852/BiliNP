@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 
 /**
@@ -65,7 +65,7 @@ internal object HomeFilterFeature {
         return false
     }
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         statuses.clear()
         armPopular(xp, cl)
         armAutoRefresh(xp, cl)
@@ -81,7 +81,7 @@ internal object HomeFilterFeature {
 
     // ---- site 64：热门四件 ----------------------------------------------------------
 
-    private fun armPopular(xp: XposedInterface, cl: ClassLoader) {
+    private fun armPopular(xp: IHookBridge, cl: ClassLoader) {
         val site = HomeFilterPolicy.SITE_POPULAR
         val sig = HomeFilterPolicy.SIG_POPULAR
         if (!RoamFeature.enabled()) {
@@ -144,7 +144,7 @@ internal object HomeFilterFeature {
 
     // ---- site 65：禁止自动刷新 ------------------------------------------------------
 
-    private fun armAutoRefresh(xp: XposedInterface, cl: ClassLoader) {
+    private fun armAutoRefresh(xp: IHookBridge, cl: ClassLoader) {
         val site = HomeFilterPolicy.SITE_AUTO_REFRESH
         val sig = HomeFilterPolicy.SIG_AUTO_REFRESH
         if (!RoamFeature.enabled()) {
@@ -243,11 +243,11 @@ internal object HomeFilterFeature {
     }
 
     /** 后置改写：先 `proceed()`，再动回包（不阻止原实现执行）。 */
-    private fun arm(xp: XposedInterface, site: Int, sig: String, method: Method, body: (Any?) -> Unit) {
+    private fun arm(xp: IHookBridge, site: Int, sig: String, method: Method, body: (Any?) -> Unit) {
         method.isAccessible = true
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, site, sig))
                 .intercept { chain ->
                     val reply = chain.proceed()
@@ -261,7 +261,7 @@ internal object HomeFilterFeature {
 
     /** 前置改写：先动入参，再 `proceed()`。 */
     private fun armBefore(
-        xp: XposedInterface,
+        xp: IHookBridge,
         site: Int,
         sig: String,
         method: Method,
@@ -270,7 +270,7 @@ internal object HomeFilterFeature {
         method.isAccessible = true
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, site, sig))
                 .intercept { chain ->
                     runCatching { body(chain.args) }

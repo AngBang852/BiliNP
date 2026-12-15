@@ -17,8 +17,7 @@ import android.widget.Toast
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「链接可直接点击」（杂项页开关 `roam.link_clickable`）。
  *
@@ -63,7 +62,36 @@ internal object LinkClickableFeature {
 
     fun enabled(): Boolean = Prefs.bool(Prefs.K_ROAM_LINK_CLICKABLE)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    /**
+     * ★ 2026-12-14 掉帧修复：`onDraw` 是**每帧每个 TextView 都调**的热路径，
+     *   原来每次都 `Prefs.bool()`（读 SharedPreferences）+ `javaClass.name` 字符串匹配，
+     *   滑动列表时等于每帧几十次 SP 读 + 字符串比较。
+     *   改成：开关值缓存 200ms、类名判断按 Class 缓存（WeakHashMap 不阻止类卸载）。
+     */
+    @Volatile private var enabledCache = false
+    @Volatile private var enabledAt = 0L
+    private val watchCache = java.util.WeakHashMap<Class<*>, Boolean>()
+
+    private fun enabledFast(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - enabledAt > 200L) {
+            enabledCache = enabled()
+            enabledAt = now
+        }
+        return enabledCache
+    }
+
+    private fun watch(view: TextView): Boolean {
+        val cls = view.javaClass
+        watchCache[cls]?.let { return it }
+        val name = cls.name
+        val hit = name.contains("followinglist") || name.contains("ExpandableTextView") ||
+            name.contains("EllipsizingTextView")
+        synchronized(watchCache) { watchCache[cls] = hit }
+        return hit
+    }
+
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (installed) return
         installed = true
         installTextViews(xp)
@@ -74,7 +102,7 @@ internal object LinkClickableFeature {
 
     // ---------------------------------------------------------------- View 侧
 
-    private fun installTextViews(xp: XposedInterface) {
+    private fun installTextViews(xp: IHookBridge) {
         val method = runCatching {
             TextView::class.java.getDeclaredMethod(
                 "setText", CharSequence::class.java, TextView.BufferType::class.java,
@@ -86,7 +114,7 @@ internal object LinkClickableFeature {
         }
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_TEXT, SIG_TEXT))
                 .intercept { chain ->
                     val result = chain.proceed()
@@ -108,7 +136,7 @@ internal object LinkClickableFeature {
      *
      * 只对名单里的类生效，其它 TextView 只多一次类名判断。
      */
-    private fun installDrawGuard(xp: XposedInterface) {
+    private fun installDrawGuard(xp: IHookBridge) {
         val method = runCatching {
             TextView::class.java.getDeclaredMethod("onDraw", android.graphics.Canvas::class.java)
         }.getOrNull()
@@ -118,7 +146,7 @@ internal object LinkClickableFeature {
         }
         val ok = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_DRAW, SIG_DRAW))
                 .intercept { chain ->
                     val view = chain.thisObject as? TextView
@@ -136,7 +164,8 @@ internal object LinkClickableFeature {
         Logger.i("roam", "link_clickable arm=draw armed=$ok")
     }
 
-    private fun watch(view: TextView): Boolean {
+    @Suppress("unused")
+    private fun watchLegacy(view: TextView): Boolean {
         val name = view.javaClass.name
         return name.contains("followinglist") || name.contains("ExpandableTextView") ||
             name.contains("EllipsizingTextView")
@@ -232,7 +261,7 @@ internal object LinkClickableFeature {
      * `LinkAnnotation.Url` 的副本。9.21 的宿主大部分正文不走这条（见类注释），
      * 但列表里零星的 Compose 文本仍可能命中，留着不吃亏。
      */
-    private fun installCompose(xp: XposedInterface, cl: ClassLoader) {
+    private fun installCompose(xp: IHookBridge, cl: ClassLoader) {
         val basic = runCatching {
             Class.forName("androidx.compose.foundation.text.BasicTextKt", false, cl)
         }.getOrNull()
@@ -255,7 +284,7 @@ internal object LinkClickableFeature {
             if (!method.isComposableText()) continue
             val ok = runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_COMPOSE, method.name))
                     .intercept { chain ->
                         val original = chain.args.getOrNull(0)

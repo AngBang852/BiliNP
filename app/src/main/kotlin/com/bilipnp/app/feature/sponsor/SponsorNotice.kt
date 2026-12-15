@@ -6,7 +6,7 @@ import android.os.Looper
 import android.widget.Toast
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicReference
@@ -43,14 +43,14 @@ internal object SponsorNotice {
     private var playerToastClass: Class<*>? = null
 
     /** 捕获 ToastService 实例（构造器钩 after）。 */
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         playerToastClass = runCatching { Class.forName(TOAST_CLASS, false, cl) }.getOrNull() ?: return
         val impl = runCatching { Class.forName(IMPL_CLASS, false, cl) }.getOrNull() ?: return
         var n = 0
         for (ctor in impl.declaredConstructors) {
             runCatching {
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId("sponsor.notice.capture.${n++}")
                     .intercept { chain ->
                         val result = chain.proceed()

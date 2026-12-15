@@ -4,7 +4,7 @@ import android.content.Context
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 import java.io.File
 
@@ -43,8 +43,26 @@ internal object GarbHookFeature {
     /** 缓存上次构造结果，避免每次取装扮都解析 JSON。 */
     @Volatile private var cachedKey: String = ""
     @Volatile private var cached: Any? = null
+    /** 早退缓存键（配置代次 + 开关 + 主题商店状态），命中就不再解析任何 JSON。 */
+    @Volatile private var cachedEarlyKey: String = ""
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    /**
+     * 零分配快路径判据（2026-12-14 第二轮）。
+     *
+     * 真机稳态数据：`GarbManager#getCurGarb` / `getGarbWithNightMode` 每 10 秒各被调
+     * ~200 次，我们自己每次仍要花 0.4~0.6ms。原早退路径每次都要读 3 个 Prefs 键 +
+     * **拼一段 `"g<gen>#true#false"` 字符串**再比较 —— 在每帧路径上就是纯浪费。
+     *
+     * 现在：所有会改变结果的写入口（[Prefs.write] / [Prefs.applyBatch] /
+     * [Prefs.applyImportedPrefs]）都会 `bumpGeneration()`，所以**只看代次**即可判定
+     * 缓存是否有效。命中时成本 = 2 次 volatile 读。
+     */
+    @Volatile private var fastGen: Long = Long.MIN_VALUE
+
+    /** 上次在该代次下判定为「没有自定义主题」（直接返回 null，不解析）。 */
+    @Volatile private var fastNull: Boolean = false
+
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         garbCls = runCatching { Class.forName(GARB_CLASS, false, cl) }.getOrNull()
         val jsonCls = runCatching { Class.forName(FASTJSON, false, cl) }.getOrNull()
         if (garbCls == null || jsonCls == null) {
@@ -82,7 +100,7 @@ internal object GarbHookFeature {
     }
 
     /** 钩 `GarbWatcher.onChanged(Garb)`：把分发给界面的 Garb 换掉。 */
-    private fun hookWatcher(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun hookWatcher(xp: IHookBridge, cl: ClassLoader): Int {
         val cls = runCatching {
             Class.forName("com.bilibili.lib.ui.garb.GarbWatcher", false, cl)
         }.getOrNull() ?: return 0
@@ -94,7 +112,7 @@ internal object GarbHookFeature {
         }.getOrNull() ?: return 0
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE + 3, "watcher#onChanged"))
                 .intercept { chain ->
                     val mine = runCatching { override(Prefs.appContext) }.getOrNull()
@@ -110,7 +128,7 @@ internal object GarbHookFeature {
     }
 
     /** 钩换肤广播接收器：把 Intent 里的 `key_garb_data` 换成我们那份。 */
-    private fun hookReceiver(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun hookReceiver(xp: IHookBridge, cl: ClassLoader): Int {
         val cls = runCatching {
             Class.forName("tv.danmaku.bili.ui.garb.j\$h", false, cl)
         }.getOrNull() ?: return 0
@@ -121,7 +139,7 @@ internal object GarbHookFeature {
         }.getOrNull() ?: return 0
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE + 2, "receiver#onReceive"))
                 .intercept { chain ->
                     runCatching {
@@ -139,7 +157,7 @@ internal object GarbHookFeature {
     }
 
     /** 钩「设置当前装扮」的方法：把入参 Garb 换掉。 */
-    private fun hookSetters(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun hookSetters(xp: IHookBridge, cl: ClassLoader): Int {
         val store = runCatching { Class.forName(STORE, false, cl) }.getOrNull() ?: return 0
         val target = garbCls ?: return 0
         var n = 0
@@ -150,7 +168,7 @@ internal object GarbHookFeature {
             val sig = "setter#" + m.name + "/" + m.parameterCount
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE + 1, sig))
                     .intercept { chain ->
                         val mine = runCatching { override(Prefs.appContext) }.getOrNull()
@@ -171,7 +189,7 @@ internal object GarbHookFeature {
     }
 
     /** 钩一个类里所有返回 Garb 的方法。 */
-    private fun hookClass(xp: XposedInterface, cl: ClassLoader, className: String): Int {
+    private fun hookClass(xp: IHookBridge, cl: ClassLoader, className: String): Int {
         val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: return 0
         val target = runCatching { Class.forName(GARB_CLASS, false, cl) }.getOrNull() ?: return 0
         var n = 0
@@ -180,7 +198,7 @@ internal object GarbHookFeature {
             val sig = className + "#" + m.name + "/" + m.parameterCount
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, sig))
                     .intercept { chain ->
                         val original = chain.proceed()
@@ -202,7 +220,7 @@ internal object GarbHookFeature {
      * `com.bilibili.lib.ui.garb.GarbManager`；旧钩点全部 MISS 时界面仍读服务端 Garb，
      * 表现就是「应用主题后过一会儿又还原」。
      */
-    private fun hookGarbManager(xp: XposedInterface, cl: ClassLoader): Int {
+    private fun hookGarbManager(xp: IHookBridge, cl: ClassLoader): Int {
         val cls = runCatching {
             Class.forName("com.bilibili.lib.ui.garb.GarbManager", false, cl)
         }.getOrNull() ?: return 0
@@ -214,7 +232,7 @@ internal object GarbHookFeature {
             val sig = "GarbManager#" + m.name + "/" + m.parameterCount
             val ok = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE + 4, sig))
                     .intercept { chain ->
                         val original = chain.proceed()
@@ -282,9 +300,32 @@ internal object GarbHookFeature {
 
     private fun override(ctx: Context?): Any? {
         if (storeForegroundNow()) return null
+        // ★★ 2026-12-14 第二轮：零分配快路径（命中 = 1 次 Long 比较 + 最多 1 次 volatile 读）。
+        //   ⚠️ 只在 Zygisk 模式启用：那条路上所有配置写入都经过 Prefs.write /
+        //   applyBatch / applyImportedPrefs（三处都会 bumpGeneration）。LSPosed 模式的
+        //   配置走框架的 RemotePreferences，写入不经过我们的 bump —— 用代次判缓存会
+        //   出现「改了开关不生效」，所以那种模式下一律走原来的 key 比较。
+        val gen = Prefs.generation
+        if (com.bilipnp.app.zygisk.RuntimeEnv.active && gen == fastGen) {
+            if (fastNull) return null
+            cached?.let { return it }
+        }
         val skinOn = Prefs.bool(Prefs.K_ROAM_SKIN)
         val colorOn = GarbColorOverride.active()
-        if (!skinOn && !colorOn) return null
+        if (!skinOn && !colorOn) {
+            fastGen = gen
+            fastNull = true
+            return null
+        }
+        // ★ 2026-12-14 性能修复：原来缓存检查在**所有昂贵操作之后** ——
+        //   每次都要读 `Prefs.string(theme_garb)`（大字符串）、`GarbColorOverride.apply`
+        //   再 `ensureContrast`（各解析一遍 JSON）。真机热点统计：
+        //   `GarbManager#getCurGarb` 我们自己 **2.9ms/次 × 167 次**，
+        //   `getGarbWithNightMode` 2.2ms × 149 次。
+        //   现在把缓存键提到最前面：配置代次 + 两个开关决定一切，命中时零解析直接返回。
+        val earlyKey = "g" + gen + "#" + skinOn + "#" + colorOn
+        cached?.let { if (earlyKey == cachedEarlyKey) return it }
+
         val c = ctx ?: Prefs.appContext ?: return null
 
         val fromPrefs = Prefs.string(ThemeApplyFeature.K_ROAM_THEME_GARB)
@@ -334,6 +375,9 @@ internal object GarbHookFeature {
         val name = runCatching { JSONObject(raw).optString("name", "") }.getOrDefault("")
         cached = obj
         cachedKey = key
+        cachedEarlyKey = earlyKey
+        fastGen = gen
+        fastNull = false
         Logger.i(
             TAG,
             "garb_hook: override ok nameLen=" + name.length +

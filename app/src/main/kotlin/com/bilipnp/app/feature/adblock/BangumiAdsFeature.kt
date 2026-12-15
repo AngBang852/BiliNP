@@ -5,7 +5,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.compat.PlayerUniteFix
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -90,7 +90,7 @@ internal object BangumiAdsFeature {
 
     internal fun summary(): String = "清空番剧页面活动投放（保留倒计时配置）"
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!enabled()) {
             register(false, false, "adblock.block_bangumi_ads=false 或总闸关闭（未装钩）")
             return

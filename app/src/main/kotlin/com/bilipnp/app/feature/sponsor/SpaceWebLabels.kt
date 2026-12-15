@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.sponsor
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 
 /**
@@ -21,7 +21,7 @@ internal object SpaceWebLabels {
     private const val SITE = 5
     private val delays = longArrayOf(1200L, 3000L, 6000L)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(HILO_WEBVIEW, false, cl) }.getOrNull() ?: run {
             Logger.i("sponsor", "space web: HiloWebView not found")
             return
@@ -35,7 +35,7 @@ internal object SpaceWebLabels {
             m.isAccessible = true
             runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "space.web#${m.name}${m.parameterCount}"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -60,7 +60,7 @@ internal object SpaceWebLabels {
                 m.isAccessible = true
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, SITE, "space.web.inner#loadUrl"))
                         .intercept { chain ->
                             val r = chain.proceed()
@@ -87,7 +87,7 @@ internal object SpaceWebLabels {
                 m.isAccessible = true
                 runCatching {
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, SITE, "space.web#onPageFinished"))
                         .intercept { chain ->
                             val r = chain.proceed()

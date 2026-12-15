@@ -11,7 +11,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.sponsor.Sponsor921SpaceView
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 
@@ -33,11 +33,11 @@ internal object VideoSpaceControls921 {
     private fun hideCharge() = enabled(Prefs.K_FEAT_COMPAT, Prefs.K_COMPAT_CHARGE_ENTRY)
     internal fun hideSpaceReservation() = enabled(Prefs.K_FEAT_ROAM, Prefs.K_ROAM_SPACE_HIDE_RESERVATION)
 
-    fun install(xp: XposedInterface, cl: ClassLoader, context: Context) {
+    fun install(xp: IHookBridge, cl: ClassLoader, context: Context) {
         fun type(name: String) = Class.forName(name, false, cl)
-        fun arm(name: String, resolve: () -> Method, intercept: (XposedInterface.Chain) -> Any?) {
+        fun arm(name: String, resolve: () -> Method, intercept: (IHookBridge.Chain) -> Any?) {
             val result = runCatching {
-                xp.hook(resolve()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                xp.hook(resolve()).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, name)).intercept { intercept(it) }
             }
             HookRegistry.register(F, SITE, name, result.isSuccess, result.isSuccess,

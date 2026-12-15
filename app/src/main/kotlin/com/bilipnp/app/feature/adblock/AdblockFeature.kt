@@ -9,7 +9,7 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.util.ProtoListFilter
 import com.bilipnp.app.feature.roam.HiddenGateFeature
 import com.bilipnp.app.feature.roam.HomeCardFilter
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 
@@ -82,7 +82,7 @@ object AdblockFeature {
      *    所以这里**不按开关决定装不装**，只在每次调用时读 `roam.purify_splash` —— 顺带让开关免重启生效。
      * 3. **四条路径全装**：见 [SplashAdPaths] 的 dex 证据表（冷启动选片 / 实时策略 / 热启动插屏 / 活动闪屏）。
      */
-    fun installSplash(xp: XposedInterface, cl: ClassLoader) {
+    fun installSplash(xp: IHookBridge, cl: ClassLoader) {
         if (!splashGuard.compareAndSet(false, true)) return
         site0Splash(xp, cl)
         site55ShowStrategy(xp, cl)
@@ -95,7 +95,7 @@ object AdblockFeature {
     private fun purifySplashOn(): Boolean =
         runCatching { Prefs.bool(Prefs.K_ROAM_PURIFY_SPLASH) }.getOrDefault(false)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         // 开屏净化：2026-11-06 起由 [installSplash] 统一装（早装 + 四条路径 + 幂等），
         // 这里只是兜底重试 —— 早装成功时它直接返回，不会重复注册。
         installSplash(xp, cl)
@@ -139,7 +139,7 @@ object AdblockFeature {
      * 上游 `Settings.BlockDmFeedback` + `patches/okhttp/hooks/DmQoeShow.kt`；
      * 实现在 [DmFeedbackFeature]（挂在 moss okhttp 汇聚点上重建响应体）。
      */
-    private fun site41DmFeedback(xp: XposedInterface, cl: ClassLoader) {
+    private fun site41DmFeedback(xp: IHookBridge, cl: ClassLoader) {
         DmFeedbackFeature.install(xp, cl)
     }
 
@@ -150,25 +150,25 @@ object AdblockFeature {
      * 9.21 entryOnly 主进程单独安装「净化搜索结果」的 site11（CM 广告过滤）。
      * 不装整套 AdblockFeature，避免重复 site45/57 钩子。
      */
-    fun installSearchResultClean(xp: XposedInterface, cl: ClassLoader) {
+    fun installSearchResultClean(xp: IHookBridge, cl: ClassLoader) {
     }
 
-    private fun site43SearchPurify(xp: XposedInterface, cl: ClassLoader) {
+    private fun site43SearchPurify(xp: IHookBridge, cl: ClassLoader) {
         SearchPurifyFeature.install(xp, cl)
     }
 
     /** site45：净化搜索页面（okhttp 响应体 JSON 改写，见 [SearchPurifyPageFeature]）。 */
-    private fun site45SearchPurifyPage(xp: XposedInterface, cl: ClassLoader) {
+    private fun site45SearchPurifyPage(xp: IHookBridge, cl: ClassLoader) {
         SearchPurifyPageFeature.install(xp, cl)
     }
 
     /** site46：屏蔽番剧页面广告（okhttp 响应体 JSON 改写，见 [BangumiAdsFeature]）。 */
-    private fun site46BangumiAds(xp: XposedInterface, cl: ClassLoader) {
+    private fun site46BangumiAds(xp: IHookBridge, cl: ClassLoader) {
         BangumiAdsFeature.install(xp, cl)
     }
 
     /** site57-61：净化搜索页面 · 宿主数据面（默认关键词/extra/热搜/发现，见 [SearchPurifyHost]）。 */
-    private fun site57SearchPurifyHost(xp: XposedInterface, cl: ClassLoader) {
+    private fun site57SearchPurifyHost(xp: IHookBridge, cl: ClassLoader) {
         SearchPurifyHost.install(xp, cl)
     }
 
@@ -185,7 +185,7 @@ object AdblockFeature {
     // 因此 `isValid -> false` = 非生日候选全部被剔掉，生日开屏（宿主刻意保留的仪式感）不受影响。
     // ★ 开关在拦截器里现查：早装时 Prefs 还没 init，装钩阶段读不到真实值。
 
-    private fun site0Splash(xp: XposedInterface, cl: ClassLoader) {
+    private fun site0Splash(xp: IHookBridge, cl: ClassLoader) {
         val sig = SplashAdPaths.SIG_VALID
         // ★ 2026-12-13 锚点化试点：候选链在 anchors/anchors.json 里维护
         //   （9.20+ BrandShowInfo#isValid → 7.4 Splash#isValid），解析结果按
@@ -195,7 +195,7 @@ object AdblockFeature {
         val m = r?.method
         val ok = if (m == null) false else runCatching {
             val id = HookRegistry.makeId(F, SplashAdPaths.SITE_SPLASH_VALID, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val on = purifySplashOn()
                     Logger.d("adblock", "splash_model: switch=$on")
@@ -225,14 +225,14 @@ object AdblockFeature {
     // 只把 isValid 置 false ⇒ 冷启动不再选中任何广告片；生日开屏在方法开头（S()→v()）已单独返回，
     // 不走策略分支，所以仍按宿主原逻辑展示。
 
-    private fun site55ShowStrategy(xp: XposedInterface, cl: ClassLoader) {
+    private fun site55ShowStrategy(xp: IHookBridge, cl: ClassLoader) {
         val sig = SplashAdPaths.SIG_STRATEGY
         // ★ 2026-12-13 锚点化：候选链在 anchors/anchors.json（9.20+ SplashShowStrategy#isEmptyAd）。
         val r = AnchorResolver.resolveResult(ANCHOR_SPLASH_STRATEGY, cl)
         val m = r?.method
         val ok = if (m == null) false else runCatching {
             val id = HookRegistry.makeId(F, SplashAdPaths.SITE_SHOW_STRATEGY, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     // 9.20.0：`isEmptyAd()Z` 为 true = 这条策略没有广告 → 冷启动选不中任何广告片。
                     if (SplashAdPaths.shouldBlock(purifySplashOn())) true else chain.proceed()
@@ -263,7 +263,7 @@ object AdblockFeature {
     // 置空 k() ⇒ 热启动插屏再也不拉起；冷启动链路（MainActivityV2/StartupFragmentV2）不受影响，
     // 也不会出现「Activity 起来了但 Fragment 为 null」的崩溃面（我们不动 F/G 的返回值）。
 
-    private fun site56HotSplashLaunch(xp: XposedInterface, cl: ClassLoader) {
+    private fun site56HotSplashLaunch(xp: IHookBridge, cl: ClassLoader) {
         val sig = SplashAdPaths.SIG_HOT_LAUNCH
         val ok = runCatching blk@{
             // 9.20.0：旧的 `ad/z#k(Activity)` 已不存在；改为直接 hook 落地页
@@ -272,11 +272,11 @@ object AdblockFeature {
             val bundle = Class.forName("android.os.Bundle", false, cl)
             val m = c.getDeclaredMethod("onCreate", bundle)
             val id = HookRegistry.makeId(F, SplashAdPaths.SITE_HOT_LAUNCH, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val r = chain.proceed()
                     if (SplashAdPaths.shouldBlock(purifySplashOn())) {
-                        runCatching { (chain.getThisObject() as? android.app.Activity)?.finish() }
+                        runCatching { (chain.thisObject as? android.app.Activity)?.finish() }
                     }
                     r
                 }
@@ -296,7 +296,7 @@ object AdblockFeature {
     //   所以 site0/site55 对它完全无效 —— 这就是「有时还有广告」的第二类来源。
     // 置空 r() ⇒ 活动闪屏永不挂载。品牌启动图（BrandSplashHelper）是另外一条链路，这里不动。
 
-    private fun site57EventSplash(xp: XposedInterface, cl: ClassLoader) {
+    private fun site57EventSplash(xp: IHookBridge, cl: ClassLoader) {
         val sig = SplashAdPaths.SIG_EVENT_SPLASH
         var armed = 0
         runCatching {
@@ -310,7 +310,7 @@ object AdblockFeature {
                     m.parameterTypes[0].name != "androidx.appcompat.app.AppCompatActivity"
                 ) continue
                 val id = HookRegistry.makeId(F, SplashAdPaths.SITE_EVENT_SPLASH, "$sig#$armed")
-                xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                     .intercept { chain ->
                         if (SplashAdPaths.shouldBlock(purifySplashOn())) null else chain.proceed()
                     }
@@ -346,7 +346,7 @@ object AdblockFeature {
     //   （品牌启动页由 `ColdSplashWrapper` / `SplashShellActivity` 挂 `SplashContainerFragment`，
     //     不经过 SplashManager）。
 
-    private fun site58SplashSelect(xp: XposedInterface, cl: ClassLoader) {
+    private fun site58SplashSelect(xp: IHookBridge, cl: ClassLoader) {
         val sig = SplashAdPaths.SIG_SELECT
         // ★ 2026-12-13 锚点化：`a(boolean, SplashSource)` 的重载区分交给锚点的
         //   `paramTypes` + `isStatic`（anchors/anchors.json），不再在这里写反射筛选。
@@ -354,7 +354,7 @@ object AdblockFeature {
         val m = r?.method
         val ok = if (m == null) false else runCatching {
             val id = HookRegistry.makeId(F, SplashAdPaths.SITE_SPLASH_SELECT, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val on = purifySplashOn()
                     // ★ 2026-12-13 真机诊断：冷启动选片可能早于 `Prefs.init`，
@@ -411,7 +411,7 @@ object AdblockFeature {
         return { title -> HomeCardFilter.shouldFilterRelate(title, cfg, regexes) }
     }
 
-    private fun site1RelatesList(xp: XposedInterface, cl: ClassLoader) {
+    private fun site1RelatesList(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$VIEW_REPLY#getRelatesList"
         val promoOn = Prefs.bool(Prefs.K_ADBLOCK_RELATE_PROMO, true)
         val kw = relateTitleFilter()
@@ -435,7 +435,7 @@ object AdblockFeature {
             }.getOrNull() else null
             val m = reply.getDeclaredMethod("getRelatesList")
             val id = HookRegistry.makeId(F, 1, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val r = chain.proceed()
                     if (sweepAll) {
@@ -481,7 +481,7 @@ object AdblockFeature {
 
     // ---- site 2：RelatesFeedReply.getListList 过滤 --------------------------------
 
-    private fun site2RelatesFeedList(xp: XposedInterface, cl: ClassLoader) {
+    private fun site2RelatesFeedList(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$RELATES_FEED_REPLY#getListList"
         val kw = relateTitleFilter()
         val ok = runCatching blk@{
@@ -493,7 +493,7 @@ object AdblockFeature {
             }.getOrNull() else null
             val m = feed.getDeclaredMethod("getListList")
             val id = HookRegistry.makeId(F, 2, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val r = chain.proceed()
                     filterAfter(r) { item ->
@@ -520,7 +520,7 @@ object AdblockFeature {
 
     // ---- site 3：ViewReply 的 CM 常量（4 个方法） ----------------------------------
 
-    private fun site3ViewReplyCm(xp: XposedInterface, cl: ClassLoader) {
+    private fun site3ViewReplyCm(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$VIEW_REPLY#cm-constants"
         var armed = 0
         val errors = mutableListOf<String>()
@@ -560,7 +560,7 @@ object AdblockFeature {
 
     // ---- site 8：播放器上方广告视图折叠（bind 完成后 GONE + 压高度） ------------------
 
-    private fun site8UpperAdViews(xp: XposedInterface, cl: ClassLoader) {
+    private fun site8UpperAdViews(xp: IHookBridge, cl: ClassLoader) {
         val sig = "upper-ad-views"
         // ★ 9.20.0 适配（dexsql dataset-2 实测）：
         //   旧门控 AdAbsView.M() 在新版不存在（AdAbsView 已 Kotlin 化，没有任何无参方法）；
@@ -584,7 +584,7 @@ object AdblockFeature {
                 val holder = Class.forName(cls, false, cl)
                 val m = holder.getDeclaredMethod(name)
                 val id = HookRegistry.makeId(F, 8, "$cls#$name")
-                xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                     .intercept { chain ->
                         val r = chain.proceed()
                         runCatching {
@@ -637,7 +637,7 @@ object AdblockFeature {
 
     // ---- site 9：Pegasus 解析器原始 JSON 入参过滤 -----------------------------------
 
-    private fun site9PegasusParser(xp: XposedInterface, cl: ClassLoader) {
+    private fun site9PegasusParser(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$PEGASUS_PARSER#json-input"
         val ok = runCatching blk@{
             // ★ 2026-11-26 9.20：旧 `com.bilibili.pegasus.api.BaseTMApiParser` 整类消失
@@ -654,7 +654,7 @@ object AdblockFeature {
                 val pts = m.parameterTypes
                 if (pts.size == 1 && pts[0] == arrCls && List::class.java.isAssignableFrom(m.returnType)) {
                     val id = HookRegistry.makeId(F, 9, "${parser.name}#${m.name}(jsonArray)")
-                    xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                    xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                         .intercept { chain ->
                             val src = chain.getArg(0) as? List<*>
                             val filtered = src?.let { filterList(it) { item -> item != null && isJsonAd(item) } }
@@ -695,7 +695,7 @@ object AdblockFeature {
         CommentSite(16, "previewList", "${REPLY_PKG}PreviewListReq", "${REPLY_PKG}PreviewListReply", false),
     )
 
-    private fun siteComments(xp: XposedInterface, cl: ClassLoader) {
+    private fun siteComments(xp: IHookBridge, cl: ClassLoader) {
         // 评论关键词/正则/等级/屏蔽评论区已按用户要求删除；保留 onlyAt/goods/feedback。
         val keywords = emptySet<String>()
         val regexMode = false
@@ -827,7 +827,7 @@ object AdblockFeature {
                     .getOrElse { moss.getDeclaredMethod(p.methodName, req) }
                 val getReplies = replyCls.getDeclaredMethod("getRepliesList")
                 val sig = "${p.methodName}(${p.reqType.substringAfterLast('.')})->${p.replyType.substringAfterLast('.')}"
-                xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, p.site, sig))
                     .intercept { chain ->
                         val r = chain.proceed() ?: return@intercept null
@@ -864,7 +864,7 @@ object AdblockFeature {
                     val m = runCatching { moss.getDeclaredMethod(p.methodName, req, handlerCls) }.getOrNull()
                         ?: continue
                     val sig = "replyMoss-async.${p.methodName}"
-                    xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, 17, sig))
                         .intercept { chain ->
                             val delegate = chain.args.getOrNull(1)
@@ -909,7 +909,7 @@ object AdblockFeature {
     // 锚点实测：ViewReply.hasHonor() 存在于 classes12（dex12_dump.txt 行 968643 起）。
     // 只钩 hasHonor —— proto3 语义下渲染层先判 has 再取 get；把 get 置 null 反而有 NPE 风险。
 
-    private fun site12Honor(xp: XposedInterface, cl: ClassLoader) {
+    private fun site12Honor(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$VIEW_REPLY#hasHonor"
         if (!Prefs.bool(Prefs.K_ADBLOCK_HONOR, true)) {
             HookRegistry.register(F, 12, sig, resolved = true, armed = false, reason = "disabled by config")
@@ -927,7 +927,7 @@ object AdblockFeature {
     // ---- site 13：屏蔽直播预约（哔哩漫游 B 类批1，2026-10-13） ----------------------
     // 锚点实测：ViewReply.hasLiveOrderInfo() + LiveOrderInfo 在 view/v1（classes12）。
 
-    private fun site13LiveOrder(xp: XposedInterface, cl: ClassLoader) {
+    private fun site13LiveOrder(xp: IHookBridge, cl: ClassLoader) {
         val sig = "$VIEW_REPLY#hasLiveOrderInfo"
         if (!Prefs.bool(Prefs.K_ADBLOCK_LIVE_ORDER, true)) {
             HookRegistry.register(F, 13, sig, resolved = true, armed = false, reason = "disabled by config")
@@ -949,7 +949,7 @@ object AdblockFeature {
     //   - 移除视频下方的分集列表：hasUgcSeason -> false（site12 同款 proto3 has+get 语义）
     //   - 移除UP大会员标识：getOwnerExt().getVip().clearLabel()（漫游 remove_up_vip_label）
 
-    private fun site18ViewReplyExtras(xp: XposedInterface, cl: ClassLoader) {
+    private fun site18ViewReplyExtras(xp: IHookBridge, cl: ClassLoader) {
         val guideOn = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_GUIDE, false)
         // 「移除视频下方的分集列表」已按用户要求删除。
         val seasonRaw = false
@@ -983,7 +983,7 @@ object AdblockFeature {
                         Class.forName(likeCustom.returnType.name, false, cl).getDeclaredMethod("clearLikeComment")
                     }.getOrNull()
                     val id = HookRegistry.makeId(F, 18, "$sig#likeCustom")
-                    xp.hook(likeCustom).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                    xp.hook(likeCustom).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                         .intercept { chain ->
                             val r = chain.proceed()
                             if (clearLike != null) runCatching { clearLike.invoke(r) }
@@ -997,7 +997,7 @@ object AdblockFeature {
                         Class.forName(preface.returnType.name, false, cl).getDeclaredMethod("clearBadgeType")
                     }.getOrNull()
                     val id = HookRegistry.makeId(F, 18, "$sig#replyPreface")
-                    xp.hook(preface).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                    xp.hook(preface).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                         .intercept { chain ->
                             val r = chain.proceed()
                             if (clearBadge != null) runCatching { clearBadge.invoke(r) }
@@ -1026,7 +1026,7 @@ object AdblockFeature {
                         vipGetter.returnType.let { Class.forName(it.name, false, cl).getDeclaredMethod("clearLabel") }
                     }.getOrNull() ?: return@vip false
                     val id = HookRegistry.makeId(F, 18, "$sig#upVipLabel")
-                    xp.hook(getOwnerExt).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+                    xp.hook(getOwnerExt).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                         .intercept { chain ->
                             val ext = chain.proceed()
                             val vip = runCatching { vipGetter.invoke(ext) }.getOrNull()
@@ -1052,7 +1052,7 @@ object AdblockFeature {
     // getAppUrlSchema().startsWith("bilibili://search?from=appcommentline_search") 的项。
     // 7.4.0 内部 Map 就是普通 Map，直接按键值前缀删（proto MapField 可变底层表）。
 
-    private fun site19CommentWordSearch(xp: XposedInterface, cl: ClassLoader) {
+    private fun site19CommentWordSearch(xp: IHookBridge, cl: ClassLoader) {
         val sig = "reply.v1.Content#internalGetUrls"
         if (!Prefs.bool(Prefs.K_ADBLOCK_WORD_SEARCH, false)) {
             HookRegistry.register(F, 19, sig, resolved = true, armed = false, reason = "disabled by config")
@@ -1062,7 +1062,7 @@ object AdblockFeature {
             val content = Class.forName("${REPLY_PKG}Content", false, cl)
             val m = content.getDeclaredMethod("internalGetUrls")
             val id = HookRegistry.makeId(F, 19, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val r = chain.proceed()
                     runCatching {
@@ -1087,7 +1087,7 @@ object AdblockFeature {
     // result.getVideoGuide().clearContractCard()。7.4.0 ViewMoss.viewProgress 引用实测在
     // （dump c2/c4/c11/c13）；DmMoss(dm.v1) 7.4.0 无 → 只做 viewProgress 通道。
 
-    private fun site20RemoveCmdDms(xp: XposedInterface, cl: ClassLoader) {
+    private fun site20RemoveCmdDms(xp: IHookBridge, cl: ClassLoader) {
         val viewMoss = "com.bapis.bilibili.app.view.v1.ViewMoss"
         val sig = "$viewMoss#viewProgress"
         val cmdDmsRaw = Prefs.bool(Prefs.K_ADBLOCK_RM_CMD_DMS, false)
@@ -1112,7 +1112,7 @@ object AdblockFeature {
             }
             if (clearDm == null && clearContractCard == null) return@blk false
             val id = HookRegistry.makeId(F, 20, sig)
-            xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val r = chain.proceed() ?: return@intercept null
                     if (clearDm != null) runCatching { clearDm.invoke(r) }
@@ -1138,7 +1138,7 @@ object AdblockFeature {
     // 前两个是入口，后两个是真正弹窗的下一层；四条都 before 跳过，返回 Unit（不是 null，
     // 因为 9.21 的返回类型是 kotlin.Unit，而不是 void）。开关每次调用现查，改完免重启。
 
-    private fun site21BlockUpdate(xp: XposedInterface, cl: ClassLoader) {
+    private fun site21BlockUpdate(xp: IHookBridge, cl: ClassLoader) {
         val helper = "tv.danmaku.bili.update.utils.RuntimeHelper"
         val sig = "$helper#add{InstallCheck,Update}Dialog+show*NextDialog"
         val context = android.content.Context::class.java
@@ -1156,7 +1156,7 @@ object AdblockFeature {
                 val m = cls.getDeclaredMethod(name, *params)
                 m.isAccessible = true
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 21, "$helper#$name"))
                     .intercept { chain ->
                         if (!Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UPDATE, false)) {
@@ -1186,7 +1186,7 @@ object AdblockFeature {
     // ---- 工具 -----------------------------------------------------------------
 
     private inline fun replace(
-        xp: XposedInterface,
+        xp: IHookBridge,
         feature: String,
         site: Int,
         sig: String,
@@ -1194,7 +1194,7 @@ object AdblockFeature {
         crossinline value: () -> Any?,
     ) {
         xp.hook(m)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(feature, site, sig))
             .intercept { value() } // 不调用 proceed：直接替换返回值
     }

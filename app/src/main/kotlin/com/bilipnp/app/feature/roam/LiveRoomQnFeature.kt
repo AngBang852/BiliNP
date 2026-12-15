@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.MossOkHttpBridge
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 import kotlin.math.abs
 
@@ -33,7 +33,7 @@ internal object LiveRoomQnFeature {
 
     internal fun enabled(): Boolean = RoamFeature.enabled() && Prefs.bool(LiveRoomQnPolicy.KEY)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val on = true // 常装钩；开关在 transformUrl/rewrite 里现查，改菜单免重启
         var outcome = OkHttpJsonRewrite.armTransform(
             xp = xp,

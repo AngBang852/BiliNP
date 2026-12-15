@@ -7,7 +7,7 @@ import com.bilipnp.app.core.util.HttpText
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.roam.OkHttpJsonRewrite
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 

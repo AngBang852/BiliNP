@@ -5,7 +5,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.compat.PlayerUniteFix
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -125,7 +125,7 @@ internal object GifReplyFeature {
 
     internal fun summary(): String = "解除评论 GIF 动图上传限制"
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!enabled()) {
             register(false, false, "roam.unlock_gif=false 或总闸关闭（未装钩）")
             return
@@ -145,7 +145,7 @@ internal object GifReplyFeature {
         val bodyCls = runCatching { Class.forName(OKHTTP_RESPONSE_BODY, false, cl) }.getOrNull()
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     val result = chain.proceed() ?: return@intercept null

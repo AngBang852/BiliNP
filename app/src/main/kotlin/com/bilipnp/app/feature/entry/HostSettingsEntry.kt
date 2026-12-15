@@ -11,7 +11,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.ui.nativeui.NativeMenuDialog
 import com.bilipnp.app.feature.entry.menu.MenuKit
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -176,7 +176,7 @@ object HostSettingsEntry {
     private val wiredRvs: MutableMap<View, Any?> = java.util.WeakHashMap()
 
 
-    fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+    fun install(xp: IHookBridge, cl: ClassLoader, appContext: Context) {
         val rootCls = load(ROOT_FRAGMENT, cl)
         val subCls = load(SUBPAGE_FRAGMENT, cl)
         val baseCls = load(BASE_FRAGMENT, cl)
@@ -224,11 +224,11 @@ object HostSettingsEntry {
             resumeArmed = runCatching {
                 val m = rootCls.getDeclaredMethod("onResume")
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_ROOT_RESUME, "$ROOT_FRAGMENT#onResume"))
                     .intercept { chain ->
                         val r = chain.proceed()
-                        runCatching { onRootScreen(chain.thisObject, cl, appContext) }
+                        runCatching { onRootScreen(chain.thisObject!!, cl, appContext) }
                             .onFailure { Logger.w("entry", "resume: ${it.javaClass.simpleName}") }
                         r
                     }
@@ -291,7 +291,7 @@ object HostSettingsEntry {
                 val m = baseCls.getDeclaredMethod("onPreferenceTreeClick", prefCls)
                 if (Modifier.isAbstract(m.modifiers)) error("abstract onPreferenceTreeClick")
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_TREE, "$BASE_FRAGMENT#onPreferenceTreeClick"))
                     .intercept { chain ->
                         val pref = chain.args.firstOrNull()
@@ -320,7 +320,7 @@ object HostSettingsEntry {
                                     map[ARG_FEATURE] = extras.getString(ARG_FEATURE) ?: ""
                                 }
                             }
-                            handled = frag != null && PrefKit.navigate(chain.thisObject, frag, map)
+                            handled = frag != null && PrefKit.navigate(chain.thisObject!!, frag, map)
                         }
                         if (handled) true else chain.proceed()
                     }
@@ -363,11 +363,11 @@ object HostSettingsEntry {
                     .getOrElse { baseCls.getMethod("onResume") }
                 if (Modifier.isAbstract(m.modifiers)) error("abstract onResume")
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_RESUME, "${m.declaringClass.name}#onResume"))
                     .intercept { chain ->
                         val r = chain.proceed()
-                        runCatching { onModulePageResume(chain.thisObject) }
+                        runCatching { onModulePageResume(chain.thisObject!!) }
                             .onFailure {
                                 Logger.w("entry", "resume: re-wire threw ${it.javaClass.simpleName}: ${it.message}")
                             }
@@ -420,7 +420,7 @@ object HostSettingsEntry {
     }
 
     private fun hookPref(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cls: Class<*>,
         siteIndex: Int,
         sig: String,
@@ -429,11 +429,11 @@ object HostSettingsEntry {
         val m = findHookablePrefMethod(cls)
             ?: error("no concrete onCreatePreferences/onCreate on ${cls.name}")
         xp.hook(m)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, siteIndex, sig))
             .intercept { chain ->
                 val r = chain.proceed()
-                runCatching { action(chain.thisObject) }
+                runCatching { action(chain.thisObject!!) }
                     .onFailure { Logger.w("entry", "site$siteIndex action: ${it.javaClass.simpleName}: ${it.message}") }
                 r
             }

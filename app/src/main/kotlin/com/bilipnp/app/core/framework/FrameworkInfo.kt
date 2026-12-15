@@ -4,12 +4,12 @@ package com.bilipnp.app.core.framework
  * 框架信息（运行时探测，不是常量）。
  *
  * 宿主进程里能直接读，因为 `Module` 本身就是 `XposedModule`，而它实现了
- * `XposedInterface`，上面有：
+ * `IHookBridge`，上面有：
  *
  * ```
- * XposedInterface.getFrameworkName()        -> "LSPosed" / "KernelSU" …
- * XposedInterface.getFrameworkVersion()     -> "1.9.3 (7000)"
- * XposedInterface.getApiVersion()           -> 102
+ * IHookBridge.getFrameworkName()        -> "LSPosed" / "KernelSU" …
+ * IHookBridge.getFrameworkVersion()     -> "1.9.3 (7000)"
+ * IHookBridge.getApiVersion()           -> 102
  * ```
  *
  * 因此不需要写死字符串 —— [Module] 在 `onModuleLoaded` 里把框架实例交进来，

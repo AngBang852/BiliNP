@@ -11,8 +11,7 @@ import android.widget.TextView
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 搜索页「移除反馈按钮」（2026-12-02 用户新增）。
  *
@@ -33,7 +32,7 @@ internal object SearchChrome921 {
         Prefs.bool(Prefs.K_MASTER) && Prefs.bool(Prefs.K_FEAT_ADBLOCK) &&
             Prefs.bool(Prefs.K_ADBLOCK_SEARCH_HIDE_FEEDBACK)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, ctx: Context) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, ctx: Context) {
         val app = ctx.applicationContext as? Application
         if (app == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "no application context")

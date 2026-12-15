@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import kotlin.math.roundToInt
 
 /**
@@ -204,7 +204,7 @@ internal object ThemeColorFeature {
         hostFound = true,
     ) + "（键 roam.custom_theme，写 #RRGGBB）"
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         // ★ 2026-11-09 一次性修复：之前把颜色写进 Garb，宿主那份「当前主题」被改成了这个颜色
         //   并落盘，导致主题颜色页所有色块全变同色、其它主题色点了没反应。
         //   这里做一次清场：清掉自定义色 + 关掉自制主题，让宿主回到自己的默认配色。
@@ -257,7 +257,7 @@ internal object ThemeColorFeature {
             val slot = slotOf(name)
             val armed = runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, sig))
                     .intercept { chain ->
                         val arg = (chain.getArg(0) as? Int) ?: 0
@@ -288,7 +288,7 @@ internal object ThemeColorFeature {
         if (primaryGetter != null) {
             runCatching {
                 xp.hook(primaryGetter)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE + 1, "theme.a#a(Context)"))
                     .intercept { chain ->
                         val out = chain.proceed() as? Int ?: 0

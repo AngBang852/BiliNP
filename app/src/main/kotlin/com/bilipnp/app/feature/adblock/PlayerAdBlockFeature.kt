@@ -5,8 +5,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 视频详情页两个播放器广告开关（2026-11-29 用户新增）：
  * - 屏蔽播放器下方广告横幅：`ViewReply.cmUnderPlayer`（`getCmUnderPlayer/hasCmUnderPlayer`）
@@ -32,14 +31,14 @@ internal object PlayerAdBlockFeature {
     private const val MENTIONS_REPLY = "com.bapis.bilibili.app.viewunite.v1.KVideoMentionsReply"
     private const val VIDEO_MENTIONS = "com.bapis.bilibili.app.viewunite.common.KVideoMentions"
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         installUnderPlayer(xp, cl)
         installPauseAd(xp, cl)
         installMentionAd(xp, cl)
     }
 
     /** 移除视频提及广告：视频提及接口的 mentions 列表直接返回空。 */
-    private fun installMentionAd(xp: XposedInterface, cl: ClassLoader) {
+    private fun installMentionAd(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
         for (className in listOf(
             MENTIONS_REPLY, VIDEO_MENTIONS,
@@ -56,7 +55,7 @@ internal object PlayerAdBlockFeature {
                 } ?: return@runCatching
                 getter.isAccessible = true
                 xp.hook(getter)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, 172, "video_mentions#$className"))
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_VIDEO_MENTIONS, false)) {
@@ -75,7 +74,7 @@ internal object PlayerAdBlockFeature {
         if (armed > 0) Logger.i("adblock", "video_mentions hook armed=$armed")
     }
 
-    private fun installUnderPlayer(xp: XposedInterface, cl: ClassLoader) {
+    private fun installUnderPlayer(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
         for (className in listOf(
             VIEW_REPLY, "$VIEW_REPLY\$b",
@@ -92,7 +91,7 @@ internal object PlayerAdBlockFeature {
                     } ?: continue
                     m.isAccessible = true
                     xp.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                         .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#$className#$name"))
                         .intercept { chain ->
                             if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) {
@@ -112,7 +111,7 @@ internal object PlayerAdBlockFeature {
             val show = r?.method ?: return@runCatching
             show.isAccessible = true
             xp.hook(show)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#showAdContainer"))
                 .intercept { chain ->
                     if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) null
@@ -130,7 +129,7 @@ internal object PlayerAdBlockFeature {
                 } ?: continue
                 m.isAccessible = true
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#AdUnderPlayer.$name"))
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_UNDER_PLAYER_BANNER, false)) false
@@ -149,7 +148,7 @@ internal object PlayerAdBlockFeature {
             for (ctor in cls.declaredConstructors) {
                 ctor.isAccessible = true
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#viewCtor${ctor.parameterCount}"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -166,7 +165,7 @@ internal object PlayerAdBlockFeature {
             if (attach != null) {
                 attach.isAccessible = true
                 xp.hook(attach)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_UNDER, "under_player_banner#onAttached"))
                     .intercept { chain ->
                         val r = chain.proceed()
@@ -211,7 +210,7 @@ internal object PlayerAdBlockFeature {
         }
     }
 
-    private fun installPauseAd(xp: XposedInterface, cl: ClassLoader) {
+    private fun installPauseAd(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
         // 只拦截「开始暂停页流程」h0 和展示判定 e0。
         // 不能拦 requestPausedPage 返回 null：9.21 的 PausedPageService.R 会对结果直接 getData()，
@@ -226,7 +225,7 @@ internal object PlayerAdBlockFeature {
                 m.isAccessible = true
                 val id = HookRegistry.makeId(F, SITE_PAUSE, "pause_ad#${m.name}")
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(id)
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_ADBLOCK_BLOCK_PAUSE_AD, false)) {

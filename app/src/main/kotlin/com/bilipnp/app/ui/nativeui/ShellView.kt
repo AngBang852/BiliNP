@@ -239,7 +239,12 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
                 else -> buildPage(target)
             }
             view
-        }.getOrNull()?.also { previewBuilt = target to it } ?: previewPlaceholder(target)
+        }.getOrNull()?.also {
+            previewBuilt = target to it
+            // ★★ 2026-12-15：滑动预览期间就把折射源指向预览页（原来只在 render() 提交后设，
+            //   所以左右滑动时底栏折射一直是旧页画面，到位才变 —— 与 SettingsActivity 同一问题）。
+            dock.setBackdropSource(it)
+        } ?: previewPlaceholder(target)
     }
 
     private fun previewPlaceholder(target: Tabs.Tab): View = FrameLayout(ctx).apply {

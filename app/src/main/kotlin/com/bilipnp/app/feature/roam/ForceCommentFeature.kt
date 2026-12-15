@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 清单行 142「强制开启泰区评论弹幕」的装钩层（site 56）。
  *
@@ -31,7 +30,7 @@ internal object ForceCommentFeature {
 
     internal fun summary(): String = ForceCommentPolicy.describe(enabled(), null)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val sig = ForceCommentPolicy.SIG
         if (!enabled()) {
             register(sig, false, false, GATE_OFF)
@@ -53,7 +52,7 @@ internal object ForceCommentFeature {
         method.isAccessible = true
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, ForceCommentPolicy.SITE, sig))
                 .intercept { chain ->
                     val forced = ForceCommentPolicy.forcedArgs(chain.args)

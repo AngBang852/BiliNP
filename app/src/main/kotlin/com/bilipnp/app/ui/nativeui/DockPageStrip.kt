@@ -56,9 +56,17 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
      */
     private var tmpBuf: Bitmap? = null
     private var pixBuf: IntArray? = null
+    /** 复用 sharp/low 位图（2026-12-15）：每帧只重画内容，不再分配。 */
+    private var sharpBuf: Bitmap? = null
+    private var lowBuf: Bitmap? = null
     private var visits = 0
     private var marks = 0
-    private val update = Runnable { queued=false; if(!paused && !closed) project() }
+    /** 上一次 `project()` 的主线程耗时（ms），用于自适应节流。 */
+    private var lastCost = 0L
+    // ★ 2026-12-15：原来这里还有 `!paused` —— 手指按住时即使排了队也不投影，
+    //   滑动全程折射画面停在上一次（用户：「到位了才变化」）。现在 paused 只在
+    //   request() 里降频，不再阻止 project()。
+    private val update = Runnable { queued=false; if(!closed) project() }
     private val settled = Runnable { request() }
     private val scrolled = ViewTreeObserver.OnScrollChangedListener { request() }
     private val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> request() }
@@ -81,7 +89,23 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         // made refraction disappear for one or more frames on every tab/page switch.
         source=WeakReference(view);view.addOnAttachStateChangeListener(attachment)
         if(view.isAttachedToWindow)observe(view)
-        last=0L;request();dock.postDelayed(settled,250L)
+        // ★★ 2026-12-15 第四轮：真正的问题在这里 ——
+        //   `SwipePagerFrame` 的左右滑动发生在**内容区**，`DockBar` 的 `finger()` 只
+        //   在手指落在底栏上时才会被调用。用户在内容区滑动时 paused 一直是 false，
+        //   帧回调从未启动；滑动靠 translationX 平移，不触发 scroll/layout 监听
+        //   ⇒ 只有 source()/render() 那一刻投影一次，之后整个滑动都不变，松手才变
+        //   （用户原话：「就折射变一次后面不论怎么滑都不变只有松开才变」）。
+        //   现在改成：只要有 source，就每帧看它的 translationX/scrollX/scrollY，
+        //   变了才 request()（自己比较，不靠 paused）。
+        choreographer.removeFrameCallback(ticker)
+        lastFingerprint = Long.MIN_VALUE
+        choreographer.postFrameCallback(ticker)
+        // ★★ 2026-12-15：切页/切 tab 不再等 120ms。原来推迟是为了让切换动画先跑完，
+        //   代价是折射画面要 120ms 后才换成新页 —— 用户反馈「没有实时显示后面的画面」。
+        //   现在投影本身已减负（复用位图），先按 16ms（下一帧）刷新。
+        last=SystemClock.uptimeMillis()+16L
+        queued=true;dock.postDelayed(update,16L)
+        dock.postDelayed(settled,250L)
     }
     private fun contains(group: View, child: View): Boolean {
         var p: View?=child
@@ -96,13 +120,76 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
     private fun stopObserver(){observer?.takeIf{it.isAlive}?.let{
         it.removeOnScrollChangedListener(scrolled);it.removeOnGlobalLayoutListener(globalLayout)
     };observer=null}
-    fun finger(down: Boolean){paused=down;if(!down)request()}
-    fun request(){
-        if(closed || paused || queued || source?.get()==null)return
-        // 135 ms was slow enough to see the refracted text lag behind a scrolling page.
-        queued=true;dock.postDelayed(update,(last+60L-SystemClock.uptimeMillis()).coerceAtLeast(0L))
+    // ★★ 2026-12-15 第三轮：`SwipePagerFrame` 滑动用的是 **translationX**（属性动画），
+    //   不会触发 `ViewTreeObserver.OnScrollChangedListener` —— 所以按住滑动期间
+    //   `request()` 根本没人调，投影停在上一次（用户：「还是没有跟着手指走」）。
+    //   这里在 paused（手指按住）期间挂 Choreographer 帧回调，每帧 request()
+    //   （request 自己有 queued + 间隔节流，不会真的每帧投影）。
+    private val choreographer = android.view.Choreographer.getInstance()
+
+    // 第四轮：每帧看 source 及其祖先链的位置变化（translation/scroll），变了才 request()。
+    // b 站液态底栏的 source 是**内容容器**（CONTENT_ID），滑动发生在它内部的 ViewPager 上
+    // （容器自身 translation/scroll 不变），所以要把祖先链也纳入比较。
+    private var lastFingerprint = Long.MIN_VALUE
+    private val ticker: android.view.Choreographer.FrameCallback =
+        object : android.view.Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                val p = source?.get()
+                if (p == null || closed) return
+                var h = 17L
+                var v: android.view.View? = p
+                var n = 0
+                while (v != null && n < 12) {
+                    h = h * 31 + java.lang.Float.floatToRawIntBits(v.translationX)
+                    h = h * 31 + java.lang.Float.floatToRawIntBits(v.translationY)
+                    h = h * 31 + v.scrollX
+                    h = h * 31 + v.scrollY
+                    v = v.parent as? android.view.View
+                    n++
+                }
+                if (h != lastFingerprint) {
+                    lastFingerprint = h
+                    request()
+                }
+                choreographer.postFrameCallback(this)
+            }
+        }
+    private val frameTick: android.view.Choreographer.FrameCallback =
+        object : android.view.Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (paused && !closed) {
+                    request()
+                    choreographer.postFrameCallback(this)
+                }
+            }
+        }
+
+    fun finger(down: Boolean) {
+        paused = down
+        choreographer.removeFrameCallback(frameTick)
+        if (down) choreographer.postFrameCallback(frameTick)
+        request()
     }
-    fun close(){closed=true;source?.get()?.removeOnAttachStateChangeListener(attachment);source=null;stopObserver()
+    fun request(){
+        if(closed || queued || source?.get()==null)return
+        // ★ 2026-12-14 真机：滑动切换掉帧的主因就是这里——投影跑在主线程，
+        //   `paintView` 最多走 2048 个节点、还要建 Bitmap + 模糊。
+        //   固定 60ms 间隔时，一次投影 >16ms 就会连续掉帧。
+        //   改成**按实测耗时自适应**：投影越贵，间隔越长（滚动时优先保帧率）。
+        // ★★ 2026-12-15：用户反馈「折射没有实时显示后面的画面，有延迟」——
+        //   原来的 60/140/260ms 档位太保守。降到 16/48/120ms（投影本身已复用位图减负）。
+        val interval = when {
+            lastCost > 16L -> 120L
+            lastCost > 8L -> 48L
+            else -> 16L
+        }
+        // ★★ 2026-12-15 第二轮：用户问「左右滑动时底栏折射为什么没变化，到位才变」——
+        //   根因是手指按下期间 `paused=true` 让 request() 直接 return（滑动全程不投影）。
+        //   现在 paused 只把刷新降频到 ≥50ms 一档，不再完全停 —— 滑到哪折射就跟到哪。
+        val eff = if (paused) maxOf(interval, 33L) else interval
+        queued=true;dock.postDelayed(update,(last+eff-SystemClock.uptimeMillis()).coerceAtLeast(0L))
+    }
+    fun close(){closed=true;choreographer.removeFrameCallback(frameTick);choreographer.removeFrameCallback(ticker);source?.get()?.removeOnAttachStateChangeListener(attachment);source=null;stopObserver()
         dock.removeOnLayoutChangeListener(layout);dock.removeCallbacks(update);dock.removeCallbacks(settled);queued=false;publish(null)}
 
     private fun project() {
@@ -110,6 +197,7 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         if(!page.isAttachedToWindow||!dock.isAttachedToWindow||page.windowToken!==dock.windowToken||page.rootView!==dock.rootView||
             page===page.rootView||contains(page,dock)||!page.isShown||dock.width<2||dock.height<2)return
         last=SystemClock.uptimeMillis()
+        val costStart=SystemClock.uptimeMillis()
         try {
             dock.getLocationInWindow(dockLoc)
             val dp=dock.resources.displayMetrics.density
@@ -118,7 +206,13 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
             strip.set(dockLoc[0]-pad,dockLoc[1]-pad,dockLoc[0]+dw+pad,dockLoc[1]+dh+pad)
             val s=minOf(1f,384f/strip.width(),112f/strip.height())
             val w=(strip.width()*s).roundToInt().coerceAtLeast(2);val h=(strip.height()*s).roundToInt().coerceAtLeast(2)
-            val sharp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+            // ★ 2026-12-15：复用位图（原来每帧 createBitmap 两张 → 16ms 刷新时就是
+            //   每秒 120 张 384×112 的分配，GC 抖动明显）。
+            var sharp = sharpBuf
+            if (sharp == null || sharp.isRecycled || sharp.width != w || sharp.height != h) {
+                sharp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                sharpBuf = sharp
+            }
             val c=Canvas(sharp);c.drawColor(UiTheme.sheet(dock.context));c.scale(w.toFloat()/strip.width(),h.toFloat()/strip.height())
             c.translate(-strip.left.toFloat(),-strip.top.toFloat())
             visits=0;marks=0;paintView(c,page,0)
@@ -143,7 +237,13 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
             tmpBitmap.getPixels(pix,0,lw,0,0,lw,lh)
             val radius=(min(lw.toFloat()/strip.width(),lh.toFloat()/strip.height())*dp*7f).roundToInt().coerceIn(1,12)
             val filtered=WallpaperPixels.blur(pix,lw,lh,radius)
-            val low=Bitmap.createBitmap(filtered,lw,lh,Bitmap.Config.ARGB_8888)
+            var low = lowBuf
+            if (low == null || low.isRecycled || low.width != lw || low.height != lh) {
+                low = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888)
+                lowBuf = low
+            }
+            low.setPixels(filtered, 0, lw, 0, 0, lw, lh)
+            lastCost=SystemClock.uptimeMillis()-costStart
             publish(Frame(sharp,low,pad,dw,dh))
             if(!reported||(!reportedInk&&marks>0)){
                 reported=true;if(marks>0)reportedInk=true

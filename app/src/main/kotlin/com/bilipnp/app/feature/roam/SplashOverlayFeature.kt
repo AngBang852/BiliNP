@@ -11,8 +11,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 自定义启动页覆盖层（2026-11-08）。
  *
@@ -42,7 +41,7 @@ internal object SplashOverlayFeature {
     /** 幂等守卫：早装（onPackageLoaded）+ 晚装（RoamFeature）只装一次。 */
     @Volatile private var installed = false
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (installed) return
         installed = true
         loadedAtElapsed = SystemClock.elapsedRealtime()
@@ -62,7 +61,7 @@ internal object SplashOverlayFeature {
         }
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
                     // ★ 2026-11-08 用户：「启动先出现原来的启动图，再出现修改的」——

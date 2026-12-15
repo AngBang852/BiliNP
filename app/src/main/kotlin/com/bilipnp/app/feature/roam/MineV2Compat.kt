@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.adblock.JsonHookFeature
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 9.20's Mine page is the Compose mineV2 page; the old RecyclerView holders no longer exist.
@@ -28,7 +28,16 @@ internal object MineV2Compat {
     private val treeDumped = AtomicBoolean(false)
     private val dumpCount = java.util.concurrent.atomic.AtomicInteger(0)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    /**
+     * 「我的」页整树 dump 开关（2026-12-14 默认关闭）。
+     *
+     * 打开它 = 每次进「我的」页遍历最多 900 个节点、逐节点打一行日志
+     * （实测单次 139ms 的主线程开销，切一次页刷 400+ 行日志）。
+     * 需要重新取证页面结构时改这里；平时必须保持 false。
+     */
+    private const val TREE_DUMP_ENABLED = false
+
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
         runCatching {
             val groupCls = Class.forName(GROUP_CLASS, false, cl)
@@ -40,7 +49,7 @@ internal object MineV2Compat {
             for (f in groupMethods) {
                 val groupIndex = f.parameterTypes.indexOfFirst { it == groupCls }
                 f.isAccessible = true
-                xp.hook(f).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                xp.hook(f).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).intercept { chain ->
                     Logger.i("roam", "mine_v2 group hook ${f.name} group=${chain.getArg(groupIndex)?.javaClass?.simpleName}")
                     val group = chain.getArg(groupIndex)
                     if (group != null) {
@@ -73,7 +82,7 @@ internal object MineV2Compat {
             Logger.i("roam", "mine_v2 compat projector=${projector?.name}")
             if (projector != null) {
                 projector.isAccessible = true
-                xp.hook(projector).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                xp.hook(projector).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).intercept { chain ->
                     val group = chain.getArg(0)
                     if (group != null) {
                         Logger.i("roam", "mine_v2 projector hit")
@@ -104,7 +113,7 @@ internal object MineV2Compat {
             val onCreateView = fragCls.declaredMethods.firstOrNull { it.name == "onCreateView" }
             if (onCreateView != null) {
                 onCreateView.isAccessible = true
-                xp.hook(onCreateView).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                xp.hook(onCreateView).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).intercept { chain ->
                     val result = chain.proceed()
                     Logger.i("roam", "mine_v2 fragment onCreateView $fragName hit view=${result?.javaClass?.name}")
                     result
@@ -113,7 +122,7 @@ internal object MineV2Compat {
             val onViewCreated = fragCls.declaredMethods.firstOrNull { it.name == "onViewCreated" }
             if (onViewCreated != null) {
                 onViewCreated.isAccessible = true
-                xp.hook(onViewCreated).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                xp.hook(onViewCreated).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).intercept { chain ->
                     Logger.i("roam", "mine_v2 fragment onViewCreated $fragName hit")
                     chain.proceed()
                     runCatching { applyMineViewRules(chain.getArg(0) as? android.view.View) }
@@ -126,7 +135,7 @@ internal object MineV2Compat {
             val onResumeFn = fragCls.declaredMethods.firstOrNull { it.name == "onResume" && it.parameterCount == 0 }
             if (onResumeFn != null) {
                 onResumeFn.isAccessible = true
-                xp.hook(onResumeFn).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                xp.hook(onResumeFn).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).intercept { chain ->
                     // 切底栏回来时先做一次（旧列表仍挂着），再 proceed 后做一次（宿主刷新完）。
                     // 这样首帧尽量直接呈现净化后的状态，减少「先变一下」。
                     val frag = chain.thisObject
@@ -150,7 +159,7 @@ internal object MineV2Compat {
             Logger.i("roam", "mine_v2 compat pageCls=${pageCls.name} root=${pageRoot?.name}")
             if (pageRoot != null) {
                 pageRoot.isAccessible = true
-                xp.hook(pageRoot).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                xp.hook(pageRoot).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).intercept { chain ->
                     Logger.i("roam", "mine_v2 page root hit")
                     chain.proceed()
                 }
@@ -160,7 +169,7 @@ internal object MineV2Compat {
                 mm.parameterTypes.any { it.name.contains("VipThemeInfo") }
             }) {
                 m.isAccessible = true
-                xp.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).intercept { chain ->
                     if (MinePurifyFeature.vipBannerOn()) null else chain.proceed()
                 }
                 Logger.i("roam", "mine_v2 compat vipUserFn=${m.name}")
@@ -172,7 +181,7 @@ internal object MineV2Compat {
             Logger.i("roam", "mine_v2 compat vipCls=${vipCls.name} methods=${vipMethods.joinToString(",") { it.name }}")
             for (vipRoot in vipMethods) {
                 vipRoot.isAccessible = true
-                xp.hook(vipRoot).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                xp.hook(vipRoot).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).intercept { chain ->
                     if (MinePurifyFeature.vipBannerOn()) null else chain.proceed()
                 }
             }
@@ -200,7 +209,7 @@ internal object MineV2Compat {
      */
     private val legacyHooked = AtomicBoolean(false)
 
-    private fun hookLegacyUpdate(xp: XposedInterface, cl: ClassLoader) {
+    private fun hookLegacyUpdate(xp: IHookBridge, cl: ClassLoader) {
         if (!legacyHooked.compareAndSet(false, true)) return
         val frag = runCatching {
             Class.forName("tv.danmaku.bili.ui.main2.mine.HomeUserCenterFragment", false, cl)
@@ -217,7 +226,7 @@ internal object MineV2Compat {
         m.isAccessible = true
         runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(com.bilipnp.app.core.framework.HookRegistry.makeId(
                     com.bilipnp.app.core.framework.HookRegistry.FEATURE_ROAM, 158, "mine_old#sg",
                 ))
@@ -382,7 +391,14 @@ internal object MineV2Compat {
         Logger.i("roam", "mine_v2 view rules recycle=${recycle.childCount} tips=${MinePurifyFeature.tipsOn()} vip=${MinePurifyFeature.vipBannerOn()}")
         // ★ 2026-11-28 取证：记录真实视图树与所有 RecyclerView/ComposeView
         //   （页面加载出内容后再 dump，最多两次：冷启动一次、切页一次）。
-        if (recycle.childCount > 0 && dumpCount.get() < 2) {
+        // ★★ 2026-12-14 性能事故修复：`dumpTreeOnce` 是 2026-11-28 的一次性取证
+        //   （把「我的」页整棵视图树打进日志，最多 900 个节点 × 2 次）。它的结论早已拿到
+        //   （9.21 底栏是 View 版 TabHost、我的页是 Compose mineV2），但仍留在生产路径上。
+        //   真机热点统计：`HomeUserCenterFragment#Uf` 我们自己耗时 **139ms/次**，
+        //   其中绝大部分就是这里 —— 900 行日志 × 每行过 6 条脱敏正则 + logcat 写入。
+        //   日志里切一次「我的」页刷 400+ 行 `mine_tree ········` 就是它。
+        //   改成仅在显式开启调试开关时才 dump（默认关闭）。
+        if (TREE_DUMP_ENABLED && recycle.childCount > 0 && dumpCount.get() < 2) {
             treeDumped.set(false)
             dumpTreeOnce(recycle)
         }

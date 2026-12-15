@@ -7,7 +7,7 @@ import com.bilipnp.app.core.util.HttpText
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.roam.OkHttpJsonRewrite
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -443,7 +443,7 @@ internal object SponsorThumbScan {
      *    它是 RecyclerView 自己分发滚动事件的入口，**每次滚动都会调用**，
      *    与监听器列表无关，也不需要构造任何接口实例。
      */
-    internal fun installScrollScan(xp: XposedInterface, cl: ClassLoader): Boolean {
+    internal fun installScrollScan(xp: IHookBridge, cl: ClassLoader): Boolean {
         if (scrollScanArmed) return true
         var armed = 0
         // ★★★ 2026-11-03 修（用户：「后面的卡片半天还是没有标签」）：
@@ -460,7 +460,7 @@ internal object SponsorThumbScan {
                     Integer.TYPE,
                 )
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(
                         HookRegistry.makeId(
                             HookRegistry.FEATURE_SPONSOR, 9,
@@ -480,7 +480,7 @@ internal object SponsorThumbScan {
             val rvCls = Class.forName("androidx.recyclerview.widget.RecyclerView", false, cl)
             val m = rvCls.getDeclaredMethod("dispatchOnScrolled", Integer.TYPE, Integer.TYPE)
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(
                     HookRegistry.makeId(
                         HookRegistry.FEATURE_SPONSOR, 9,
@@ -530,15 +530,21 @@ internal object SponsorThumbScan {
         // ⇒ 现在恢复**节流**（120ms 一次，不是「停下才扫」），但扫描本身已经是便宜的：
         //   稳态 `hit=N walk=0` ≈ 0.4~0.6ms，且首次解析被分片限到每帧 3 张。
         //   这样滑动中标签能跟上，单帧开销也钉得住。
-        val wait = (SCROLL_THROTTLE_MS - (android.os.SystemClock.uptimeMillis() - lastScrollScanAt))
+        // ★ 2026-12-14 性能：切 tab/翻页瞬间宿主自己就在主线程跑切换动画，
+        //   此时插入全 RV 扫描（哪怕 0.4ms）也会叠出大尖峰（dumpsys gfxinfo 实测
+        //   99th=350ms）。markPageSwitch() 后 400ms 内一律推迟到尾部，让动画先跑完。
+        val now = android.os.SystemClock.uptimeMillis()
+        val pageSwitching = lastPageSwitchAt != Long.MIN_VALUE && (now - lastPageSwitchAt) < 400L
+        val wait = (SCROLL_THROTTLE_MS - (now - lastScrollScanAt))
             .coerceAtLeast(0L)
+        val deferred = if (pageSwitching) 400L - (now - lastPageSwitchAt) else 0L
         scrollJobScheduled = true
         v.postDelayed({
             scrollJobScheduled = false
             scrollPendingAt = 0L
             lastScrollScanAt = android.os.SystemClock.uptimeMillis()
             runCatching { rescanThisRecycler(v) }
-        }, wait)
+        }, wait.coerceAtLeast(deferred))
     }
 
     /** 滚动扫描的最小间隔（毫秒）。 */
@@ -601,6 +607,15 @@ internal object SponsorThumbScan {
 
     @Volatile
     internal var lastListAtMs: Long = 0L
+
+    /** 页面/列表内容最近一次变动的时间（切 tab/翻页时刷新，推迟扫描用）。 */
+    @Volatile
+    internal var lastPageSwitchAt: Long = Long.MIN_VALUE
+
+    /** 标记一次页面切换（切 tab / 翻页 / 数据刷新）。 */
+    internal fun markPageSwitch() {
+        lastPageSwitchAt = android.os.SystemClock.uptimeMillis()
+    }
 
     /**
      * RecyclerView 的**反射方法缓存**。
@@ -960,7 +975,7 @@ internal object SponsorThumbScan {
 
     /** 由 `SponsorUi.install` 注入的 hook API 与宿主 ClassLoader（列表扫描用）。 */
     @Volatile
-    internal var hookApi: XposedInterface? = null
+    internal var hookApi: IHookBridge? = null
 
     @Volatile
     internal var hostClassLoader: ClassLoader? = null

@@ -4,7 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -30,13 +30,13 @@ internal object PartFixResumeHub {
     private val consumers = CopyOnWriteArrayList<Consumer>()
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val sig = "android.app.Activity#onResume"
         val ok = runCatching {
             val activity = Class.forName("android.app.Activity", false, cl)
             val onResume = activity.getDeclaredMethod("onResume")
             val id = HookRegistry.makeId(F, SITE, sig)
-            xp.hook(onResume).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+            xp.hook(onResume).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
                 .intercept { chain ->
                     val r = chain.proceed()
                     val act = chain.thisObject

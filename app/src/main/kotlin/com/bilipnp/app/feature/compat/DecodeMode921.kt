@@ -2,7 +2,7 @@ package com.bilipnp.app.feature.compat
 
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -21,7 +21,7 @@ internal object DecodeMode921 {
     // IjkDrmUtils$DrmType.DRM_DEFAULT.getValue() in the verified 9210300 APK.
     private const val CLEAR_DRM_TYPE = 0
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val site = DecodeModePolicy.SITE
         val resolution = runCatching {
             fun type(name: String) = Class.forName(name, false, cl)
@@ -40,7 +40,7 @@ internal object DecodeMode921 {
         val hook = runCatching {
             xp.hook(bindings.setItemOptions)
                 .setId(HookRegistry.makeId(FEATURE, site, SIG))
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .intercept { chain ->
                     if (!CompatFeature.enabled()) chain.proceed()
                     else bindings.withOptions(chain.thisObject, DecodeModePolicy.currentMode()) { chain.proceed() }

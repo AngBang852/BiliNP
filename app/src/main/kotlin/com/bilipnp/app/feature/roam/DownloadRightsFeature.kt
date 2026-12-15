@@ -4,8 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 批次8 · A 区：**下载权限 + 小窗**（上游 `allow_download` / `fix_download` / `allow_mini_play`）。
  *
@@ -60,7 +59,7 @@ internal object DownloadRightsFeature {
     internal fun allowMiniPlayOn(): Boolean = Prefs.bool(Prefs.K_ROAM_ALLOW_MINI_PLAY)
     internal fun mainFuncOn(): Boolean = Prefs.bool(Prefs.K_ROAM_MAIN_FUNC)
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val roamOn = RoamFeature.enabled()
         if (!roamOn || !(allowDownloadOn() || allowMiniPlayOn())) {
             registerBoth(
@@ -87,7 +86,7 @@ internal object DownloadRightsFeature {
     }
 
     /** 番剧季详情的「是否可下载」判定：宿主说不行为假时，开关开着才翻成真。 */
-    private fun installBangumiRights(xp: XposedInterface, cl: ClassLoader) {
+    private fun installBangumiRights(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(UnlockPolicy.BANGUMI_RIGHTS_HELPER, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(
@@ -106,7 +105,7 @@ internal object DownloadRightsFeature {
         }
         runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_BANGUMI, SIG_BANGUMI))
                 .intercept { chain ->
                     val host = chain.proceed() as? Boolean ?: false
@@ -131,7 +130,7 @@ internal object DownloadRightsFeature {
     }
 
     /** UGC 视频详情：`canDownload()` 恒真（开关开时）。 */
-    private fun installUgcRights(xp: XposedInterface, cl: ClassLoader) {
+    private fun installUgcRights(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(UnlockPolicy.UGC_DETAIL_CLASS, false, cl) }.getOrNull()
         if (cls == null) {
             HookRegistry.register(
@@ -150,7 +149,7 @@ internal object DownloadRightsFeature {
         }
         runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_UGC, SIG_UGC))
                 .intercept { chain ->
                     val host = chain.proceed() as? Boolean ?: false
@@ -175,7 +174,7 @@ internal object DownloadRightsFeature {
     }
 
     /** 小窗：`PlayConfig$PlayMenuConfig` 构造时，若类型是 MINIPLAYER 就把可用位改真。 */
-    private fun installMiniPlay(xp: XposedInterface, cl: ClassLoader) {
+    private fun installMiniPlay(xp: IHookBridge, cl: ClassLoader) {
         val typeCls = runCatching { Class.forName(HOST_MENU_TYPE, false, cl) }.getOrNull()
         val configCls = runCatching { Class.forName(HOST_MENU_CONFIG, false, cl) }.getOrNull()
         if (typeCls == null || configCls == null) {
@@ -202,7 +201,7 @@ internal object DownloadRightsFeature {
             val tag = "$SIG_MINI_PLAY/${ctor.parameterCount}"
             runCatching {
                 xp.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_MINI_PLAY, tag))
                     .intercept { chain ->
                         val args = chain.args

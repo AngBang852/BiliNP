@@ -4,7 +4,7 @@ import android.os.SystemClock
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
@@ -263,7 +263,7 @@ internal object AbConfigFeature {
      *
      * 幂等：[installOnce] 守卫，同进程重复调用直接短路。
      */
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!installOnce.compareAndSet(false, true)) {
             Logger.i("adblock", "ab config: install skipped (already ran in this process)")
             return
@@ -377,13 +377,13 @@ internal object AbConfigFeature {
         manager: Class<*>,
         name: String,
         static: Boolean,
-        xp: XposedInterface,
+        xp: IHookBridge,
     ): Boolean = runCatching resolver@{
         val site = if (static) SITE_WATCH_STATIC else SITE_WATCH_INSTANCE
         val sig = if (static) SIG_WATCH_STATIC else SIG_WATCH_INSTANCE
         val target = findConcrete(manager, name, 0, static) ?: return@resolver false
         xp.hook(target)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, site, sig))
             .intercept { chain ->
                 val result = chain.proceed()
@@ -424,7 +424,7 @@ internal object AbConfigFeature {
      * 只按名字 + 参数个数匹配的话，同一个类里形如 `get(String,String)String` 的
      * 字符串型取值器会被抢先命中 —— 那会把布尔定值塞进字符串读取点。
      */
-    private fun hookImpl(impl: Class<*>, xp: XposedInterface): ImplResult {
+    private fun hookImpl(impl: Class<*>, xp: IHookBridge): ImplResult {
         if (!hookedImpls.add(impl)) return ImplResult.ALREADY
         val target = findConcrete(
             impl, M_GET, 2, static = false,
@@ -444,7 +444,7 @@ internal object AbConfigFeature {
         }
         val failure = runCatching {
             xp.hook(target)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_GET, SIG_GET))
                 .intercept { chain -> interceptBool(chain) }
         }.exceptionOrNull()
@@ -491,7 +491,7 @@ internal object AbConfigFeature {
      * `Logger.i("adblock", "ab probe: key=${chain.getArg(0)} def=${chain.getArg(1)?.javaClass?.name}")`
      * 加个去重 Set 与上限即可（探针必须在快路径之前，否则开关一开就再也打不出来）。
      */
-    private fun interceptBool(chain: XposedInterface.Chain): Any? {
+    private fun interceptBool(chain: IHookBridge.Chain): Any? {
         val overrides = currentOverrides()
         if (overrides.isEmpty()) return chain.proceed()
         val decided = decideFor(
@@ -514,7 +514,7 @@ internal object AbConfigFeature {
      * @param site 调用方分配的 site 号（候选表按表顺序固定；运行期新解析到的类顺序取号）。
      * @return true 表示至少挂上一个方法（含「父类那份之前已挂过」）。
      */
-    private fun armBoolLayer(clazz: Class<*>, xp: XposedInterface, site: Int): Boolean {
+    private fun armBoolLayer(clazz: Class<*>, xp: IHookBridge, site: Int): Boolean {
         if (!boolArmedClasses.add(clazz.name)) return true
         val methods = boolTargets(clazz)
         if (methods.isEmpty()) {
@@ -534,7 +534,7 @@ internal object AbConfigFeature {
             }
             val failure = runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, site, sigBoolOf(clazz.name)))
                     .intercept { chain -> interceptBool(chain) }
             }.exceptionOrNull()

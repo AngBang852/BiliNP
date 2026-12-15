@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Field
 
 /**
@@ -56,7 +56,7 @@ internal object BottomTabLiveAvatarFeature {
     private val dbgCtor = java.util.concurrent.atomic.AtomicInteger(0)
     private val dbgDispatch = java.util.concurrent.atomic.AtomicInteger(0)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!guard.compareAndSet(false, true)) return
         // ★ 2026-12-05：不在装钩阶段按开关早退。
         //   早装发生在 `onPackageLoaded`（Prefs 还没 init），读开关只会拿到默认 false；
@@ -104,11 +104,11 @@ internal object BottomTabLiveAvatarFeature {
     @Volatile
     private var lastStrip = 0L
 
-    private fun installViewStrip(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun installViewStrip(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val cls = Class.forName(TAB_HOST_CLASS, false, cl)
         val m = cls.getDeclaredMethod("onAttachedToWindow")
         xp.hook(m)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(F, SITE, "bottom_clean#view"))
             .intercept { chain ->
                 val ret = chain.proceed()
@@ -179,7 +179,7 @@ internal object BottomTabLiveAvatarFeature {
      * 命中时直接替换 `chain.args`：第 2 参（badge）置 null、第 3 参（cover）置 null。
      * 按**参数类型**定位而不是下标 —— 参数顺序被 R8 调整也不会误伤 key。
      */
-    private fun installActionCtor(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun installActionCtor(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val actionCls = Class.forName(ACTION_CLASS, false, cl)
         val bagdeIdx = IntArray(1) { -1 }
         val coverIdx = IntArray(1) { -1 }
@@ -195,7 +195,7 @@ internal object BottomTabLiveAvatarFeature {
         } ?: return false
         ctor.isAccessible = true
         val id = HookRegistry.makeId(F, SITE, "bottom_clean#$ACTION_CLASS.<init>")
-        xp.hook(ctor).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+        xp.hook(ctor).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
             .intercept { chain ->
                 val stripRedDot = Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT)
                 val stripCover = Prefs.bool(Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR)
@@ -240,14 +240,14 @@ internal object BottomTabLiveAvatarFeature {
      * 直接按**字段类型**剥（不认字段名）：`ldd` = 红点、`tlp0` = 头像。
      * 2026-12-05 之前这里按 `"badge"` 找字段，恒 null，从未生效。
      */
-    private fun installDispatch(xp: XposedInterface, cl: ClassLoader): Boolean = runCatching {
+    private fun installDispatch(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val vmCls = Class.forName(VIEW_MODEL_CLASS, false, cl)
         val method = vmCls.methods.firstOrNull {
             it.name == VIEW_MODEL_DISPATCH && it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive
         } ?: return false
         method.isAccessible = true
         val id = HookRegistry.makeId(F, SITE, "bottom_clean#${VIEW_MODEL_CLASS}.${VIEW_MODEL_DISPATCH}")
-        xp.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).setId(id)
+        xp.hook(method).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
             .intercept { chain ->
                 val arg = chain.args.getOrNull(0)
                 // ★ 2026-12-07 诊断：同上，先确认这条兜底钩点有没有被调到。

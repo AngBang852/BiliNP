@@ -5,8 +5,7 @@ import android.os.Build
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 批次5 · 界面美化（哔哩漫游 D 区首批，2026-10-14）。
  *
@@ -52,7 +51,7 @@ internal object RoamUiBeautify {
     internal const val TEENAGERS_DIALOG_METHOD = "t"
     internal const val ON_CREATE = "onCreate"
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         installTeenagersDialog(xp, cl)  // site16
         installDialogBlur(xp)           // site17
         registerSplashMissed()          // 启动图族 MISSED 登记
@@ -61,7 +60,7 @@ internal object RoamUiBeautify {
 
     // ---------------------------------------------------------------- site16
 
-    private fun installTeenagersDialog(xp: XposedInterface, cl: ClassLoader) {
+    private fun installTeenagersDialog(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.teenagers_dialog(teenagersmode.l.Z)"
         var armed = 0
         // ★ 2026-11-22 用户：「杂项里的禁止青少年弹窗未生效」。
@@ -83,7 +82,7 @@ internal object RoamUiBeautify {
             } ?: return@runCatching false
             m.isAccessible = true
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 16, sig))
                 .intercept { chain ->
                     if (RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_TEENAGERS_DIALOG, false)) {
@@ -103,7 +102,7 @@ internal object RoamUiBeautify {
             } ?: return@runCatching false
             m.isAccessible = true
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 16, sig + "#activity"))
                 .intercept { chain ->
                     val r = chain.proceed()
@@ -129,7 +128,7 @@ internal object RoamUiBeautify {
             } ?: return@runCatching false
             m.isAccessible = true
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 16, sig + "#dialog"))
                 .intercept { chain ->
                     if (RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_TEENAGERS_DIALOG, false)) {
@@ -161,13 +160,13 @@ internal object RoamUiBeautify {
     /** dim 联动：视图附着时 0.1，分离恢复 0.6（漫游 Sj 同义）。 */
     internal fun dimAmountFor(attached: Boolean): Float = if (attached) 0.1f else 0.6f
 
-    private fun installDialogBlur(xp: XposedInterface) {
+    private fun installDialogBlur(xp: IHookBridge) {
         val sig = "roam.dialog_blur(Dialog.onStart)"
         val ok = runCatching {
             if (!Prefs.bool(Prefs.K_ROAM_DIALOG_BLUR, false)) return@runCatching false
             val m = android.app.Dialog::class.java.getDeclaredMethod("onStart")
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, 17, sig))
                 .intercept { chain ->
                     val r = chain.proceed()

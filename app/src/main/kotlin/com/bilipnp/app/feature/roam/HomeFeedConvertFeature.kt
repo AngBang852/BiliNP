@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 import android.content.Context
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -157,7 +157,7 @@ internal object HomeFeedConvertFeature {
             .joinToString(",") { it.name }
     private fun callOrNull(target: Any, method: String): Any? =
         runCatching { target.javaClass.getMethod(method).invoke(target) }.getOrNull()
-    internal fun install(xp: XposedInterface, cl: ClassLoader, appContext: Context) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, appContext: Context) {
         var armed = 0
         var resolved = 0
         for (name in CANDIDATES) {
@@ -171,7 +171,7 @@ internal object HomeFeedConvertFeature {
             m.isAccessible = true
             runCatching {
                 xp.hook(m)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "$SIG/$name"))
                     .intercept { chain ->
                         val out = chain.proceed()
@@ -180,7 +180,10 @@ internal object HomeFeedConvertFeature {
                         if (firstCall.compareAndSet(false, true)) {
                             Logger.i("roam", "feed_convert first call: ${out.javaClass.name} via $name")
                         }
-                        val config = HomeFilterConfig.read(appContext)
+                        // ★ 2026-12-14 性能：read + compileRegexes 改成按代次缓存的快照
+                        //   （原来每次调用重读 20+ SP 键 + 重编正则，实测单次 13~15ms）。
+                        val snapshot = HomeFilterConfig.readCached(appContext)
+                        val config = snapshot.config
                         if (!HomeFilterConfig.isConfigured(config)) {
                             if (firstSeen.compareAndSet(false, true)) {
                                 Logger.i("roam", "feed_convert seen: ${out.javaClass.name} (no config, pass-through)")
@@ -188,7 +191,7 @@ internal object HomeFeedConvertFeature {
                             return@intercept out
                         }
                         // ① 结果本身若就是一条 item（有 cardGoto/cardType），按 item 判。
-                        val regexes = HomeFilterConfig.compileRegexes(config)
+                        val regexes = snapshot.regexes
                         val facts = HomeFeedFilterFeature.factsOf(out)
                         if (facts.cardGoto != null || facts.cardType != null || facts.goTo != null) {
                             if (HomeCardFilter.shouldFilter(facts, config, regexes)) {

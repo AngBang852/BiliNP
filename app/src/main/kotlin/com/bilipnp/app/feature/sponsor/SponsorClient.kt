@@ -183,13 +183,17 @@ object SponsorClient {
     /** 单次 GET（不降级）。返回响应体；失败返回 null（是否需要换节点见 [lastFailoverWorthy]）。 */
     private fun getOnce(url: String): String? {
         lastFailoverWorthy = false
-        // 限流：同一进程内串行化，避免短时间内反复触发 429
+        // 限流：同一进程内串行化，避免短时间内反复触发 429。
+        // ★ 2026-12-14 性能修复：原来 `Thread.sleep(wait)` 在 `synchronized(this)` **里面**，
+        //   dvm_lock_sample 实测 bilipnp-video-labels 线程在这个锁上互等 100ms~4s，
+        //   把整条标签拉取流水线堵成串行。改成锁外睡。
+        var wait = 0L
         synchronized(this) {
             val now = System.currentTimeMillis()
-            val wait = MIN_INTERVAL_MS - (now - lastRequestAt)
-            if (wait > 0) runCatching { Thread.sleep(wait) }
-            lastRequestAt = System.currentTimeMillis()
+            wait = MIN_INTERVAL_MS - (now - lastRequestAt)
+            lastRequestAt = now + (if (wait > 0) wait else 0L)
         }
+        if (wait > 0) runCatching { Thread.sleep(wait) }
 
         var conn: HttpURLConnection? = null
         return try {

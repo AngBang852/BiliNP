@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.adblock
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,7 +15,7 @@ internal object P2pUpload921 {
     private val installed = AtomicBoolean(false)
     private val bool = Boolean::class.javaPrimitiveType!!
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
 
         // classes10.dex: IJK pre-init strategy checks and the legacy KMP config provider.
@@ -34,7 +34,7 @@ internal object P2pUpload921 {
         Prefs.bool(Prefs.K_MASTER), Prefs.bool(Prefs.K_FEAT_ROAM), Prefs.bool(Prefs.K_ROAM_DISABLE_P2P_UPLOAD),
     )
 
-    private fun armBooleanGetter(xp: XposedInterface, cl: ClassLoader, owner: String, name: String) {
+    private fun armBooleanGetter(xp: IHookBridge, cl: ClassLoader, owner: String, name: String) {
         arm(xp, cl, owner, name, bool, false, String::class.java, bool) { chain ->
             val key = chain.getArg(0) as? String
             P2pUpload921Policy.ijkOverride(key, P2pUpload921Policy.isIjkUploadKey(key) && enabled())
@@ -42,7 +42,7 @@ internal object P2pUpload921 {
         }
     }
 
-    private fun armUploadSetter(xp: XposedInterface, cl: ClassLoader, owner: String, name: String, static: Boolean) {
+    private fun armUploadSetter(xp: IHookBridge, cl: ClassLoader, owner: String, name: String, static: Boolean) {
         arm(xp, cl, owner, name, Void.TYPE, static, bool) { chain ->
             val requested = chain.getArg(0) == true
             if (requested && !P2pUpload921Policy.liveUploadAllowed(requested, enabled())) {
@@ -54,14 +54,14 @@ internal object P2pUpload921 {
     }
 
     private fun arm(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         owner: String,
         name: String,
         returns: Class<*>,
         static: Boolean,
         vararg params: Class<*>,
-        intercept: (XposedInterface.Chain) -> Any?,
+        intercept: (IHookBridge.Chain) -> Any?,
     ) {
         val sig = "player921.p2p_upload $owner#$name"
         val resolved = runCatching {
@@ -71,7 +71,7 @@ internal object P2pUpload921 {
         }
         val armed = resolved.mapCatching { method ->
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, sig))
                 .intercept { intercept(it) }
         }

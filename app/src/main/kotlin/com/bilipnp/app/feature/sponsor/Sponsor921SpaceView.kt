@@ -9,7 +9,7 @@ import android.webkit.WebView
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.adblock.VideoSpaceControls921
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.ref.WeakReference
 import org.json.JSONObject
 
@@ -36,10 +36,10 @@ internal object Sponsor921SpaceView {
     @Volatile private var installed = false
     private val whitespace = Regex("\\s+")
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val client = Class.forName("com.bilibili.common.hilowebview.client.HiloClient", false, cl)
         val finished = client.getDeclaredMethod("onPageFinished", WebView::class.java, String::class.java)
-        xp.hook(finished).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+        xp.hook(finished).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
             .setId(HookRegistry.makeId(HookRegistry.FEATURE_SPONSOR, SITE, "sponsor.921.space.web"))
             .intercept { chain ->
                 val result = chain.proceed()

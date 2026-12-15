@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -32,7 +32,7 @@ internal object LiveJson921Feature {
 
     private val keysLogged = AtomicBoolean(false)
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val infoCls = runCatching { Class.forName(INFO, false, cl) }.getOrNull()
         if (infoCls == null) {
             HookRegistry.register(F, SITE, SIG, false, false, "$INFO not found")
@@ -46,7 +46,7 @@ internal object LiveJson921Feature {
             } ?: continue
             val ok = runCatching {
                 xp.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE, "$SIG#$className#c"))
                     .intercept { chain ->
                         runCatching { patch(chain.getArg(0)) }

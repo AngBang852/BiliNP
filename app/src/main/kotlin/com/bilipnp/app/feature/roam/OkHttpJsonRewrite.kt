@@ -4,8 +4,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.compat.PlayerUniteFix
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 本模块所有「okhttp 响应体 JSON 改写」项的公共机件（批次16 抽出，批次17 起共用）。
  *
@@ -42,7 +41,7 @@ internal object OkHttpJsonRewrite {
      * @param tag 日志前缀（如 `video json` / `space json`）。
      */
     internal fun arm(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         feature: String,
         site: Int,
@@ -69,7 +68,7 @@ internal object OkHttpJsonRewrite {
 
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(feature, site, sig))
                 .intercept { chain ->
                     val result = chain.proceed() ?: return@intercept null
@@ -186,7 +185,7 @@ internal object OkHttpJsonRewrite {
      * 但长度头会被去掉（与 [arm] 的改写路径同一纪律）。
      */
     internal fun armObserve(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         feature: String,
         site: Int,
@@ -213,7 +212,7 @@ internal object OkHttpJsonRewrite {
 
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(feature, site, sig))
                 .intercept { chain ->
                     val result = chain.proceed() ?: return@intercept null
@@ -246,7 +245,7 @@ internal object OkHttpJsonRewrite {
      * 纪律：`transformUrl` 抛异常或返回 null ⇒ 原样 `chain.proceed()`，绝不让整条请求失败。
      */
     internal fun armTransform(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         feature: String,
         site: Int,
@@ -274,7 +273,7 @@ internal object OkHttpJsonRewrite {
 
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(feature, site, sig))
                 .intercept { chain ->
                     val interceptChain = chain.args.getOrNull(0)
@@ -396,7 +395,7 @@ internal object OkHttpJsonRewrite {
      * okhttp 的 body 不可变，只能造一个新的再挂回 builder。
      */
     internal fun armRequestBody(
-        xp: XposedInterface,
+        xp: IHookBridge,
         cl: ClassLoader,
         feature: String,
         site: Int,
@@ -424,7 +423,7 @@ internal object OkHttpJsonRewrite {
 
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(feature, site, sig))
                 .intercept { chain ->
                     val interceptChain = chain.args.getOrNull(0) ?: return@intercept chain.proceed()

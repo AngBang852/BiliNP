@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.sponsor
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.BvConverter
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
@@ -61,7 +61,7 @@ internal object UniteSponsorPlayer {
         @Volatile var position = -1L
     }
 
-    fun install(xp: XposedInterface, cl: ClassLoader, currentHost: Boolean = false): Boolean = runCatching {
+    fun install(xp: IHookBridge, cl: ClassLoader, currentHost: Boolean = false): Boolean = runCatching {
         fun host(name: String) = Class.forName(name, false, cl)
         val player = host(if (currentHost) "cc02" else PLAYER)
         val resource = host(RESOURCE)
@@ -168,7 +168,7 @@ internal object UniteSponsorPlayer {
         return current.player.get() === player && current.cid == cid && current.bvid == bvid
     }
 
-    private fun hook(xp: XposedInterface, method: Method, key: String) = xp.hook(method)
-        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+    private fun hook(xp: IHookBridge, method: Method, key: String) = xp.hook(method)
+        .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
         .setId(HookRegistry.makeId(F, 7, key))
 }

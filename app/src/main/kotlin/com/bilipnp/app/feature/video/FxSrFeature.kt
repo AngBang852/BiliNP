@@ -5,7 +5,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.roam.RoamFeature
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.util.WeakHashMap
 
 /**
@@ -44,7 +44,7 @@ internal object FxSrFeature {
     private val logged = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var diagCounter = 0
 
-    fun install(xp: XposedInterface, cl: ClassLoader) {
+    fun install(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching {
             Class.forName(SrPolicy.CLASS_EXTERNAL_RENDER, false, cl)
         }.getOrNull()
@@ -70,7 +70,7 @@ internal object FxSrFeature {
         }
         val fail = runCatching {
             xp.hook(draw)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SrPolicy.SITE, SrPolicy.SIG))
                 .intercept { chain -> onDrawFrame(chain) }
         }.exceptionOrNull()
@@ -92,7 +92,7 @@ internal object FxSrFeature {
         }.getOrNull()
         val resetArmed = reset != null && runCatching {
             xp.hook(reset)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SrPolicy.SITE_RESET, SrPolicy.SIG_RESET))
                 .intercept { chain ->
                     val self = chain.thisObject
@@ -123,7 +123,7 @@ internal object FxSrFeature {
         Logger.i(SrPolicy.LOG_TAG, "install: $note")
     }
 
-    private fun onDrawFrame(chain: XposedInterface.Chain): Any? {
+    private fun onDrawFrame(chain: IHookBridge.Chain): Any? {
         val result = chain.proceed()
         if (firstCall.compareAndSet(false, true)) {
             Logger.i(

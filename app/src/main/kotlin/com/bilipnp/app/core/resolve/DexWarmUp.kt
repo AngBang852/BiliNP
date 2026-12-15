@@ -145,6 +145,9 @@ object DexWarmUp {
 
     /** 模块 APK 路径：优先用加载本类的 codeSource，退回 PackageManager。 */
     private fun moduleApkPath(ctx: Context): String? {
+        // ★ Zygisk 模式：模块 dex 由 InMemoryDexClassLoader 加载，codeSource 没有文件路径，
+        //   宿主进程也查不到模块包（包可见性只声明了宿主）——路径只能由 native 侧交过来。
+        com.bilipnp.app.zygisk.RuntimeEnv.moduleApkPath.takeIf { it.isNotEmpty() }?.let { return it }
         runCatching {
             val cs = DexWarmUp::class.java.protectionDomain?.codeSource?.location ?: return@runCatching
             if (cs.protocol == "file") {

@@ -3,8 +3,7 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
-import io.github.libxposed.api.XposedInterface
-
+import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「启用隐藏功能」总闸（site47）：**不装任何钩子**，只登记一条状态。
  *
@@ -36,7 +35,7 @@ internal object HiddenGateFeature {
 
     internal fun summary(): String = HiddenGatePolicy.summary(on()) { Prefs.bool(it) }
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         val hidden = on()
         val detail = "${HiddenGatePolicy.describe(hidden, activeCount())} runtimeBlocked=${activeRuntimeCount()}"
         HookRegistry.register(

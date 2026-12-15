@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
 
 /**
@@ -33,7 +33,7 @@ internal object DmPlayerFeature {
     /** 本批六个 site 的**短**结论（真机复验就认这一行）。 */
     private val statuses = linkedMapOf<Int, String>()
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader, legacyAutoNext: Boolean = true) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader, legacyAutoNext: Boolean = true) {
         statuses.clear()
         armTimeAirborne(xp, cl)
         armOldPanel(xp, cl)
@@ -51,7 +51,7 @@ internal object DmPlayerFeature {
 
     // ---- site 67：时间点空降 --------------------------------------------------------
 
-    private fun armTimeAirborne(xp: XposedInterface, cl: ClassLoader) {
+    private fun armTimeAirborne(xp: IHookBridge, cl: ClassLoader) {
         val site = DmPlayerPolicy.SITE_TIME_AIRBORNE
         val sig = DmPlayerPolicy.SIG_TIME_AIRBORNE
         if (!gate(site, sig, Prefs.K_ROAM_DM_TIME_AIRBORNE)) return
@@ -86,7 +86,7 @@ internal object DmPlayerFeature {
 
     // ---- site 72：恢复旧版弹幕设置面板 ---------------------------------------------
 
-    private fun armOldPanel(xp: XposedInterface, cl: ClassLoader) {
+    private fun armOldPanel(xp: IHookBridge, cl: ClassLoader) {
         val site = DmPlayerPolicy.SITE_OLD_PANEL
         val sig = DmPlayerPolicy.SIG_OLD_PANEL
         if (!gate(site, sig, Prefs.K_ROAM_DM_OLD_PANEL)) return
@@ -111,7 +111,7 @@ internal object DmPlayerFeature {
 
     // ---- site 69：记住无损设置开关状态 ---------------------------------------------
 
-    private fun armLossless(xp: XposedInterface, cl: ClassLoader) {
+    private fun armLossless(xp: IHookBridge, cl: ClassLoader) {
         val site = DmPlayerPolicy.SITE_LOSSLESS
         val sig = DmPlayerPolicy.SIG_LOSSLESS
         if (!gate(site, sig, Prefs.K_ROAM_DM_REMEMBER_LOSSLESS)) return
@@ -142,7 +142,7 @@ internal object DmPlayerFeature {
 
     // ---- site 70：小窗播放时禁止自动连播相关视频 -----------------------------------
 
-    private fun armAutoNext(xp: XposedInterface, cl: ClassLoader) {
+    private fun armAutoNext(xp: IHookBridge, cl: ClassLoader) {
         val site = DmPlayerPolicy.SITE_AUTO_NEXT
         val sig = DmPlayerPolicy.SIG_AUTO_NEXT
         if (!gate(site, sig, Prefs.K_ROAM_DM_NO_AUTO_NEXT)) return
@@ -202,11 +202,11 @@ internal object DmPlayerFeature {
     }
 
     /** 后置改写：先 `proceed()`，再动回包（不阻止原实现执行）。 */
-    private fun arm(xp: XposedInterface, site: Int, sig: String, method: Method, body: (Any?) -> Unit) {
+    private fun arm(xp: IHookBridge, site: Int, sig: String, method: Method, body: (Any?) -> Unit) {
         method.isAccessible = true
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, site, sig))
                 .intercept { chain ->
                     val reply = chain.proceed()

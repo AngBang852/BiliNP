@@ -2,7 +2,7 @@ package com.bilipnp.app.feature.adblock
 
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
-import io.github.libxposed.api.XposedInterface
+import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 
@@ -117,7 +117,7 @@ internal object VipTipFeature {
     internal fun summary(): String =
         "屏蔽开通大会员提示（视频详情页 + 番剧播放器弹窗/专享卡片 + 番剧简介会员条）"
 
-    internal fun install(xp: XposedInterface, cl: ClassLoader) {
+    internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!enabled()) {
             val why = "adblock.rm_vip_tip=false 或总闸关闭（未装钩）"
             register(false, false, why)
@@ -130,7 +130,7 @@ internal object VipTipFeature {
 
     // ------------------------------------------------------------ ① 视频详情页（原有）
 
-    private fun installDetail(xp: XposedInterface, cl: ClassLoader) {
+    private fun installDetail(xp: IHookBridge, cl: ClassLoader) {
         val reply = runCatching { Class.forName(VIEW_REPLY, false, cl) }.getOrNull()
         if (reply == null) {
             register(false, false, "$VIEW_REPLY not found on host")
@@ -143,7 +143,7 @@ internal object VipTipFeature {
         }
         val failure = runCatching {
             xp.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { "" } // 不调 proceed：提示数据源直接置空
         }.exceptionOrNull()
@@ -161,7 +161,7 @@ internal object VipTipFeature {
 
     // ------------------------------------------------------------ ② 番剧播放器（playView sanitize）
 
-    private fun installPgc(xp: XposedInterface, cl: ClassLoader) {
+    private fun installPgc(xp: IHookBridge, cl: ClassLoader) {
         var resolved = false
         var armed = 0
         for (name in PGC_MOSS_CLASSES) {
@@ -180,14 +180,14 @@ internal object VipTipFeature {
         )
     }
 
-    private fun hookPgcSync(xp: XposedInterface, moss: Class<*>, cl: ClassLoader): Int {
+    private fun hookPgcSync(xp: IHookBridge, moss: Class<*>, cl: ClassLoader): Int {
         val m = moss.declaredMethods.firstOrNull {
             it.name == "playView" && it.parameterCount == 1 &&
                 it.returnType.simpleName == "PlayViewReply"
         } ?: return 0
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "$SIG_PGC/sync/${moss.simpleName}"))
                 .intercept { chain ->
                     val official = runCatching { chain.proceed() }.getOrNull()
@@ -201,7 +201,7 @@ internal object VipTipFeature {
      * 异步重载：代理 `MossResponseHandler`，成功回调里把 reply 参数换成清完会员提示的副本；
      * 其它回调（失败/取消等）与未知签名一律原样转发。
      */
-    private fun hookPgcAsync(xp: XposedInterface, moss: Class<*>, cl: ClassLoader): Int {
+    private fun hookPgcAsync(xp: IHookBridge, moss: Class<*>, cl: ClassLoader): Int {
         val m = moss.declaredMethods.firstOrNull {
             it.name == "playView" && it.parameterCount == 2 &&
                 it.parameterTypes[1].isInterface
@@ -212,7 +212,7 @@ internal object VipTipFeature {
         }.getOrNull() ?: return 0
         val ok = runCatching {
             xp.hook(m)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, "$SIG_PGC/async/${moss.simpleName}"))
                 .intercept { chain ->
                     val req = chain.getArg(0)

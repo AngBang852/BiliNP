@@ -160,7 +160,13 @@ class SettingsActivity : Activity() {
             Tabs.Tab.FEATURE -> buildFeaturePage()
             Tabs.Tab.LOG -> previewPlaceholder(target)
         }
-    }.getOrDefault(previewPlaceholder(target)).also { previewPage = target to it }
+    }.getOrDefault(previewPlaceholder(target)).also {
+    previewPage = target to it
+    // ★★ 2026-12-15：滑动预览期间就把折射源指向预览页 —— 原来只在 render() 提交后
+    //   调 dock.setBackdropSource()，所以左右滑动时底栏折射一直是旧页画面，
+    //   切页到位才变化（用户：「滑动切页到位了折射效果才变化」）。
+    dock.setBackdropSource(it)
+}
 
     /** 占位页没有独立状态面；预览产物若只是占位页（SETTING 时 previewAppearance 为空）则照旧重建。 */
     private fun previewIsPlaceholder(target: Tabs.Tab): Boolean =
@@ -196,6 +202,8 @@ class SettingsActivity : Activity() {
 
     /** 滑动预览的页面被手势取消时（未提交）会从视图树移除；此时要么复用到 render，要么关闭。 */
     private fun onPreviewDiscarded(view: View?) {
+        // ★ 2026-12-15：滑动取消 → 折射源回到当前页（buildPreviewPage 已经把源指向预览页）。
+        dock.setBackdropSource(motion.currentView)
         val pending = previewAppearance ?: return
         if (view?.parent != null) return // 页面仍挂在树上（提交路径），render() 会接管
         pending.close()
