@@ -690,20 +690,13 @@ object AdblockFeature {
     )
 
     private fun siteComments(xp: IHookBridge, cl: ClassLoader) {
-    // 评论关键词/正则/等级/屏蔽评论区已删除；保留 onlyAt/goods/feedback。
-        val keywords = emptySet<String>()
-        val regexMode = false
+        // 只保留 onlyAt / goods / feedback 三项评论过滤。
         val onlyAt = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_ONLYAT, false)
-        // 按评论等级过滤已删除。
-        val levelThreshold = 0
-        // 「屏蔽视频评论区」：MainListReq.getType()==1 → 空 MainListReply
-        val blockComment = false
-        // 屏蔽UP主带货评论
         val goods = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_GOODS, false)
         val commentFeedback = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_FEEDBACK, false)
-        val configured = keywords.isNotEmpty() || onlyAt || levelThreshold > 0 || goods || commentFeedback
+        val configured = onlyAt || goods || commentFeedback
 
-        if (!configured && !blockComment) {
+        if (!configured) {
             for (p in COMMENT_SITES) {
                 HookRegistry.register(F, p.site, p.methodName, resolved = true, armed = false,
                     reason = "no filter configured")
@@ -718,11 +711,8 @@ object AdblockFeature {
             val moss = Class.forName(REPLY_MOSS, false, cl)
             val replyInfoCls = Class.forName("${REPLY_PKG}ReplyInfo", false, cl)
             val contentCls = Class.forName("${REPLY_PKG}Content", false, cl)
-            val memberCls = Class.forName("${REPLY_PKG}Member", false, cl)
             val getContent = replyInfoCls.getDeclaredMethod("getContent")
             val getMessage = contentCls.getDeclaredMethod("getMessage")
-            val getMember = runCatching { replyInfoCls.getDeclaredMethod("getMember") }.getOrNull()
-            val getLevel = runCatching { memberCls.getDeclaredMethod("getLevel") }.getOrNull()
 
             // goodsPrefetchedCache）与 appUrlSchema。宿主 7.4.0 上这些字段名未经 dex 证实，
             // 故**每一环都 runCatching**：拿不到就退化成「只按正文里的带货短链判定」，
@@ -777,34 +767,11 @@ object AdblockFeature {
             val pred: (Any?) -> Boolean = { item ->
                 runCatching {
                     val text = getMessage.invoke(getContent.invoke(item)) as? String
-                    if (CommentFilter.matchesKeyword(text, keywords, regexMode)) return@runCatching true
                     if (onlyAt && CommentFilter.isOnlyAtMessage(text)) return@runCatching true
                     if (goods && CommentFilter.isGoodsComment(text, goodsProbes(item))) return@runCatching true
-                    val lvl = if (getMember != null && getLevel != null) {
-                        val member = getMember.invoke(item) ?: return@runCatching false
-                        (getLevel.invoke(member) as? Long) ?: -1L
-                    } else -1L
-                    CommentFilter.isBelowLevel(lvl, levelThreshold)
+                    false
                 }.getOrDefault(false)
             }
-
-            // getType 判定：proto3 下优先 getTypeValue，getType 枚举 ordinal 兜底
-            val mainReqCls = Class.forName(COMMENT_SITES[0].reqType, false, cl)
-            val getType = runCatching { mainReqCls.getDeclaredMethod("getType") }.getOrNull()
-            val getTypeValue = runCatching { mainReqCls.getDeclaredMethod("getTypeValue") }.getOrNull()
-            fun isMainType(req: Any?): Boolean = runCatching {
-                val v = getTypeValue?.invoke(req)
-                when {
-                    v is Number -> v.toInt() == 1
-                    v != null -> false
-                    else -> (getType?.invoke(req) as? Enum<*>)?.ordinal == 1
-                }
-            }.getOrDefault(false)
-            // 空 MainListReply：proto-lite 公有无参构造，渲染层得到全新空回复列表
-            val emptyReply = runCatching {
-                val replyCls = Class.forName(COMMENT_SITES[0].replyType, false, cl)
-                replyCls.getDeclaredConstructor().also { it.isAccessible = true }
-            }.getOrNull()
 
             for (p in COMMENT_SITES) {
                 val req = Class.forName(p.reqType, false, cl)
@@ -821,11 +788,6 @@ object AdblockFeature {
                     .setId(HookRegistry.makeId(F, p.site, sig))
                     .intercept { chain ->
                         val r = chain.proceed() ?: return@intercept null
-                        if (p.alsoTop && blockComment && isMainType(chain.getArg(0))) {
-                            // 屏蔽评论区：直接换空 MainListReply（新建实例，不 in-place）
-                            val empty = emptyReply?.newInstance()
-                            if (empty != null) return@intercept empty
-                        }
                         var msg: Any = refilterProtoList(r, getReplies, "clearReplies", "addAllReplies", pred) ?: r
                         if (p.alsoTop) {
                             val getTop = runCatching { msg.javaClass.getDeclaredMethod("getTopRepliesList") }.getOrNull()
@@ -837,8 +799,7 @@ object AdblockFeature {
                         msg
                     }
                 HookRegistry.register(F, p.site, sig, resolved = true, armed = true,
-                    reason = "comment list filtered (kw=${keywords.size}, onlyAt=$onlyAt, level>=$levelThreshold, regex=$regexMode" +
-                        (if (blockComment && p.alsoTop) ", block_comment=main(type=1)" else "") +
+                    reason = "comment list filtered (onlyAt=$onlyAt" +
                         (if (goods) ", goods=true(urlsMap=${urlsGetter != null})" else "") +
                         (if (commentFeedback) ", comment_feedback=true" else "") + ")")
             }

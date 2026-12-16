@@ -28,9 +28,6 @@ import com.bilipnp.app.ui.nativeui.UiNode
  *
  * ## 2026-12-13
  *
- * 1. **删除「允许联网获取片段」开关** —— 不联网本来就取不到片段，开关多余。
- *    `Prefs.K_SPONSOR_NET` 键保留（老配置导入不炸），但**不再被任何代码读取**，
- *    所有原门控点已改成「恒允许」。见 `docs/2026-12-13_空降助手菜单重组.md`。
  * 2. 「跳过行为 / 分类 / 提示与显示 / 账号与统计」四组从**平铺卡片**改成**独立子页**，
  *    主页只留一行入口 —— 原来一屏塞 20+ 行，找一项要滚半天。
  * 3. 「UP 主白名单」从主页移进**跳过行为**子页（它本就是跳过行为的约束条件）。
@@ -198,7 +195,6 @@ internal object SponsorMenu {
                 ) { Prefs.putLocal(Prefs.K_SPONSOR_SKIP_BTN_DURATION, it) },
             )
             it(MenuKit.switchRow(ctx, cl, Prefs.K_SPONSOR_NOTIFY_SKIPPED, "跳过后提示", "自动跳过成功时弹出「已跳过：…」"))
-            it(MenuKit.switchRow(ctx, cl, Prefs.K_SPONSOR_NOTIFY_FOUND, "发现片段提示", "进入视频检测到片段时弹一次汇总"))
             it(
                 MenuKit.switchRow(
                     ctx, cl, Prefs.K_SPONSOR_NOTIFY_ERROR, "请求失败提示",

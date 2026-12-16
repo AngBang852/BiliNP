@@ -3,7 +3,6 @@ package com.bilipnp.app.feature.entry.menu
 import android.content.Context
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.feature.entry.PrefKit
-import com.bilipnp.app.feature.roam.BlockColorfulPolicy
 import com.bilipnp.app.feature.roam.TextListAction
 
 /**

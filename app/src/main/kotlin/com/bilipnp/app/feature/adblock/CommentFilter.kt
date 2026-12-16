@@ -70,13 +70,6 @@ object CommentFilter {
     /** 正则模式的输入上限（见 [matchesKeyword] 的说明）。 */
     private const val MAX_REGEX_INPUT = 2048
 
-    /**
-     * 等级过滤：作者等级低于阈值即过滤。
-     * [threshold] <= 0 = 关闭；[authorLevel] < 0 表示等级取不到 → 保留（fail-open）。
-     */
-    fun isBelowLevel(authorLevel: Long, threshold: Int): Boolean =
-        threshold > 0 && authorLevel >= 0 && authorLevel < threshold
-
 
     /**
      * 评论里的一个 URL 探测结果（由调用方从 `ReplyInfo.content.urlsMap` 反射读出）。
@@ -115,25 +108,6 @@ object CommentFilter {
         }
         return false
     }
-
-    /** 单条评论是否过滤（关键词 ∪ 只含@ ∪ 等级 ∪ 带货）。 */
-    fun shouldDrop(
-        message: String?,
-        keywords: Set<String>,
-        regexMode: Boolean,
-        onlyAt: Boolean,
-        authorLevel: Long = -1L,
-        levelThreshold: Int = 0,
-        goods: Boolean = false,
-        probes: List<UrlProbe> = emptyList(),
-    ): Boolean {
-        if (matchesKeyword(message, keywords, regexMode)) return true
-        if (onlyAt && isOnlyAtMessage(message)) return true
-        if (isBelowLevel(authorLevel, levelThreshold)) return true
-        if (goods && isGoodsComment(message, probes)) return true
-        return false
-    }
-
 
     /**
      * 里的魔法值：`QoeType` 3 = 氛围反馈弹层。

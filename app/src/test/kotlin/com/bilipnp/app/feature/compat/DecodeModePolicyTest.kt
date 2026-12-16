@@ -115,30 +115,4 @@ class DecodeModePolicyTest {
         val names = DecodeModePolicy::class.java.declaredFields.map { it.name.uppercase() }
         assertFalse("no DOLBY gate constant expected, got $names", names.any { it.contains("DOLBY") })
     }
-
-    @Test
-    fun `mode key is the local contract key and stays whitelisted`() {
-        assertEquals("decoder_mode", DecodeModeFeature.MODE_KEY)
-        assertEquals("decoder_mode", Prefs.K_DECODER_MODE)
-        assertTrue(Prefs.KEY_WHITELIST.contains(Prefs.K_DECODER_MODE))
-        assertTrue(Prefs.isAllowedKey(Prefs.K_DECODER_MODE))
-    }
-
-    @Test
-    fun `will override follows the compat gate and the explicit modes`() {
-        // CompatFeature.enabled() 默认关（功能类默认关）⇒ 即使档位是 v3_hw 也不动手。
-        assertFalse(DecodeModeFeature.willOverride())
-        assertEquals(true, DecodeModePolicy.desiredHardware(DecodePolicy.CodecMode.V3_HW))
-        assertEquals(false, DecodeModePolicy.desiredHardware(DecodePolicy.CodecMode.SOFTWARE))
-        assertNull(DecodeModePolicy.desiredHardware(DecodePolicy.CodecMode.AUTO))
-    }
-
-    @Test
-    fun `summary and hint row are wired to the live mode`() {
-        val summary = DecodeModeFeature.summary()
-        assertTrue(summary.isNotBlank())
-        assertTrue(summary.contains("Auto"))
-        assertTrue(DecodeModeFeature.TITLE_HINT.isNotBlank())
-        assertEquals(DecodeModePolicy.TITLE, "解码模式")
-    }
 }

@@ -18,7 +18,7 @@ class MenuBackupCodecTest {
         val out=ByteArrayOutputStream();ZipOutputStream(out).use { z->for((k,v)in entries){ z.putNextEntry(ZipEntry(k));z.write(v);z.closeEntry() } };return out.toByteArray()
     }
     @Test fun portableFileRoundTripsAllThreeScopesWithoutChangingInput(){
-        val f=mapOf<String,Any>(Prefs.K_MASTER to false,Prefs.K_DECODER_MODE to "v3_hw",Prefs.K_ROAM_SUBTITLE_STYLE_FONT_SIZE to 22,Prefs.K_ROAM_PLAYBACK_SPEED_VALUE to 1.5f.toRawBits().toLong())
+        val f=mapOf<String,Any>(Prefs.K_MASTER to false,Prefs.K_DECODER_MODE to "v3_hw",Prefs.K_SPONSOR_MIN_SECONDS to 5,Prefs.K_ROAM_PLAYBACK_SPEED_VALUE to 1.5f.toRawBits().toLong())
         val nav=mapOf("ui_style" to "miuix","page_motion" to "miuix","dock_mode" to "plain")
         val lists=MenuBackupCodec.export(mapOf(Prefs.K_ADBLOCK_SEARCH_TYPES to "video\nad",Prefs.K_ROAM_HIDE_TOP_TABS to "promo,live"),emptyMap<String,Any>(),emptyMap<String,Any>(),1L,"test")
         assertEquals(2,MenuBackupCodec.read(lists.bytes.inputStream()).features.size)
@@ -34,8 +34,8 @@ class MenuBackupCodecTest {
         val reference=MenuBackupCodec.decode(sample);assertEquals(1,reference.features.size);assertEquals(2,reference.appearance.size);assertEquals(3,reference.navigation.size)
     }
     @Test fun secretsFilenamesFreeTextAndArbitraryRoamKeysCannotBeExportedOrImported(){
-        val privateValues=mapOf<String,Any>(Prefs.K_SPONSOR_PRIVATE_ID to "private-sample", Prefs.K_SPONSOR_USERNAME to "private-sample", Prefs.K_ROAM_ACCESS_KEY to "private-sample",
-            Prefs.K_ROAM_SUBTITLE_STYLE_TYPEFACE to "/private-sample/font", Prefs.K_ADBLOCK_COMMENT_KEYWORDS to "private-sample",
+        val privateValues=mapOf<String,Any>(Prefs.K_SPONSOR_PRIVATE_ID to "private-sample", Prefs.K_SPONSOR_USERNAME to "private-sample", "roam.removed-access-key" to "private-sample",
+            "roam.removed-font-path" to "/private-sample/font", "adblock.removed-keywords" to "private-sample",
             Prefs.K_ROAM_SPLASH_LOGO_URL to "content://private-sample",Prefs.K_SPONSOR_STATS_COUNT to 9001L,"roam.any-unregistered-key" to true)
         val dump=MenuBackupCodec.export(privateValues+mapOf("master" to true), mapOf("other" to "private-sample"), mapOf("other" to "private-sample"),1L,"test")
         val output=dump.bytes.toString(Charsets.UTF_8);assertFalse(output.contains("private-sample"));assertEquals(privateValues.size+2,dump.skipped)

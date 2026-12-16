@@ -26,10 +26,7 @@ enum class RoamToggle(
 ) {
     COMMENT_COPY_ENHANCE("roam.comment_copy_enhance", "长按自由复制", false),
     PLAYBACK_SPEED("roam.playback_speed", "倍速记忆", false),
-    SUBTITLE_SAVE("roam.subtitle_save", "字幕导入与保存", false),
-    HOME_FILTER("roam.home_filter", "首页推荐关键词过滤", false),
     LIVE_FLOAT("roam.live_float", "抑制直播间自动浮窗", false),
-    LIVE_QOE("roam.live_qoe", "抑制直播间 QoE 弹窗", false),
     ;
 
     companion object {

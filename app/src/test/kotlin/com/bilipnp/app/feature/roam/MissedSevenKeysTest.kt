@@ -15,8 +15,6 @@ import org.junit.Test
 class MissedSevenKeysTest {
 
     private val switches = listOf(
-        "roam.revert_live_room_feed" to Prefs.K_ROAM_REVERT_LIVE_ROOM_FEED,
-        "roam.block_colorful_dm" to Prefs.K_ROAM_BLOCK_COLORFUL_DM,
         "roam.splash_force_full" to Prefs.K_ROAM_SPLASH_FORCE_FULL,
         "roam.splash_dark_background" to Prefs.K_ROAM_SPLASH_DARK_BG,
     )
@@ -47,11 +45,5 @@ class MissedSevenKeysTest {
         for ((_, key) in urls) {
             assertTrue(key, Prefs.string(key).isEmpty())
         }
-    }
-
-    @Test
-    fun `the three missed seven policies agree with the keys they read`() {
-        assertTrue(LiveRoomLegacyPolicy.describe(Prefs.bool(Prefs.K_ROAM_REVERT_LIVE_ROOM_FEED)).contains("已关闭"))
-        assertTrue(BlockColorfulPolicy.describe(Prefs.bool(Prefs.K_ROAM_BLOCK_COLORFUL_DM)).contains("已关闭"))
     }
 }

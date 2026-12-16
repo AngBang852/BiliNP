@@ -17,12 +17,11 @@ class RoamSettingsTest {
 
     @Test
     fun `registry has six toggles with stable keys`() {
-        assertEquals(6, RoamSettings.REGISTRY.size)
+        assertEquals(3, RoamSettings.REGISTRY.size)
         assertEquals(
             listOf(
                 "roam.comment_copy_enhance",
-                "roam.playback_speed", "roam.subtitle_save",
-                "roam.home_filter", "roam.live_float", "roam.live_qoe",
+                "roam.playback_speed", "roam.live_float",
             ),
             RoamSettings.REGISTRY.map { it.key },
         )
@@ -82,9 +81,7 @@ class RoamSettingsTest {
     fun `summary lists every toggle`() {
         val s = RoamSettings.summary(RoamToggle.entries.associateWith { false })
         assertEquals(
-            "roam.comment_copy_enhance=false," +
-                "roam.playback_speed=false,roam.subtitle_save=false," +
-                "roam.home_filter=false,roam.live_float=false,roam.live_qoe=false",
+            "roam.comment_copy_enhance=false,roam.playback_speed=false,roam.live_float=false",
             s,
         )
     }

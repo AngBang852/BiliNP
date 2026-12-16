@@ -95,16 +95,6 @@ class DynFilterPolicyTest {
     // ---- 键契约 ---------------------------------------------------------------------
 
     @Test
-    fun `dyn keys are whitelisted with expected defaults`() {
-        assertEquals("roam.dyn.types", Prefs.K_ROAM_DYN_TYPES)
-        assertEquals("roam.dyn.keywords", Prefs.K_ROAM_DYN_KEYWORDS)
-        assertEquals("roam.dyn.regex", Prefs.K_ROAM_DYN_REGEX)
-        for (k in listOf(Prefs.K_ROAM_DYN_TYPES, Prefs.K_ROAM_DYN_KEYWORDS, Prefs.K_ROAM_DYN_REGEX)) {
-            assertTrue("$k 必须在白名单里", Prefs.KEY_WHITELIST.contains(k))
-        }
-    }
-
-    @Test
     fun `removed dyn keys are gone`() {
     // 2026-10-22 除「按类型过滤」「按关键词过滤」外的动态开关整块删除。
         val removed = listOf(
@@ -128,27 +118,6 @@ class DynFilterPolicyTest {
     // ---- 区间过滤（照「首页 → 过滤推荐内容」铺开，2026-10-22） -------------------------
 
     @Test
-    fun `range keys follow home filter shape`() {
-        assertEquals("roam.dyn.dur_filter", DynFilterPolicy.KEY_DUR_FILTER)
-        assertEquals("roam.dyn.dur_range", DynFilterPolicy.KEY_DUR_RANGE)
-        assertEquals("roam.dyn.play_filter", DynFilterPolicy.KEY_PLAY_FILTER)
-        assertEquals("roam.dyn.play_range", DynFilterPolicy.KEY_PLAY_RANGE)
-        assertEquals("roam.dyn.comment_filter", DynFilterPolicy.KEY_COMMENT_FILTER)
-        assertEquals("roam.dyn.comment_range", DynFilterPolicy.KEY_COMMENT_RANGE)
-        assertEquals("roam.dyn.like_filter", DynFilterPolicy.KEY_LIKE_FILTER)
-        assertEquals("roam.dyn.like_range", DynFilterPolicy.KEY_LIKE_RANGE)
-        assertEquals("roam.dyn.types_enabled", DynFilterPolicy.KEY_TYPES_ENABLED)
-        // 三道区间按「时长 / 播放量 / 评论数」的顺序，与判定取值顺序一致
-        assertEquals(
-            listOf(
-                DynFilterPolicy.KEY_DUR_FILTER, DynFilterPolicy.KEY_PLAY_FILTER,
-                DynFilterPolicy.KEY_COMMENT_FILTER, DynFilterPolicy.KEY_LIKE_FILTER,
-            ),
-            DynFilterPolicy.RANGE_KEYS.map { it.first },
-        )
-    }
-
-    @Test
     fun `range filter drops values outside and keeps unknowns`() {
         val ranges = listOf(
             HomeRangeFilter.parse("60-600"), // 时长 60~600 秒
@@ -167,16 +136,6 @@ class DynFilterPolicyTest {
         assertFalse(DynFilterPolicy.shouldFilterByRange(listOf(-1L, -1L, -1L, -1L), ranges))
         // 三道全不限 → 永不过滤
         assertFalse(DynFilterPolicy.shouldFilterByRange(listOf(1L, 1L, 1L, 1L), listOf(null, null, null, null)))
-    }
-
-    @Test
-    fun `new dyn keys are whitelisted with sane defaults`() {
-    // 关键词四组是**子页四个输入项**（2026-10-22 按关键词过滤不带开关）
-        assertTrue(Prefs.KEY_WHITELIST.contains(DynFilterPolicy.KEY_TYPES_ENABLED))
-        for ((switchKey, rangeKey, _) in DynFilterPolicy.RANGE_KEYS) {
-            assertTrue("$switchKey 必须在白名单", Prefs.KEY_WHITELIST.contains(switchKey))
-            assertTrue("$rangeKey 必须在白名单", Prefs.KEY_WHITELIST.contains(rangeKey))
-        }
     }
 
     @Test
@@ -228,14 +187,4 @@ class DynFilterPolicyTest {
         assertTrue(DynFilterPolicy.shouldFilterByKeywords(rules, null, null, null, "原神4.0版本"))
     }
 
-    @Test
-    fun `four keyword keys are whitelisted`() {
-        for (k in DynFilterPolicy.KEYWORD_KEYS) {
-            assertTrue("$k 必须在白名单", Prefs.KEY_WHITELIST.contains(k))
-        }
-        assertEquals(
-            listOf("roam.dyn.keywords", "roam.dyn.up", "roam.dyn.uid", "roam.dyn.topic"),
-            DynFilterPolicy.KEYWORD_KEYS,
-        )
-    }
 }

@@ -100,12 +100,10 @@ class PlayerExperienceTest {
     @Test
     fun prefsKeys_newBatch4() {
         assertEquals("roam.danmaku.weight", Prefs.K_ROAM_DANMAKU_WEIGHT)
-        assertEquals("roam.player.no_longpress_speed", Prefs.K_ROAM_PLAYER_NO_LONGPRESS)
         assertEquals("roam.player.fake_multiwindow", Prefs.K_ROAM_PLAYER_FAKE_MULTIWINDOW)
         assertEquals("roam.live.double_pause", Prefs.K_ROAM_LIVE_DOUBLE_PAUSE)
         assertEquals("roam.live.no_switch", Prefs.K_ROAM_LIVE_NO_SWITCH)
         assertTrue(Prefs.K_ROAM_DANMAKU_WEIGHT.startsWith(Prefs.K_ROAM_PREFIX))
-        assertTrue(Prefs.K_ROAM_PLAYER_NO_LONGPRESS.startsWith(Prefs.K_ROAM_PREFIX))
         assertTrue(Prefs.K_ROAM_LIVE_NO_SWITCH.startsWith(Prefs.K_ROAM_PREFIX))
     }
 }

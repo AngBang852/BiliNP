@@ -293,7 +293,3 @@ internal class WallpaperSurface(ctx: Context, val themeOnly: Boolean = false) : 
     }
 }
 
-/** Retained for older one-page entry points; the main shell uses WallpaperSurface. */
-internal object AppBackground {
-    fun draw(ctx: Context): android.graphics.drawable.Drawable = UiTheme.pageBackground(ctx)
-}

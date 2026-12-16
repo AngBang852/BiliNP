@@ -64,33 +64,7 @@ class CommentFilterTest {
 
     // ---- 等级 ----
 
-    @Test
-    fun `level filter drops below threshold`() {
-        assertTrue(CommentFilter.isBelowLevel(1L, 3))
-        assertTrue(CommentFilter.isBelowLevel(0L, 3))
-        assertFalse(CommentFilter.isBelowLevel(3L, 3)) // 等于阈值保留
-        assertFalse(CommentFilter.isBelowLevel(4L, 3))
-    }
-
-    @Test
-    fun `level filter disabled or unknown level keeps comment`() {
-        assertFalse(CommentFilter.isBelowLevel(0L, 0)) // 关闭
-        assertFalse(CommentFilter.isBelowLevel(-1L, 3)) // 取不到等级 → fail-open
-    }
-
     // ---- 组合 ----
-
-    @Test
-    fun `shouldDrop combines all three filters`() {
-        val kws = setOf("代刷")
-        assertTrue(CommentFilter.shouldDrop("低价代刷", kws, false, false))
-        assertTrue(CommentFilter.shouldDrop("@某人", kws, false, true))
-        assertTrue(CommentFilter.shouldDrop("内容", kws, false, false, authorLevel = 1, levelThreshold = 3))
-        // 全关时正常评论不过滤
-        assertFalse(CommentFilter.shouldDrop("正常内容", emptySet(), false, false, authorLevel = 6, levelThreshold = 0))
-        // 判定冲突时任一命中即过滤
-        assertTrue(CommentFilter.shouldDrop("@某人 代刷", kws, false, true))
-    }
 
 
     private fun probe(
@@ -145,14 +119,6 @@ class CommentFilterTest {
         )
         assertFalse(CommentFilter.isGoodsComment(null, emptyList()))
         assertFalse(CommentFilter.isGoodsComment("", emptyList()))
-    }
-
-    @Test
-    fun `shouldDrop honours goods switch`() {
-        val p = listOf(probe(hasExtra = true, item = 7L))
-        assertTrue(CommentFilter.shouldDrop("好物", emptySet(), false, false, goods = true, probes = p))
-        assertFalse(CommentFilter.shouldDrop("好物", emptySet(), false, false, goods = false, probes = p))
-        assertFalse(CommentFilter.shouldDrop("好物", emptySet(), false, false, goods = true, probes = emptyList()))
     }
 
 

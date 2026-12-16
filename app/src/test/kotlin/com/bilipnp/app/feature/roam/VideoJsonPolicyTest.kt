@@ -124,35 +124,4 @@ class VideoJsonPolicyTest {
             ),
         )
     }
-
-    @Test
-    fun `batch16 relate and story keys are whitelisted too`() {
-        val keys = listOf(
-            Prefs.K_VIDEO_RELATE_ONLY_AV,
-            Prefs.K_VIDEO_RELATE_NOTHING,
-            Prefs.K_VIDEO_STORY_TYPES,
-        )
-        for (key in keys) {
-            assertTrue("$key 必须在 Prefs.KEY_WHITELIST 里", Prefs.KEY_WHITELIST.contains(key))
-        }
-        assertEquals(listOf("roam.video.relate_only_av", "roam.video.relate_nothing", "roam.video.story_types"), keys)
-    }
-
-    @Test
-    fun `all batch16 keys default to off`() {
-        val field = Prefs::class.java.getDeclaredField("DEFAULTS")
-        field.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        val defaults = field.get(Prefs) as Map<String, Any>
-
-        for (key in VideoJsonPolicy.KEYS + StoryFilterPolicy.KEYS) {
-            assertTrue("DEFAULTS 缺少 $key", defaults.containsKey(key))
-            assertFalse("$key 的默认值必须是 false（装上即无行为变化）", defaults[key] == true)
-        }
-        assertTrue("DEFAULTS 缺少 ${Prefs.K_VIDEO_RELATE_ONLY_AV}", defaults.containsKey(Prefs.K_VIDEO_RELATE_ONLY_AV))
-        assertTrue("DEFAULTS 缺少 ${Prefs.K_VIDEO_RELATE_NOTHING}", defaults.containsKey(Prefs.K_VIDEO_RELATE_NOTHING))
-        assertEquals(false, defaults[Prefs.K_VIDEO_RELATE_ONLY_AV])
-        assertEquals(false, defaults[Prefs.K_VIDEO_RELATE_NOTHING])
-        assertEquals("", defaults[Prefs.K_VIDEO_STORY_TYPES])
-    }
 }

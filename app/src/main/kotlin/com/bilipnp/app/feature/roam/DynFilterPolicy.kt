@@ -53,47 +53,6 @@ internal object DynFilterPolicy {
 
     // 键（与「首页 → 过滤推荐内容」同构，2026-10-22 沿用） --------------------
 
-    /** 键（与「首页 → 过滤推荐内容」同构，2026-10-22 沿用） -------------------- */
-
-    /** 按类型过滤的**开关**（对应首页 `roam.home.types_enabled`）：关 = 保留勾选但不参与过滤。 */
-    const val KEY_TYPES_ENABLED = "roam.dyn.types_enabled"
-
-    /**
-     * 「按关键词过滤」子页的四个键（ `FilterDynamicByKeywordFragment` 四组逐条对齐）：
-     * 内容 / UP主名 / UID / 话题。
-     */
-    const val KEY_CONTENT = "roam.dyn.keywords"
-    const val KEY_UP = "roam.dyn.up"
-    const val KEY_UID = "roam.dyn.uid"
-    const val KEY_TOPIC = "roam.dyn.topic"
-
-    /** 四个关键词键（菜单摘要与判定共用一份顺序）。 */
-    val KEYWORD_KEYS: List<String> = listOf(KEY_CONTENT, KEY_UP, KEY_UID, KEY_TOPIC)
-
-    /** 按时长过滤（秒）：开关 + 区间。 */
-    const val KEY_DUR_FILTER = "roam.dyn.dur_filter"
-    const val KEY_DUR_RANGE = "roam.dyn.dur_range"
-
-    /** 按播放量过滤：开关 + 区间。 */
-    const val KEY_PLAY_FILTER = "roam.dyn.play_filter"
-    const val KEY_PLAY_RANGE = "roam.dyn.play_range"
-
-    /** 按评论数过滤：开关 + 区间。 */
-    const val KEY_COMMENT_FILTER = "roam.dyn.comment_filter"
-    const val KEY_COMMENT_RANGE = "roam.dyn.comment_range"
-
-    /** 按点赞数过滤：开关 + 区间。 */
-    const val KEY_LIKE_FILTER = "roam.dyn.like_filter"
-    const val KEY_LIKE_RANGE = "roam.dyn.like_range"
-
-    /** 三道区间开关的「键 → 区间键」映射（菜单与判定共用一份）。 */
-    val RANGE_KEYS: List<Triple<String, String, String>> = listOf(
-        Triple(KEY_DUR_FILTER, KEY_DUR_RANGE, "时长（秒）"),
-        Triple(KEY_PLAY_FILTER, KEY_PLAY_RANGE, "播放量"),
-        Triple(KEY_COMMENT_FILTER, KEY_COMMENT_RANGE, "评论数"),
-        Triple(KEY_LIKE_FILTER, KEY_LIKE_RANGE, "点赞数"),
-    )
-
     /** 编号 → 名称（菜单摘要用；未知编号返回 null）。 */
     fun labelOf(value: Int): String? {
         val i = TYPE_VALUES.indexOf(value)

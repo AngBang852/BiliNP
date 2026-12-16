@@ -23,28 +23,13 @@ internal object MenuBackupCodec {
         "dock_mode" to setOf("glass","docked","hidden","blur","plain"))
     data class Data(val features: Map<String,Any>, val appearance: Map<String,Any>, val navigation: Map<String,Any>, val skipped: Int)
     data class Export(val bytes: ByteArray, val included: Int, val skipped: Int)
-    private val numericText = Regex("-?[0-9]{1,4}(?:[.][0-9]{1,3})?")
-    private val interval = Regex("[0-9]{0,7}-[0-9]{0,7}")
-    private val color = Regex("#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
-    private val colorPrefs = setOf(Prefs.K_ROAM_SUBTITLE_STYLE_FILL_COLOR, Prefs.K_ROAM_SUBTITLE_STYLE_STROKE_COLOR)
-    private val rangePrefs = setOf(Prefs.K_ROAM_DYN_DUR_RANGE,Prefs.K_ROAM_DYN_PLAY_RANGE,Prefs.K_ROAM_DYN_COMMENT_RANGE,Prefs.K_ROAM_DYN_LIKE_RANGE)
-    private val intRanges = mapOf(Prefs.K_SPONSOR_MIN_SECONDS to 0..3600, Prefs.K_ROAM_DANMAKU_WEIGHT to 0..10,
-        Prefs.K_ROAM_TEXT_FOLD_COMMENT_MAX_LINES to 0..1000, Prefs.K_ROAM_TEXT_FOLD_DYN_MAX_LINES to 0..1000,
-        Prefs.K_ROAM_TEXT_FOLD_DYN_LINES_TO_ALL to 0..1000, Prefs.K_ROAM_DOWNLOAD_THREAD_COUNT to 1..64,
-        Prefs.K_ROAM_SUBTITLE_STYLE_FONT_SIZE to 0..96, Prefs.K_ROAM_SUBTITLE_STYLE_FONT_SIZE_LAND to 0..96,
-        Prefs.K_ROAM_SUBTITLE_STYLE_OFFSET_DP to -100..100)
-    private val textNumbers = mapOf(Prefs.K_ROAM_QN_HALF to 0.0..127.0, Prefs.K_ROAM_QN_FULL_WIFI to 0.0..127.0,
-        Prefs.K_ROAM_QN_FULL_MOBILE to 0.0..127.0, Prefs.K_ROAM_QN_MINI to 0.0..127.0,
-        Prefs.K_ROAM_LONG_PRESS_SPEED to 0.0..10.0, Prefs.K_ROAM_PLAYBACK_SPEED_DEFAULT to 0.0..5.0,
-        Prefs.K_ROAM_DISPLAY_SCALE to 0.0..8.0, Prefs.K_ROAM_COVER_RATIO to 0.0..10.0, Prefs.K_ADBLOCK_COMMENT_LEVEL to 0.0..6.0,
-        Prefs.K_ROAM_SUBTITLE_STYLE_STROKE_WIDTH to 0.0..80.0, Prefs.K_ROAM_SUBTITLE_STYLE_SHADOW_RADIUS to 0.0..80.0)
+    private val intRanges = mapOf(Prefs.K_SPONSOR_MIN_SECONDS to 0..3600, Prefs.K_ROAM_DANMAKU_WEIGHT to 0..10)
     private val cats = setOf("sponsor","selfpromo","interaction","intro","outro","preview","filler","padding","music_offtopic","jumpscare","poi_highlight","exclusive_access")
     // Only closed, public choice vocabularies. Unlike free-form keyword/UID lists these cannot
     // encode an account name, secret, custom endpoint, JSON blob or a device-local file.
     private val tokenSets = mapOf(
         Prefs.K_ADBLOCK_SEARCH_TYPES to setOf("hot_banner","video","related_search","game","user","ad","comic","channel","bangumi","subject","collection","article","twitter","live","ketang"),
         Prefs.K_ROAM_LIVE_PURIFY_TYPES to setOf("follow","wishlist","banner","gift_star","combo"),
-        Prefs.K_ROAM_DYN_TYPES to (1..26).map(Int::toString).toSet(),
         Prefs.K_ROAM_HIDE_TOP_TABS to setOf("live","promo","hottopic","bangumi","movie","korea","新征程","other_tabs"),
     )
     private fun presetList(k:String,v:Any?):String? {
@@ -58,7 +43,6 @@ internal object MenuBackupCodec {
     }
     private val categoryModes = setOf("AUTO_SKIP","MANUAL_SKIP","SHOW_OVERLAY","DISABLED")
     private val enums = mapOf(Prefs.K_DECODER_MODE to setOf("auto","v3_hw","software"),
-        Prefs.K_ROAM_SUBTITLE_TRANSLATE to setOf("off","microsoft","google"),
         Prefs.K_SPONSOR_SKIP_BTN_DURATION to setOf("segment","5s","3s"), Prefs.K_SPONSOR_DEFAULT_CATEGORY to cats,
         Prefs.K_ROAM_DRAWER_STYLE to setOf("off","list","button"),
         Prefs.K_ROAM_RELATE_MODE to setOf("off","nothing","only_av"))
@@ -66,8 +50,8 @@ internal object MenuBackupCodec {
     /** Default-deny free text and dynamic data. Never accept an arbitrary roam.* external key, URL,
      * account identifier, arbitrary filter text, cache, asset index, file name, or raw theme JSON. */
     private fun categoryKey(k:String) = k.startsWith(Prefs.K_SPONSOR_MODE_PREFIX) && k.removePrefix(Prefs.K_SPONSOR_MODE_PREFIX) in cats
-    fun portableFeatureKey(k:String):Boolean = k.length <= 128 && !k.startsWith("roam.repo_") && k!=Prefs.K_MAINT_FORCE_RESCAN && (Prefs.declaredBackupSwitch(k) || k in intRanges || k in textNumbers || k in tokenSets ||
-        k in enums || k in rangePrefs || k in colorPrefs || k==Prefs.K_ROAM_PLAYBACK_SPEED_VALUE || categoryKey(k))
+    fun portableFeatureKey(k:String):Boolean = k.length <= 128 && !k.startsWith("roam.repo_") && k!=Prefs.K_MAINT_FORCE_RESCAN && (Prefs.declaredBackupSwitch(k) || k in intRanges || k in tokenSets ||
+        k in enums || k==Prefs.K_ROAM_PLAYBACK_SPEED_VALUE || categoryKey(k))
     private fun featureValue(k:String,v:Any?):Any? {
         if(!portableFeatureKey(k) || !Prefs.isAllowedKey(k) || !Prefs.withinDomain(v)) return null
         return when {
@@ -75,9 +59,6 @@ internal object MenuBackupCodec {
             k in intRanges -> (v as? Int)?.takeIf { it in intRanges.getValue(k) }
             k in tokenSets -> presetList(k,v)
             k in enums -> (v as? String)?.takeIf { it in enums.getValue(k) }
-            k in textNumbers -> (v as? String)?.takeIf { numericText.matches(it) && (it.toDoubleOrNull() inRange textNumbers.getValue(k)) }
-            k in rangePrefs -> (v as? String)?.takeIf { it.isEmpty() || (it!="-" && interval.matches(it)) }
-            k in colorPrefs -> (v as? String)?.takeIf { it.isEmpty() || color.matches(it) }
             categoryKey(k) -> (v as? String)?.takeIf { it in categoryModes }
             k==Prefs.K_ROAM_PLAYBACK_SPEED_VALUE -> {
                 val n=when(v){ is Int->v.toLong();is Long->v;else->return null }
@@ -86,7 +67,6 @@ internal object MenuBackupCodec {
             else -> null
         }
     }
-    private infix fun Double?.inRange(range:ClosedFloatingPointRange<Double>):Boolean = this != null && this in range
     private fun appearanceValue(k:String,v:Any?):Any? {
         if(k=="font")return (v as? Int)?.takeIf { it in 0..2 } // legacy font index
         return when(appearanceTypes[k]){
