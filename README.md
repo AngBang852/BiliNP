@@ -8,17 +8,22 @@
 | --- | --- |
 | 宿主包名 | `tv.danmaku.bili` |
 | 模块包名 | `com.bilipnp.app` |
-| 适配版本 | 9.21.0（`9210300`），arm64-v8a |
 | 模块版本 | 1.4（`11`） |
 | 框架 | libxposed Modern API 102 |
 | SDK | minSdk 27 / targetSdk 35 / compileSdk 36 |
 | 许可 | MIT |
 
+## 适配版本
+
+| 版本 | versionCode | 架构 |
+| --- | --- | --- |
+| 9.21.0 | 9210300 | arm64-v8a |
+
 ## 三种注入方式
 
 | 方式 | 使用步骤 | 是否需要 Root |
 | --- | --- | --- |
-| LSPosed | 安装模块 APK → 在 LSPosed 中启用 → 勾选哔哩哔哩作用域 | 否（需 LSPosed） |
+| LSPosed | 安装模块 APK → 在 LSPosed 中启用 → 勾选哔哩哔哩作用域 | 是（需 LSPosed） |
 | Zygisk | Root 管理器刷入 `out/bilipnp-zygisk.zip` → 重启 | 是 |
 | 免 root 打包 | 模块 App「功能」页 → 选择官方 9.21.0 APK → 开始打包 → 安装补丁版 | 否 |
 
