@@ -2,8 +2,7 @@
 <!--
   空降助手图标（2026-11-01）。
 
-  图形逐字取自上游 `hanydd/BilibiliSponsorBlock` 的
-  `public/icons/PlayerStartIconSponsorBlocker.svg`（GPL-3.0，仅作为图标素材使用）：
+  图形为图标素材（GPL-3.0）：
   一个盾牌里套一个播放三角，语义是「从这里开始标记片段」。
 
   原 SVG 的 viewBox 是 `4 4 80 80`（不是 0 0 80 80），

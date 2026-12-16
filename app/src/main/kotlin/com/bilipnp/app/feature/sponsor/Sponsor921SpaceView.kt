@@ -92,11 +92,10 @@ internal object Sponsor921SpaceView {
         val bvidMap = JSONObject()
         val imageMap = JSONObject()
         if (enabled) {
-            // ★★ 2026-12-13 用户：「空间页的封面标签，刚才只有 1 个标记了，好多都没标记」。
             //
             // 根因：这里原来**只读缓存**（`VideoLabelCache.cachedOnly`），而空间页的 bvid
             // 不经过首页的 `prefetchLabels`（那只预热首页前 8 条），所以除少数碰巧命中过
-            // 的卡之外，其余永远拿不到分类 ⇒ 只标出 1~3 个。
+            // 卡之外，其余永远拿不到分类 ⇒ 只标出 1~3 个。
             //
             // 修法：对可见但没缓存的 bvid **主动触发一次异步拉取**，回调里重渲染；
             // `requested` 去重（失败的也记，避免每次滚动都重试造成请求风暴）。
@@ -211,7 +210,7 @@ internal object Sponsor921SpaceView {
                     }
                 }
                 if (added > 0) { Logger.d("sponsor", "9.21 space visible videos new=$added"); refresh() }
-                // ★★ 2026-12-13 根因修复（用户：「空间页只有 1 个标记，网页正常」）。
+                // ★★ 2026-12-13 根因修复。
                 //
                 // 上面这段只认两种 key：
                 // ① DOM 里 `a[href*="/video/"]` / `[data-bvid]` 的 `BV…`；

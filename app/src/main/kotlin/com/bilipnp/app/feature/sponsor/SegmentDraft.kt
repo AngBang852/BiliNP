@@ -5,7 +5,6 @@ import com.bilipnp.app.core.util.Logger
 /**
  * **播放器底部 4 按钮的提交状态机**（2026-11-01）。
  *
- * 逐条对齐上游 `components/playerButtons/PlayerButtonGroupComponent.tsx` 的显示逻辑：
  *
  * | 按钮 | 什么时候显示 |
  * |---|---|
@@ -15,21 +14,16 @@ import com.bilipnp.app.core.util.Logger
  * | **cancel**（叉号） | 正在标记中（最后一条 `segment` 只有 1 个时间点） |
  * | **start/stop**（盾牌） | **总是**显示；标记中换成 stop 图标 |
  *
- * 上游的交互流程（用户原话「点击下就能直接提交」）：
  * 1. 点 **start** → 记下当前位置为起点（`segment = [t]`，只有 1 个元素 ⇒ 标记中）；
  * 2. 再点 **stop** → 补上终点（`segment = [t1, t2]` ⇒ 一条完整待提交片段）；
  * 3. 点 **upload** → 直接 POST 提交，成功后清空待提交列表；
- * 4. 点 **delete** → 清空待提交列表（上游有 Popconfirm 二次确认）；
  * 5. 点 **cancel** → 只丢弃**当前正在标记**的那一条。
  *
  * ## 本模块的简化（如实记录）
  *
- * - 上游支持**多条**待提交片段（可以先标好几段再一起提交）。本模块**只保留一条**：
  *   简化状态、也符合「点一下就提交」的用法。要扩多条时把 `pending` 改成 List 即可，
  *   本文件的状态判定已经是按 List 语义写的。
- * - 上游 `delete` 有 Popconfirm 二次确认。本模块用 Toast + 直接清空
  *   （移动端点一下就要结果，弹确认框反而慢）；**误删代价只是重标一次**。
- * - 上游有「提交前必须先预览」的硬门（`previewedSegment`）。本模块**不做** ——
  *   手机上没有逐帧预览的交互位置，加了只会让用户卡住提交不了。
  */
 internal object SegmentDraft {
@@ -37,7 +31,6 @@ internal object SegmentDraft {
     /**
      * 一条待提交片段。
      *
-     * [endMs] 为 null = **正在标记中**（只有起点）—— 这正是上游 `segment.length != 2` 的表达。
      */
     data class Draft(val startMs: Long, val endMs: Long?, val category: String) {
         val isOpen: Boolean get() = endMs == null
@@ -95,7 +88,6 @@ internal object SegmentDraft {
         }
     }
 
-    /** 取消**正在标记**的那一条（上游 cancelSegment 语义：只丢当前这条）。 */
     fun cancel(): String {
         val cur = current ?: return "没有正在标记的片段"
         if (!cur.isOpen) return "当前没有正在标记的片段"
@@ -115,19 +107,16 @@ internal object SegmentDraft {
         current = null
     }
 
-    /** 供 UI 判断按钮显隐（与上游 4 个 show 表达式一一对应）。 */
     fun showUpload(): Boolean = hasPending()
 
     fun showDelete(): Boolean {
         val cur = current ?: return false
-        // 上游：size > 1 || (size > 0 && !isCreatingSegment())
         // 本模块只有一条 ⇒ 退化成「有完整草稿才显示」
         return !cur.isOpen
     }
 
     fun showCancel(): Boolean = isMarking()
 
-    /** 至少 1 秒才认为是一条有意义的片段（与上游 `minDuration` 默认 0 不同 —— 防误触）。 */
     const val MIN_DURATION_MS = 1_000L
 
     internal fun formatMs(ms: Long): String {

@@ -27,9 +27,8 @@ internal object MenuKit {
 
     // ---- 子页路由 id（写进 ARG_FEATURE）----------------------------------------
     //
-    // ★ 2026-10-16 用户 m00605 定案：菜单结构与条目名**完全照 上游（哔哩漫游X 整合包）**，
-    //   所以路由 id 直接采用 上游 那 47 个 Preference XML 里的 `android:key`，
-    //   一页对一页、一一可追溯（`上游参考/上游-菜单全清单.txt`）。
+    // 2026-10-16 结论：菜单结构与条目名固定，路由 id 使用各页
+    // Preference XML 里的 `android:key`，一页对一页。
     //   例外只有一个：`PAGE_SPONSOR` 是历史 id（不能改，已存在的 Fragment extras 里写的是它）。
 
     const val PAGE_PLAYER = "customize_player"
@@ -38,7 +37,7 @@ internal object MenuKit {
     const val PAGE_HOME = "customize_home"
     const val PAGE_DYNAMIC = "customize_dynamic"
 
-    /** 「关注页 → 按关键词过滤」子页（2026-10-22：四个关键词组，对齐上游 `FilterDynamicByKeywordFragment`）。 */
+    /** 「关注页 → 按关键词过滤」子页（2026-10-22：四个关键词组）。 */
     const val PAGE_DYN_KEYWORD = "filter_dynamic_by_keyword"
     const val PAGE_MINE = "customize_mine"
     const val PAGE_LIVE = "customize_live_room"
@@ -47,15 +46,14 @@ internal object MenuKit {
     /**
      * 「播放器 → 视频补帧」子页（2026-12-09）。
      *
-     * 不复用上游 key：上游 没有这一项，它是本模块自己的功能，
-     * 用独立 id 才不会与上游将来新增的同名 key 撞车。
+     * 使用独立 key：本模块自有功能，避免与宿主或其他页面的 key 撞车。
      */
     const val PAGE_FX_MEMC = "fx_memc"
 
     /**
      * 「播放器 → 视频超分」子页（2026-12-09）。
      *
-     * 与 [PAGE_FX_MEMC] 同样用独立 key：上游没有这两项，独立 id 才不会撞车。
+     * 与 [PAGE_FX_MEMC] 同样用独立 key，避免撞车。
      */
     const val PAGE_FX_SR = "fx_sr"
     const val PAGE_SPACE = "space"
@@ -72,7 +70,7 @@ internal object MenuKit {
     const val PAGE_SPONSOR_SERVER = "sponsor_server"
 
     /**
-     * 空降助手的四个分组子页（2026-12-13 用户：「新建跳过行为项目，把对应卡片的项目移进去」）。
+     * 空降助手的四个分组子页。
      *
      * 用 `sponsor:` 前缀与「美化」页的 `beauty:` 前缀保持同一套命名法；
      * 与 `PAGE_SPONSOR`（历史 id `"sponsor"`）分开，不影响已存在的 Fragment extras。
@@ -83,16 +81,16 @@ internal object MenuKit {
     const val PAGE_SPONSOR_ACCOUNT = "sponsor:account"
 
     /**
-     * 「美化」页（2026-11-05 用户：「空降助手下面加美化项目，把杂项里的主题和启动图功能移过来」）。
+     * 「美化」页。
      *
      * 纯外观项集中一页：主题色 + 启动图。与「杂项」（跨页零散开关）分开。
      */
     const val PAGE_BEAUTY = "beauty"
 
-    /** 「美化 → 导入主题」子页（2026-11-09 用户：点击改为进入子页）。 */
+    /** 「美化 → 导入主题」子页（2026-11-09 点击改为进入子页）。 */
     const val PAGE_THEME_IMPORT = "beauty:import"
 
-    /** 「美化 → 自定义主题色」子页（2026-11-09 用户：「自定义颜色也要去主题颜色界面设置」）。 */
+    /** 「美化 → 自定义主题色」子页。 */
     const val PAGE_THEME_COLOR = "beauty:color"
 
     /** 「美化 → 本地装扮库」子页（原「装扮库（离线）」，2026-11-09 改名并改子页）。 */
@@ -104,7 +102,7 @@ internal object MenuKit {
     /**
      * 「装扮详情 → 某个部件分类」子页前缀，后接 `item_id:分类`（2026-11-10）。
      *
-     * 用户：「装扮库里点开皮肤……这些条目多张的不单独一个个显示，应该点进去再显示
+     * 「装扮库里点开皮肤……这些条目多张的不单独一个个显示，应该点进去再显示
      * 有几个并显示缩略图和应用和保存按钮，外面就不要应用和保存按钮了」。
      */
     const val PAGE_SKIN_CAT_PREFIX = "beauty:skin_cat:"
@@ -129,12 +127,12 @@ internal object MenuKit {
     /** 美化 → 启动图（启动图 / Logo / 满屏 / 背景色，2026-11-10）。 */
     const val PAGE_SPLASH_HOME = "beauty:splash_home"
 
-    /** 上游 `filter_home`：过滤推荐内容（子页只有两项：按类型 / 按关键词）。 */
+    /** 过滤推荐内容子页（两项：按类型 / 按关键词）。 */
     const val PAGE_HOME_FILTER = "filter_home_recommend"
 
-    /** 「修复分区页」子页（2026-10-20 用户要求：开关 + 两个接口地址收进子页）。 */
+    /** 「修复分区页」子页（2026-10-20 开关 + 两个接口地址收进子页）。 */
     const val PAGE_HOME_FIX_REGION = "fix_region"
-    /** 上游 `filter_home_recommend_by_keyword` 对应的本模块第三级页。 */
+    /** 按关键词过滤的第三级页。 */
     const val PAGE_HOME_FILTER_KEYWORD = "filter_home_recommend_by_keyword"
 
 
@@ -198,7 +196,7 @@ internal object MenuKit {
     /**
      * 「开关 + 输入框」行：右侧开关管「这组是否参与过滤」，行内输入框直接编辑值。
      *
-     * 2026-10-28 用户反馈「按关键词过滤里项目只有开关没有输入框」的修法。
+     * 修法。
      * 旧写法 `switchRowAction`（开关 + 点行弹 AlertDialog）在 WebUI 里**没有节点可承载输入框**，
      * 于是整行退化成纯开关，输入入口丢失。现在改产出 [UiNode.Text]，
      * 宿主内原生渲染与 WebUI 都有输入框；点行弹框仍保留（原生模式下不冲突）。
@@ -234,7 +232,7 @@ internal object MenuKit {
     }
 
     /**
-     * **纯输入框行**（没有开关）——2026-10-31 用户：「设置解析服务器应该为一项点进去有
+     * **纯输入框行**（没有开关）——2026-10-31 「设置解析服务器应该为一项点进去有
      * 大陆、香港、台湾、东南亚的输入框」。
      *
      * 与 [textRow] 的区别：不产出开关键（`enabledKey = null`），输入框就是这一行的全部。
@@ -273,7 +271,6 @@ internal object MenuKit {
      * 同 [textRowPlain]，但输入框是**可拖动高度的多行框**（`UiNode.TextArea` →
      * `ResizableTextArea`，底部带拖拽角标）。
      *
-     * 2026-12-13 用户：「up 主白名单的输入框做成可上下拉动改变输入框大小的样式」——
      * 白名单是「每行一个 mid」的多行文本，单行框只能横着看，改起来很难受。
      */
     fun textAreaRowPlain(
@@ -307,7 +304,6 @@ internal object MenuKit {
     /**
      * 「开关 + 下限/上限两个输入框」行（按时长 / 播放量 / 评论数 / 点赞数过滤）。
      *
-     * 2026-10-28 用户两轮反馈：
      * ① 「过滤推荐内容里的按时长过滤、按播放量过滤、按评论数过滤、按点赞数过滤的输入框呢？」
      * ② 「这些只有一个输入框？」
      * ⇒ 原生版一直是「下限 ～ 上限」两个框（[com.bilipnp.app.feature.entry.RangeRowDecorator]），
@@ -344,7 +340,7 @@ internal object MenuKit {
     }
 
     /**
-     * **字幕预览**行（2026-10-31 用户：「字幕样式里加上字幕预览」）。
+     * **字幕预览**行。
      *
      * 原生产出 [UiNode.SubtitlePreview]（自绘一行示例字幕）；WebUI 用同样字段画一段
      * CSS 预览。宿主模式没有可插的预览控件，退化成一行说明。
@@ -394,7 +390,7 @@ internal object MenuKit {
     }
 
     /**
-     * **开关 + 拖动条**行（2026-10-31 用户：字幕样式里的字号 / 描边宽度 / 位置偏移）。
+     * **开关 + 拖动条**行（2026-10-31 字幕样式里的字号 / 描边宽度 / 位置偏移）。
      *
      * 原生模式产出 [UiNode.Slider]（标题 + 开关 + `SeekBar`）；WebUI 走 `input[type=range]`。
      * 宿主模式（非原生界面）没有滑块可插，退化成档位轮换行 —— 保证老路径不空。
@@ -431,7 +427,7 @@ internal object MenuKit {
     }
 
     /**
-     * **开关 + 颜色**行（2026-10-31 用户：「改成预制几种颜色和色盘选择」）。
+     * **开关 + 颜色**行。
      *
      * 原生模式产出 [UiNode.Color]（预置色块 + 色盘对话框）；WebUI 用色块 + `input[type=color]`。
      * 宿主模式退化成「点行弹颜色输入框」。
@@ -466,7 +462,7 @@ internal object MenuKit {
     /**
      * **勾选列表子页入口**：页面上只有一行（带勾选数摘要），点进去才是勾选项。
      *
-     * 2026-10-28 用户两轮定案：① 勾上即生效、没有开关；② 「点开才是勾选项」。
+     * ① 勾上即生效、没有开关；② 「点开才是勾选项」。
      *
      * 原生模式产出 [UiNode.Nav]（`pageId` 指向子页）；宿主模式仍走点行弹多选对话框。
      */
@@ -502,7 +498,7 @@ internal object MenuKit {
     /** 动态页「按类型过滤」子页。 */
     internal const val PAGE_DYN_TYPES = PAGE_CHECKLIST_PREFIX + "dyn_types"
 
-    /** 直播间「净化直播间浮窗」子页（2026-10-31：上游是多选集合，改成一行入口 + 勾选）。 */
+    /** 直播间「净化直播间浮窗」子页（2026-10-31：一行入口 + 勾选）。 */
     internal const val PAGE_LIVE_PURIFY = PAGE_CHECKLIST_PREFIX + "live_purify"
 
     /** 用户空间页「需要屏蔽的元素」子页（2026-10-31：从文本输入改成勾选 25 项）。 */
@@ -560,7 +556,7 @@ internal object MenuKit {
 
 
     /**
-     * **圆点单选子页**（2026-10-31 用户两轮定案）。
+     * **圆点单选子页**。
      *
      * 第一轮：「清晰度选择、翻译服务提供商、播放速度都要为圆点选择和我的页页面样式要统一」。
      * 第二轮：「清晰度选项怎么都铺开了？？放子页啊」——14 个档位平铺在播放器页太长。
@@ -647,7 +643,7 @@ internal object MenuKit {
      * 开关行 + **行点击动作**：右侧开关照常写配置，点行的其它位置执行 [onRowClick]。
      *
      * 用于「按类型过滤」这类「有一个开关 + 点行打开多选弹窗」的行
-     * （用户 2026-10-20：「按类型过滤还有>没有开关」→ 给它补开关、去掉 > 的语义）。
+     * （→ 给它补开关、去掉 > 的语义）。
      */
     fun switchRowAction(
         ctx: Context, cl: ClassLoader, key: String, title: String, summary: String,
@@ -835,23 +831,21 @@ internal object MenuKit {
     }
 
     /**
-     * 把整页的小字统一对齐到上游 上游（用户 m01075-1：「有说明小字的也按照漫游X来」）。
+     * 把整页的小字统一应用 [ENTRY_SUMMARY] 中的摘要文本。
      *
-     * 逐行读 `getTitle()`，命中 [UPSTREAM_SUMMARY] 就用上游摘要覆盖 —— 上游没有摘要的条目
-     * （表里值为空串）会被清空，本模块自己加的说明小字因此全部消失，与游X 一致。
-     * 本模块专有行（标题不在表里）保持原样，不动。
+     * 逐行读 `getTitle()`，命中表项就覆盖摘要 —— 表里值为空串的条目会被清空。
+     * 本模块专有行（标题不在表里）保持原样。
      *
-     * 放在**每页渲染完之后**统一跑，各页构建代码就不用逐行抄上游文案；上游文案变更时只改生成表。
+     * 放在每页渲染完之后统一跑，各页构建代码不用逐行写文案。
      * 递归遍历 `PreferenceGroup`（`PreferenceScreen` / `PreferenceCategory` 都是它的子类）。
      *
      * ★ 2026-10-17 修：**非持久化行（`isPersistent == false`）一律跳过**。
      * 本模块的说明行/动作行（`PrefKit.infoRow` / `infoRowClickable`）都用 `setPersistent(false)`，
      * 它们的小字是**运行时算出来的**（「未隐藏 n/7」「键 roam.hide_bottom_items：未配置」）
-     * 或**实测证据**（「7.4.0 无实现点：…」）。此前不区分行类型，一律被上游静态文案覆盖，
-     * 真机上表现为：batch32 写好的「7.4.0 无实现点」理由被换回上游的「屏蔽最近页面的…」，
-     * 而「需要隐藏的顶部标签」的已选计数被换成上游的「请勿全部选择…」——等于把功能说明改错。
+     * 或**实测证据**（「7.4.0 无实现点：…」）。此前不区分行类型，一律被静态文案覆盖，
+     * 导致这些运行时信息被替换掉。
      */
-    fun alignToUpstream(screen: Any) {
+    fun applyEntrySummaries(screen: Any) {
         // 原生模式下没有 Preference 树，摘要已由各页直接写进 UiNode。
         if (NativeScreen.active()) return
         val cl = screen.javaClass.classLoader ?: ClassLoader.getSystemClassLoader()
@@ -864,9 +858,9 @@ internal object MenuKit {
             val persistent = PrefKit.call(node, "isPersistent") as? Boolean ?: true
             if (title != null && !persistent) {
                 // 说明行/动作行：小字归本模块所有，不参与对齐
-                if (UPSTREAM_SUMMARY.containsKey(title)) skipped++
+                if (ENTRY_SUMMARY.containsKey(title)) skipped++
             } else if (title != null) {
-                val up = UPSTREAM_SUMMARY[title]
+                val up = ENTRY_SUMMARY[title]
                 if (up != null) {
                     // ★ 用 quiet 版本：setSummary 会 notifyChanged()，43 行连发会打乱
                     //   RecyclerView 的 child 复用（见 PrefKit.setSummaryQuiet）。
@@ -877,15 +871,12 @@ internal object MenuKit {
             for (i in 0 until PrefKit.childCount(node, cl)) walk(PrefKit.childAt(node, cl, i), depth + 1)
         }
         runCatching { walk(screen, 0) }
-            .onFailure { Logger.w("entry", "alignToUpstream: ${it.javaClass.simpleName}: ${it.message}") }
-        // matched = 命中上游摘要表的行数（= withSummary + cleared）。
-        // ★ 之前只打 "summaries=$hits cleared=$cleared"，看到 summaries=0 会误判成
-        //   「一行都没匹配上」—— 实际上根菜单命中的 17 行在上游 XML 里本来就没有
-        //   android:summary（上游 的 biliroaming_settings.xml 全部无小字），
-        //   所以正确结果就是 cleared=17 / withSummary=0。
+            .onFailure { Logger.w("entry", "applyEntrySummaries: ${it.javaClass.simpleName}: ${it.message}") }
+        // matched = 命中摘要表的行数（= withSummary + cleared）。
+        // 根菜单命中的 17 行本来就没有摘要，所以正确结果就是 cleared=17 / withSummary=0。
         Logger.i(
             "entry",
-            "alignToUpstream: matched=${hits + cleared} withSummary=$hits cleared=$cleared own=$skipped",
+            "applyEntrySummaries: matched=${hits + cleared} withSummary=$hits cleared=$cleared own=$skipped",
         )
     }
 
@@ -963,12 +954,10 @@ internal object MenuKit {
     }
 
     /**
-     * 「漫游X 里有、本模块还没做」的占位行。
+     * 「本模块还没做」的占位行。
      *
-     * 用户 m00605 定案：菜单完全照 上游 铺，「功能不能少只能多」「没有实现的项目也放上去，
-     * 后面再实现」。所以这些条目必须出现在菜单里，但**不能**做成可点的开关 ——
-     * 可点却没人读的键就是评审 2.2 抓出来的「僵尸开关」（`roam.subtitle_save` / `roam.live_qoe` /
-     * `sponsor.submit`），用户点完既没反馈也没效果，比不显示更糟。
+     * 这些条目必须出现在菜单里，但**不能**做成可点的开关 ——
+     * 可点却没人读的键就是「僵尸开关」，用户点完既没反馈也没效果，比不显示更糟。
      *
      * 因此：灰掉的开关 + 摘要前缀「未实现」，既能看见规划，也不会骗用户。等真做出来时，
      * 把这一行换成 [switchRow] 即可（键已经在 `Prefs` 白名单里或随实现一起加）。
@@ -984,7 +973,7 @@ internal object MenuKit {
             if (summary.isBlank()) "未实现 · 后续版本补齐" else "未实现 · $summary",
         )
         PrefKit.set(pref, "setPersistent", false)
-        // ★ 2026-10-16 用户反馈「菜单里的项目怎么都点不进去了」的第二个可能面：
+        // 第二个可能面：
         // 原实现 setEnabled(false)，点下去**连水花都没有**，与「坏掉」无法区分。
         // 现在保持可点，点击弹一句「尚未实现」，每一次触碰都有反馈。
         PrefKit.listen(
@@ -992,7 +981,7 @@ internal object MenuKit {
             "setOnPreferenceClickListener",
             PrefKit.onClick(cl) {
                 Logger.i("entry", "todo row clicked: $title")
-                toast(ctx, "「$title」还没实现（漫游X 有此项，本模块待补）")
+                toast(ctx, "「$title」还没实现（后续版本补齐）")
                 true
             },
         )

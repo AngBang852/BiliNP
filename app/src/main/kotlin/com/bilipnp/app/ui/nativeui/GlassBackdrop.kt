@@ -57,7 +57,7 @@ internal object GlassBackdrop {
 
     /**
      * The shared, ready-to-sample backdrop: the live scene, frosted by [blurPx] and saturated to
-     * Xmark's `saturate(160%)`.
+     * a 160% saturation boost.
      *
      * This is the `GlassBackdropGroup` idea from `liquid_glass_widgets` (the Flutter reference in
      * the project memory): **every glass surface reads one backdrop**, so the frost and the
@@ -88,7 +88,7 @@ internal object GlassBackdrop {
         return Snapshot(target, live.scale)
     }
 
-    /** Xmark's `saturate(160%)`, applied in place so the shared backdrop pays for it once. */
+    /** Apply 160% saturation in place so the shared backdrop pays for it once. */
     private fun saturate(pixels: IntArray, saturation: Float) {
         if (saturation == 1f) return
         val inverse = 1f - saturation
@@ -143,7 +143,7 @@ internal object GlassBackdrop {
         }
     }
 
-    /** Xmark's `saturate(160%)` on the backdrop filter. */
+    /** Backdrop saturation multiplier: 160%. */
     const val SATURATION = 1.6f
 
     /**

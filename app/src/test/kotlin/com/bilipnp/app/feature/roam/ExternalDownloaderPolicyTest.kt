@@ -29,7 +29,6 @@ class ExternalDownloaderPolicyTest {
     @Test
     fun versionNoteAdmitsHalfImplementation() {
         val note = ExternalDownloaderPolicy.versionNote()
-        assertTrue(note, note.contains("onMenuClick"))
         assertTrue(note, note.contains("MenuFuncSegment.r1"))
         assertTrue(note, note.contains("baseUrl"))
         assertTrue(note, note.contains("半装"))
@@ -39,7 +38,6 @@ class ExternalDownloaderPolicyTest {
     fun downloadItemIsMatchedBySubstring() {
         assertTrue(ExternalDownloaderPolicy.isDownloadItem("VIDEO_DOWNLOAD"))
         assertTrue(ExternalDownloaderPolicy.isDownloadItem("menu_download"))
-        // 上游是等值判定，本模块只能拿 id 字符串 ⇒ 子串语义
         assertTrue(ExternalDownloaderPolicy.isDownloadItem("MENU_VIDEO_DOWNLOAD_V2"))
         assertFalse(ExternalDownloaderPolicy.isDownloadItem("VIDEO_UPLOAD"))
         assertFalse(ExternalDownloaderPolicy.isDownloadItem(""))

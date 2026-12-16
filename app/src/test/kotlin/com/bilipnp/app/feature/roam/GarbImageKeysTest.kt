@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 装扮部件图片键选择（2026-11-10 用户：
+ * 装扮部件图片键选择（2026-11-10
  * 「收藏集卡面显示的缩略图不对……卡面背景也是感觉不太对。空间背景显示的第一张感觉不太对」）。
  *
  * 测试数据取自 `GET /x/garb/v2/mall/suit/detail?item_id=40834` 的**真实响应**

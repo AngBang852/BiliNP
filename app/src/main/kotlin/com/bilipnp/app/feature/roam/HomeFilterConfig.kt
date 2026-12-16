@@ -10,10 +10,10 @@ import org.json.JSONObject
 /**
  * home_filter 的配置读取与**宿主卡 JSON 字段映射**。
  *
- * 字段名全部核验自上游 `PegasusPatch.java` JSONObject 变体（逐字面）：
+ * 字段名全部核验自 `PegasusPatch.java` JSONObject 变体（逐字面）：
  * `title` / `rcmd_reason` / `cover_left_text_1` / `player_args`→`duration` /
  * `args`→`up_id`·`up_name`·`rname`·`tname`；
- * `card_goto` / `card_type` / `goto` 为上游 JSONPatch 的 pegasus 卡标准键。
+ * `card_goto` / `card_type` / `goto` 为 JSONPatch 的 pegasus 卡标准键。
  *
  * 配置存于模块侧 SP（`roam.home.*`，均在 K_ROAM_PREFIX 白名单内，可被推送通道更新）。
  * 所有键缺省 = 关：没有配置任何关键词/阈值时过滤器**零动作**。
@@ -29,7 +29,7 @@ object HomeFilterConfig {
     /** 按类型过滤的开关（默认开：配了类型就生效；关掉 = 保留选择但不参与过滤）。 */
     internal const val KEY_TYPES_ENABLED = "roam.home.types_enabled"
 
-    // ★ 2026-10-19 用户定案：把「低播放 / 短时长 / 长时长」三个单阈值换成**开关 + 上限/下限区间**
+    // ★ 2026-10-19 把「低播放 / 短时长 / 长时长」三个单阈值换成**开关 + 上限/下限区间**
     //   （按时长 / 按播放量 / 按评论数）。旧键 `roam.home.low_play` / `short_dur` / `long_dur`
     //   不再被读取 —— 菜单里没有入口的键留着生效只会让人困惑，代码里也没有它们的位置。
     internal const val KEY_DUR_FILTER = "roam.home.dur_filter"
@@ -54,7 +54,7 @@ object HomeFilterConfig {
     internal const val KEY_CHANNELS = "roam.home.channels"
 
     /**
-     * 关键词四组各自的开关（2026-10-22 用户：与关注页一致，四行都要有开关）。
+     * 关键词四组各自的开关（2026-10-22 与关注页一致，四行都要有开关）。
      * 默认开 = 配了就生效；关掉 = 保留内容但不参与过滤。
      */
     internal const val KEY_KW_TITLE_ENABLED = "roam.home.kw_title_enabled"
@@ -134,9 +134,9 @@ object HomeFilterConfig {
         val sp = runCatching { Prefs.checkedBackupStore() }.getOrNull()
             ?: ctx.getSharedPreferences("bilipnp", Context.MODE_PRIVATE)
         return Config(
-            // 存储的是上游 16 个 value（勾选=隐藏）；这里展开成宿主卡 token（`ad`/`pgc`…），
+            // 存储的是 16 个 value（勾选=隐藏）；这里展开成宿主卡 token（`ad`/`pgc`…），
             // 老配置里直接写的 token 原样保留 —— 展开表见 [HomeRecommendTypePolicy.TOKENS]。
-            // ★ 2026-11-29 用户：菜单里勾选类型就该过滤，不能再被隐藏的
+            // ★ 2026-11-29 菜单里勾选类型就该过滤，不能再被隐藏的
             //   `types_enabled` 旧键拦住（该键没有 UI 入口，之前测试残留 false 导致
             //   用户明明勾了「广告」却完全不过滤）。勾选即启用；旧键只保留兼容，不参与判定。
             filterTypes = HomeRecommendTypePolicy.expand(
@@ -217,7 +217,7 @@ object HomeFilterConfig {
     }
 
     /**
-     * 从卡片 JSON 里取点赞数（2026-10-22 用户新增「按点赞数过滤」）。
+     * 从卡片 JSON 里取点赞数。
      *
      * 宿主 `BasicIndexItem` 没有直接的点赞字段，但卡片 JSON 里带 `three_point_v4.like_button.count`
      * （`LikeButtonItem.count`，classes4 实测）。兼容三种形态：

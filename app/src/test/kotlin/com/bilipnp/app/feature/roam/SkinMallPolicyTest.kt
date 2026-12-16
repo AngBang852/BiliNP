@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 商城目录条目筛选（2026-11-11 用户：「改」）。
+ * 商城目录条目筛选。
  *
  * 夹具取自真实接口：
  * `GET /x/garb/v2/mall/partition/item/list?part_id=6&sort_type=0|2`
@@ -107,7 +107,7 @@ class SkinMallPolicyTest {
         assertEquals(4, SkinMallPolicy.CATALOG_VERSION)
     }
 
-    // ---- 预置清单过滤（2026-11-11 用户：「本地装扮库是不是混入收藏集了？」）----------
+    // 预置清单过滤（----------
 
     @Test
     fun preset_drops_the_100k_to_200k_range() {

@@ -8,11 +8,9 @@ import org.junit.Test
 /**
  * 我的页面样式（`roam.drawer.style`）与我的页面红点清零的纯逻辑 + 真反射路径测试。
  *
- * 上游依据（哔哩漫游 C0012ab L223-224 / C0078db）：
  * - `drawer_style_switch` 开时 `setIntField(section,"style", drawer_style ? 2 : 0)`，
- *   设置页字符串 summary「开启改为列表，关闭改为按钮」⇒ 2=列表、0=按钮；
- * - `purify_drawer_reddot`（「净化我的页面红点」，summary「净化【我的】页面下方项目红点」）
- *   对 `itemList` 项 `setIntField(obj,"redDot",0)`。
+ *   2=列表、0=按钮；
+ * - `purify_drawer_reddot` 对 `itemList` 项 `setIntField(obj,"redDot",0)`。
  *
  * 7.4.0 实测：`AccountMine.sectionListV2` 泛型为 `List<com.bilibili.lib.homepage.mine.MenuGroup>`，
  * `MenuGroup` 有 `public int style`、`MenuGroup$Item` 有 `redDot`/`localRedDot`/`globalRedDot`。
@@ -48,7 +46,6 @@ class MineDrawerStyleTest {
 
     @Test
     fun styleValuesFollowUpstreamMapping() {
-        // 上游 `drawer_style ? 2 : 0` + summary「开启改为列表，关闭改为按钮」
         assertEquals(2, JsonHookFeature.STYLE_VALUE_LIST)
         assertEquals(1, JsonHookFeature.STYLE_VALUE_BUTTON) // 7.4.0：四列用 1（见 holder/t.smali:445-482）
     }
@@ -91,10 +88,10 @@ class MineDrawerStyleTest {
 
     /**
      * 按钮档把**每个**分区都写成宫格值 1（含宿主原生为列表的「更多服务」——
-     * 用户 2026-10-21 定案：这一档就是要让「更多服务」也变成图标宫格）。
+     * 21 结论：这一档就是要让「更多服务」也变成图标宫格）。
      *
      * 中途曾加过一版「只对原生宫格分区生效」的保守闸门（理由：怕列表分区整块不渲染），
-     * 结果用户实测反馈「图标样式不生效，更多服务下面还是列表」⇒ 该闸门已撤回，回到本契约。
+     * 实测图标样式不生效，更多服务下面还是列表 ⇒ 该闸门已撤回，回到本契约。
      */
     @Test
     fun applyDrawerStyleButtonModeWritesEverySection() {
@@ -122,7 +119,7 @@ class MineDrawerStyleTest {
      * （`holder/b#onCreateViewHolder`：type==1 → `holder.f` 宫格；其它 → `holder.c` 行式），
      * 而分区的 `moduleType` 决定宿主给条目派发什么 type。
      * 实测：`group[我的服务] moduleType=4`（真宫格）、`group[更多服务] moduleType=0`（行式）。
-     * ⇒ 按钮档把「更多服务」的 `moduleType` 照抄「我的服务」那个值。
+     * ⇒ 按钮档把「更多服务」的 `moduleType` 沿用「我的服务」那个值。
      */
     @Test
     fun applyDrawerStyleButtonModeCopiesGridModuleType() {

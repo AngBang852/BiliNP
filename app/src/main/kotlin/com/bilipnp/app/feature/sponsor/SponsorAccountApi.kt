@@ -31,7 +31,7 @@ internal object SponsorAccountApi {
     const val MSG_NET_OFF = "空降网络未开启"
 
     /**
-     * 2026-12-13：「允许联网获取片段」开关已按用户要求删除，网络**恒允许**。
+     * 2026-12-13：「允许联网获取片段」开关已删除，网络**恒允许**。
      *
      * `MSG_NET_OFF` 保留（`SponsorAccountAction` 仍引用它做常量断言），但不再由本对象产生；
      * 唯一的结构性前置条件只剩「空降助手总开关」，文案单列一条以免误报成网络问题。
@@ -82,7 +82,7 @@ internal object SponsorAccountApi {
     // ---- 账号面 ----------------------------------------------------------------
 
     /**
-     * 设置公开用户名（上游 `SponsorBlockClient.setUsername(userId, username)` 语义）。
+     * 设置公开用户名。
      *
      * 门控顺序与提交一致：网络关 → 无有效私有 ID → 才发请求。
      * 空用户名 = 清除（服务端接受空串即取消用户名）。
@@ -122,7 +122,6 @@ internal object SponsorAccountApi {
     }
 
     /**
-     * 拉取本账号的贡献数据（上游 `getViewsForUser` + `getSavedTimeForUser`）。
      *
      * 结果写 [Prefs.K_SPONSOR_CONTRIBUTION_CACHE]（一行文本），菜单在离线时也能显示上次的值。
      */
@@ -200,7 +199,7 @@ internal object SponsorAccountApi {
      */
     fun userInfoText(info: SponsorClient.UserInfo): String {
         val sb = StringBuilder()
-        // ★ 2026-11-01 用户：「用户资料里的用户名显示的有字符名字，公开用户名是空白，
+        // ★ 名显示的有字符名字，公开用户名是空白，
         //   这个到底怎么回事，你说删了，但还显示在啊。」
         //
         // 两件事同时发生，都是真的：
@@ -263,7 +262,6 @@ internal object SponsorAccountApi {
         }
     }
 
-    /** 片段投票（type：1=赞 0=踩，上游 voteOnSponsorTime 语义）。 */
     fun vote(uuid: String, up: Boolean, onResult: (String) -> Unit) {
         val userId = userIdOrEmpty()
         when {

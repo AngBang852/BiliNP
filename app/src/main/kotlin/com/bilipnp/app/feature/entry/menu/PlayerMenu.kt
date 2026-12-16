@@ -16,7 +16,6 @@ internal object PlayerMenu {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_FOLLOW, "移除关注UP主按钮", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_RECOMMEND, "移除播放器内视频推荐列表", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_DM_NO_AUTO_NEXT, "小窗播放时禁止自动连播相关视频", ""))
-            // 2026-12-09 用户：「在模块的播放器页加上视频补帧项目，点进视频补帧里面加上视频补帧开关」
             //   ⇒ 播放器页只放一行入口，开关与档位都在子页里（与「清晰度 / 倍速」同一个形态）。
             it(
                 MenuKit.nav(
@@ -27,7 +26,7 @@ internal object PlayerMenu {
                     MenuKit.PAGE_FX_MEMC,
                 ),
             )
-            // 2026-12-09 用户：「还是在播放器里增加视频超分项目，里面加开关，
+            // 2026-12-09 「还是在播放器里增加视频超分项目，里面加开关，
             //   加下拉菜单可以选择超分到什么分辨率，默认手机实际分辨率，还有几个默认档 1080/2K/4K」
             it(
                 MenuKit.nav(

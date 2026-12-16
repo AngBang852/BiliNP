@@ -30,7 +30,7 @@ internal class AppearanceScreen(
     private val column = page.second
     private val root = FadeHeaderScaffold(ctx, scroll, scroll, header(), statusInset)
     private fun header() = FeatureOverview.header(ctx, "设置", "", null, sharedActions)
-    private val rows = WeKitSettingsRows(ctx)
+    private val rows = SettingsRows(ctx)
     private val hosted = ctx.packageName == HOST_PACKAGE
     private val hostVersion: String? by lazy { currentHostVersion() }
     private var popup: AnchoredLogMenu? = null
@@ -106,7 +106,7 @@ internal class AppearanceScreen(
         val accent = UiPrefs.ACCENTS.getOrNull(v.accent)?.first ?: "自定义"
         ui += rows.choice(accentKey, "color", "主题色", accent, "用于选中项和界面控件") { anchor ->
             options(anchor, UiPrefs.ACCENTS.map { it.first } + "自定义", v.accent) { i ->
-                if (i == XmarkTheme.ACCENT_CUSTOM_INDEX) chooseCustomColor()
+                if (i == UiTokens.ACCENT_CUSTOM_INDEX) chooseCustomColor()
                 else if (i != v.accent) { UiPrefs.setAccentIndex(i); repaint(accentKey) }
             }
         }
@@ -133,7 +133,7 @@ internal class AppearanceScreen(
         // but the final design treats the dock as one fixed material instead of user-tuned sliders.
 
         val about = mutableListOf<View>()
-        // ★ 2026-12-14 用户：「Git 项目改名 GitHub，Telegram 频道改名 Telegram，
+        // ★ 2026-12-14 「Git 项目改名 GitHub，Telegram 频道改名 Telegram，
         //   两个的小字链接不要显示，三个条目前面加图标显示」。
         //   infoWithIcon = 强制显示左侧图标 + 不渲染 summary 小字；
         //   链接行的打开目标放在 contentDescription 与 click 里。
@@ -155,8 +155,8 @@ internal class AppearanceScreen(
                 if (!closed) request()
             }
         }
-        // WeKit SettingsPager.Configuration: upload, download, clear. The owner of the last callback
-        // must first show its confirmation UI, just as import must ask the user to select a document.
+        // 导出、导入、清空三个动作各自负责确认或文件选择界面。
+        // 回调结束前不关闭当前页面。
         action("export", "导出配置", "将模块设置保存到文件", onExportConfig)
         action("import", "导入配置", "从备份文件恢复模块设置", onImportConfig)
         action("clear", "清空配置", "确认后将模块设置恢复为默认值", onClearConfig)

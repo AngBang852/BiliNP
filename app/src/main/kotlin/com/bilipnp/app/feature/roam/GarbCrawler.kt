@@ -5,7 +5,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 官方装扮抓取（2026-11-08 用户：「按爬装扮方向吧，这个肯定是能爬取的」）。
+ * 官方装扮抓取。
  *
  * 实测（免登录可用）：
  * ```
@@ -55,7 +55,7 @@ internal object GarbCrawler {
         }
         val code = c.responseCode
         if (code !in 200..299) {
-            // 2026-12-04 用户「很多都加载不出来」：以前这里静默 return null，
+            // 以前这里静默 return null，
             // 日志里只剩 ok=false，看不出是 403 还是 412。把状态码打出来。
             Logger.w(TAG, "garb http=$code id=$itemId cost=" + (System.currentTimeMillis() - t0) + "ms")
             c.disconnect()

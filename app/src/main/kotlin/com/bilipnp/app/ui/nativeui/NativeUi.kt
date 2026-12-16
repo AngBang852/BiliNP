@@ -13,18 +13,18 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * 组件库，视觉规范逐条对应 上游（见 `docs/上游-UI界面详细报告.md` §7）。
+ * 组件库：统一的视觉规范与组件构造。
  *
- * | 本项目 | Xmark 对应 | 关键数值 |
- * | --- | --- | --- |
- * | [card] | `.card` | 玻璃面 + 16px 内距 + 16px 圆角 + 16px 间距 |
- * | [header] | `.global-header` | 大标题 27 / 副标 12 / 上负边距 |
- * | [sectionTitle] | `.section-title` | 17px / 700 / `letter-spacing:-.3px` |
- * | [row] | `.sys-row` | 纵向两行 + 1px `rgba(0,0,0,.06)` 分隔 |
- * | [switchRow] | `.toggle` 42×24 | 选中 `--ok` 绿 + 滑块右移 18px |
- * | [button] | `.btn` | 10×12 内距 / 10px 圆角 / 18% 白底 + 内高光 |
- * | [chipButton] / `.touch-btn` | 4 列 grid | `.active` 绿底 + `0 0 8px` 绿光 |
- * | [note] | `.func-switch-desc` | 11px / `--tx3` / `line-height 1.5` |
+ * | 组件 | 关键数值 |
+ * | --- | --- |
+ * | [card] | 玻璃面 + 16px 内距 + 16px 圆角 + 16px 间距 |
+ * | [header] | 大标题 27 / 副标 12 / 上负边距 |
+ * | [sectionTitle] | 17px / 700 / `letter-spacing:-.3px` |
+ * | [row] | 纵向两行 + 1px `rgba(0,0,0,.06)` 分隔 |
+ * | [switchRow] | 42×24，选中 `--ok` 绿 + 滑块右移 18px |
+ * | [button] | 10×12 内距 / 10px 圆角 / 18% 白底 + 内高光 |
+ * | [chipButton] | 4 列 grid，`.active` 绿底 + `0 0 8px` 绿光 |
+ * | [note] | 11px / `--tx3` / `line-height 1.5` |
  */
 internal object NativeUi {
     enum class Tone { MAIN, MUTED, ACCENT, SUCCESS }
@@ -59,13 +59,13 @@ internal object NativeUi {
     private val medium = Typeface.create("sans-serif-medium",Typeface.NORMAL)
 
     fun text(
-        ctx: Context, label: String, size: Float = XmarkTheme.FS_SM, tone: Tone = Tone.MAIN,
+        ctx: Context, label: String, size: Float = UiTokens.FS_SM, tone: Tone = Tone.MAIN,
         bold: Boolean = false, mono: Boolean = false,
     ): TextView = TextView(ctx).apply {
         text = label
         tag = TextStyle(size, tone, bold, mono)
         includeFontPadding = false
-        // Xmark 正文 `line-height:1.5`；这里用 4dp 行距逼近
+        // 正文行高 1.5；这里用 4dp 行距。
         setLineSpacing(px(ctx, 4).toFloat(), 1f)
         refreshText(this)
     }
@@ -81,18 +81,17 @@ internal object NativeUi {
                 Tone.MAIN -> UiTheme.text(view.context)
                 Tone.MUTED -> UiTheme.textDim(view.context)
                 Tone.ACCENT -> UiTheme.primary(view.context)
-                Tone.SUCCESS -> XmarkTheme.ok(view.context)
+                Tone.SUCCESS -> UiTokens.ok(view.context)
             })
         }
         if (view is ViewGroup) for (i in 0 until view.childCount) refreshText(view.getChildAt(i))
     }
 
-    /** 页面骨架：Xmark `.container`（`max-width:420px; padding: 90px 16px 100px`）。 */
+    /** 页面骨架：最大宽度 420dp，左右 16dp，顶部 90dp，底部 100dp。 */
     /**
      * 页面骨架：`ScrollView` + 居中列。
      *
      * @param onPullRefresh 非空时换成 [PullScroll]：**滚到顶部再继续下拉**超过阈值就回调一次。
-     *   2026-12-04 用户：「历史主题仓库的重新拉取列表改成下拉拉取」。
      */
     fun page(
         ctx: Context,
@@ -121,7 +120,7 @@ internal object NativeUi {
     }
 
     /**
-     * 页头：Xmark `.global-header` + `.main-title` + `.sub-title`。
+     * 页头：大标题 + 副标题。
      * 大标题 27px 强调色粗体，副标 12px 弱色（也就是那句格言的位置）。
      */
     fun header(ctx: Context, title: String, subtitle: String): View = LinearLayout(ctx).apply {
@@ -135,21 +134,21 @@ internal object NativeUi {
     }
 
     /**
-     * 玻璃卡：Xmark `.card` 的视觉 + 参考实现的模糊结构。
+     * 玻璃卡：卡片视觉效果 + 模糊结构。
      *
      * 返回的 [GlassSection] 自带三层（GPU 模糊壁纸副本 → 玻璃表面 → 内容），
      * 所以对调用方来说它就是一个普通 `LinearLayout`，`addView` 会自动进内容层。
      */
     fun cardGroup(ctx: Context, title: String? = null): GlassSection =
-        GlassSection(ctx, XmarkTheme.R_MD, XmarkTheme.FILM_CARD).apply {
-            content.setPadding(px(ctx, XmarkTheme.PAD_CARD), px(ctx, XmarkTheme.PAD_CARD),
-                px(ctx, XmarkTheme.PAD_CARD), px(ctx, XmarkTheme.PAD_CARD))
+        GlassSection(ctx, UiTokens.R_MD, UiTokens.FILM_CARD).apply {
+            content.setPadding(px(ctx, UiTokens.PAD_CARD), px(ctx, UiTokens.PAD_CARD),
+                px(ctx, UiTokens.PAD_CARD), px(ctx, UiTokens.PAD_CARD))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = px(ctx, XmarkTheme.GAP_CARD) }
+            ).apply { topMargin = px(ctx, UiTokens.GAP_CARD) }
             if (title != null) {
-                content.addView(text(ctx, title, XmarkTheme.FS_MD, Tone.MAIN, true).apply {
-                    // Xmark `.section-title`：`letter-spacing:-.3px`
+                content.addView(text(ctx, title, UiTokens.FS_MD, Tone.MAIN, true).apply {
+                    // 标题字距：-0.3px（约 -0.011em）
                     letterSpacing = -0.011f
                     setPadding(0, 0, 0, px(ctx, 12))
                 })
@@ -164,26 +163,26 @@ internal object NativeUi {
         val pad = layoutGap(ctx)
         setPadding(pad,pad,pad,pad)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin=pad }
-        if (title!=null) addView(text(ctx,title,XmarkTheme.FS_MD,Tone.MAIN,true).apply { setPadding(0,0,0,px(ctx,8)) })
+        if (title!=null) addView(text(ctx,title,UiTokens.FS_MD,Tone.MAIN,true).apply { setPadding(0,0,0,px(ctx,8)) })
     }
 
 
-    /** Xmark `.sys-row` 的 1px 分隔线：`border-bottom:1px solid rgba(0,0,0,.06)`。 */
+    /** 行分隔线：1px `rgba(0,0,0,.06)`。 */
     fun divider(ctx: Context): View = View(ctx).apply {
-        setBackgroundColor(XmarkTheme.hairline(ctx))
+        setBackgroundColor(UiTokens.hairline(ctx))
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
             topMargin = px(ctx, 4); bottomMargin = px(ctx, 4)
         }
     }
 
     /**
-     * 按钮：Xmark `.btn`
+     * 按钮：
      * ```
      * padding:10px 12px; border-radius:10px;
      * background:rgba(255,255,255,.18);
      * box-shadow: inset 0 1px 0 rgba(255,255,255,.4), 0 0 0 .5px rgba(255,255,255,.28);
      * ```
-     * 选中态用强调色的 12% 底 + 强调色文字（Xmark 用 `--ok` 绿表示"当前档位"）。
+     * 选中态用强调色的 12% 底 + 强调色文字（`--ok` 绿表示"当前档位"）。
      */
     fun button(ctx: Context, label: String, selected: Boolean = false, action: () -> Unit): TextView =
         text(ctx, label, 13f, if (selected) Tone.ACCENT else Tone.MAIN, selected).apply {
@@ -191,7 +190,7 @@ internal object NativeUi {
             minimumHeight = px(ctx, 40)
             setPadding(px(ctx, 12), px(ctx, 10), px(ctx, 12), px(ctx, 10))
             background = GradientDrawable().apply {
-                cornerRadius = px(ctx, XmarkTheme.R_SM.toInt()).toFloat()
+                cornerRadius = px(ctx, UiTokens.R_SM.toInt()).toFloat()
                 if (selected) {
                     setColor(UiTheme.withAlpha(UiTheme.accent(), 32))
                 } else {
@@ -206,7 +205,7 @@ internal object NativeUi {
                 if (UiPrefs.motionOn()) {
                     animate().scaleX(0.94f).scaleY(0.94f).setDuration(90L).withEndAction {
                         animate().scaleX(1f).scaleY(1f).setDuration(180L)
-                            .setInterpolator(XmarkTheme.SPRING_SM).start()
+                            .setInterpolator(UiTokens.SPRING_SM).start()
                     }.start()
                 }
                 action()
@@ -230,8 +229,8 @@ internal object NativeUi {
         })
     }
 
-    /** Xmark `.func-switch-desc`：11px / `--tx3` / `line-height 1.5`。 */
-    fun note(ctx: Context, label: String) = text(ctx, label, XmarkTheme.FS_XS, Tone.MUTED).apply {
+    /** 说明文字：11px / `--tx3` / 行高 1.5。 */
+    fun note(ctx: Context, label: String) = text(ctx, label, UiTokens.FS_XS, Tone.MUTED).apply {
         setPadding(px(ctx, 2), px(ctx, 10), px(ctx, 2), px(ctx, 2))
     }
 
@@ -243,9 +242,9 @@ internal object NativeUi {
         }.start()
     }
 
-    /** Xmark `.toggle`：42×24 胶囊，选中 `--ok` 绿，滑块右移。 */
+    /** 开关：42×24 胶囊，选中 `--ok` 绿，滑块右移。 */
     fun switchView(ctx: Context, checked: Boolean, onChange: (Boolean) -> Unit): View =
-        XmarkSwitch(ctx, checked, onChange)
+        UiSwitch(ctx, checked, onChange)
 
     /**
      * 支持「下拉刷新」的 `ScrollView`（2026-12-04）。

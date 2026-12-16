@@ -7,7 +7,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * **字体文件选择器**（2026-10-31 用户：「字体文件要是系统文件选择器」）。
+ * **字体文件选择器**。
  *
  * 与 [LocalImagePicker] 同一套链路（Dialog 拿不到 `onActivityResult`，结果借宿主
  * `Activity#onActivityResult` 钩子回收），区别有二：
@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicReference
  *    这一步是必须的：SAF 给的是 `content://`，而字幕画布走 `Typeface.createFromFile`，
  *    要的是**文件路径**。外部私有目录落在 `/storage/emulated/` 下，正好满足
  *    [com.bilipnp.app.feature.roam.SubtitleStylePolicy.FONT_ROOTS]
- *    的「只认用户空间字体」收敛，不需要任何存储权限（Android 4.4+ 私有外部目录免权限）。
+ *    「只认用户空间字体」收敛，不需要任何存储权限（Android 4.4+ 私有外部目录免权限）。
  */
 internal object LocalFontPicker {
 

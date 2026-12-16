@@ -13,16 +13,12 @@ import java.util.concurrent.ConcurrentHashMap
  *    `setPriority` 定序**，无需自建单链。
  * 2. 自建单链会**丧失逐 hook 摘钩能力** —— `HookHandle.unhook()` 是已验证的
  *    收益来源（省过桥 + 省该方法的 deopt 税，而 deopt 代价由**所有调用方共担**）。
- * 3. 两来源的 `proceed` 语义**恰好相反**（上游 无改动走 `chain.proceed()`；
- *    上游 总是 `chain.proceed(chain.getArgs().toArray())`），自建单链
  *    必须强行裁定唯一语义，否则同名回调在两条链上行为不一致。
  *
  * ⇒ 本表的职责收敛为**只做登记 + 观测**，链交给框架。
  *
  * ⚠️ id 静默覆盖（架构评审 A2）：官方语义为「同一模块在同一可执行体上，
  * **同 id 的新 hook 会原子替换旧 hook，旧 handle 立即失效**」—— 无异常、无日志，
- * 表现为「某功能莫名失效」。而 上游 的 `HookRuntime` **完全不 setId**，
- * 上游 的 id 里**含 callback 类名**，两套策略不能直接混用。
  * ⇒ 本模块统一用 [makeId]，并在注册期做**唯一性断言**，重复即 fail-loud。
  */
 object HookRegistry {

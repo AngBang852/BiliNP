@@ -17,7 +17,7 @@ import com.bilipnp.app.core.util.dialogThemeOf
 /**
  * 「自定义同时缓存数」的**动作层**：设置页点一行 → 数字选择器（1..64）→ 写配置 + 推给宿主。
  *
- * 上游（`biliroaming\C0162h7` case0 + `DialogInterfaceOnClickListenerC0140g7`）是把宿主下载设置行
+ * 当前实现是把宿主下载设置行
  * 自带的 1..3 选择器**换成** 1..64 再写回宿主行的 tag；本模块不动宿主 UI（等价收益、零布局风险），
  * 改成自己的动作行，并且**同时**调用宿主写方法 `n.d(int)`，保证"我们看到的"和"宿主用的"是同一个数。
  *

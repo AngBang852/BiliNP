@@ -9,15 +9,15 @@ import org.junit.Test
 /**
  * 「启用隐藏功能」总闸的纯逻辑单测。
  *
- * 上游语义核对来源：`biliroaming\Mg.java:775`（设置页 `removePreference("hidden_group")`）、
- * `C0012ab.java:115`（抽屉是 `drawer && !hidden` 反向）、`He.java:379-384`（视频区四项 `z2 && 该项`）。
+ * 总闸语义：设置项 `hidden` 为 false 时隐藏；抽屉是 `drawer && !hidden`；
+ * 视频区四项为 `hidden && 该项`。
  */
 class HiddenGatePolicyTest {
 
     private fun only(vararg onKeys: String): (String) -> Boolean = { it in onKeys }
 
     @Test
-    fun `on 就是上游 hidden 的直通`() {
+    fun `on 就是 hidden 的直通`() {
         assertTrue(HiddenGatePolicy.on(true))
         assertFalse(HiddenGatePolicy.on(false))
         assertEquals("hidden", HiddenGatePolicy.UPSTREAM_KEY)
@@ -51,7 +51,7 @@ class HiddenGatePolicyTest {
     }
 
     @Test
-    fun `门控表键不重复且站点与上游键都有取证`() {
+    fun `门控表键不重复且站点与键表都有取证`() {
         val ours = HiddenGatePolicy.GATED.map { it.ourKey }
         assertEquals(ours.size, ours.toSet().size)
         val upstream = HiddenGatePolicy.GATED.map { it.upstreamKey }
@@ -61,7 +61,7 @@ class HiddenGatePolicyTest {
     }
 
     @Test
-    fun `未移植清单不带本模块键 避免假装联动`() {
+    fun `未实现清单不带本模块键 避免假装联动`() {
         assertTrue(HiddenGatePolicy.NOT_PORTED.all { it.ourKey.isEmpty() })
         assertTrue(HiddenGatePolicy.NOT_PORTED.all { it.site.isNotEmpty() })
         assertEquals(5, HiddenGatePolicy.NOT_PORTED.size)

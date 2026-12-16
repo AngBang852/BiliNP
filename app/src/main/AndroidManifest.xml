@@ -20,7 +20,7 @@
 
     <!-- ★ 配置同步鉴权：signature 级 —— 只有本模块（同证书）能向宿主进程内的
          配置接收器投递广播，第三方 app 无法伪造/篡改配置。
-         技术方案 §4.1.2/§9.1；参考实现曾因漏下一行 uses-permission 导致
+         技术方案 §4.1.2/§9.1；漏掉下一行 uses-permission 时，
          「app→宿主」广播从未真正工作过（Enqueued broadcast: 0）。 -->
     <permission
         android:name="com.bilipnp.app.permission.PREFS_SYNC"
@@ -30,7 +30,7 @@
          参数的语义是「**发送方**必须持有该权限，广播才会被投递给这个接收器」。
          只定义不申请 ⇒ 本 app 自己不持有该权限 ⇒ 它发出的所有定向广播
          （配置推送 / 菜单唤醒）全部在系统投递层被丢弃，且**不报错**。
-         实测证据（参考实现）：系统日志 `Enqueued broadcast ... : 0`、
+         实测：系统日志 `Enqueued broadcast ... : 0`、
          接收侧 `recv=OK`、`dumpsys package` 的 requested permissions 无 PREFS_SYNC。 -->
     <uses-permission
         android:name="com.bilipnp.app.permission.PREFS_SYNC" />
@@ -49,7 +49,7 @@
              同一 action 即可成为候选并被选中 → 伪装设置页（钓鱼）。
              本 intent-filter 仅用于框架侧与系统侧拉起，不用于宿主内跳转。
              ⚠️ MAIN/LAUNCHER 由下方 activity-alias 承载：设置页「隐藏桌面图标」
-             开关 disable 该 alias 即可隐藏启动器图标（对齐漫游 hide_icon 语义，
+             开关 disable 该 alias 即可隐藏启动器图标（
              PackageManager.setComponentEnabledSetting + DONT_KILL_APP）。 -->
         <activity
             android:name=".ui.SettingsActivity"

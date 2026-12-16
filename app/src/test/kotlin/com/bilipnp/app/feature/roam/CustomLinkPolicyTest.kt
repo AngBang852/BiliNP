@@ -15,7 +15,6 @@ import org.junit.Test
  * ② 一条根本发不出去/发不动的串被判通过并**存进配置**（**假收**，
  *    存进去之后每次点开都失败，且配置里留了一条垃圾）。
  *
- * 第三、四组用例锁的是与上游的第一处偏离（scheme 大小写），
  * 第六、七组锁的是第二处偏离（长度上限与配置值域同一把尺子）。
  */
 class CustomLinkPolicyTest {
@@ -56,7 +55,6 @@ class CustomLinkPolicyTest {
             assertFalse("[$raw] 不该通过", verdict.open)
             assertEquals(CustomLinkPolicy.MSG_BAD_SCHEME, verdict.message)
         }
-        // 上游原文（F5.java L61 C0232kc.e(12, "格式不正确")）必须还在提示里
         assertTrue(CustomLinkPolicy.MSG_BAD_SCHEME.startsWith("格式不正确"))
     }
 
@@ -73,7 +71,6 @@ class CustomLinkPolicyTest {
 
     @Test
     fun `scheme case is ignored so hand-typed links are accepted`() {
-        // 上游 startsWith 是大小写敏感的，会把这三种判成"格式不正确"（见文件头偏离 1）
         for (raw in listOf("BiliBili://video/123", "BILIBILI://video/123", "BiLiBiLi://space/1")) {
             val verdict = CustomLinkPolicy.validate(raw)
             assertTrue("[$raw] 应当通过", verdict.open)

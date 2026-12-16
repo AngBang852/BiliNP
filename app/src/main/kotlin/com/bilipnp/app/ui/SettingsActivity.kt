@@ -88,7 +88,7 @@ class SettingsActivity : Activity() {
                     current = next; render()
                 }
             }
-            // ★ 2026-12-13 用户「滑动切换页面，先显示页名再才切换」：滑动预览直接构建
+            // 滑动预览直接构建
             //   真实页面（与 render() 同一构建路径），松手提交后 motion.swap 只是把
             //   preview 构建的页面原位接住（Kind.NONE），不再先看到页名占位。
             pageProvider = { direction ->
@@ -254,7 +254,7 @@ class SettingsActivity : Activity() {
         }
         dock.select(current)
         updateAppearance()
-        // ★ 2026-12-13 用户「滑动过去又重建一下页面」：滑动提交时 SwipePagerFrame 已把
+        // 滑动提交时 SwipePagerFrame 已把
         //   预览构建的真实页面移出视图树，这里直接把它接回 motion（Kind.NONE 原位），
         //   不再走 when 分支重新构建 —— 避免松手瞬间「闪一下的重build」。
         //   预览是占位页（构建失败回退）时照旧走 when 重建。

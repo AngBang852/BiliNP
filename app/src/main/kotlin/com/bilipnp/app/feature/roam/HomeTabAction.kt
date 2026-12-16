@@ -11,11 +11,11 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.util.dialogThemeOf
 
 /**
- * 「需要隐藏的顶部标签」的动作层：固定 7 项多选对话框（对应上游 `customize_home_tab` 的
+ * 「需要隐藏的顶部标签」的动作层：固定 7 项多选对话框（对应 `customize_home_tab` 的
  * `CheckBoxGroupPreference`），勾中的写进 [Prefs.K_ROAM_HIDE_TOP_TABS]。
  *
  * 与 [BottomBarAction] 的差别：底栏的候选是**运行期捕获**的（每个版本/每个账号都不同），
- * 顶部标签是**固定 7 类**（上游写死的 entries/values），所以这里不需要捕获、永远可点。
+ * 顶部标签是**固定 7 类**（写死的 entries/values），所以这里不需要捕获、永远可点。
  */
 internal object HomeTabAction {
 
@@ -49,7 +49,7 @@ internal object HomeTabAction {
     }
 
     /**
-     * 勾选结果落地：全勾等于把顶部标签清空，直接拒绝（上游设置页文案也是「请勿全部选择」）。
+     * 勾选结果落地：全勾等于把顶部标签清空，直接拒绝（设置页文案也是「请勿全部选择」）。
      * 全不勾 = 全部显示（写空串，不是写 7 个值）。
      */
     fun save(checked: BooleanArray): String {

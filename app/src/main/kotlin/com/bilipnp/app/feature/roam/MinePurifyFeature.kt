@@ -26,9 +26,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 两条钩子都只**原地改字段**、绝不增删列表（红点 = int 清零；横幅/活动条 = 置 null），
  * 所以不可能把页面弄成空白；任何一步反射失败就放过（宁漏勿误杀）。
  *
- * ## 三个键的上游语义（上游，逐字）
+ * ## 三个键的语义
  *
- * | 键 | 上游 | 语义 |
+ * | 键 |  | 语义 |
  * | --- | --- | --- |
  * | `adblock.purify_reddot` | `purify_drawer_reddot` | `itemList[].redDot` 等 int 载体清零 |
  * | `adblock.rm_my_vip_banner` | `remove_vip_section` | `AccountMine.vipSectionRight = null` |
@@ -78,7 +78,7 @@ internal object MinePurifyFeature {
      * 分区级的「活动条」载体（`MenuGroup` 字段表实测）：
      * `button`（分区右上角那个活动按钮）、`tipTitle`/`tipIcon`（分区头的提示条）。
      *
-     * 上游 `block_tips` 只清 `AccountMine.liveTip/gameTips`；7.4.0 的分区提示条是**另一处**
+     *  `block_tips` 只清 `AccountMine.liveTip/gameTips`；7.4.0 的分区提示条是**另一处**
      * 承载同一个活动文案的地方，两处一起清才是用户看到的「活动条没了」。
      * 分区 `button` 只在**开关打开时**置空 —— 关着时一个字节都不动（BLOCKER-3）。
      */
@@ -105,7 +105,6 @@ internal object MinePurifyFeature {
      *
      * 分区按顺序渲染：标题被隐藏的分区把条目并入**上一个标题可见**分区的网格，
      * 于是它的条目会紧接着上一个分区的末尾继续排 —— 正好补上前一行剩下的空位
-     * （2026-10-22 用户：「隐藏后留出的空位，后面的要能补上空位」）。
      */
     private val lastVisibleAdapter = java.util.concurrent.atomic.AtomicReference<Any?>(null)
 
@@ -133,7 +132,7 @@ internal object MinePurifyFeature {
         if (!installed.compareAndSet(false, true)) return
         val adapter = hookSectionAdapter(xp, cl)
         val rows = hookRowBind(xp, cl)
-        // ★ 大会员横幅：照抄老漫游（C0161h6 case 24 + Fe case 19）—— 钩
+        // ★ 大会员横幅：沿用现有实现（C0161h6 case 24 + Fe case 19）—— 钩
         //   HomeUserCenterFragment#onViewCreated，把 MineVipModuleManager（7.4.0 实测类名
         //   MineVipEntranceView，字段 P）设成 GONE。数据层 vipSectionRight=null 压不住它：
         //   2026-10-21 真机取证，置 null 后横幅粉色块（y=900-1080）一个像素都没变。
@@ -167,9 +166,9 @@ internal object MinePurifyFeature {
     }
 
     /**
-     * 「我的」页大会员横幅隐藏（老漫游同款钩点，7.4.0 实测类名）：
+     * 「我的」页大会员横幅隐藏：
      *
-     * 老漫游：`hook HomeUserCenterFragment#onViewCreated` → 在 Fragment 字段里找类型名含
+     * 现有实现：`hook HomeUserCenterFragment#onViewCreated` → 在 Fragment 字段里找类型名含
      * `MineVipModuleManager` 的字段 → 调它的单 boolean 方法(true)。
      * 7.4.0 的对应物（classes9 字段表实测）：`HomeUserCenterFragment.P : MineVipEntranceView`。
      *
@@ -296,7 +295,7 @@ internal object MinePurifyFeature {
         if (hidden > 0) Logger.i("roam", "mine_purify vip entrance GONE x$hidden (onViewCreated)")
     }
 
-    // ---- 分区适配器（MenuGroup 级：分区活动条 + Item 红点） ----------------------
+    // 分区适配器（MenuGroup 级：分区活动条 + Item 红点） ----------------------
 
     /**
      * `holder/b#M0(List<MenuGroup.Item>, MenuGroup)`：每个 section 调用一次。
@@ -383,7 +382,7 @@ internal object MinePurifyFeature {
                     Logger.w("roam", "mine_purify filter failed: ${it.javaClass.simpleName}")
                     null
                 }
-                // ★ 2026-10-22 用户：分区标题隐藏后，**后面的分区要能补上前一个网格的空位**
+                // ★ 2026-10-22 分区标题隐藏后，**后面的分区要能补上前一个网格的空位**
                 //   （「隐藏后留出的空位，后面的要能补上空位」）。做法：标题被隐藏的分区不自己
                 //   起一格，把它的条目**追加进上一个「标题可见」分区的网格**，自己整块 GONE
                 //   （见 [mergeIntoPreviousGrid] / [applySectionVisibility]）。
@@ -396,7 +395,6 @@ internal object MinePurifyFeature {
                 if (section != null) {
                     if (merged) mergedSections.add(section) else mergedSections.remove(section)
                 }
-                // ★ 2026-10-29 用户：「入口有时没有有时有，切换页面才出现」。
                 //   根因：「更多服务」标题被隐藏时，它整块被合并进上一个网格 ——
                 //   我们插进它自己 itemList 的那一条跟着这条"空壳"一起不见了。
                 //   所以在**合并完成之后**，把入口补到真正渲染的那个网格列表里。
@@ -446,10 +444,10 @@ internal object MinePurifyFeature {
      * 两者幂等叠加：数据面已经删掉的，这里自然找不到。
      *
      * 分区标题命中 = 整块隐藏（返回空列表；调用方还会把该分区的标题/提示/按钮一并清掉，
-     * 否则屏幕上只剩一个光秃秃的分区标题 —— 2026-10-21 用户：「我的服务和更多服务隐藏不了」）。
+     * 否则屏幕上只剩一个光秃秃的分区标题 —— 。
      *
-     * ★ 受保护条目永不移除：`设置`（宿主设置入口，上游 `JSONPatch.customizeMine` 同样显式
-     *   `!"设置".equals(itemTitle)` 保它）与本模块入口 `哔哩NP`（用户：「模块入口都没选项怎么也被隐藏」）。
+     * ★ 受保护条目永不移除：`设置`（宿主设置入口， `JSONPatch.customizeMine` 同样显式
+     *   `!"设置".equals(itemTitle)` 保它）与本模块入口 `哔哩NP`。
      *
      * @return 过滤后的新列表；null = 没配隐藏或一条没命中（调用方原样 proceed，零开销）
      */
@@ -462,7 +460,7 @@ internal object MinePurifyFeature {
         if (hidden.isEmpty() || items == null) return null
         // ★ 分区标题命中时**不再清空条目**：标题由 [applySectionHeaderVisibility] 单独隐藏，
         //   条目照常渲染 —— 这样「更多服务」里的「设置」/「哔哩NP」不会跟着没
-        //   （2026-10-21 用户：「更多服务没隐藏」「设置没勾选怎么被隐藏」）。
+        //   （「设置没勾选怎么被隐藏」）。
         val kept = items.filterNot { it != null && shouldHideItem(titleOf(it), hidden) }
         val removed = items.size - kept.size
         if (removed <= 0) return null
@@ -474,12 +472,7 @@ internal object MinePurifyFeature {
     /**
      * 把「标题被隐藏」的分区条目**追加进上一个标题可见分区的网格**（补空位）。
      *
-     * ★ 2026-10-22 用户口径（逐字）：
-     * > 当我的服务和更多服务没隐藏时，我的服务里有空位，更多服务里的图标也不去补；
-     * > 只有我的服务和更多服务隐藏了，我的服务里有空位，更多服务里的图标就要补上去，
-     * > 我的服务上面离线缓存那一排也一样。
-     *
-     * 即：**分区标题没隐藏 = 各自独立成格，谁也不补谁的**；**标题隐藏了 = 并进上一个网格补齐**。
+     * 规则：**分区标题没隐藏 = 各自独立成格，谁也不补谁的**；**标题隐藏了 = 并进上一个网格补齐**。
      * 实现上直接改上一个适配器的数据列表（`holder/b` 的字段 `b`）再 `notifyDataSetChanged`，
      * 追加的条目自然从上一个网格的末尾继续排 —— 4 列宫格下正好落在空位上。
      *
@@ -521,9 +514,9 @@ internal object MinePurifyFeature {
     /**
      * 分区标题是否该隐藏（纯逻辑，单测守护）。
      *
-     * 2026-10-21 用户三次反馈的最终口径：**只按标题命中判定**。
+     * 三次反馈的最终口径：**只按标题命中判定**。
      * 不再看「分区里有没有受保护条目」—— 那条规则会让「更多服务」永远藏不掉
-     * （它里面有 `哔哩NP`），而用户要的是「分区标题消失、入口留下」。
+     * （它里面有 `哔哩NP`），目标是分区标题消失、入口留下。
      * 实现上标题藏在 [applySectionHeaderVisibility]（只 GONE holder 的 `b`），
      * 条目照常渲染，所以受保护条目不会丢。
      */
@@ -538,7 +531,7 @@ internal object MinePurifyFeature {
     /**
      * 分区绑定钩（`holder/t#k2(MenuGroup)`）：分区标题按隐藏配置隐藏，条目列表保留。
      *
-     * ★ 2026-10-21 用户三次反馈的最终形态：
+     * ★ 三次反馈的最终形态：
      *   1. 第一版只清空条目 → 屏幕上留下一个光秃秃的分区标题（「我的服务和更多服务隐藏不了」）；
      *   2. 第二版整块 GONE → 连 `设置` / `哔哩NP` 一起没了（「设置没勾选怎么被隐藏？模块入口都没选项
      *      怎么也被隐藏？」），于是加了「含受保护条目就不许整块隐藏」，结果「更多服务」永远藏不掉；
@@ -591,7 +584,7 @@ internal object MinePurifyFeature {
      *
      * 两种隐藏，两种处理：
      * 1. **条目已并入上一网格**（[mergedSections] 命中）→ 整块 `itemView` GONE：
-     *    条目已经搬到上一个分区里去了，这块留着只会是一段空白（2026-10-22 用户要的「补空位」）；
+     *    条目已经搬到上一个分区里去了，这块留着只会是一段空白；
      * 2. **只隐藏标题**（条目还在本分区）→ 只 GONE 标题容器 `b`，条目照常渲染
      *    （保证 `设置`/`哔哩NP` 不会跟着没）。
      *
@@ -635,7 +628,7 @@ internal object MinePurifyFeature {
     private fun titleOf(obj: Any?): String? =
         (CompatReflect.getField(obj, "title") as? String)?.takeIf { it.isNotEmpty() }
 
-    // ---- 行绑定（每次绑定兜一次） ---------------------------------------------
+    // 行绑定（每次绑定兜一次） ---------------------------------------------
 
     private fun hookRowBind(xp: IHookBridge, cl: ClassLoader): Int {
         var armed = 0
@@ -667,7 +660,7 @@ internal object MinePurifyFeature {
         return armed
     }
 
-    // ---- 字段操作 --------------------------------------------------------------
+    // 字段操作 --------------------------------------------------------------
 
     /** 把一批 `MenuGroup$Item` 的红点清零（数据层）。 */
     internal fun clearRedDots(items: List<Any?>): Int {
@@ -722,8 +715,8 @@ internal object MinePurifyFeature {
     /**
      * `AccountMine` 字段本体的净化（数据层；被 [AccountMineHooks] 与单测调用）。
      *
-     * - [VIP_BANNER_FIELDS] → null（移除我的大会员横幅）
-     * - [TIP_FIELDS] → null（屏蔽活动条：直播提示 / 游戏活动条）
+     * [VIP_BANNER_FIELDS] → null（移除我的大会员横幅）
+     * [TIP_FIELDS] → null（屏蔽活动条：直播提示 / 游戏活动条）
      *
      * 返回实际改动的字段数。
      */
@@ -763,7 +756,7 @@ internal object MinePurifyFeature {
             // ★ 2026-10-21 字段 dump 对号（见 dumpAccountMine）：7.4.0「我的」页顶部两条活动条
             //   不在 liveTip/gameTips 里 ——
             //   「领限定头像挂件，赢活动奖金」= garbEntrance（mall_home 下发的装扮活动入口；
-            //     老漫游 custom_theme 分支在 <7.48.0 时同样置 null，JSONPatch.java:358）；
+            //     现有实现 custom_theme 分支在 <7.48.0 时同样置 null，JSONPatch.java:358）；
             //   「发布你的第一个视频 / 有奖发布」= showVideoup=1（投稿引导开关，置 0 隐藏）。
             if (CompatReflect.getField(mine, "garbEntrance") != null &&
                 CompatReflect.setField(mine, "garbEntrance", null)

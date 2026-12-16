@@ -9,7 +9,7 @@ import com.bilipnp.app.core.hook.IHookBridge
  * 把「追番/影视/韩综」的其它地区入口补进 `tabData.tab`。
  *
  * 取证：`D:\bilinp_tmp\smali9\tv\danmaku\bili\ui\main2\resource\MainResourceManager.smali:463`
- * 是响应到达后的第一处静态调用（`a;->k(TabResponse)Z`），`TabData.tab` 与 `Tab` 的字段名与上游完全同名同型。
+ * 是响应到达后的第一处静态调用（`a;->k(TabResponse)Z`），`TabData.tab` 与 `Tab` 的字段名与完全同名同型。
  */
 internal object TabInjectFeature {
     private const val F = HookRegistry.FEATURE_ROAM
@@ -105,17 +105,17 @@ internal object TabInjectFeature {
     }
 
     /**
-     * **隐藏游戏中心**：从 `tabData.top` 移除游戏中心入口（上游 `purify_game && hidden`）。
+     * **隐藏游戏中心**：从 `tabData.top` 移除游戏中心入口（ `purify_game && hidden`）。
      * 与 `JsonHookFeature.isGameCenterTab` 同一判据（uri 前缀 `bilibili://game_center/home`）。
      */
     /** 顶部入口清单一/结果是否已留痕。 */
     private val gameLogged = java.util.concurrent.atomic.AtomicBoolean(false)
     internal fun purifyGameTabData(tabData: Any) {
         if (!Prefs.bool(Prefs.K_ADBLOCK_PURIFY_GAME, false)) return
-        // ★ 2026-10-20：**不再挂「启用隐藏功能」总闸**（用户要求这两项直接生效）。
-        // 原因：总闸的 UI 早已按用户指令整组删除，键 `roam.hidden` 默认 false ⇒ 门控恒不成立，
+        // ★ 2026-10-20：**不再挂「启用隐藏功能」总闸**（这两项直接生效）。
+        // 原因：总闸的 UI 早已整组删除，键 `roam.hidden` 默认 false ⇒ 门控恒不成立，
         // 「隐藏游戏中心」变成一个拨了没用的开关（真机日志里从来没有 purify_game removed=…）。
-        // 上游是 `purify_game && hidden`，本模块**有意偏离**并在文档里写明。
+        // 当前实现是 `purify_game && hidden`，本模块**有意偏离**并在文档里写明。
         @Suppress("UNCHECKED_CAST")
         val top = fieldValue(tabData, TabInjectPolicy.FIELD_TOP) as? MutableList<Any?> ?: return
         var removed = 0

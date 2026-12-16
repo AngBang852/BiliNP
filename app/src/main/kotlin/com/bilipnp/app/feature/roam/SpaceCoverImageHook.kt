@@ -27,7 +27,7 @@ import java.lang.reflect.Field
  *
  * ## 2026-12-07：删掉「头图下拉全屏」
  *
- * 用户明确不要这个功能了。原来的 `openFullScreen` / `installPullHook` /
+ * 该功能已下线。原来的 `openFullScreen` / `installPullHook` /
  * `installBehaviorProbe` / `installCoordinatorProbe` / `forcePullFlag` / `bindHelper`
  * 全部移除，只保留「换头图 URL」与「装扮名称编号」两件事。
  *
@@ -90,7 +90,7 @@ internal object SpaceCoverImageHook {
     const val K_NUMBER = "roam.space_cover_number"
 
     /**
-     * **最近一次应用的头图名称**（2026-11-13 用户：「怎么应用换图片都是一个名字」）。
+     * **最近一次应用的头图名称**。
      *
      * 原来名称只从 `roam.list.space_bg` 的第一条取，而从列表里点「应用」时那条记录
      * 早就在列表里了（`rememberCat` 遇到同 URL 直接 return），列表顺序不变 ⇒
@@ -206,10 +206,10 @@ internal object SpaceCoverImageHook {
     /**
      * `qv()` 之前把 `header.garb` 准备成"粉丝装扮"的样子：
      *
-     * - 开了「增加装扮名称编号」→ 造一个 Garb，`fansLabel/fansNumber` 用你填的值
+     * 开了「增加装扮名称编号」→ 造一个 Garb，`fansLabel/fansNumber` 用你填的值
      *   （qv() 会像真粉丝装扮那样把它显示到头图右上角、连同按钮样式一起）；
-     * - 开了「关闭装扮名称编号」→ 置 null（qv() 走 `Nu()`，就是"没有粉丝装扮"的样子）；
-     * - 两个都没开 → 不动。
+     * 开了「关闭装扮名称编号」→ 置 null（qv() 走 `Nu()`，就是"没有粉丝装扮"的样子）；
+     * 两个都没开 → 不动。
      *
      * 这不是"自绘"：显示的每一个像素都是宿主自己的控件与逻辑。
      */
@@ -235,7 +235,6 @@ internal object SpaceCoverImageHook {
         if (custom) {
             // 名称/编号用输入框的值；**名称留空时回落到当前头图来源名**
             // （收藏集/装扮名 —— 应用头图时记在 `roam.list.space_bg` 第一条里）。
-            // ★ 2026-11-13 用户：「应用头图列表的收藏集图片怎么名字还显示本地图片」——
             //   之前选本地图片时把 `roam.space_cover_name` 自动写成了「本地图片」，
             //   之后应用收藏集图也沿用了它。现在「本地图片」当作**未填写**处理，
             //   仍旧回落到记录名（收藏集那张图自己的名字）。
@@ -291,7 +290,7 @@ internal object SpaceCoverImageHook {
         }.getOrNull()
 
         if (off) {
-            // 用户：「粉丝装扮和普通装扮的更换装扮按钮不一样，去掉粉丝装扮名称编号就要
+            // 「粉丝装扮和普通装扮的更换装扮按钮不一样，去掉粉丝装扮名称编号就要
             // 换成普通更换装扮按钮」。直接调宿主的 Nu()：它把名称块隐藏、按钮 layout 与
             // 背景换回普通样式（authorspace.l.s0），和没挂粉丝装扮时完全一致。
             runCatching { nuMethod?.invoke(frag) }

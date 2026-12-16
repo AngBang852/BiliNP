@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * [UidCopyFeature.strip] 的 JVM 单测（漫游X「复制UID时去掉"UID:"前缀」的运行时等价实现）。
+ * [UidCopyFeature.strip] 的 JVM 单测。
  *
  * 口径：**只在整条文本就是 `UID[:：]数字` 时**才去前缀；任何多余字符 = 不动（宁漏勿误伤）。
  */

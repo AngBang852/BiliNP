@@ -48,7 +48,7 @@ import java.util.WeakHashMap
 internal object RangeRowDecorator {
 
 
-    /** 没有子页、但有 `>` 的行（弹窗类）：统一把箭头藏掉（用户 2026-10-20 要求）。 */
+/** 没有子页、但有 `>` 的行（弹窗类）：统一把箭头藏掉（-20 要求）。 */
     private val NO_SUBPAGE_KEYS: Set<String> = setOf(
         HomeFilterConfig.KEY_TYPES_ENABLED,
         HomeFilterConfig.KEY_TITLE,
@@ -66,7 +66,6 @@ internal object RangeRowDecorator {
         HomeFilterConfig.KEY_DUR_FILTER to HomeFilterConfig.KEY_DUR_RANGE,
         HomeFilterConfig.KEY_PLAY_FILTER to HomeFilterConfig.KEY_PLAY_RANGE,
         HomeFilterConfig.KEY_COMMENT_FILTER to HomeFilterConfig.KEY_COMMENT_RANGE,
-        // ★ 2026-10-22 用户：「按点赞数过滤没有输入框么？和按评论数一样啊」——
         //   新加的行必须登记在这里，否则 RangeRowDecorator 不重建该行 ⇒ 没有上限/下限输入框。
         HomeFilterConfig.KEY_LIKE_FILTER to HomeFilterConfig.KEY_LIKE_RANGE,
         // 2026-12-04：关注页四道区间（`roam.dyn.*`）随动态页过滤下线一起移除。
@@ -232,7 +231,7 @@ internal object RangeRowDecorator {
     /**
      * 把行尾那个 `>` 藏掉。
      *
-     * 宿主实现有三种可能，这里一次性全干掉（2026-10-20 用户连报两次「还没删」）：
+     * 宿主实现有三种可能，这里一次性全干掉：
      * 1. 独立 ImageView / ImageButton（含类名带 arrow/chevron/indicator 的自绘控件）；
      * 2. TextView 上的 **compound drawable**（右箭头画在标题/摘要控件自己身上）；
      * 3. 文本就是 `>` / `›` 的 TextView。

@@ -10,7 +10,7 @@ import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 
 /**
- * 9.21 全屏播放器两块「多余 UI」的移除（2026-12-02 用户新增）：
+ * 9.21 全屏播放器两块「多余 UI」的移除：
  *
  * 1. `移除关注UP主按钮`：左上角的关注按钮 + 头像；
  * 2. `移除播放器内视频推荐列表`：右下角可滑出的推荐视频列表。
@@ -28,8 +28,8 @@ import java.lang.reflect.Method
  * ## 做法
  *
  * 只隐藏视图，不改播放数据、不改推荐接口、不拦点击：
- * - 关注按钮在构造时置 GONE，并挂 `OnPreDrawListener` 持续压住（宿主会在 bind 时改回 VISIBLE）；
- * - 推荐卡片/面板在 `createContentView()` 返回后置 GONE；侧边条在构造时置 GONE。
+ * 关注按钮在构造时置 GONE，并挂 `OnPreDrawListener` 持续压住（宿主会在 bind 时改回 VISIBLE）；
+ * 推荐卡片/面板在 `createContentView()` 返回后置 GONE；侧边条在构造时置 GONE。
  *
  * 开关关闭时不做任何事（`on()` 现查 Prefs），视图由宿主下次 bind 自行恢复。
  */

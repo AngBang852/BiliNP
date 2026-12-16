@@ -15,7 +15,7 @@ import android.view.View
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Xmark material: module-owned, window-aligned wallpaper optics first; existing film, glints,
+/** Glass material: module-owned, window-aligned wallpaper optics first; film, glints,
  * iridescence and inset rim above it. Fallback needs no GPU, screenshot or host window content. */
 internal object GlassDrawable {
     @Volatile var shaderFallback = false
@@ -23,7 +23,7 @@ internal object GlassDrawable {
 
     fun markFallback() { shaderFallback = true }
 
-    /** 色散滑杆（0-100）→ 药丸色散强度，上限对齐 WeKit 药丸的 0.5。 */
+    /** 色散滑杆（0-100）→ 药丸色散强度，上限 0.5。 */
     fun aberrationOf(percent: Int): Float = (percent / 100f * 0.5f).coerceIn(0f, 0.5f)
 
     fun card(ctx: Context, radiusDp: Float, iridescent: Boolean = true): Drawable =
@@ -40,7 +40,7 @@ internal object GlassDrawable {
         private val ctx: Context,
         val kind: Kind,
         private val iridescent: Boolean,
-        private val radiusDp: Float = XmarkTheme.R_MD,
+        private val radiusDp: Float = UiTokens.R_MD,
     ) : Drawable() {
         enum class Kind { CARD, DOCK, PILL }
 
@@ -58,11 +58,11 @@ internal object GlassDrawable {
 
         private fun density() = ctx.resources.displayMetrics.density
 
-        /** 白膜：卡片 3%、底栏 4%、药丸 30%（Xmark 三处原值）。 */
+        /** 白膜：卡片 3%、底栏 4%、药丸 30%。 */
         private fun film(): Float = when (kind) {
-            Kind.CARD -> XmarkTheme.FILM_CARD
-            Kind.DOCK -> XmarkTheme.FILM_DOCK
-            Kind.PILL -> XmarkTheme.FILM_PILL
+            Kind.CARD -> UiTokens.FILM_CARD
+            Kind.DOCK -> UiTokens.FILM_DOCK
+            Kind.PILL -> UiTokens.FILM_PILL
         }
 
         override fun draw(canvas: Canvas) {
@@ -162,7 +162,7 @@ internal object GlassDrawable {
         /**
          * `.card::after`：`linear-gradient(118deg, 粉/蓝/绿/紫/青/橙，各 5–7%)`。
          *
-         * Xmark 让它 11 秒循环流动（纯 CSS 合成，零成本）；Android 上要它动就得每帧
+         * 循环流动周期 11 秒；Android 上要它动就得每帧
          * `invalidateSelf()` 所有卡片 —— 纯浪费。保留渐变本身，去掉循环。
          */
         private fun drawIridescent(canvas: Canvas) {
@@ -187,7 +187,7 @@ internal object GlassDrawable {
         }
 
         override fun getOutline(outline: Outline) {
-            // 交给系统画外投影（等价 Xmark 的 `0 6px 24px 12%` + `0 2px 6px 7%`）
+            // 交给系统画外投影（`0 6px 24px 12%` + `0 2px 6px 7%`）
             outline.setRoundRect(bounds, radius())
             outline.alpha = if (kind == Kind.PILL) 0.30f else 0.55f
         }
@@ -200,7 +200,7 @@ internal object GlassDrawable {
     }
 
     /**
-     * 卡片入场：Xmark `cardSpring` 的等价物。
+     * 卡片入场：弹簧曲线。
      *
      * ```
      * @keyframes cardSpring {
@@ -226,7 +226,7 @@ internal object GlassDrawable {
             .alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
             .setStartDelay(delayMs)
             .setDuration(420L)
-            .setInterpolator(XmarkTheme.SPRING)
+            .setInterpolator(UiTokens.SPRING)
             .start()
     }
 

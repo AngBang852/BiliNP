@@ -43,7 +43,6 @@ class DynamicCommentFixTest {
         assertEquals(0L, DynamicCommentFix.parseBusinessId(null))
     }
 
-    // ---- 常量契约（上游对齐） -----------------------------------------------------------
 
     @Test
     fun `retry delays match upstream 300 900 2200`() {

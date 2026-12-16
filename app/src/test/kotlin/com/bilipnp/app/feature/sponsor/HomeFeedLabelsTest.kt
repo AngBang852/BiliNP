@@ -133,7 +133,6 @@ class VideoLabelCacheTest {
 
     @Test
     fun `prefix length matches upstream`() {
-        // 上游就是 slice(0, 4)；改大只会让命中率骤降
         assertEquals(4, VideoLabelCache.LABEL_PREFIX_LEN)
     }
 }

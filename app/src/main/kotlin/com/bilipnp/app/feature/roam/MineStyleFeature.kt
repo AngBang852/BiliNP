@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * 所以把强制点挪到**页面真正拿数据渲染的那一刻**：钩「我的」页 Holder 的绑定入口
  * `tv.danmaku.bili.ui.main2.mine.holder.t#k2(MenuGroup)`，在 `chain.proceed()` **之前**把
- * 该 `MenuGroup.style` 写成用户选定的值。这样不管这份数据是解析出来的、还是从缓存/网络另一条路来的，
+ * 该 `MenuGroup.style` 写成的值。这样不管这份数据是解析出来的、还是从缓存/网络另一条路来的，
  * 渲染时看到的都是我们的值（下面的 `o2` 正是用它决定 `GridLayoutManager` 列数与 `Item.type`）。
  *
  * 取值口径同 [JsonHookFeature.drawerStyleValue]：按钮 = 1（四列）、列表 = 2（单列）、默认 = 不改。

@@ -25,11 +25,8 @@ import com.bilipnp.app.R
 import java.util.WeakHashMap
 
 /**
- * 空降 UI 层（上游 `PlayerUiInjector` + `SubmissionUiInjector` 的紧凑移植）：
  * - 标题标签：详情页标题 TextView（id 名 `title`）追加「〔空降…〕」文案后缀，
  *   原文经 [titleOriginals] 保存，可恢复；
- * - 进度条标记：seek 条（id 名或类名发现）`ViewOverlay` 画分类色块（上游 SegmentMarkerDrawable）；
- * - 提交入口：`android.R.id.content` 右缘浮钮（上游浮动按钮的降级实现）→ 投票/提交对话框。
  *
  * 纯渲染，无 hook 面；宿主视图缺失时静默跳过（宁缺毋崩）。
  */
@@ -50,20 +47,17 @@ internal object SponsorUi {
     private const val BTN_CANCEL = "cancel"
     private const val BTN_START = "start"
 
-    /** 上游 PROGRESS_ID_NAMES：7.4.0 播放器 seek 条资源 id 名。 */
     internal val PROGRESS_ID_NAMES = listOf(
         "bbplayer_halfscreen_seekbar",
         "bbplayer_fullscreen_seekbar",
         "gemini_halfscreen_seekbar",
     )
 
-    /** 上游 seek 条类名集（V3 / legacy / story）—— **不含 HighEnergy**（那是高能条）。 */
     internal val SEEK_CLASS_NAMES = setOf(
         "com.bilibili.playerbizcommonv2.widget.seek.v3.PlayerSeekWidget3",
         "com.bilibili.video.story.view.StorySeekBar",
     )
 
-    /** 上游常量：标记条 3dp 高、最小 2dp 宽、alpha 235。 */
     private const val MARKER_HEIGHT_DP = 3f
     private const val MIN_MARKER_WIDTH_DP = 2f
     private const val MARKER_ALPHA = 235
@@ -320,7 +314,7 @@ internal object SponsorUi {
      * @return 毫秒；没找到进度条或 max<=0 返回 null
      */
     fun currentPositionFromSeekBar(): Long? {
-        // ★★ 2026-11-02 最终方案（用户：「换个视频就不出现跳过按钮，全屏半屏都一样」）。
+        // ★★ 2026-11-02 最终方案。
         //
         // 真机 dump 的铁证：
         // ```
@@ -605,7 +599,7 @@ internal object SponsorUi {
         hookedMaxRaw = 0
         hookedProgressAt = 0L
         // ★ 2026-12-04 修：原来漏清 Drawable.setLevel 通道。它是 `currentPositionFromSeekBar`
-        //   的**第一优先**来源（356-362 行），不清 ⇒ 换视频后仍读上一条视频的位置，
+        //   **第一优先**来源（356-362 行），不清 ⇒ 换视频后仍读上一条视频的位置，
         //   且 30 秒内还会继续外推 —— 跳过/静音判定会一直用错时间轴。
         levelMs = -1L
         levelMsAt = 0L
@@ -715,7 +709,7 @@ internal object SponsorUi {
      * 真机日志里唯一命中的就是
      * `cls=HighEnergySeekWidget id=bbplayer_fullscreen_seekbar hostWh=2541x7`
      * —— **B 站 7.4.0 的 seek 条类名就是 HighEnergySeekWidget**（历史命名），
-     * 把它排除等于完全不画标记（用户反馈「没有标记片段」就是这个）。
+     * 把它排除等于完全不画标记（就是这个）。
      *
      * 它高 7px 是**正常**的（那是轨道高度，外面的触摸区在父容器上）。
      *
@@ -780,7 +774,6 @@ internal object SponsorUi {
         /**
          * 画分类色块。
          *
-         * ★ 2026-11-01 用户：「画出来了，但是没和原本的进度条重合」——
          * 原来固定画在 `bounds.bottom`（贴 View 底边），而 seek 条的**可见轨道在垂直居中**，
          * 且轨道左右各留了 thumb 半径的 padding ⇒ 两条位置都对不上。
          *
@@ -792,10 +785,9 @@ internal object SponsorUi {
             val host = hostRef.get() ?: return
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0 || list.isEmpty()) return
-            // ★ 2026-11-01 用户：「标记也太粗了」+「半屏的没对上」。
+            // +「半屏的没对上」。
             //   宿主 seek 条 View 高 84px，但**可见轨道只有中间一条细线**，
             //   上下都是触摸热区。所以：
-            //   1. 色块固定 3dp（上游 MARKER_HEIGHT_DP），不铺满；
             //   2. 垂直范围扣掉 paddingTop/Bottom（轨道在内容区里居中）。
             val barH = (MARKER_HEIGHT_DP * density).toInt().coerceIn(1, b.height())
             val minWidth = MIN_MARKER_WIDTH_DP * density
@@ -833,7 +825,6 @@ internal object SponsorUi {
         override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
     }
 
-    /** 上游 categoryColor（非 preview 变体）；纯 Kotlin 计算，JVM 可测。 */
     internal fun categoryColor(category: String): Int {
         val hex = when (category) {
             "sponsor" -> "00d400"
@@ -845,7 +836,6 @@ internal object SponsorUi {
             "music_offtopic" -> "ff9900"
             "filler" -> "7300ff"
             "padding" -> "222222"
-            // ★ 2026-11-01：补三个新分类（颜色取上游 config.ts 的 barTypes）
             "jumpscare" -> "e53935"
             "poi_highlight" -> "ff1684"
             "exclusive_access" -> "008a5c"
@@ -857,11 +847,9 @@ internal object SponsorUi {
     // ---- 提交入口 ------------------------------------------------------------
 
     /**
-     * 提交入口（2026-11-01 三轮改造）。
+     * 提交入口（2026-11-01）。
      *
-     * 用户第一轮：「播放器的空降助手图标位置改成浏览器插件一样放到播放器底部放字幕左边，
-     * 图标也和浏览器插件一样的图标」。
-     * 用户第二轮：「就浏览器插件的提交片段的逻辑就可以，在播放器底部几个图标点击下就能直接提交」。
+     * 入口位置与图标：空降助手图标放在播放器底部、字幕按钮左侧，使用与浏览器插件一致的图标。
      *
      * ## 定位方式（第三轮重写：不再猜控制栏）
      *
@@ -883,7 +871,7 @@ internal object SponsorUi {
      */
     // ---- 手动跳过后备按钮（2026-11-01）------------------------------------------
     //
-    // 用户：「没看到跳过按钮」。根因链：手动跳过的提示走宿主 `PlayerToast`
+    // 根因链：手动跳过的提示走宿主 `PlayerToast`
     // （`SponsorNotice.showAction`），而它需要先捕获到 `ToastService` 实例。
     // 那个捕获钩在某些路径下（比如从推荐流直接起播、`ToastService` 早已构造完）
     // 可能一次都没触发 ⇒ `showAction` 返回 false ⇒ **按钮完全不出现**。
@@ -896,12 +884,11 @@ internal object SponsorUi {
     /**
      * 同步「手动跳过」按钮的显隐。
      *
-     * ★ 2026-11-01 改（用户：「没看到跳过按钮」）：
+     * ★ 2026-11-01 改：
      * 第一版把按钮塞进播放器控制行，但控制行在**播放时会自动隐藏**，
      * 而且那时可能还没构建出来 ⇒ 按钮看不见。
      * ⇒ 改成**浮层**：直接挂到 `decorView`，**右下角**定位，与控制栏显隐无关。
      *   视频里弹一次「跳过」按钮，点了就跳，离开片段自动消失。
-     *   样式对齐上游 `public/content.css` 的 `.sponsorSkipButton`（红色胶囊）。
      */
     fun showManualButton(visible: Boolean, label: String = "", onClick: (() -> Unit)? = null) {
         // ★ 必须切主线程：`showManualButton` 由 500ms 轮询线程调用，
@@ -933,7 +920,6 @@ internal object SponsorUi {
     /**
      * 「跳过」按钮离播放器底边的高度（dp）。
      *
-     * ★ 2026-11-02 用户：「挡住全屏按钮了」。
      * B 站播放器控制栏（进度条 + 全屏/清晰度那一排）在屏幕上约 110px 高（≈40dp）。
      * 之前用 12dp ⇒ 按钮正好压在**全屏按钮**上；用 100dp 又抬得太高（离控制栏 245px）。
      * 实测后取 **44dp**（≈121px）：按钮底边刚好落在控制栏上沿之上、紧贴控制栏，
@@ -1013,10 +999,9 @@ internal object SponsorUi {
         val density = act.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density + 0.5f).toInt()
 
-        // ★★ 2026-11-02 按浏览器插件样式重做（用户：「样式不对，要和浏览器插件的样式一样，
+        // ★★ 2026-11-02 按浏览器插件样式重做（「样式不对，要和浏览器插件的样式一样，
         //   放在播放器右下角」）。
         //
-        // 上游 `public/content.css` 的实际值：
         // ```
         // .sponsorSkipNoticeParent { position: absolute; bottom: 100px; right: 10px; }
         // .sponsorSkipButton {
@@ -1047,20 +1032,19 @@ internal object SponsorUi {
             setTextColor(android.graphics.Color.WHITE)
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(28).toFloat()
-                setColor(0xFFEC1C1C.toInt())          // 上游 #ec1c1c
-                setStroke(dp(1), 0xFFD31919.toInt())  // 上游 border #d31919
+                setColor(0xFFEC1C1C.toInt())          // #ec1c1c
+                setStroke(dp(1), 0xFFD31919.toInt())  // border #d31919
             }
             setPadding(dp(15), dp(5), dp(15), dp(5))
             elevation = dp(4).toFloat()
             setOnClickListener { manualClick?.invoke() }
         }
-        // ★★ 2026-11-02 用户：「放在播放器右下角」。
         //   之前用 `Gravity.BOTTOM|END` 定在**整屏**右下 ⇒ 竖屏下按钮跑到评论区里
         //   （截图实测 y=2680，而播放器只占上半屏）。
         //   ⇒ 改成**按播放器区域算坐标**：找到 seek 条的祖先（播放器容器），
         //     把按钮放在它的右下角、控制栏上方。
         val playerRect = playerAreaRect(decor)
-        // ★★ 2026-11-02 坐标 bug 修复（用户：「半屏的跳过图标位置也没在播放器内」）。
+        // ★★ 2026-11-02 坐标 bug 修复。
         //
         // 原来：`lp.bottomMargin = decor.height - playerRect.bottom` —— **混用了两套坐标系**。
         //   `playerAreaRect` 返回的是 `getLocationOnScreen` 的**屏幕坐标**（含状态栏），
@@ -1079,13 +1063,10 @@ internal object SponsorUi {
             // 播放器底边在 decor 坐标系里的位置
             val playerBottomInDecor = playerRect.bottom - decorLoc[1]
             val playerRightInDecor = playerRect.right - decorLoc[0]
-            // ★★ 2026-11-02 用户：「挡住全屏按钮了」。
-            //   播放器右下角那个位置正好是**全屏按钮**。上游网页插件用
             //   `bottom: 100px` 把提示浮在控制栏**上方**，这里同理：
             //   抬到播放器底边往上 [CONTROL_BAR_CLEARANCE_DP]，避开整条控制栏。
             lp.bottomMargin = (decor.height - playerBottomInDecor + dp(CONTROL_BAR_CLEARANCE_DP))
                 .coerceAtLeast(dp(8))
-            // ★★ 2026-11-02 用户：「全屏的跳过按钮往左边靠一点点」。
             //   之前右边距 = 播放器右边 + 12dp；全屏时播放器铺满屏幕，
             //   按钮贴到最右边缘显得太靠边。多留 24dp 让它往左挪一点。
             lp.rightMargin = (decor.width - playerRightInDecor + dp(36)).coerceAtLeast(dp(8))
@@ -1211,8 +1192,7 @@ internal object SponsorUi {
         //     这正是宿主自己的行为（字幕/倍速那些按钮也一样在 GONE 容器里）。
         if (bar != null) logBarChainOnce(bar)
         if (bar == null) {
-            // ★ 2026-11-02 回退：之前加过「浮层版按钮组」兜底，用户明确否掉
-            //   （「空降助手图标改位置干嘛？？原来不挺好的么」）⇒ 已删除。
+            // ★ 2026-11-02：浮层版按钮组兜底已删除。
             //   原设计就是挂在**字幕按钮旁边**，控制栏没出来时本来就不该显示，
             //   这是与宿主一致的正常行为，不是 bug。
             // 只在视图树「已经长起来」时才打诊断，否则早期那几次空树会把日志刷满
@@ -1342,7 +1322,7 @@ internal object SponsorUi {
     /**
      * 找字幕按钮 —— 以及**它所在的那一排**。
      *
-     * ★ 2026-11-01 用户给出了真机那一排按钮的完整清单：
+     * ★ 给出了真机那一排按钮的完整清单：
      * ```
      * 暂停/播放 · 下一集 · 弹幕开启/关闭 · 弹幕设置 · 输入框 · 字幕 · 选集 · 倍速 · 清晰度
      * ```
@@ -1381,7 +1361,6 @@ internal object SponsorUi {
      * 同理 `PlayerSpeedWidget` / `PlayerQualitySwitchWidget` 也可作退化锚点。
      */
     private fun findSubtitleButton(views: List<View>): View? {
-        // ★★★ 2026-11-02 用户：「评论区的图标还在」。
         //
         // 日志铁证：
         // ```
@@ -1542,7 +1521,7 @@ internal object SponsorUi {
         return null
     }
 
-    /** 字幕按钮的文案（2026-11-01 用户：「字幕就字幕两个字」）。 */
+    /** 字幕按钮的文案。 */
     private const val SUBTITLE_TEXT = "字幕"
 
     /** 那一排按钮的 id 名前缀（实查自宿主 APK 资源表）。 */
@@ -1561,7 +1540,6 @@ internal object SponsorUi {
     /**
      * 找那一排按钮的容器。
      *
-     * ★★ 2026-11-02 用户：「评论区热门评论几个字下面怎么会有空降助手的图标？」
      *
      * 根因：类名兜底 `CONTROL_BAR_CLASS_HINTS` 里的 `ControlPanel` 太宽 ——
      * 评论区/推荐卡里也有名字含 `Control` 的容器，`firstOrNull` 恰好先命中它，
@@ -1592,7 +1570,6 @@ internal object SponsorUi {
         } as? ViewGroup
     }
 
-    /** 插到 [anchor] 前面；没有 anchor 就插到最左（等价上游 `prepend`）。 */
     private fun insertBefore(bar: ViewGroup, anchor: View?, group: View) {
         val idx = if (anchor != null) bar.indexOfChild(anchor) else -1
         if (idx >= 0) bar.addView(group, idx, rowParams(bar)) else bar.addView(group, 0, rowParams(bar))
@@ -1667,9 +1644,9 @@ internal object SponsorUi {
     }
 
     /**
-     * 按钮的固定顺序（2026-11-01 用户：「就左边的按钮和菜单就不该存在」）。
+     * 按钮的固定顺序。
      *
-     * 原来第一个是 **info（打开片段面板）** —— 用户明确要求整个去掉：
+     * 原来第一个是 **info（打开片段面板）** —— 整个去掉：
      * 那个面板里的功能（看片段列表、点赞点踩）在手机上没有用，
      * 而**提交**已经由 upload 按钮的对话框承担，不需要第二个入口。
      *
@@ -1678,7 +1655,7 @@ internal object SponsorUi {
     private val BUTTON_ORDER = listOf(BTN_UPLOAD, BTN_DELETE, BTN_CANCEL, BTN_START)
 
     /**
-     * 按钮之间的间距（2026-11-01 用户：「有了但靠的太近了」）。
+     * 按钮之间的间距。
      *
      * 宿主自己的 `player_controller_item_spacing` 是 1dp（资源表实查 `d=0x00000001`），
      * 那是因为它的按钮自带大内边距；我们自绘的图标没有内边距，1dp 会挤在一起。
@@ -1699,8 +1676,7 @@ internal object SponsorUi {
     /**
      * 造按钮：**代码绘制**的盾牌图标（2026-11-01）。
      *
-     * 原来用 VectorDrawable（从上游 SVG 转的），真机实测**完全不渲染** ——
-     * 按钮在、能点、但看不见（用户：「有了不过是透明的，我点字幕旁边空白点出菜单了」）。
+     * 按钮在、能点、但看不见。
      * 现在改成 [SponsorIconView] 自绘，不依赖 aapt 的矢量解析。
      */
     private fun createIconButton(activity: Activity, id: String, glyphSizeDp: Int? = null): View {
@@ -1725,7 +1701,7 @@ internal object SponsorUi {
 
     /**
      * 挂点击。**每个按钮的语义都直接对应 [SegmentDraft] 的一个动作** ——
-     * 点一下就生效，不弹任何对话框（用户要的就是这个）。
+     * 点一下就生效，不弹任何对话框。
      */
     private fun wireButtons(activity: Activity, group: ViewGroup) {
         group.findViewWithTag<View>("$GROUP_TAG:$BTN_INFO")?.setOnClickListener {
@@ -1749,9 +1725,8 @@ internal object SponsorUi {
             SponsorNotice.toast(SegmentDraft.clear())
             refreshGroupButtons()
         }
-        // upload：**打开提交对话框**（2026-11-01 用户：「点提交菜单按钮要和浏览器插件一样
+        // upload：**打开提交对话框**（2026-11-01 「点提交菜单按钮要和浏览器插件一样
         // 弹出窗口可以选择类别，显示时长，有删除有提交有关闭」）。
-        // 原来这里是「直接提交」，用户明确否掉了 —— 上游也是先弹窗确认。
         group.findViewWithTag<View>("$GROUP_TAG:$BTN_UPLOAD")?.setOnClickListener {
             if (SegmentDraft.submitArgs() == null) {
                 SponsorNotice.toast("没有可提交的片段")
@@ -1791,18 +1766,16 @@ internal object SponsorUi {
         (v * view.resources.displayMetrics.density).toInt()
 
     /**
-     * **提交对话框**（2026-11-01 用户：「点提交菜单按钮要和浏览器插件一样弹出窗口
+     * **提交对话框**（2026-11-01 「点提交菜单按钮要和浏览器插件一样弹出窗口
      * 可以选择类别，显示时长，有删除有提交有关闭」）。
      *
-     * 第二轮样式修正（用户：「宽度有点大了，关闭按扭放到右上角，窗口改成半透明」）：
+     * 第二轮样式修正：
      * - **宽度**：`WRAP_CONTENT` + 最大 280dp，不再是全屏宽；
      * - **关闭按钮**：移到**右上角**（一个 ✕，不再是右下角的「关闭」文字按钮）；
      * - **半透明**：对话框背景换成 `#CC1C1C1E`（80% 深灰），并去掉 AlertDialog 自带的
      *   不透明窗口底 —— 用 `GradientDrawable` 圆角 + `setBackgroundDrawable(透明)` 组合。
      *
-     * 与上游 `SubmissionNoticeComponent` 的对应关系：
      *
-     * | 上游 | 本实现 |
      * |---|---|
      * | 类别 `<select>` | `Spinner`（12 分类，预选草稿里那个） |
      * | 起止时间 + 时长 | 只读显示 `03:20 - 03:35（15 秒）` |
@@ -1920,7 +1893,7 @@ internal object SponsorUi {
                 if (!submitted) SegmentDraft.logState("submit-dismiss")
             }
             show()
-            // ★ 宽度：WRAP_CONTENT，并夹到屏幕 82%（用户：「宽度有点大了」）
+            // ★ 宽度：WRAP_CONTENT，并夹到屏幕 82%
             val screenW = activity.resources.displayMetrics.widthPixels
             window?.setLayout(
                 (screenW * 0.82f).toInt(),

@@ -69,7 +69,6 @@ _scratch_*
 .DS_Store
 Thumbs.db
 
-# 2026-12-13：本地取证日志与本地工具脚本（含本机路径/上游下载地址），不入库
 docs/host-log-tail-*.txt
 docs/phone-*.txt
 docs/ring-report.txt

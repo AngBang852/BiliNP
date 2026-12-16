@@ -30,7 +30,6 @@ class VideoExportPolicyTest {
 
     @Test
     fun `pick code deviates from the upstream short code`() {
-        // 偏离 2：上游用 4，短码会与宿主自己的请求码撞车
         assertFalse(VideoExportPolicy.ownsRequest(4))
         assertTrue(VideoExportPolicy.PICK_REQUEST != 4)
         assertTrue(VideoExportPolicy.PICK_REQUEST in 0..0xFFFF)

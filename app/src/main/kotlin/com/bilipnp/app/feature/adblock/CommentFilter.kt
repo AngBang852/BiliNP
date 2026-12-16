@@ -1,7 +1,7 @@
 package com.bilipnp.app.feature.adblock
 
 /**
- * 评论过滤纯逻辑（哔哩漫游 B 类批1，2026-10-13）。
+ * 评论过滤纯逻辑（2026-10-13）。
  *
  * 锚点实测（classes13 dexdump）：
  * - `ReplyMoss.mainList(MainListReq) -> MainListReply{replies_, topReplies_}`
@@ -77,7 +77,6 @@ object CommentFilter {
     fun isBelowLevel(authorLevel: Long, threshold: Int): Boolean =
         threshold > 0 && authorLevel >= 0 && authorLevel < threshold
 
-    // ---- 带货评论（上游 `ReplyListBase.needRemove(goods=…)`，2026-10-16） ----------------
 
     /**
      * 评论里的一个 URL 探测结果（由调用方从 `ReplyInfo.content.urlsMap` 反射读出）。
@@ -93,11 +92,10 @@ object CommentFilter {
         val goodsPrefetchedCacheEmpty: Boolean,
     )
 
-    /** 上游 `ReplyListBase.kt:61` 的常量，逐字照抄。 */
+    /** 商品链接前缀常量。 */
     const val GOODS_URL_PREFIX = "https://gaoneng.bilibili.com/tetris"
 
     /**
-     * 单条评论是否带货（上游判据逐字翻译，`ReplyListBase.kt:62-67`）：
      * ```
      * message.contains(goodsUrlPrefix)
      *   || urls.any { (url.hasExtra() && (extra.goodsCmControl == 1L
@@ -136,10 +134,8 @@ object CommentFilter {
         return false
     }
 
-    // ---- 评论氛围反馈（上游 `ReplyMainList.kt:50`，2026-10-16） --------------------------
 
     /**
-     * 上游 `if (Settings.BlockCommentFeedback() && reply.qoe.type == 3) reply.clearQoe()`
      * 里的魔法值：`QoeType` 3 = 氛围反馈弹层。
      */
     const val QOE_TYPE_FEEDBACK = 3

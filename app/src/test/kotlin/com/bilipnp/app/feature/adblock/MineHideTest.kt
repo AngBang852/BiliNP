@@ -8,9 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 自定义「我的」页面（`roam.mine.hide` ↔ 上游 `customize_drawer` / `hided_drawer_items`）测试。
  *
- * 上游 C0012ab L132-248：同一个标题集合匹配四处 ——
  * ①分区 `title`（命中即整块移除）②项目 `itemList[].title` ③`button.text`（命中即 `button=null`）
  * ④`liveTip.id`（命中即 `liveTip=null`）。
  *
@@ -77,7 +75,7 @@ class MineHideTest {
 
     @Test
     fun sectionTitleHitKeepsSectionAndItsItems() {
-        // ★ 2026-10-21 用户三次反馈后的最终口径：分区标题命中**不删分区、不清空条目**。
+        // ★ 三次反馈后的最终口径：分区标题命中**不删分区、不清空条目**。
         //   标题的隐藏交给渲染点（只 GONE 分区头容器 `b`），条目照常渲染 ——
         //   否则「更多服务」里的「设置」「哔哩NP」会被一起删掉，用户再也进不了模块菜单。
         val a = FakeMineSection(title = "分区A", items = mutableListOf(FakeMineItem("项目1")))

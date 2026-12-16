@@ -20,12 +20,12 @@ import com.bilipnp.app.feature.roam.SubtitleStylePolicy
 /**
  * 色盘（2026-10-31 第二版）。
  *
- * 用户第一版反馈：「色盘选择器也不是真正的色盘呀」「色盘还是不标准吧，不行看看别人开源的项目参考下」。
+ * 要求使用真正的色盘，而不是把色相和饱和度都压在圆盘半径上。
  *
  * ## 标准形态
  *
- * 参考主流开源取色器（PixiEditor `SquarePicker`、`just_color_picker`、`CuoreUI` 的
- * `cuiColorPickerWheel`）：**外圈色相环 + 内嵌饱和度/明度方块**。
+ * 采用**外圈色相环 + 内嵌饱和度/明度方块**的标准形态：
+ 
  *
  * - 外环（annulus）：角度 = 色相 H，360° 全彩（`SweepGradient` + 粗描边）
  * - 内方块：横轴 = 饱和度 S（左白 → 右本色），纵轴 = 明度 V（上亮 → 下黑）
@@ -51,13 +51,13 @@ internal object ColorWheelDialog {
         val preview = View(ctx).apply {
             background = GradientDrawable().apply {
                 cornerRadius = NativeUi.px(ctx, 8).toFloat()
-                setStroke(NativeUi.px(ctx, 1), XmarkTheme.hairline(ctx))
+                setStroke(NativeUi.px(ctx, 1), UiTokens.hairline(ctx))
                 setColor(start)
             }
             layoutParams = LinearLayout.LayoutParams(NativeUi.px(ctx, 40), NativeUi.px(ctx, 40))
         }
         val hexText = NativeUi.text(ctx, SubtitleStylePolicy.formatColor(start),
-            XmarkTheme.FS_XS, NativeUi.Tone.MUTED)
+            UiTokens.FS_XS, NativeUi.Tone.MUTED)
 
         fun refresh() {
             val hex = SubtitleStylePolicy.hsvToHex(wheel.hue, wheel.sat, wheel.value)

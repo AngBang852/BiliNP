@@ -17,7 +17,7 @@ import com.bilipnp.app.core.hook.IHookBridge
  * 2. 只有确实命中才 `body.string()`（会消费原流）；
  * 3. 消费过必定重建响应 + `close()` 原 body。
  *
- * 与上游的刻意差异：上游用整条 URL 的 `contains`，本模块统一用 `encodedPath` 的 `contains`
+ * 实现差异：用整条 URL 的 `contains`，本模块统一用 `encodedPath` 的 `contains`
  * （路径级子串，query 里的同名字符串不会误伤）。
  */
 internal object OkHttpJsonRewrite {
@@ -108,7 +108,7 @@ internal object OkHttpJsonRewrite {
         val body = CompatReflect.callMethod(original, "body") ?: return null
         val mediaType = CompatReflect.callMethod(body, "contentType")
         val read = readBody(body) ?: return null
-        // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
+        // 到这里 body 已被消费，后面必须重建 -------------------------------------
         val newText = rewrite(read.text) ?: read.text
         val rebuilt = rebuild(original, bodyClass, mediaType, newText)
             ?: read.bytes?.let { rebuild(original, bodyClass, mediaType, it) }
@@ -345,7 +345,7 @@ internal object OkHttpJsonRewrite {
         val body = CompatReflect.callMethod(original, "body") ?: return null
         val mediaType = CompatReflect.callMethod(body, "contentType")
         val read = readBody(body) ?: return null
-        // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
+        // 到这里 body 已被消费，后面必须重建 -------------------------------------
         val newText = rewrite(url, read.text) ?: read.text
         val rebuilt = rebuild(original, bodyClass, mediaType, newText)
             ?: read.bytes?.let { rebuild(original, bodyClass, mediaType, it) }
@@ -374,7 +374,7 @@ internal object OkHttpJsonRewrite {
         val body = CompatReflect.callMethod(original, "body") ?: return null
         val mediaType = CompatReflect.callMethod(body, "contentType")
         val read = readBody(body) ?: return null
-        // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
+        // 到这里 body 已被消费，后面必须重建 -------------------------------------
         runCatching { observe(request, read.text) }
         val rebuilt = rebuild(original, bodyClass, mediaType, read.text)
             ?: read.bytes?.let { rebuild(original, bodyClass, mediaType, it) }

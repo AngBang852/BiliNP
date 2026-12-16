@@ -38,7 +38,7 @@ internal object UposFeature {
 
     private fun stableCdn(): Boolean = Prefs.bool(Prefs.K_ROAM_UPOS_STABLE_CDN)
 
-    // ---- 熔断（2026-11-01）----------------------------------------------------
+    // 熔断（2026-11-01）----------------------------------------------------
     //
     // 目的：自定义 UPOS 域名不可用时，播放器会不停重试 playurl，表现为「一直缓冲」。
     // 判定：**10 秒窗口内改写超过 6 次** ⇒ 说明播放器在反复重试 ⇒ 熔断，原样放行。
@@ -133,7 +133,7 @@ internal object UposFeature {
         Logger.i("roam", HookRegistry.report())
     }
 
-    // ------------------------------------------------------------------ 装钩
+    // 装钩
 
     private fun arm(
         xp: IHookBridge,
@@ -185,7 +185,7 @@ internal object UposFeature {
         HookRegistry.register(F, SITE, sig, resolved, armed, reason)
     }
 
-    // ------------------------------------------------------------------ 改写
+    // 改写
 
     /**
      * 原地改写一条 playurl 响应。返回**同一个**对象（响应对象是可变 protobuf 消息），
@@ -196,7 +196,7 @@ internal object UposFeature {
         val stable = stableCdn()
         if (host.isEmpty() && !stable) return reply
 
-        // ★★ 2026-11-01 死循环缓冲修复（用户：「视频一直缓冲、没有数据流量」）。
+        // ★★ 2026-11-01 死循环缓冲修复。
         //
         // 真机 logcat 实证：
         // ```
@@ -246,7 +246,7 @@ internal object UposFeature {
     /**
      * 改写单个 `DashVideo` / `DashItem`（两者方法名相同，靠反射统一处理）。
      *
-     * 顺序与上游一致：**先挑稳定线路**（`PlayUrlPatch`），**再换 authority**（`UposReplacer`）。
+     * 顺序一致：**先挑稳定线路**（`PlayUrlPatch`），**再换 authority**（`UposReplacer`）。
      * 备选列表长度保持不变（挑线是「原主线路与备选交换」，不是增删），否则 `setBackupUrl` 的下标会错位。
      */
     private fun rewriteDash(dash: Any, host: String, stable: Boolean): Boolean {
@@ -271,9 +271,9 @@ internal object UposFeature {
             primary = UposPolicy.replaceUpos(primary, host) ?: primary
             list = list.map { UposPolicy.replaceUpos(it, host) ?: it }
         } else {
-            // 对抗审查 E8：上游 `UposReplacer.replaceUpos(upos, needReplace)` 是**先无条件**
+            // 对抗审查 E8： `UposReplacer.replaceUpos(upos, needReplace)` 是**先无条件**
             // `replaceUposBw()`（`bw=` 归一成 1280000）**再**换 authority。这里把归一与换 host 解耦，
-            // 只有「稳定线路」开着、host 没填时也照上游归一一次（`rewriteBwParam` 幂等）。
+            // 只有「稳定线路」开着、host 没填时也照归一一次（`rewriteBwParam` 幂等）。
             primary = UposPolicy.rewriteBwParam(primary)
             list = list.map { UposPolicy.rewriteBwParam(it) }
         }

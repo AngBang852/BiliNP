@@ -5,26 +5,26 @@ import com.bilipnp.app.core.config.Prefs
 /**
  * 批次14 · 首页「热门四件 + 禁止自动刷新 + 屏蔽个性化推荐指引」的纯逻辑层（2026-10-17）。
  *
- * 上游归属（运行期 Xposed 侧 `patches/json/`）：
- * - 热门四件：`PegasusPatch.java:1177 getToRemovePopularIndexes(List<Card>)` → `:1053 filterPopular(PopularReply)`
+ * 归属（运行期 Xposed 侧 `patches/json/`）：
+ * 热门四件：`PegasusPatch.java:1177 getToRemovePopularIndexes(List<Card>)` → `:1053 filterPopular(PopularReply)`
  *   （逐卡判谓词、按索引**倒序** `reply.removeItems(i)`）；
- * - 禁止自动刷新：`PegasusPatch.java:748 shouldDisableAutoRefresh()` + `:761 customPegasusConfig(Config)`
- *   → `autoRefreshTimeByActive = -1L`、`autoRefreshTimeByAppear = -1L`（上游还写
+ * 禁止自动刷新：`PegasusPatch.java:748 shouldDisableAutoRefresh()` + `:761 customPegasusConfig(Config)`
+ *   → `autoRefreshTimeByActive = -1L`、`autoRefreshTimeByAppear = -1L`（还写
  *   `autoRefreshTimeByBehavior` / `autoRefreshByBehavior`，那两条 `Versions.ge7_76_0()` 才有）；
- * - 屏蔽个性化推荐指引：`JSONPatch.java:203-205` → `data instanceof RecommendModeGuidanceConfig`
+ * 屏蔽个性化推荐指引：`JSONPatch.java:203-205` → `data instanceof RecommendModeGuidanceConfig`
  *   且开关开启时 `return null`。
  *
  * 7.4.0 锚点实测（`_scratch/dxq.py`，逐条写在这里防下一个人重走）：
- * - `com.bapis.bilibili.app.show.popular.v1.PopularReply`（classes12.dex）：`getItemsList()` / `removeItems(int)`；
+ * `com.bapis.bilibili.app.show.popular.v1.PopularReply`（classes12.dex）：`getItemsList()` / `removeItems(int)`；
  *   **元素类型是 `com.bapis.bilibili.app.card.v1.Card`**（classes11.dex），不是 `popular.v1.Card`
- *   —— 上游签名里的 `Card` 在本版本指 `card/v1`。
- * - `card/v1/Card` 的 `has*` 方法全集里**有** `hasPopularTopEntrance()` / `hasHotTopic()` /
+ *   —— 签名里的 `Card` 在本版本指 `card/v1`。
+ * `card/v1/Card` 的 `has*` 方法全集里**有** `hasPopularTopEntrance()` / `hasHotTopic()` /
  *   `hasRcmdOneItem()` / `hasSmallCoverV5()` / `hasSmallCoverV5Ad()`；**没有 `hasTopicList()`**
  *   —— 「移除热门话题列表」在 7.4.0 要改写成 `hasHotTopic()`（等价语义：热门话题卡）。
- * - `card/v1/Base#getCardGoto()Ljava/lang/String;` 在位（两条 goto 前缀判据的基础）。
- * - `com.bilibili.pegasus.api.modelv2.Config`（classes4.dex）字段表里只有
+ * `card/v1/Base#getCardGoto()Ljava/lang/String;` 在位（两条 goto 前缀判据的基础）。
+ * `com.bilibili.pegasus.api.modelv2.Config`（classes4.dex）字段表里只有
  *   `autoRefreshTimeByActive J` / `autoRefreshTimeByAppear J` 两条刷新时间字段。
- * - `com.bilibili.app.comm.list.widget.recommend.RecommendModeGuidanceConfig`（classes15.dex）在位。
+ * `com.bilibili.app.comm.list.widget.recommend.RecommendModeGuidanceConfig`（classes15.dex）在位。
  */
 internal object HomeFilterPolicy {
 
@@ -52,13 +52,13 @@ internal object HomeFilterPolicy {
     internal const val FIELD_REFRESH_ACTIVE = "autoRefreshTimeByActive"
     internal const val FIELD_REFRESH_APPEAR = "autoRefreshTimeByAppear"
 
-    /** 上游写 `-1L`（毫秒）表示「不自动刷新」。 */
+    /** 写 `-1L`（毫秒）表示「不自动刷新」。 */
     internal const val REFRESH_DISABLED = -1L
 
     internal const val GUIDANCE_CLASS =
         "com.bilibili.app.comm.list.widget.recommend.RecommendModeGuidanceConfig"
 
-    /** 热门卡的 `base.cardGoto` 前缀（上游逐字：`up_rcmd` / `live`）。 */
+    /** 热门卡的 `base.cardGoto` 前缀（逐字：`up_rcmd` / `live`）。 */
     internal const val GOTO_UP_RCMD = "up_rcmd"
     internal const val GOTO_LIVE = "live"
 
@@ -108,7 +108,7 @@ internal object HomeFilterPolicy {
     internal fun isLive(goto: String?): Boolean = goto?.startsWith(GOTO_LIVE) == true
 
     /**
-     * 上游四条谓词的**同序**判定（顺序照抄 `PegasusPatch.java:1227-1249`：
+     * 四条谓词的**同序**判定（顺序沿用 `PegasusPatch.java:1227-1249`：
      * 顶部分类 → 热门话题 → 推荐 UP → 推荐直播），返回命中原因，未命中返回 null。
      */
     internal fun blockReason(facts: CardFacts, filter: PopularFilter): String? = when {
@@ -128,7 +128,7 @@ internal object HomeFilterPolicy {
     internal fun disabledRefreshValue(enabled: Boolean): Long? = if (enabled) REFRESH_DISABLED else null
 
     /**
-     * fastjson 面是否要「整条丢成 null」（上游 `JSONPatch.java:204` 的 `return null`）。
+     * fastjson 面是否要「整条丢成 null」（ `JSONPatch.java:204` 的 `return null`）。
      * 只对 `RecommendModeGuidanceConfig` 且开关开启时成立；其余类一律放行。
      */
     internal fun shouldDropGuidance(className: String?, enabled: Boolean): Boolean =
@@ -141,7 +141,7 @@ internal object HomeFilterPolicy {
         if (filter.blockLive) add("live")
     }.let { if (it.isEmpty()) "off" else it.joinToString("+") }
 
-    /** KDoc/日志用：把 7.4.0 与上游的差异一句话说清。 */
+    /** KDoc/日志用：把 7.4.0 差异一句话说清。 */
     internal fun versionNote(): String =
         "7.4.0: Card.hasTopicList 不存在→用 hasHotTopic；Config 只有 autoRefreshTimeByActive/ByAppear 两条"
 }

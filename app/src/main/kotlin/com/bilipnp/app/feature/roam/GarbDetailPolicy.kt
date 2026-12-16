@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 装扮详情响应的**三种形态**（2026-11-10 用户：
+ * 装扮详情响应的**三种形态**（2026-11-10
  * 「有些没有数据是真的官方下架了么？」）。
  *
  * 实测 `GET /x/garb/v2/mall/suit/detail?item_id=<id>` 只有三种结果：

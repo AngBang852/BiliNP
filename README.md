@@ -56,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
 
 ### 免 root 打包（第三种注入方式）
 
-参考 Morphe / ReVanced 的「把运行时整包注入 APK」路线，并沿用 SBPlus 已验证的
+免 root 打包采用「把运行时整包注入 APK」路线，通过
 「ARSCLib 改 manifest + 自拼 ZIP 重打包 + apksig 签名」实现：
 
 1. 在模块 App「功能」页选择官方哔哩哔哩 9.21.0 APK（arm64-v8a，官方签名校验通过才会放行）；

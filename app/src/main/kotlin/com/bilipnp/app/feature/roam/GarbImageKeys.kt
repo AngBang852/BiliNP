@@ -7,7 +7,7 @@ import org.json.JSONObject
  *
  * ## 事故
  *
- * 用户：「收藏集卡面显示的缩略图不对啊，感觉显示的应该不是收藏集。卡面背景也是感觉
+ * 「收藏集卡面显示的缩略图不对啊，感觉显示的应该不是收藏集。卡面背景也是感觉
  * 不太对。空间背景显示的第一张感觉不太对。」
  *
  * 旧实现是「把 properties 里所有 http 图片按键顺序收进列表」，
@@ -49,7 +49,6 @@ internal object GarbImageKeys {
      * | `garb_avatar` | **带头像的合成预览图**（示例头像 + 挂件叠在一起） | ❌ 盖上去等于换头像 |
      * | `image_avatar` | `//i0.hdslb.com/bfs/face/95aa23…png`，**所有套装完全相同**的默认头像 | ❌ |
      *
-     * 用户原话：「有些头像框为什么会带头像，应用就连着把头像一起换了？」——
      * 就是 `garb_avatar` 害的。
      */
     private val CAT_KEYS: Map<String, List<String>> = mapOf(
@@ -105,10 +104,10 @@ internal object GarbImageKeys {
      * //i0.hdslb.com/bfs/garb/item/xxxx.png
      * ```
      * 这种字符串在 Android 上会两头坏：
-     * - `<img src="//i0.hdslb.com/…">`：页面是 `loadDataWithBaseURL(null, …)` 注入的，
+     * `<img src="//i0.hdslb.com/…">`：页面是 `loadDataWithBaseURL(null, …)` 注入的，
      *   base 为 about:blank，协议相对 URL 解析不出 scheme → 图片直接不加载（灰块）；
-     * - `BiliImageLoader.url("//i0.hdslb.com/…")`：宿主同样当非法 URL，挂件纹丝不动；
-     * - 我们的 `startsWith("http")` 判定也会把它当成"没有图片"。
+     * `BiliImageLoader.url("//i0.hdslb.com/…")`：宿主同样当非法 URL，挂件纹丝不动；
+     * 我们的 `startsWith("http")` 判定也会把它当成"没有图片"。
      *
      * 统一在这里补成 `https://`（B 站图床全量支持 https）。
      */
@@ -194,7 +193,7 @@ internal object GarbImageKeys {
         //   `card` 才是动态卡片（180×102）。之前把 comment_bg 指到 card，导致评论背景
         //   拿到动态卡片的方图、宽高比全错。三个分类各自独立，取图键也要各用各的。
         val keyCat = if (cat == "comment_bg") "card_bg" else cat
-        // ★★ 2026-12-06（用户：「我的主题里的皮肤列表里出现只有编号没有缩略图的条目」）：
+        // ★★ 2026-12-06：
         //   **本次事故的根因不在这里** —— 是入库的 JSON 形态（Garb 形态没有 properties），
         //   见 `ThemeThumb`。这里只是顺手把 skin 的判定放宽，覆盖严格判定的两个盲区：
         //   1. **查询串形式**：`…/x?imageView2/2/w/360` —— 结尾不是扩展名 → 判为无图；
@@ -229,7 +228,7 @@ internal object GarbImageKeys {
     }
 
     /**
-     * **整套表情包的图片**（2026-11-11 用户：「表情包点保存都只有一张保存，
+     * **整套表情包的图片**（2026-11-11 「表情包点保存都只有一张保存，
      * 应该是有一套的表情包啊？」）。
      *
      * `emoji_package.properties` 里有两个来源：
@@ -283,7 +282,7 @@ internal object GarbImageKeys {
     }
 
     /**
-     * 从**整个 suit item** 取整套表情图（2026-11-12 用户：「应用上显示只有1张缩略图」）。
+     * 从**整个 suit item** 取整套表情图。
      *
      * 有的装扮 `properties.item_emoji_list` 是空的，但 item 自己的 `items[]` 里
      * 有每一张表情（`{name:"[装扮_xx]", properties:{image:"…"}}`）——

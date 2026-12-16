@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 收藏集（典藏卡）解析（2026-11-11 用户：「典藏卡试一试看能不能挖出来」）。
+ * 收藏集（典藏卡）解析。
  *
  * 夹具取自真实接口：
  * `/x/vas/dlc_act/lottery/detail/v2?act_id=105107&lottery_id=105108`

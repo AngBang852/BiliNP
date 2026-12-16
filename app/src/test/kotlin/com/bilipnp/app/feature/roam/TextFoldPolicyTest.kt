@@ -4,9 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * [TextFoldPolicy] 的 JVM 单测（漫游X「文本折叠控制」的运行时等价实现）。
+ * [TextFoldPolicy] 的 JVM 单测。
  *
- * 口径逐字对齐上游 `TextFoldPatch.java`：
+ * 口径：
  * - `commentMaxLines`：配置值 == 宿主默认 6 → 原值透传；
  * - `dynMaxLines`：**只有原值恰为 4** 且配置值 != 4 时才覆盖（新版宿主自己改过行数的不动）；
  * - `dynLinesToAll`：配置值 == 宿主默认 10 → 原值透传。

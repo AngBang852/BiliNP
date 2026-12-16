@@ -5,14 +5,14 @@ import com.bilipnp.app.feature.compat.CompatReflect
 /**
  * 调用**宿主自己的**签名实现给 query 签名（批次21 新增）。
  *
- * 上游 `utils/KtUtils.kt:234-246 signQuery(...)` → `Utils.java:238 signQuery(Map)`，而 `Utils.signQuery`
- * 与 `Utils.getAppKey()` 在源码里都是空的 `@Keep` 桩 —— 真正的实现由 ReVanced patcher 在编译期
- * 从宿主里**抄过去**。所以上游从来不带 appkey/appsec 常量，它一直用的是宿主的签名能力。
+ *  `utils/KtUtils.kt:234-246 signQuery(...)` → `Utils.java:238 signQuery(Map)`，而 `Utils.signQuery`
+ * 与 `Utils.getAppKey()` 在源码里都是空的 `@Keep` 桩 —— 真正的实现由 静态补丁器 在编译期
+ * 从宿主里**抄过去**。所以从来不带 appkey/appsec 常量，它一直用的是宿主的签名能力。
  *
  * 本模块做同一件事，但用运行期反射：
- * - `com.bilibili.nativelibrary.LibBili#signQuery(java.util.Map)` 是**公开静态**方法
+ * `com.bilibili.nativelibrary.LibBili#signQuery(java.util.Map)` 是**公开静态**方法
  *   （7.4.0 classes4.dex 实测 `0x9`），返回 `com.bilibili.nativelibrary.SignedQuery`；
- * - `SignedQuery#toString()` 就是可直接拼进 URL 的已签名 query（含 appkey/ts/sign 与 URL 编码）。
+ * `SignedQuery#toString()` 就是可直接拼进 URL 的已签名 query（含 appkey/ts/sign 与 URL 编码）。
  *
  * 于是「需要 appkey 签名才能做的事」（直播默认原画、修复 UP 主空间、泰区进度上报）在 7.4.0 上
  * 重新变成可做项 —— 只要 [sign] 返回非空。任何一步取不到都返回 null，调用方据此记 MISSED，

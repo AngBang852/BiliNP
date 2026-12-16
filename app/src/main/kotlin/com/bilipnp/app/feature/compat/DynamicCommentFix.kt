@@ -4,7 +4,6 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 新式动态详情页评论请求修复（源自 上游 `DynamicCommentFix`，独立重写）。
  *
  * 症状：新式动态详情页评论区加载不出（descriptor 的 businessId 为 0）。
  * 修复：`DynamicDetailViewModel.D2(FragmentActivity)` after —
@@ -124,7 +123,6 @@ object DynamicCommentFix {
     private fun writeBack(vm: Any, desc: Any, bid: Long, useDescriptorSetter: Boolean): Boolean {
         CompatReflect.setLongField(vm, "p", bid)
         return if (useDescriptorSetter) {
-            // resume 通道：descriptor.o(businessId, 11)（上游语义，内部同步刷新）
             CompatReflect.invokeVoid(desc, "o", bid, 11) || CompatReflect.setLongField(desc, "f", bid)
         } else {
             // D2 通道：字段直写 f / k

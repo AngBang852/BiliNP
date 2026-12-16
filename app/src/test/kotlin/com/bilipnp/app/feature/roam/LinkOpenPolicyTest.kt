@@ -8,7 +8,6 @@ import org.junit.Test
 /**
  * [LinkOpenPolicy] 的 JVM 单测（批次7 E 区「在外部浏览器打开链接」的判定层）。
  *
- * 这里锁的是**与上游 `Q0` case11 逐条件对应的真值表**。任何一个格子反了，用户会遇到
  * 两类无法自解释的故障：**该外置的外链还在内置浏览器里**（功能像没生效），
  * 或**站内页面/深链被甩给系统浏览器**（点击直接失败，比不开功能更糟）。
  * 第三、四组用例专门看住后面这一类。
@@ -34,7 +33,6 @@ class LinkOpenPolicyTest {
 
     @Test
     fun `non web component is never rewritten`() {
-        // 只有内置浏览器才是改写对象（上游 className.endsWith("MWebActivity")）
         val others = listOf(
             "tv.danmaku.bili.ui.main2.MainActivity",
             "tv.danmaku.bili.ui.video.VideoDetailsActivity",
@@ -83,8 +81,6 @@ class LinkOpenPolicyTest {
 
     @Test
     fun `keep internal host check tightens the upstream full match`() {
-        // 上游 C0301nf.c 用 matcher.matches()（全匹配）→ 只认"以 bilibili.com / b23.tv 结尾"。
-        // 本模块改成点边界后缀匹配（F13：上游会把 evilbilibili.com 判成站内），并剥端口。
         assertTrue(LinkOpenPolicy.isKeepInternalAuthority("www.bilibili.com"))
         assertFalse(LinkOpenPolicy.isKeepInternalAuthority("www.bilibili.com.cn"))
         assertFalse(LinkOpenPolicy.isKeepInternalAuthority("bilibili.com.evil.io"))
@@ -98,7 +94,6 @@ class LinkOpenPolicyTest {
         assertTrue(LinkOpenPolicy.isKeepInternalAuthority("www.bilibili.com:443"))
         assertTrue(LinkOpenPolicy.isKeepInternalAuthority("b23.tv:8080"))
         assertTrue(LinkOpenPolicy.isKeepInternalAuthority("WWW.B23.TV:443"))
-        // 上游正则原文字面仍保留（审计取证用；行为已不依赖它）
         assertEquals(".*bilibili\\.com|.*b23\\.tv", LinkOpenPolicy.KEEP_INTERNAL_HOST_REGEX)
     }
 
@@ -109,7 +104,6 @@ class LinkOpenPolicyTest {
             LinkOpenAction.KEEP_INTERNAL,
             LinkOpenPolicy.decide(true, web, "http", "www.bilibili.com"),
         )
-        // 大写 host：上游 `matches()` 大小写敏感会判站外，本模块统一 lowercase 后判站内（收紧/纠偏第③处）。
         // 现实中 `Uri.getAuthority()` 一般已小写，这条只为把「大小写不敏感」这件事钉住。
         assertEquals(
             LinkOpenAction.KEEP_INTERNAL,
@@ -167,7 +161,6 @@ class LinkOpenPolicyTest {
 
     @Test
     fun `deep links are never externalized`() {
-        // 本模块的刻意偏离（见文件头）：上游不看 scheme，会把 bilibili:// 深链甩给系统浏览器
         val schemes = listOf("bilibili", "bilibili://", "bstar", "file", "ftp", "intent", "market")
         for (s in schemes) {
             assertEquals(
@@ -183,7 +176,6 @@ class LinkOpenPolicyTest {
 
     @Test
     fun `missing authority or scheme keeps internal`() {
-        // 上游要求 (data != null) && (authority != null)
         assertEquals(LinkOpenAction.KEEP_INTERNAL, LinkOpenPolicy.decide(true, web, "https", null))
         // 无 scheme（URI 不带 scheme）→ 本模块不外置
         assertEquals(LinkOpenAction.KEEP_INTERNAL, LinkOpenPolicy.decide(true, web, null, "example.com"))
@@ -192,7 +184,6 @@ class LinkOpenPolicyTest {
 
     @Test
     fun `empty authority counts as external like upstream matches semantics`() {
-        // "https:///path" 这种病态 URI：authority = ""，matches() 判否 → 与上游同为外置
         assertEquals(
             LinkOpenAction.OPEN_EXTERNAL,
             LinkOpenPolicy.decide(true, web, "https", ""),

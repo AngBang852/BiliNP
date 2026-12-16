@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 表情包**整套**解析（2026-11-11 用户：
+ * 表情包**整套**解析（2026-11-11
  * 「表情包点保存都只有一张保存，应该是有一套的表情包啊？」）。
  *
  * 真数据（item 428210001 的 `suit_items.emoji_package[0].properties`）：

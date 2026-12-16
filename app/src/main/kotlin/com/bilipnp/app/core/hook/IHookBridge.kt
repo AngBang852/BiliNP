@@ -20,7 +20,7 @@ import java.lang.reflect.Executable
  * 起因是"Zygisk 模式下没有框架提供 `io.github.libxposed.*`，所以把三个 jar 从
  * `compileOnly` 改成 `implementation`"。结果是同一个 APK 不可能同时被两种模式接受。
  *
- * ## 蓝本 WeKit 怎么做（`app/build.gradle.kts`）
+ * ## 单包双模式依赖约定（`app/build.gradle.kts`）
  *
  * ```kotlin
  * compileOnly(libs.legacyxposed.api)
@@ -28,10 +28,10 @@ import java.lang.reflect.Executable
  * implementation(libs.libxposed.service)
  * ```
  *
- * 它的业务代码**不直接依赖框架类型**，而是走自研 `IHookBridge` / `IHookChain`
+ * 业务代码**不直接依赖框架类型**，而是走自研 `IHookBridge` / `IHookChain`
  * （Xposed 与 Zygisk 各一套实现）。于是 Zygisk 模式下只加载 Zygisk 那份实现类，
  * Java 的懒解析就不会去碰引用了 `io.github.libxposed.*` 的平台入口类
- * ⇒ 一个 APK 两种模式都成立。
+ * 因此一个 APK 两种模式都成立。
  *
  * ## 本文件的约定
  *

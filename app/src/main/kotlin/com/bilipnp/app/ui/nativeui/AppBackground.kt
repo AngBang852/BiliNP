@@ -161,7 +161,7 @@ internal class WallpaperSurface(ctx: Context, val themeOnly: Boolean = false) : 
     /**
      * 壁纸参数变了：只需重出那张静态图。
      *
-     * 界面按 Xmark 改成**伪液态玻璃**之后，卡片与底栏壳都只切这张预磨砂壁纸，不再有全窗口快照，
+     * 界面采用**伪液态玻璃**之后，卡片与底栏壳都只切这张预磨砂壁纸，不再有全窗口快照，
      * 所以这里不再需要让 `GlassBackdrop` 失效 —— 唯一还做实时光学的是底栏水滴，
      * 它自己持有 lens 缓存（`LiquidDockPillView`）。
      */
@@ -251,7 +251,7 @@ internal class WallpaperSurface(ctx: Context, val themeOnly: Boolean = false) : 
             val ratio = min(1f, 384f / max(w, h))
             val tiny = Bitmap.createScaledBitmap(wallpaper, (w * ratio).roundToInt().coerceAtLeast(1),
                 (h * ratio).roundToInt().coerceAtLeast(1), true)
-            try { frosted(tiny, k.blur * k.density * scale * ratio, XmarkTheme.SATURATE) }
+            try { frosted(tiny, k.blur * k.density * scale * ratio, UiTokens.SATURATE) }
             finally { if (tiny !== wallpaper) tiny.recycle() }
         }
         return Frame(wallpaper, glass, serial, imageError)
@@ -265,7 +265,7 @@ internal class WallpaperSurface(ctx: Context, val themeOnly: Boolean = false) : 
             copy.getPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
             // 直接按屏幕像素给半径：`blur = N dp` 就该是 N×density 个物理像素的箱式模糊。
             // 上一版除 1.7 是错的 —— 4dp 被压成 2.4dp，肉眼几乎看不出磨砂，于是每张卡看起来
-            // 只是"贴了一张清晰背景图"。Xmark 的 `--blur` 滑杆默认是 18px，不是 CSS 里的 4px。
+            // 只是"贴了一张清晰背景图"。模糊滑杆默认是 18px，不是 4px。
             val radius = max(1, radiusPx.roundToInt())
             val blurred = WallpaperPixels.blur(pixels, copy.width, copy.height, radius)
             Bitmap.createBitmap(blurred, copy.width, copy.height, Bitmap.Config.ARGB_8888)

@@ -12,7 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
 
 /**
- * 「导入自制主题配置」的**文件选择**（2026-11-08 用户：「要能选着文件导入」）。
+ * 「导入自制主题配置」的**文件选择**。
  *
  * 之前只能把整份皮肤 JSON 粘进输入框；现在多一条「选文件」路径：
  * 用 ACTION_OPEN_DOCUMENT 打开系统文件选择器（json / 纯文本），读文本后交给调用方。

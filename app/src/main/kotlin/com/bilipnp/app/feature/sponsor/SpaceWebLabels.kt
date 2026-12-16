@@ -183,7 +183,6 @@ return JSON.stringify(out);}catch(e){return 'ERR '+(e&&e.message)}})()"""
         if (map.length() == 0) return
         Logger.i("sponsor", "space web inject web=${web.javaClass.name} labels=${map.length()}")
         val titles = JSONObject(HomeFeedLabels.titleLabelSnapshot())
-        // 2026-12-13 用户：「不要硬编码了，要随时能更新替换」——
         // 注入脚本里的接口地址改成从 [SponsorServer.active] 取（当前主站 + 用户自定义），
         // 换节点只改 `SponsorServer.OFFICIAL_MAIN` 一处，这里自动跟着变。
         val base = SponsorServer.active()

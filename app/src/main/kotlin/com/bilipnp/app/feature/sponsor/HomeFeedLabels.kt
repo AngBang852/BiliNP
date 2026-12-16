@@ -8,7 +8,6 @@ import com.bilipnp.app.core.util.Logger
  *
  * ## 与浏览器插件的根本差异
  *
- * 上游靠 CSS 选择器把 DOM 卡片和链接对上：`thumbnail.querySelector("a[href]")` 拿到 URL
  * 就得到了 BVID。**Android 没有这个**——卡片 View 上不挂 bvid，RecyclerView 也不暴露
  * 「这个 itemView 对应哪条数据」以外的信息。
  *
@@ -24,11 +23,8 @@ import com.bilipnp.app.core.util.Logger
  *    - `itemView` 里标题 `TextView` 的文本必须是记录标题的**前缀**（列表标题会被截断加省略号）。
  *    两条任一不满足 ⇒ **不画**。宁可少标，不可错标。
  *
- * ## 与上游的功能差距（如实记录）
  *
- * - 上游支持 24 个位置（主页/搜索/空间/历史/动态/播放列表/播放器侧栏…）。
- *   本版**只做首页推荐流**（用户 2026-11-01 指定「先做首页推荐流」）。
- * - 上游能隐藏整张卡片（`HideFullVideoLabels` 6 档：隐藏/模糊/实色遮挡）。
+ * 本版**只做首页推荐流**（-01 指定「先做首页推荐流」）。
  *   本版**只画角标**，不动卡片显隐 —— 首页误隐一张卡比少一个角标糟得多。
  */
 internal object HomeFeedLabels {
@@ -54,7 +50,7 @@ internal object HomeFeedLabels {
     private var spaceGeneration: Int = 0
 
     /**
-     * **热门页**顺序表（2026-11-02，用户：「首页热门覆盖上」）。
+     * **热门页**顺序表（2026-11-02，。
      *
      * 热门页走 `PopularMoss.index`，与推荐流不是同一套数据，所以单独存一份。
      */
@@ -81,7 +77,7 @@ internal object HomeFeedLabels {
     /**
      * 归一化标题 → bvid 的**索引**（每个顺序表一份，随 `update*` 重建）。
      *
-     * ★ 2026-11-03 性能（用户：「有标签加载后滑动掉帧」）：
+     * ★ 2026-11-03 性能：
      * `matchByTitle` 每次都要对整张表做 `normalizeTitle`（含正则替换），
      * 20 张卡 × 每张卡多次调用 ⇒ 明显掉帧。改成预建索引，查询只做字符串比较。
      */
@@ -102,12 +98,11 @@ internal object HomeFeedLabels {
      *
      * 为什么不用 position：真机实测空间页 `adapter.itemCount = 22` 而数据列表只有 20 条
      * ⇒ 列表里有 header/footer，`position` 与数据下标**偏移 2**，按位置对齐必然错位
-     * （用户实测三个视频全对不上，方向还不一致）。
      */
     /**
      * 空间页按**标题**查 bvid —— **严格精确匹配**。
      *
-     * ★★★ 2026-11-03 修（用户：「一滑动标签又乱了」）。
+     * ★★★ 2026-11-03 修。
      *
      * 真机日志抓到误配证据：
      * ```
@@ -146,7 +141,7 @@ internal object HomeFeedLabels {
     /**
      * 空间页**按卡片标题精确反查 bvid**（唯一可信的身份来源）。
      *
-     * ★★★ 2026-11-04 定稿（用户：「乱标的」）。
+     * ★★★ 2026-11-04 定稿。
      *
      * 真机 MISMATCH 日志证明「adapter position → spaceOrder 下标」的换算
      * **不可靠**（外层 22 / 内层 20，header+footer 混在一起，offset 算不准），
@@ -200,7 +195,7 @@ internal object HomeFeedLabels {
     /**
      * **追加**一批空间页卡片（翻页用，不替换已有条目）。
      *
-     * ★★★ 2026-11-03（用户：「后面的卡片半天还是没有标签」）。
+     * ★★★ 2026-11-03。
      *
      * 空间页第一页走 `BiliSpaceVideoListV2`（`Ps`/`Cs`），第二页起走
      * `BiliSpaceVideoList`（游标分页）。后者由
@@ -239,7 +234,7 @@ internal object HomeFeedLabels {
     /**
      * 标题缓存变化计数器。
      *
-     * ★ 2026-11-03（用户：「标签加载慢」）：真机日志显示 `bind pos=0 bvid=null`
+     * ★ 2026-11-03：真机日志显示 `bind pos=0 bvid=null`
      * 发生在 `space feed cards=20` **之前**（07:48:11.252 vs .956）——
      * 数据面晚到 700ms，那时卡片已绑定完、标题也查不到。
      *
@@ -285,7 +280,7 @@ internal object HomeFeedLabels {
     /**
      * 按标题反查 bvid（空间页/首页标签用）。
      *
-     * ★★★ 2026-11-03 性能（用户：「滑动还是掉帧」，空间页 A/B：开 22.51% vs 关 9.21%）。
+     * ★★★ 2026-11-03 性能，空间页 A/B：开 22.51% vs 关 9.21%）。
      *
      * 旧版在「精确命中失败」时会**遍历整个 map 两次**
      * （`entries.firstOrNull` + 完整 for 循环），而 map 有 800 条。
@@ -322,7 +317,7 @@ internal object HomeFeedLabels {
     }
 
     /**
-     * **严格标题反查**（2026-11-05，用户：「还是乱标的」）。
+     * **严格标题反查**（2026-11-05，。
      *
      * 上一版 [bvidByTitle] 是「前缀命中即用、先到先得」：全局累积标题表里同时有
      * 首页/热门/空间/搜索/详情页的标题，**只要有一条以这段文本开头就返回它的 bvid**
@@ -360,7 +355,7 @@ internal object HomeFeedLabels {
     }
 
     /**
-     * **这张卡真的是这个 bvid 吗？**（2026-11-05，用户：「还是乱标的」）
+     * **这张卡真的是这个 bvid 吗？**（2026-11-05，
      *
      * 标题反查再怎么收紧，只要用了「模糊匹配」就有贴错的概率。这里是最后一道闸：
      * 拿 `bvid` 反查它**登记过的标题**，要求卡片里**至少有一段文本**与它高度重合

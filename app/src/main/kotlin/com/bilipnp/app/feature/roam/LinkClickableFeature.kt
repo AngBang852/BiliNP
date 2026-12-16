@@ -21,11 +21,11 @@ import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「链接可直接点击」（杂项页开关 `roam.link_clickable`）。
  *
- * ## 覆盖范围（2026-12-11 真机定案）
+ * ## 覆盖范围（2026-12-11 真机结论）
  *
- * - **视频简介**（`tv.danmaku.bili.videopage.common.widget.view.ExpandableTextView`）：生效，
+ * **视频简介**（`tv.danmaku.bili.videopage.common.widget.view.ExpandableTextView`）：生效，
  *   蓝色下划线、点击打开。
- * - **关注页动态 / 动态详情 / 评论 / 用户空间简介**：宿主用 Compose 自绘富文本，正文由
+ * **关注页动态 / 动态详情 / 评论 / 用户空间简介**：宿主用 Compose 自绘富文本，正文由
  *   `android.text.Layout` 在**局部坐标系**里画（实测画布矩阵是单位阵、clip 是节点局部区域），
  *   既没有 TextView 的 `LinkMovementMethod`，也拿不到节点在屏幕上的位置 ⇒ 无法做点击命中。
  *   另外宿主的调用栈类名是伪造的（`android.app.Jestaith…` 在 38 个 dex 中不存在），类级定位也不成立。
@@ -40,9 +40,9 @@ import com.bilipnp.app.core.hook.IHookBridge
  *
  * ## 红线
  *
- * - 只加 Span，不改文本内容；表情、@、话题等原有 Span 保留；
- * - `EditText` 一律跳过；
- * - 任何失败静默放行，不让宿主崩；默认关。
+ * 只加 Span，不改文本内容；表情、@、话题等原有 Span 保留；
+ * `EditText` 一律跳过；
+ * 任何失败静默放行，不让宿主崩；默认关。
  */
 internal object LinkClickableFeature {
 
@@ -100,7 +100,7 @@ internal object LinkClickableFeature {
         Logger.i("roam", "link_clickable installed enabled=${enabled()}")
     }
 
-    // ---------------------------------------------------------------- View 侧
+    // View 侧
 
     private fun installTextViews(xp: IHookBridge) {
         val method = runCatching {
@@ -254,7 +254,7 @@ internal object LinkClickableFeature {
         }
     }
 
-    // ------------------------------------------------------------- Compose 侧
+    // Compose 侧
 
     /**
      * Compose 的 `BasicText`（首个参数是 `AnnotatedString` 的重载）：把纯文本换成带

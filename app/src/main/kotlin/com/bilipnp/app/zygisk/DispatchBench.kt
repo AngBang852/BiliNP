@@ -16,7 +16,7 @@ import com.bilipnp.app.core.hook.IHookBridge
  *
  * 提交流程里已经修掉 8 个业务热点，主线程卡顿探针抓到的栈**全是宿主自己的帧**。
  * 剩下唯一的假设是：**LSPlant 的每次 hook 触发（JNI 隧道 + 反射回调）比 LSPosed
- * 的 ART entrypoint 分发贵**。这个假设一直没被量化过 —— 这里用同一份代码、
+ * ART entrypoint 分发贵**。这个假设一直没被量化过 —— 这里用同一份代码、
  * 同一个进程、同一台机器把它量出来。
  *
  * ## 怎么读结果

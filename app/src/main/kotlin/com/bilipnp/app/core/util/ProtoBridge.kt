@@ -9,9 +9,8 @@ import java.lang.reflect.Modifier
  * 反射式 **JSON → protobuf(javalite) 构建桥**。
  *
  * 为什么需要它：7.4.0 的搜索/playurl 已经全部走 Moss/gRPC（protobuf），而用户自填的公共解析服务器
- * 说的是**旧版 REST + JSON**。上游 BiliRoaming 在那个 JSON 年代**不需要**这层转换（宿主自己就吃 JSON），
- * 所以它那套「逐字段 `Wf.X(builder, json.optString("title"))`」的写法在本包里无法照抄
- * —— 字段号/生成类名全变了。这里改成**按字段名对齐**：JSON 的 `link_type` → `setLinkType(...)`，
+ * 说的是**旧版 REST + JSON**。7.4.0 宿主只接受 protobuf，字段号/生成类名与旧版不同。
+ * 这里**按字段名对齐**：JSON 的 `link_type` → `setLinkType(...)`，
  * 由反射找同名 setter，**找不到就跳过**（未知字段无害，缺字段也不会崩）。
  *
  * 全部失败都吞掉：返回已成功写入的字段数，0 表示这条对象一个字段都没对上。

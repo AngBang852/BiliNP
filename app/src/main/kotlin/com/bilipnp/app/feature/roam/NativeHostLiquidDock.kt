@@ -248,7 +248,6 @@ internal object NativeHostLiquidDock {
 
         override fun onPreDraw(): Boolean {
             if (cleanBadges && host.isShown) updateBadges()
-            // ★ 2026-12-06 用户：「主题应用后底栏冲突，把原来设置的液态底栏顶掉了」
             //   + 「更换主题后，底栏皮肤背景又出来了」
             //   + 「关闭皮肤启用后液态底栏也没了，但液态底栏还是启用的状态」。
             //   结论：**液态底栏与主题无关**，开关开着就必须应用。
@@ -289,7 +288,7 @@ internal object NativeHostLiquidDock {
         }
 
         /**
-         * 预加载主题图标（2026-12-06 用户：「点击一个图标变过去，图标会先消失再变成选中态」）。
+         * 预加载主题图标。
          *
          * 根因（`TabHost.o` / `TabHost.m` 反编译 + 真机）：主题的**选中态图标**如果是 `.svga`
          * 或远程 PNG，宿主第一次点它时才异步 `SVGAParser.parse` / `BiliImageLoader`；解析
@@ -345,7 +344,7 @@ internal object NativeHostLiquidDock {
         }
 
         /**
-         * 底栏图标缩小（2026-12-06 用户：「图标太大了要小一点，不然和文字挤在一块」
+         * 底栏图标缩小
          * + 「改来改去的图标大小一点变化没有啊」）。
          *
          * 两轮没生效的原因（真机 dumpsys 实证）：
@@ -374,7 +373,6 @@ internal object NativeHostLiquidDock {
                 target.pivotY = target.height / 2f
                 target.scaleX = ICON_SCALE
                 target.scaleY = ICON_SCALE
-                // ★ 2026-12-06 用户：「图标和文字之间的距离小一些，距离这么大，图标和文字都挤到边边了」。
                 //   布局事实（dumpsys）：胶囊内 row 高 224，icon_layout 0..158，文字 163..214。
                 //   现在把图标和文字当成一个整体在 224 内垂直居中，中间只留 ICON_TEXT_GAP：
                 //   整体高 = 158×s + ICON_TEXT_GAP + 文字高(51)；图标顶边 = (224 - 整体高)/2，
@@ -413,7 +411,6 @@ internal object NativeHostLiquidDock {
             // 就是「只有图标没有文字」。改为由调用方按 `themed` 决定是否进入。
             if (!themed) return
             val garb = runCatching { org.json.JSONObject(Prefs.string(ThemeApplyFeature.K_ROAM_THEME_GARB)) }.getOrNull()
-            // ★ 2026-12-06 用户：「应用主题后，底栏文字又不见了」——
             //   文字色用的是 `tailIconColor`（图标 tint），有些主题的图标色是透明/近背景色，
             //   文字直接消失。宿主的文字色字段是 `tailColor`（普通）/ `tailSelectedColor`
             //   （选中，`Garb.getTailSelectedColor()`），这里按 文字色 → 图标色 → 模块文字色

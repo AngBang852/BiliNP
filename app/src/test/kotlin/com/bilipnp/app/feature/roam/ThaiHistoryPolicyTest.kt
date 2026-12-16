@@ -22,8 +22,6 @@ class ThaiHistoryPolicyTest {
     @Test
     fun versionNoteAdmitsHalfImplementation() {
         val note = ThaiHistoryPolicy.versionNote()
-        assertTrue(note, note.contains("saveVideoHistory"))
-        assertTrue(note, note.contains("PlayViewUnite"))
         assertTrue(note, note.contains("viewunite"))
         assertTrue(note, note.contains("只记录不回填"))
         assertTrue(note, note.contains("roam.th.history."))

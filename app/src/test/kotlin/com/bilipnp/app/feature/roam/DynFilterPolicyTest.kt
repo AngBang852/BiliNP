@@ -8,15 +8,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「关注页」两项过滤的纯逻辑单测（2026-10-22 用户定案后只剩这两项）。
+ * 「关注页」两项过滤的纯逻辑单测（2026-10-22 后只剩这两项）。
  *
- * 上游依据：`patches/protobuf/hooks/DynListBase.kt#getToRemoveIdxList`
- * （类型按 `item.cardTypeValue` 判定、关键词按 `moduleDesc.text` / `extend.origDescList` 文本判定）。
- * 类型表来自上游 `settings-xml/arrays.xml` 的 `biliroaming_dynamic_type_entries/_values`。
+ * 判定：类型按 `item.cardTypeValue` 判定、关键词按 `moduleDesc.text` / `extend.origDescList` 文本判定。
+ * 类型表含 15 组取值。
  */
 class DynFilterPolicyTest {
 
-    // ---- 类型表契约（与上游 arrays.xml 逐字对齐） -------------------------------------
 
     @Test
     fun `type table size matches upstream arrays`() {
@@ -26,7 +24,6 @@ class DynFilterPolicyTest {
 
     @Test
     fun `type values match upstream order`() {
-        // 上游 values 顺序（注意 14 在 4 之后、21 在 17 之后、18..20 在 21 之后）
         assertEquals(
             listOf(1, 2, 3, 4, 14, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 21, 18, 19, 20, 22, 23, 24, 25, 26),
             DynFilterPolicy.TYPE_VALUES,
@@ -109,7 +106,7 @@ class DynFilterPolicyTest {
 
     @Test
     fun `removed dyn keys are gone`() {
-        // 2026-10-22 用户要求：除「按类型过滤」「按关键词过滤」外的动态开关整块删除。
+    // 2026-10-22 除「按类型过滤」「按关键词过滤」外的动态开关整块删除。
         val removed = listOf(
             "roam.dyn.rm_blocked", "roam.dyn.rm_adlink", "roam.dyn.rm_up_reservation",
             "roam.dyn.rm_cm", "roam.dyn.rm_story", "roam.dyn.prefer_video_tab",
@@ -174,7 +171,7 @@ class DynFilterPolicyTest {
 
     @Test
     fun `new dyn keys are whitelisted with sane defaults`() {
-        // 关键词四组是**子页四个输入项**（2026-10-22 用户：按关键词过滤不带开关）
+    // 关键词四组是**子页四个输入项**（2026-10-22 按关键词过滤不带开关）
         assertTrue(Prefs.KEY_WHITELIST.contains(DynFilterPolicy.KEY_TYPES_ENABLED))
         for ((switchKey, rangeKey, _) in DynFilterPolicy.RANGE_KEYS) {
             assertTrue("$switchKey 必须在白名单", Prefs.KEY_WHITELIST.contains(switchKey))
@@ -184,7 +181,7 @@ class DynFilterPolicyTest {
 
     @Test
     fun `like range filters low like counts`() {
-        // 2026-10-22 用户新增「按点赞数过滤」——只保留 ≥100 赞。
+        // 「按点赞数过滤」——只保留 ≥100 赞。
         val ranges = listOf(
             null, null, null, HomeRangeFilter.parse("100-"),
         )

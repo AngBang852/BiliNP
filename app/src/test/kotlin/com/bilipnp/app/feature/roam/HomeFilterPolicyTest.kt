@@ -10,7 +10,6 @@ import org.junit.Test
 /**
  * 「首页 JSON 面」六项的纯逻辑单测（批次14）。
  *
- * 上游落点：`patches/json/PegasusPatch.java`（热门四件 `getToRemovePopularIndexes` → `filterPopular`、
  * 禁止自动刷新 `shouldDisableAutoRefresh` + `customPegasusConfig`）、`patches/json/JSONPatch.java:203-205`
  * （`RecommendModeGuidanceConfig` → `return null`）。
  * 宿主锚点：classes11/12/4/15.dex 实测（2026-10-17）——
@@ -44,8 +43,8 @@ class HomeFilterPolicyTest {
 
     @Test
     fun `hot topic uses hasHotTopic because 7_4_0 has no hasTopicList`() {
-        // 上游写 card.hasTopicList()，7.4.0 的 card/v1/Card 里没有这个方法；
-        // 本模块的唯一替代判据写在 versionNote 里，防止下一个人照抄上游签名。
+        // 7.4.0 的 card/v1/Card 里没有 hasTopicList()；
+        // 本模块的唯一替代判据写在 versionNote 里（hasHotTopic）。
         assertTrue(HomeFilterPolicy.versionNote(), HomeFilterPolicy.versionNote().contains("hasHotTopic"))
     }
 
@@ -72,7 +71,6 @@ class HomeFilterPolicyTest {
             rcmdGoto = "up_rcmd_1",
             smallCoverGoto = "live_1",
         )
-        // 上游判定顺序：顶部分类 → 热门话题 → 推荐UP → 推荐直播
         assertEquals(HomeFilterPolicy.WHY_TOP, HomeFilterPolicy.blockReason(everything, all))
 
         val noTop = everything.copy(hasTopEntrance = false)
@@ -109,7 +107,6 @@ class HomeFilterPolicyTest {
     fun `goto prefixes are the upstream ones and require the has flag`() {
         assertTrue(HomeFilterPolicy.isRcmdUp("up_rcmd"))
         assertTrue(HomeFilterPolicy.isRcmdUp("up_rcmd_abc"))
-        // 上游逐字用 startsWith，所以前缀后面什么都算命中（不额外要求分隔符）
         assertTrue(HomeFilterPolicy.isRcmdUp("up_rcmdX"))
         assertFalse(HomeFilterPolicy.isRcmdUp("up"))
         assertFalse(HomeFilterPolicy.isRcmdUp(null))

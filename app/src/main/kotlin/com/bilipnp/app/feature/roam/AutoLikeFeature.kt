@@ -15,16 +15,16 @@ import java.util.Collections
 import java.util.WeakHashMap
 
 /**
- * 批次5 site22：进入视频详情页自动点赞（漫游 auto_like，C0352q0 case0 语义）。
+ * 批次5 site22：进入视频详情页自动点赞。
  *
- * 上游三钩面（w1[5] 槽 View 类 + viewunite arcRefresh + w1[6] JSON Bean）在 7.4.0
+ * 三钩面（w1[5] 槽 View 类 + viewunite arcRefresh + w1[6] JSON Bean）在 7.4.0
  * 均依赖跨版本 provider 槽解析；本实现改用 7.4.0 实测在位的直连通道：
- * - 数据面：`com.bapis.bilibili.app.view.v1.ViewMoss.view(ViewReq)` after
+ * 数据面：`com.bapis.bilibili.app.view.v1.ViewMoss.view(ViewReq)` after
  *   （dex12_dump ViewMoss defline=44162，view(ViewReq)→ViewReply + (Req,Handler)V 双重载实测），
  *   `ViewReply.getReqUser().getLike()==0`（ReqUser.getLike @903012 实测）且
  *   `getArc().getAid()>0`（ViewReply.getArc @976593 / getReqUser @977644 实测）时触发；
- * - 点击面：res ids.xml 实测在位的 `frame_like`（0x7f091422）/`like_layout` 两个
- *   点赞容器 id，decorView findViewById 后 `callOnClick()`（对齐上游 RunnableC0242l0
+ * 点击面：res ids.xml 实测在位的 `frame_like`（0x7f091422）/`like_layout` 两个
+ *   点赞容器 id，decorView findViewById 后 `callOnClick()`（对齐 RunnableC0242l0
  *   case0：aid 未赞集合去重 + callOnClick）。
  * 宁漏勿误杀：任何反射环节缺失即放弃本次，绝不盲点。
  */
@@ -75,7 +75,7 @@ internal object AutoLikeFeature {
         },
     )
 
-    /** 详情页活动（自维护；上游 `ApplicationDelegate.getTopActivity()` 的等价物）。 */
+    /** 详情页活动（自维护； `ApplicationDelegate.getTopActivity()` 的等价物）。 */
     private val autoLikeActivities = WeakHashMap<Any, Boolean>()
     private val activityLock = Any()
 
@@ -128,7 +128,7 @@ internal object AutoLikeFeature {
         // ★ 2026-10-22 真机：「auto-like: no activity snapshot, skip」——`PreviewNotice.resumeSnapshot()`
         //   一直是空的，因为登记活动的那条链（`PreviewNotice.install`）受**充电按钮**开关控制，
         //   默认关 ⇒ 自动点赞拿到空快照、一发不点。
-        //   上游 `AutoLikePatch` 用的是 `ApplicationDelegate.getTopActivity()`（自己维护的顶层活动），
+        //    `AutoLikePatch` 用的是 `ApplicationDelegate.getTopActivity()`（自己维护的顶层活动），
         //   本模块等价做法：自己订阅 resume 中枢，把详情页活动记进 [autoLikeActivities]。
         PartFixResumeHub.register(VIDEO_DETAIL_ACTIVITY) { act ->
             synchronized(activityLock) { autoLikeActivities[act] = true }
@@ -172,7 +172,7 @@ internal object AutoLikeFeature {
     }
 
     /**
-     * ViewReply 响应判定 —— **逐字照 上游**（`patches/protobuf/hooks/View.kt:29` +
+     * ViewReply 响应判定 —— **逐字照 **（`patches/protobuf/hooks/View.kt:29` +
      * `patches/AutoLikePatch.java:52-71`）：
      *
      * ```java
@@ -208,14 +208,14 @@ internal object AutoLikeFeature {
         }
         if (!shouldAutoLike(like ?: -1, aid, likedAids)) return
         likedAids.add(aid)
-        // 上游 `Utils.async(500L, ...)`：等视图稳定后再点（本模块沿用 500ms 首延迟）。
+        //  `Utils.async(500L, ...)`：等视图稳定后再点（本模块沿用 500ms 首延迟）。
         autoLikeUnite(aid)
     }
 
     /**
      * 点一次「未赞」按钮 —— 照 `AutoLikePatch.autoLikeUnite()`。
      *
-     * 上游版本（`AutoLikePatch.java:61-71`）只看**当前顶层 Activity**：
+     * 版本（`AutoLikePatch.java:61-71`）只看**当前顶层 Activity**：
      * ```java
      * Utils.async(500L, () -> {
      *     Activity activity = ApplicationDelegate.getTopActivity();
@@ -227,12 +227,12 @@ internal object AutoLikeFeature {
      *
      * ★ 2026-10-22：本模块原先用 `PreviewNotice.videoId(act) == aid` 过滤快照，
      *   而 `videoId` 依赖宿主 Activity 的 `y` 字段链（7.4.0 上取不到 ⇒ 永远匹配不上 ⇒
-     *   自动点赞一发不点）。改成上游做法：直接对快照里的 Activity 逐个尝试点击，
+     *   自动点赞一发不点）。改成实现方式：直接对快照里的 Activity 逐个尝试点击，
      *   `clickLikeOnce` 自己会判断「找不到按钮就重试 / 页面已逝就放弃」。
      */
     private fun autoLikeUnite(aid: Long) {
         // ★ 2026-10-22 真机：`ViewReply` 回来时详情页**还没 resume**，此刻快照为空；
-        //   上游 `Utils.async(500L, ...)` 里现取 `getTopActivity()`，所以那时才有活动。
+        //    `Utils.async(500L, ...)` 里现取 `getTopActivity()`，所以那时才有活动。
         //   本模块等价做法：延迟到第 index 档时**重新查一次快照**，拿到活动再点；
         //   查不到就继续等下一档（最多 RETRY_DELAYS_MS 的全部档位）。
         fun attempt(index: Int) {
@@ -256,7 +256,7 @@ internal object AutoLikeFeature {
     }
 
     /**
-     * 取 `ViewReply.arc.aid`（上游 `reply.arc.aid`）。
+     * 取 `ViewReply.arc.aid`（ `reply.arc.aid`）。
      *
      * ★ 真实结构（2026-10-22 dexsql 查 classes10/11/12/14 确认）：
      * ```
@@ -293,7 +293,7 @@ internal object AutoLikeFeature {
         return null
     }
 
-    /** 漫游语义：仅「未赞(like==0) + aid 有效 + 每视频一次」才自动点赞。 */
+    /** 仅「未赞(like==0) + aid 有效 + 每视频一次」才自动点赞。 */
     internal fun shouldAutoLike(liked: Int, aid: Long, seen: Set<Long>): Boolean =
         liked == 0 && aid > 0L && !seen.contains(aid)
 

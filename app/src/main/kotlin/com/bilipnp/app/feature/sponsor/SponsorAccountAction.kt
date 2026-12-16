@@ -66,7 +66,7 @@ internal object SponsorAccountAction {
     const val SUMMARY_PUBLIC_ID_COMPUTING = "计算中…"
 
     /**
-     * 私有 ID 的**只读**摘要（2026-11-01 用户：「私有用户 ID 应该是不能改的吧」）。
+     * 私有 ID 的**只读**摘要。
      *
      * 为什么不做成可编辑：它是服务端身份凭据 —— 改了等于换账号，
      * 之前提交的片段、声誉、贡献统计全留在旧 ID 上，用户看不出任何提示。
@@ -82,7 +82,7 @@ internal object SponsorAccountAction {
 
     /**
      * 校验收到的私有 ID：`null` = 可以保存；否则返回用户可读原因。
-     * 空串合法 = **清除**（不是错误），理由：用户要能退回「未配置」状态。
+     * 空串合法 = **清除**（不是错误），理由：允许用户退回「未配置」状态。
      */
     fun idProblem(raw: String?): String? {
         val v = raw?.trim().orEmpty()
@@ -93,8 +93,7 @@ internal object SponsorAccountAction {
     /**
      * 校验公开用户名：空串合法 = 清除；否则 3–30 字符、不含空白与控制字符。
      *
-     * 这条规则是**本模块自定**（上游客户端只是把串原样 POST 给 setUsername，
-     * 不做本地校验）；定这么一条是为了在打开对话框的当下就能给用户反馈，
+     * 不做本地校验）；定这么一条是为了在打开对话框的当下就能给
      * 而不是等一次注定 4xx 的网络往返。
      */
     fun usernameProblem(raw: String?): String? {
@@ -109,13 +108,13 @@ internal object SponsorAccountAction {
     fun generatePrivateId(): String = SponsorIdentity.generate()
 
     /**
-     * **确保本机有一个私有 ID**（2026-10-31 用户：「应该是自动生成的 id」）。
+     * **确保本机有一个私有 ID**。
      *
      * 首次进入菜单页时若还没有 ID，就生成一个写进去并返回；已有则原样返回。
      *
      * 为什么在这里自动生成而不是让用户点「随机生成」：
      * 私有 ID 是**提交/投票/看贡献数据的必要条件**，没有它整个账号面都是「未配置」。
-     * 用户明确表示要自动生成，那就别让他先面对一个空状态。
+     * 自动生成，避免先呈现空状态。
      *
      * 写失败（键域被拒）时返回空串 —— 调用方据此显示「未配置」，不假装成功。
      */

@@ -144,7 +144,6 @@ class SkipControllerTest {
 
     @Test
     fun `segments without uuid are never latched`() {
-        // 上游数据可能缺 UUID；此时退化为"位置离开片段就不再命中"，仍不应死循环
         autoSkipSponsor()
         val c = controller()
         c.onVideoChanged("BV1", 1L)
@@ -176,7 +175,6 @@ class SkipControllerTest {
         modes[SponsorCategory.SPONSOR] = CategoryMode.AUTO_SKIP
         val c = controller()
         c.onVideoChanged("BV1", 1L)
-        // 上游随时可能新增分类
         c.onSegments(listOf(seg(10_000, 20_000, category = "brand_new_category")))
         assertEquals(SkipDecision.None, c.decide(12_000))
         assertTrue(c.overlaySegments().isEmpty())
@@ -190,7 +188,6 @@ class SkipControllerTest {
         c.onSegments(listOf(seg(10_000, 20_000, uuid = "shared")))
         assertTrue(c.decide(12_000) is SkipDecision.Skip)
 
-        // 换分 P：同一个 UUID 应当可以再次跳（上游 UUID 在分 P 间可能复用）
         c.onVideoChanged("BV1", 2L)
         c.onSegments(listOf(seg(10_000, 20_000, uuid = "shared")))
         assertTrue(c.decide(12_000) is SkipDecision.Skip)

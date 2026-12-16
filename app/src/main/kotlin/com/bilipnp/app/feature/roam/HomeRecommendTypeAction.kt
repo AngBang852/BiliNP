@@ -11,10 +11,10 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.util.dialogThemeOf
 
 /**
- * 「按类型过滤」的动作层：16 项多选（上游 `customize_home_recommend` 的 `CheckBoxGroupPreference`）。
+ * 「按类型过滤」的动作层：16 项多选（ `customize_home_recommend` 的 `CheckBoxGroupPreference`）。
  *
  * 口径与底栏/顶部标签一致：**勾选 = 隐藏**，默认全不勾 = 不过滤。
- * 值写进 [HomeFilterConfig.KEY_TYPES]（`roam.home.types`，换行分隔的上游 value）。
+ * 值写进 [HomeFilterConfig.KEY_TYPES]（`roam.home.types`，换行分隔的 value）。
  */
 internal object HomeRecommendTypeAction {
 
@@ -32,7 +32,7 @@ internal object HomeRecommendTypeAction {
             val checked = BooleanArray(HomeRecommendTypePolicy.VALUES.size) {
                 HomeRecommendTypePolicy.VALUES[it].toString() in selected
             }
-            // 与上游一致：有行内说明的项在标签后用括号补上（例如「通知（追番更新、活动提示）」）。
+            // 一致：有行内说明的项在标签后用括号补上（例如「通知（追番更新、活动提示）」）。
             val labels = HomeRecommendTypePolicy.VALUES.indices.map { i ->
                 val label = HomeRecommendTypePolicy.LABELS[i].toString()
                 val hint = HomeRecommendTypePolicy.SUMMARIES.getOrNull(i).orEmpty()
@@ -58,7 +58,7 @@ internal object HomeRecommendTypeAction {
      * 落库：勾中的 value 原样写入（空 = 清空 = 不过滤）。
      *
      * 不设「至少留一项」的限制 —— 类型过滤全勾最多是把首页清空，用户自己看得到，
-     * 而上游同样不拦（与底栏必须留一项不同：那种情况会让导航消失）。
+     * 而同样不拦（与底栏必须留一项不同：那种情况会让导航消失）。
      */
     fun save(checked: BooleanArray): String {
         val chosen = HomeRecommendTypePolicy.VALUES

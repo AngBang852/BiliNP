@@ -4,8 +4,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * 私有 ID 生成器 + **公开 ID 派生**（上游 上游 `Identity.kt` 语义移植，
- * 公开 ID 部分对齐 SponsorBlock 官方规范）。
+ * 私有 ID 生成器 + **公开 ID 派生**。
  *
  * 私有 ID（本模块身份的唯一凭据）：
  * - 字符集 = 大小写字母 + 数字（62 字符）；
@@ -25,7 +24,7 @@ object SponsorIdentity {
     internal const val DEFAULT_LENGTH = 36
     internal const val MIN_VALID_LENGTH = 32
 
-    /** SponsorBlock 规范：公开 ID = SHA-256 迭代 5000 次。写死，不做配置。 */
+    /** 公开 ID 规则：SHA-256 迭代 5000 次。写死，不做配置。 */
     internal const val HASH_ROUNDS = 5000
 
     /** 掩码两侧各保留的字符数。 */
@@ -61,9 +60,8 @@ object SponsorIdentity {
     /**
      * 公开 ID 派生（`技术方案.md:412`：「公开 ID = SHA256(私人 ID) 迭代 5000 次，64 字符」）。
      *
-     * ★ 迭代的输入是**上一轮摘要的小写十六进制串**（不是原始摘要字节）—— 这是
-     * SponsorBlock 参考实现 `getHash()`（`hash = sha256hex(hash)` 循环 5000 次）的写法，
-     * 换一种迭代口径会得到完全不同的 64 位串，与生态对不上。
+     * ★ 迭代的输入是**上一轮摘要的小写十六进制串**（不是原始摘要字节）——
+     * `hash = sha256hex(hash)` 循环 5000 次；换一种迭代口径会得到完全不同的 64 位串。
      * 金标准自测向量（用 .NET SHA256 独立算过，见 `SponsorIdentityTest`）：
      * `"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"` → `4006b0d3d8e6fd1aba5ada96cbbd035c225e4c982b8ca9e56fcbe315908eeeba`。
      *
@@ -106,7 +104,7 @@ object SponsorIdentity {
     fun publicIdShort(privateId: String?): String = publicId(privateId).take(16)
 
     /**
-     * **缓存优先**的公开 ID 短值（2026-11-01 用户：「公开 ID（派生）也是直接显示出来就行不要弹窗」）。
+     * **缓存优先**的公开 ID 短值。
      *
      * 关键约束：5000 轮 SHA-256 在真机上约百毫秒 —— 菜单是**主线程逐行构建**的，
      * 直接调 [publicIdShort] 会把整页拖住（对抗审查 F4 就是这条）。

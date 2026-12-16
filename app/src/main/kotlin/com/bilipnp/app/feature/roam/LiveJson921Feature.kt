@@ -12,11 +12,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 9.21 的直播间信息可能由 Gson/kotlinx 解析，`JsonHookFeature` 的 fastjson 钩面不一定命中；
  * 这里在**服务初始化入口**（多个 `x#c(BiliLiveRoomInfo)`）里直接把字段置 null：
  *
- * - `playerWatermark` → 移除水印；
- * - `bannerInfo` → 净化浮窗 · 横幅；
- * - `dmComboInfo` → 净化浮窗 · 连击信息；
- * - `revenueGiftPendantInfo` → 净化浮窗 · 礼星挂件；
- * - `functionCard` → 净化浮窗 · 关注引导 / 心愿单。
+ * `playerWatermark` → 移除水印；
+ * `bannerInfo` → 净化浮窗 · 横幅；
+ * `dmComboInfo` → 净化浮窗 · 连击信息；
+ * `revenueGiftPendantInfo` → 净化浮窗 · 礼星挂件；
+ * `functionCard` → 净化浮窗 · 关注引导 / 心愿单。
  *
  * 常装钩、拦截器里现查 Prefs；开关关闭时不动对象。
  */

@@ -16,10 +16,10 @@ internal object UiPrefs {
     const val THEME_SYSTEM = "system"
     const val THEME_DARK = "dark"
     const val THEME_LIGHT = "light"
-    /** 强调色：默认第一个就是 Xmark / iOS 的 `systemBlue #007aff`。 */
-    val ACCENTS = XmarkTheme.ACCENT_CHOICES
+    /** 强调色：默认第一个是系统蓝 `#007aff`（iOS systemBlue）。 */
+    val ACCENTS = UiTokens.ACCENT_CHOICES
 
-    /** 圆角档位：默认 16（Xmark `--r-md`）。 */
+    /** 圆角档位：默认 16。 */
     val RADII = listOf(10, 16, 20, 24, 28, 32)
     val FONT_SCALES = listOf("小" to 0.9f, "标准" to 1f, "大" to 1.12f)
 
@@ -119,7 +119,7 @@ internal object UiPrefs {
     }
 
     /**
-     * 从备份导入外观设置（2026-10-29 用户：「备份是要备份模块本身的设置和功能页的设置」）。
+     * 从备份导入外观设置。
      *
      * 走 [AppearanceValues.fromMap] —— 它自带 schema 迁移与值域钳制，
      * 所以旧版本备份、被手改坏的字段都能安全落地，不会把界面搞成非法值。
@@ -163,7 +163,7 @@ internal object UiPrefs {
     fun accentIndex() = values.accent
     /** 自定义色优先；未设置（0）时回落到预设。 */
     fun accentColor() =
-        if (values.accent == XmarkTheme.ACCENT_CUSTOM_INDEX && values.customAccent != 0) values.customAccent
+        if (values.accent == UiTokens.ACCENT_CUSTOM_INDEX && values.customAccent != 0) values.customAccent
         else ACCENTS[values.accent.coerceIn(ACCENTS.indices)].second
     fun blurDp() = values.blur
     fun radiusDp() = values.radius
@@ -182,7 +182,7 @@ internal object UiPrefs {
 
     /** 自定义强调色：写色值的同时把下标切到第 12 格，两处状态永远一致。 */
     fun setCustomAccent(argb: Int) = update {
-        it.copy(accent = XmarkTheme.ACCENT_CUSTOM_INDEX, customAccent = argb or 0xFF000000.toInt())
+        it.copy(accent = UiTokens.ACCENT_CUSTOM_INDEX, customAccent = argb or 0xFF000000.toInt())
     }
 
     fun setBlurDp(v: Int) = update { it.copy(blur = v) }

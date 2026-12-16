@@ -1,16 +1,13 @@
 package com.bilipnp.app.feature.adblock
 
 /**
- * AB 配置面（上游 `patches/ConfigPatch.kt` 的 `AbHook(...)` 一族）的**纯逻辑层**。
  *
- * 上游机制：宿主自己的 `getAb(key, defValue, origin)` 在返回前被注入一段判断 ——
  * 命中 `abHooks` 表且对应设置开启时，**直接返回表里的定值，忽略 `origin`**；
  * 不在表里则原样返回。所以本层的职责只有两件事：
  *
  * 1. [overrides]：把「哪几个开关开着」翻译成 `AB 键 -> 期望值` 的覆盖表；
  * 2. [decide]：给定一次 `Contract.get(key, ...)` 调用的 key，回答该不该改值、改成什么。
  *
- * 上游 `abHooks` 表**逐条**都已落地（含「优选稳定CDN」那半条 [KEY_P2P_DOWNLOAD]，
  * 它挂在已有的 `roam.upos_stable_cdn` 开关上而非新菜单项）。
  *
  * 宿主锚点（7.4.0 实测，取证脚本 `_scratch/implof.py`）：
@@ -19,7 +16,6 @@ package com.bilipnp.app.feature.adblock
  * 具体实现类 `com.bilibili.lib.blconfig.internal.y`（public `get`，code `0x3ec4a4`）。
  * 运行期由 [AbConfigFeature] 从入口方法的返回值**动态取实现类**再挂，不硬编码混淆类名。
  *
- * 纪律：键名一律逐字抄上游（`ff.` / `ijkplayer.` 前缀不要改），
  * 只有开关明确开启的键才进表 —— 表里没有的键一律不干预。
  *
  * ## 7.4.0 的「读取点实况」（2026-10-16 真机键级探针 + dex 原始字节搜索）
@@ -34,25 +30,20 @@ package com.bilipnp.app.feature.adblock
  *
  * ⇒ 三个菜单开关里，本版本**真能起作用**的是「禁用AVIF图像格式」「禁止直播及视频P2P上传」
  * （外加复用开关「优选稳定CDN」）；「强制旧版收藏逻辑」在 7.4.0 上覆盖表不生效 ——
- * 不是钩错了，是宿主不读这个键（上游那个键在本版本 dex 里同样 0 命中）。
  *
- * ★ 2026-12-03：用户要求删除「禁止采集隐私信息」与「禁用打开非官方网页警告」，
+ * ★ 2026-12-03：删除「禁止采集隐私信息」与「禁用打开非官方网页警告」，
  *   两个开关对应的 `privacyInfoKeys` / `KEY_PRIVACY_APP_LIST` / `KEY_WEBVIEW_TIPS_WHITELIST`
  *   一并从覆盖表移除；本文件只剩 AVIF / 旧版收藏 / P2P / 优选稳定CDN 四项。
  *
- * 「无读取点」的键**照样留在表里**：① 与上游 `abHooks` 逐条对齐是本模块的硬约束；
  * ② 宿主升级后键可能回来，而 `ALL_KEYS` 之外一律不干预的纪律不会因此变松；
- * ③ 菜单项与上游一一对应，不因版本差异删条目 —— 差异写在文档与这里，而不是藏起来。
  */
 internal object AbConfigPolicy {
 
-    // ---- AB 键字面量（上游 `patches/ConfigPatch.kt` 逐字）----
 
     internal const val KEY_AVIF_DEGRADE = "ff.image.avif_degrade"
     internal const val KEY_NO_AVIF = "ff_noavif_enable"
 
     /**
-     * **7.4.0 实际在用的 AVIF 键**（本模块补的，不在上游 `abHooks` 表里）。
      *
      * 三条证据（2026-10-16）：
      * 1. `apk740` 下全部 `classes*.dex` 做**原始字节**搜索：`ff.image.avif_degrade` 与 `ff_noavif_enable`
@@ -61,8 +52,6 @@ internal object AbConfigPolicy {
      *    `Lcom/bilibili/lib/image2/fresco/format/a;->a()Z`（bili 自研图片库的 AVIF 能力判断）；
      * 3. 真机键级探针实测：宿主启动期就以 `def=java.lang.Boolean` 读这个键。
      *
-     * ⇒ 在当前版本上「禁用AVIF图像格式」真正起作用靠的是**这个**键。上游那两个键保留，
-     * 是为了跟上游逐条对齐（本版本上永远不会被读到，零副作用）。
      */
     internal const val KEY_IMAGE_AVIF_DISABLE = "ff_image_avif_disable"
     internal const val KEY_FAV_NEW = "ff_player_fav_new"
@@ -72,10 +61,8 @@ internal object AbConfigPolicy {
     internal const val KEY_P2P_UPLOAD = "ijkplayer.p2p_upload"
 
     /**
-     * 上游 `AbHook(Settings.PreferStableCdn, false, "ijkplayer.p2p_download")`
      * （`integrations/.../patches/ConfigPatch.kt:63`）。
      *
-     * 上游把这条挂在**「优选稳定CDN」**设置上（`Settings.kt:42`
      * `@JvmField val PreferStableCdn = BooleanSetting(key = "prefer_stable_cdn", needReboot = true)`），
      * 与 `PlayUrlPatch.kt:16` 的线路改写是**同一个设置项的两半**：
      * 线路层把稳定线路提为主线路，AB 层把 p2p 下载关掉（避免又从 pcdn 对等端拉流）。
@@ -92,7 +79,6 @@ internal object AbConfigPolicy {
         KEY_FAV_NEW,
         // ★ 2026-10-21：「添加频道中心」整项下线（宿主频道页 7.4.0 加载失败），
         //   `KEY_CHANNEL_REDIRECT` 不再被任何开关写入 ⇒ 从覆盖表里移除
-        //   （常量本身保留，用于追溯上游 `ff_channel_redirect_to_search`）。
         KEY_P2P_LIVE_CLOSE,
         KEY_P2P_HOT_PUSH,
         KEY_P2P_UPLOAD,
@@ -120,7 +106,6 @@ internal object AbConfigPolicy {
      * 由开关快照生成覆盖表。**只包含开启项**，未开启的键不出现在表里 ⇒ 不干预。
      *
      * 注意 `disableP2pUpload` 一处对应的三个键里，AB 族与 ijk 族的目标值**相反**
-     * （上游逐字）：`ff_live_room_player_close_p2p` = true，而
      * `ijkplayer.p2p_hot_push` / `ijkplayer.p2p_upload` = false。
      */
     internal fun overrides(sw: Switches): Map<String, Boolean> {

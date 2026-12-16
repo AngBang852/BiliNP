@@ -12,7 +12,7 @@ import java.util.zip.ZipFile
 /**
  * DexKit 预热与结构解析入口（技术方案 §3.2.3 / A8）。
  *
- * 为什么必须预热：参考实现实测 **native 库首次装载约 1 秒**，
+ * 为什么必须预热：**native 库首次装载约 1 秒**，
  * 若把结构发现放在装钩路径上，会因 `.so` 未就绪而 `target MISS`。
  *
  * 线程预算：32 位进程下 DexKit 自身会约束为 `threads=2; concurrentQueries=1`

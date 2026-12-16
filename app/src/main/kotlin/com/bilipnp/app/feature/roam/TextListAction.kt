@@ -25,9 +25,9 @@ import com.bilipnp.app.core.util.dialogThemeOf
  * 因此走 `infoRowClickable` + 自建对话框，与 [SubtitleStyleAction] / [BottomBarAction] 同一套写法。
  *
  * 判定口径：
- * - 空输入 = **清除**（写空串，回到「不过滤」）；
- * - 行数 / 总长超限在本地先拦，给出确切原因，而不是让 `Prefs` 门禁回一句笼统的失败；
- * - 点「取消」不回调、不写键。
+ * 空输入 = **清除**（写空串，回到「不过滤」）；
+ * 行数 / 总长超限在本地先拦，给出确切原因，而不是让 `Prefs` 门禁回一句笼统的失败；
+ * 点「取消」不回调、不写键。
  */
 internal object TextListAction {
 
@@ -124,7 +124,7 @@ internal object TextListAction {
         }
     }
 
-    // ---- 逗号分隔模式（用户 2026-10-20：关键词不要一行一个，直接用逗号分隔）----------
+    // 逗号分隔模式（-20：关键词不要一行一个，直接用逗号分隔）----------
 
     /** 逗号/顿号/换行都当分隔符，去掉空项；写回时统一用英文逗号连接。 */
     internal fun normalizeCsv(raw: String?): String =
@@ -164,7 +164,7 @@ internal object TextListAction {
     /**
      * 弹**单行**输入框（逗号分隔），与多行版的三出口一致：保存 / 清除 / 取消。
      *
-     * 用户要求：关键词直接用逗号分隔就行，中英文逗号都行 —— 所以这里只给一个输入框、
+     * 关键词直接用逗号分隔就行，中英文逗号都行 —— 所以这里只给一个输入框、
      * 显示时把已有值统一成"逗号分隔"的形式，省得用户还要数行。
      */
     fun promptCsv(ctx: Context, key: String, title: String, hint: String, onResult: (String) -> Unit) {

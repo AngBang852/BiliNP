@@ -8,7 +8,7 @@ import org.junit.Test
 /** AutoLikeFeature（批次5 site22 自动点赞）纯逻辑与锚点契约。 */
 class AutoLikeFeatureTest {
 
-    // ---- shouldAutoLike：漫游语义（liked==0 + aid>0 + 每视频一次） ----
+    // ---- shouldAutoLike：liked==0 + aid>0 + 每视频一次 ----
 
     @Test
     fun likesOnlyUnlikedVideos() {
@@ -54,7 +54,7 @@ class AutoLikeFeatureTest {
 
     @Test
     fun retryDelaysMatchUpstream() {
-        // 漫游 RunnableC0242l0 case0 无重试链；此处取 DynamicCommentFix 同款三档节奏。
+        // 无重试链；此处取 DynamicCommentFix 同款三档节奏。
         assertTrue(AutoLikeFeature.RETRY_DELAYS_MS.contentEquals(longArrayOf(300L, 900L, 2200L)))
     }
 }

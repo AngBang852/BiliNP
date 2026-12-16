@@ -15,16 +15,15 @@ import kotlin.math.roundToInt
 /**
  * 玻璃**表面层**——叠在 [GlassSection] 那张 GPU 模糊壁纸副本之上。
  *
- * 参数逐条照抄参考实现 `GlassPanel.onDraw` 的三笔（wash → gloss → rim），
- * 那三笔又来自 KernelSU / WeChat-LiquidGlass 的 `LiquidGlassPanel` / `HostLayout`：
+ * 表面层分 wash → gloss → rim 三层绘制：
  *
  * ```
- * wash  = surfaceContainer.copy(0.4f)              → 本项目的「白膜」3%（Xmark 值）
+ * wash  = 卡片 3% / 底栏 4% 白膜
  * gloss = 顶部 45% 高度渐变 0x30FFFFFF → 透明        → 顶部反光
  * rim   = 1dp 描边 0x2EFFFFFF（亮）/ 0x1FFFFFFF（暗）→ 边缘高光
  * ```
  *
- * 外加 Xmark `.card` 的七层 box-shadow 中能用 Canvas 画的部分：
+ * 再叠加可用 Canvas 绘制的卡片阴影与描边：
  * 外描边 1.5px/42%、内顶 62%、内底 7% 黑、内左 50%、内右 18%（光源在左上）。
  *
  * 表面层**不碰背景**：背景由 [GlassSection] 的 RT 模糊副本提供，所以这里只画半透明笔触。
@@ -48,7 +47,7 @@ internal class GlassSurface(
     }
 
     private fun radius(): Float =
-        if (capsule) height / 2f else UiTheme.dp(context, XmarkTheme.R_MD)
+        if (capsule) height / 2f else UiTheme.dp(context, UiTokens.R_MD)
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -56,7 +55,7 @@ internal class GlassSurface(
         bounds.set(0f, 0f, w.toFloat(), h.toFloat())
         shape.reset()
         shape.addRoundRect(bounds, radius(), radius(), Path.Direction.CW)
-        // gloss：顶部 45% 高度渐变（参考实现的 HostLayout 参数）
+        // gloss：顶部 45% 高度渐变
         val dark = UiTheme.isDark(context)
         gloss = LinearGradient(
             0f, bounds.top, 0f, bounds.top + bounds.height() * 0.45f,
@@ -82,7 +81,7 @@ internal class GlassSurface(
             paint.shader = null
         }
 
-        // ③ 内高光 / 内暗边（Xmark `.card` 的 inset 四笔，光源在左上）
+        // ③ 内高光 / 内暗边（四笔，光源在左上）
         drawInsetHairlines(canvas)
 
         // ④ rim —— 1.5px 42% 白描边

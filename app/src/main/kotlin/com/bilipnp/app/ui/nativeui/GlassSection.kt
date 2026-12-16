@@ -16,7 +16,7 @@ import android.widget.ImageView
 /**
  * 玻璃卡片 / 底栏：**底下一层 GPU 模糊的壁纸副本，上面叠半透明玻璃表面**。
  *
- * 这个结构照抄参考实现的界面（`SettingsActivity.buildUi` 里 `blurBg` + `glass` 的叠法）：
+ * 页面由底层模糊壁纸副本、上层半透明玻璃表面和内容组成：
  *
  * ```kotlin
  * val blurBg = ImageView(this).apply {
@@ -38,14 +38,14 @@ import android.widget.ImageView
  *    所以模糊层与底下的清晰壁纸严丝合缝，不会出现「第二张图」的反差；
  * 3. **`clipToOutline` + 圆角 outline** 把模糊副本裁成本卡的形状。
  *
- * 之前两版都错在这两点之外：一次是每张卡各画一遍**清晰**壁纸（重叠十几遍），
- * 一次是把**整页**模糊（卡片外也糊了）。参考实现的做法两头都对。
+ * 之前两版的问题：一次是每张卡各画一遍**清晰**壁纸（重叠十几遍），
+ * 一次是把**整页**模糊（卡片外也糊了）。现在每张卡只画自己的模糊副本。
  */
 internal class GlassSection(
     ctx: Context,
     /** 卡片 16dp / 底栏胶囊取高度一半。 */
     private val cornerRadiusDp: Float,
-    /** Xmark 的白膜：卡片 3%、底栏 4%。 */
+    /** 白膜：卡片 3%、底栏 4%。 */
     private val film: Float,
     private val capsule: Boolean = false,
 ) : FrameLayout(ctx) {
@@ -88,7 +88,7 @@ internal class GlassSection(
                 outline.alpha = 0.55f
             }
         }
-        // 系统投影（等价 Xmark 的 0 6px 24px 12% + 0 2px 6px 7%）
+        // 系统投影（0 6px 24px 12% + 0 2px 6px 7%）
         elevation = UiTheme.dp(ctx, 6f)
     }
 

@@ -9,12 +9,10 @@ import org.junit.Test
 /**
  * 「竖屏模式视频过滤」的纯逻辑单测（批次16）。
  *
- * 上游逐字：`patches/json/PegasusPatch.java:1339 filterStory(StoryFeedResponse)` →
  * `isTypeMatchedStory` 按 `story.getGoto()` 的**子串**命中过滤，类型集合为空 = 不过滤。
  *
  * 宿主锚点（dxq.py，classes6.dex）：`com.bilibili.video.story.api.StoryFeedResponse{getItems, getData}`、
  * `StoryFeedResponse$Data{getItems, setItems}`、`com.bilibili.video.story.StoryDetail{getGoto, getTitle}`。
- * 上游用的 `com.bilibili.pegasus.api.modelv2.StoryFeedResponse` 在 7.4.0 不存在（0 hit）。
  */
 class StoryFilterPolicyTest {
 
@@ -66,7 +64,6 @@ class StoryFilterPolicyTest {
         assertEquals("off", StoryFilterPolicy.describe(emptyList()))
     }
 
-    // ---------------- 匹配语义（上游逐字） ----------------
 
     @Test
     fun `goto substring hit blocks the item`() {

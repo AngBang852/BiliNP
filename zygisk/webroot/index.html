@@ -203,7 +203,10 @@
     else if (ok) desc = "✅ " + BASE_DESC + " · 运行正常";
     else if (waiting) desc = "⏳ " + BASE_DESC + " · 等待哔哩哔哩启动";
     else desc = "❌ " + BASE_DESC + " · " + (reason || "注入异常");
-    exec("ksud module config set override.description '" + desc.replace(/'/g, "'\\''") + "'");
+    var setCmd = enabled
+      ? "ksud module config delete override.description; ksud module config set --temp override.description '"
+      : "ksud module config delete override.description; ksud module config set override.description '";
+    exec(setCmd + desc.replace(/'/g, "'\\''") + "'");
     $("ver").textContent = (m.V || "1.4-zygisk").replace(/^v/, "");
     $("modVer").textContent = m.V || "1.4-zygisk";
     $("hostVer").textContent = m.H || "未读取";

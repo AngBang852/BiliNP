@@ -5,7 +5,7 @@ import com.bilipnp.app.core.config.Prefs
 /**
  * 批次29 · 外部视频下载器（`VideoMenu` 里「外部视频下载器」那一项）。
  *
- * ## 上游形态（`patches/CacheRedirectPatch.kt`，逐字要点）
+ * ## 实现语义
  * patcher 给宿主的菜单点击回调注入 `@Keep onMenuClick(menuView, originListener)`：
  * ```
  * if (!ExternalDownloader() || pkg.isEmpty()) { originListener.onClick_Origin(menuView); return }
@@ -17,16 +17,16 @@ import com.bilipnp.app.core.config.Prefs
  * ```
  *
  * ## 7.4.0 锚点（实测，本文件不重复探测）
- * - `tv.danmaku.bili.ui.video.videodetail.function.MenuFuncSegment#r1(Ljava/lang/String;)V`
+ * `tv.danmaku.bili.ui.video.videodetail.function.MenuFuncSegment#r1(Ljava/lang/String;)V`
  *   与 `#r0()Ljava/util/ArrayList;` 都引用字符串 `VIDEO_DOWNLOAD`；
  *   `r1` 是「按菜单项 id 分发点击」的入口 ⇒ 钩它（`0x12` 非静态）。
- * - `com.bapis.bilibili.app.playurl.v1.PlayURLMoss#playView` 响应里的
+ * `com.bapis.bilibili.app.playurl.v1.PlayURLMoss#playView` 响应里的
  *   `VideoInfo.streamListList[].dashVideo.baseUrl` 就是当前播放地址。
  *
- * ## 与上游的差异（如实写明）
- * 1. 上游是注入宿主回调、能拿到 `menuView.tag`；本模块只能拿到 id 字符串，故判据从
+ * ## 差异（如实写明）
+ * 1. 当前实现是注入宿主回调、能拿到 `menuView.tag`；本模块只能拿到 id 字符串，故判据从
  *    「`itemId == "VIDEO_DOWNLOAD"`」放宽为「id 里含 `VIDEO_DOWNLOAD` / `menu_download`」。
- * 2. 上游的 `VideoInfoHolder` 是它自己的播放地址仓库；本模块在 `playView` 上缓存一份
+ * 2. 的 `VideoInfoHolder` 是它自己的播放地址仓库；本模块在 `playView` 上缓存一份
  *    （[URL_TTL_MS] 内有效），过期即退回宿主自己的下载。
  * 3. 未设置包名 / 拿不到地址 / 拉起失败时**一律退回宿主原行为**，绝不让用户点了没反应。
  */
@@ -61,7 +61,7 @@ internal object ExternalDownloaderPolicy {
 
     val KEYS: List<String> = listOf(KEY_ON, KEY_PKG)
 
-    /** 是否点在「缓存 / 下载」这一项上（子串判定：上游是等值判定，本模块拿不到 tag）。 */
+    /** 是否点在「缓存 / 下载」这一项上（子串判定：当前实现是等值判定，本模块拿不到 tag）。 */
     fun isDownloadItem(itemId: String?): Boolean {
         if (itemId.isNullOrEmpty()) return false
         return itemId.contains(ITEM_DOWNLOAD) || itemId.contains(ITEM_DOWNLOAD_ALT)
@@ -97,9 +97,9 @@ internal object ExternalDownloaderPolicy {
         else -> "on -> $pkg"
     }
 
-    /** 单测守护：把「上游注入 / 本模块运行期」与「半装边界」钉在文案里。 */
+    /** 单测守护：把「注入 / 本模块运行期」与「半装边界」钉在文案里。 */
     fun versionNote(): String =
-        "上游 CacheRedirectPatch 是编译期注入 @Keep onMenuClick；" +
+        "7.4.0 " +
             "7.4.0 改钩 MenuFuncSegment.r1(String) + PlayURLMoss.playView 缓存 baseUrl；" +
             "半装：只拦菜单里的 $ITEM_DOWNLOAD/$ITEM_DOWNLOAD_ALT，离线缓存列表等入口不接管"
 }

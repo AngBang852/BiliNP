@@ -3,10 +3,10 @@ package com.bilipnp.app.ui.nativeui
 /**
  * Immutable, versioned appearance state. Pure Kotlin so migration and limits are testable.
  *
- * The optics defaults are the values the reference page itself ships
- * (`_upstream/xmark-tools/index.html`: sliders `lsStrength=26`, `lsEdge=34`, `lsRimW=4`,
- * `lsRimB=15`, `lsTint=0`, `--blur:4px`), so a fresh install looks like 上游 before any
- * tuning. Aberration has no Xmark counterpart; it follows `rdev/liquid-glass-react`.
+ * Default optics values for a fresh install.
+ * Sliders `lsStrength=26`, `lsEdge=34`, `lsRimW=4`,
+ * `lsRimB=15`, `lsTint=0`, `--blur:4px`.
+ * Higher aberration strengthens edge dispersion.
  */
 internal data class AppearanceValues(
     val theme: String = "light",
@@ -21,13 +21,13 @@ internal data class AppearanceValues(
     val backgroundY: Int = 50,
     val saturation: Int = 100,
     /**
-     * 背景亮度（2026-10-29 用户：「背景图片调整选项加一个背景亮度」）。
+     * 背景亮度。
      *
      * 100 = 原图；>100 提亮、<100 压暗。和「淡化」不同 ——
      * 淡化是整体透明度（会露出底色），亮度只改图本身，卡片与文字的对比关系不变。
      */
     val brightness: Int = 100,
-    /** 玻璃模糊半径。上游滑杆的默认值就是 18（CSS 里那个 4px 只是 :root 初值）。 */
+    /** 玻璃模糊半径。默认值 18（4 是旧版初始值）。 */
     val blur: Int = 18,
     val refraction: Int = 26,
     val edge: Int = 34,
@@ -44,7 +44,7 @@ internal data class AppearanceValues(
 ) {
     fun normalized() = copy(
         theme = theme.takeIf { it in listOf("system", "light", "dark") } ?: "light",
-        accent = accent.coerceIn(0, XmarkTheme.ACCENT_CUSTOM_INDEX), background = background.coerceIn(0, 8),
+        accent = accent.coerceIn(0, UiTokens.ACCENT_CUSTOM_INDEX), background = background.coerceIn(0, 8),
         backgroundDim = backgroundDim.coerceIn(0, 80), backgroundBlur = backgroundBlur.coerceIn(0, 24),
         backgroundZoom = backgroundZoom.coerceIn(100, 180),
         backgroundX = backgroundX.coerceIn(0, 100), backgroundY = backgroundY.coerceIn(0, 100),
@@ -79,7 +79,7 @@ internal data class AppearanceValues(
     )
 
     companion object {
-        /** 4: 11 个预设强调色 + 第 12 格自定义色盘（`accent.custom`）；blur 默认对齐上游 18。 */
+        /** 4: 11 个预设强调色 + 第 12 格自定义色盘（`accent.custom`）；blur 默认 18。 */
         const val SCHEMA = 4
 
         /** What schema 2 wrote when the user never touched a slider. */
@@ -89,7 +89,7 @@ internal data class AppearanceValues(
         )
 
         /**
-         * schema 3 的 blur 默认值是 4（跟着 CSS `:root` 抄错了），上游滑杆默认是 18。
+         * schema 3 的 blur 默认值是 4（旧版初始值有误），当前默认 18。
          * 只有仍等于旧默认值的条目才迁移，用户自己调过的一律保留。
          */
         private val SCHEMA3_DEFAULTS = mapOf("blur" to 4)

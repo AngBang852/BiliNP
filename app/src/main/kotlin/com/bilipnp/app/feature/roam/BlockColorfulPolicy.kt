@@ -5,7 +5,7 @@ package com.bilipnp.app.feature.roam
  *
  * ## 为什么原判 MISSED、现在又能做
  *
- * 上游走的是 `getColorfulSrcList`（把彩色弹幕的来源列表清空），该通路在 7.4.0
+ * 走的是 `getColorfulSrcList`（把彩色弹幕的来源列表清空），该通路在 7.4.0
  * **确实已被删除**（全 dex `name LIKE '%ColorfulSrc%'` = 0 命中）—— 原结论"协议缺字段"
  * 到此为止是对的。
  *
@@ -15,11 +15,11 @@ package com.bilipnp.app.feature.roam
  * 宿主自己就在调这条通路（`Ltv/danmaku/biliplayerv2/service/kvo/a;->c(String,Object)V`、
  * `->a(DanmuPlayerViewConfig,…,Z)V`、`Ltv/danmaku/biliplayerv2/router/PlayerBootstrapUtils;->p(Task)`，
  * 均 file_id=9），所以把 getter 恒置 true 就等于打开"过滤渐变色弹幕"，
- * **不需要**上游那套来源列表操作。
+ * **不需要**那套来源列表操作。
  *
- * ## 与上游的差异（如实写明）
+ * ## 差异（如实写明）
  *
- * 上游是"把彩色弹幕来源列表清空"，本项是"打开官方的彩色弹幕屏蔽开关"：
+ * 当前实现是"把彩色弹幕来源列表清空"，本项是"打开官方的彩色弹幕屏蔽开关"：
  * 效果等价（彩色弹幕不再显示），机制不同，且**依赖宿主真的按这个布尔过滤**——
  * 这一点属真机验证范围，不在 JVM 单测里假装覆盖。
  */
@@ -44,7 +44,7 @@ object BlockColorfulPolicy {
 
     const val SUMMARY =
         "把宿主的 DanmuPlayerConfig.playerDanmakuBlockcolorful 恒置 true（7.4.0 的官方开关；" +
-            "上游的彩色弹幕来源列表通路已被删除）"
+            "彩色弹幕来源列表通路已删除）"
 
     /** 恒置的值：true = 过滤彩色/渐变弹幕。 */
     const val DESIRED = true

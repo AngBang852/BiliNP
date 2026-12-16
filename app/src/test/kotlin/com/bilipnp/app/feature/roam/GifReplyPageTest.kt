@@ -8,10 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [GifReplyPage] 的纯逻辑单测 —— 逐条对照上游 okhttp 侧两个文件：
- * `patches/okhttp/hooks/VipPrivilegeInfo.kt`（23 行）与 `patches/okhttp/hooks/ReplyAdd.kt`（41 行）。
- *
- * 上游可再读：`上游参考源码\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\`
+ * [GifReplyPage] 的纯逻辑单测，覆盖 okhttp 侧两条响应改写规则。
  */
 class GifReplyPageTest {
 
@@ -107,7 +104,6 @@ class GifReplyPageTest {
 
     @Test
     fun `rewriteReplyAdd still scales when pictures are absent`() {
-        // 上游对 picture_scale 是无条件写的 —— 只在有 content 时；无 pictures 也要写。
         val out = GifReplyPage.rewriteReplyAdd(
             """{"code":0,"data":{"success_action":0,"reply":{"content":{"message":"hi"}}}}""",
         )

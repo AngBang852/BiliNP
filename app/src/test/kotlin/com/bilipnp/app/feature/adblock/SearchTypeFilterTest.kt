@@ -6,9 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [SearchTypeFilter] 的纯逻辑单测 —— 逐条对照上游 `SearchAll.filterSearchResult` 的行为。
  *
- * 上游可再读：`上游参考源码\integrations\...\patches\protobuf\hooks\SearchAll.kt:52-81`。
  */
 class SearchTypeFilterTest {
 
@@ -82,7 +80,6 @@ class SearchTypeFilterTest {
             ),
             SearchTypeFilter.TYPES.map { it.first },
         )
-        // 这两个中文名与取值对不上，是上游取的名字，不要"顺手改"
         assertEquals("subject", SearchTypeFilter.TYPES.first { it.first == "话题" }.second)
         assertEquals("twitter", SearchTypeFilter.TYPES.first { it.first == "动态" }.second)
     }

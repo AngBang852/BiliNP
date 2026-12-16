@@ -9,9 +9,9 @@ import org.json.JSONObject
  * 宿主的 SESSDATA / access_key / 任何登录 Cookie —— 这样查到的就是「其他用户能否看到」。
  *
  * 判据：`GET /x/v2/reply/detail?type&oid&root=<rpid>&next=0`
- * - `code == 0` 且 `data.root.rpid == rpid` ⇒ 游客可见（通过）；
- * - `code == 0` 但 root 为空/不匹配，或 `code == -404 / 12006` ⇒ 游客不可见；
- * - 其它 code（-352 风控、-403、-400 等）与网络异常 ⇒ RETRY，不计入任何证据。
+ * `code == 0` 且 `data.root.rpid == rpid` ⇒ 游客可见（通过）；
+ * `code == 0` 但 root 为空/不匹配，或 `code == -404 / 12006` ⇒ 游客不可见；
+ * 其它 code（-352 风控、-403、-400 等）与网络异常 ⇒ RETRY，不计入任何证据。
  */
 internal object GuestCommentChecker {
 

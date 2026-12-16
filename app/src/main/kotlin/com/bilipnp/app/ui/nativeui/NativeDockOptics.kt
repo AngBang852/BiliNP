@@ -131,7 +131,7 @@ internal class NativeDockOptics(ctx: Context, private val layerOwner: View? = nu
             center=x; redraw(); return
         }
         positionAnim=ValueAnimator.ofFloat(from,x).apply {
-            duration=190L;interpolator=XmarkTheme.SPRING_SM
+            duration=190L;interpolator=UiTokens.SPRING_SM
             addUpdateListener{ center=(it.animatedValue as Float)+positionShift;redraw() };start()
         }
     }

@@ -8,9 +8,9 @@ import com.bilipnp.app.core.hook.IHookBridge
  * 「禁止自动开启小窗播放」（直播，`roam.live_float`）—— 9.21 装钩层。
  *
  * 9.21 实证（dexsql）：
- * - `com.bilibili.bililive.blps.core.business.share.LivePlayerShareBundleManager`
+ * `com.bilibili.bililive.blps.core.business.share.LivePlayerShareBundleManager`
  *   有 `setForbiddenShowFloatWindow(boolean)`：宿主在准备显示直播小窗前会读这个标志；
- * - `com.bilibili.bililive.blps.playerwrapper.context.PlayerMediaBusinessInfo`
+ * `com.bilibili.bililive.blps.playerwrapper.context.PlayerMediaBusinessInfo`
  *   有 `setFloatWindowByHome(boolean)`：首页侧触发的小窗标记。
  *
  * 开关打开时把两者分别钉成 `true` / `false`；开关关闭时原样透传。

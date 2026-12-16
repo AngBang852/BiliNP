@@ -25,7 +25,7 @@ import java.net.URL
 import java.util.Locale
 
 /**
- * 「长按封面保存封面」（2026-12-11 用户）。
+ * 「长按封面保存封面」。
  *
  * ## 宿主结构（9.21 真机取证）
  *

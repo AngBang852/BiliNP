@@ -9,7 +9,7 @@ import com.bilipnp.app.ui.nativeui.UiNode
 /**
  * 「页面净化 → 底栏」。
  *
- * 2026-12-12 用户定稿：第一行是 **底栏项目管理**（整页），里面做拖动排序、替换、删除、添加；
+ * 第一行是 **底栏项目管理**（整页），里面做拖动排序、替换、删除、添加；
  * 旧的勾选页（`PAGE_PICK_BOTTOM`）保留为内部路由，但入口已由管理页取代。
  */
 internal object BottomBarMenu {

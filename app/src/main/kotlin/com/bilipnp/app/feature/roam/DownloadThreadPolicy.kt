@@ -1,25 +1,25 @@
 package com.bilipnp.app.feature.roam
 
 /**
- * 「自定义同时缓存数」纯逻辑层（批次7 E 区第 8 项，上游键 `custom_download_thread`，清单行 251）。
+ * 「自定义同时缓存数」纯逻辑层（批次7 E 区第 8 项，键 `custom_download_thread`，清单行 251）。
  *
- * ## 上游语义（哔哩漫游，逐行核对）
- * - `biliroaming\C0161h6.java` case 7（行 1137-1167）：
+ * ## 实现语义
+ * case 7（行 1137-1167）：
  *   `cls8 = C0221k1.b.x().a()` → `AbstractC0550z1.M(cls8, …)`（构造钩）+ `P(cls8, "onClick", View.class, new C0162h7(i5, cls8))`；
  *   `cls9 = C0221k1.b.z().a()` → 取方法名 `K(o1().A().x())`，对 `(Context,int)` 方法挂 `C0549z0(1)`。
- * - `biliroaming\C0162h7.java` case 0：点击下载设置那一行 → 弹**数字选择器**（1..64，不循环）取代宿主固定档位，
+ * case 0：点击下载设置那一行 → 弹**数字选择器**（1..64，不循环）取代宿主固定档位，
  *   确定后把选中的数字**写进宿主那个行的 TextView 的 tag**，再走原方法让宿主自己落盘。
- * - `biliroaming\C0549z0.java` case 1 / `DialogInterfaceOnClickListenerC0140g7.java`：读 tag → 应用数值。
- * - 上游**没有独立的漫游配置键**落到自己的 prefs（数值存在宿主行里），故本模块也不新增"业务键对宿主可见"的耦合。
+ * case 1 / `DialogInterfaceOnClickListenerC0140g7.java`：读 tag → 应用数值。
+ * **没有独立的配置键**落到自己的 prefs（数值存在宿主行里），故本模块也不新增"业务键对宿主可见"的耦合。
  *
  * ## 7.4.0 实况（jadx 单类反编译 + smali 实读，全部可复核）
- * - `com.bilibili.videodownloader.utils.n`（classes6.dex，**未混淆**）：
+ * `com.bilibili.videodownloader.utils.n`（classes6.dex，**未混淆**）：
  *   `private static int a = 1;`
  *   `public static int b()`：`BiliContext.application()==null || !BiliAccountInfo.get().isEffectiveVip() || a()==null` → **return 1**；
  *   否则 `BiliAccountInfo` 有效会员才读 prefs `"video_download_<mid>"`（BLKV）的 `"task_count"`（默认 1）。
  *   `public static void d(int i)`：写静态字段 + 同一个 prefs 键 `"task_count"`。
  *   ⇒ **非大会员被硬卡在 1 个并发**：这是本项真正要治的点（也是"为何值得做"的答案）。
- * - `tv.danmaku.bili.ui.offline.DownloadingActivity`（classes9.dex）：
+ * `tv.danmaku.bili.ui.offline.DownloadingActivity`（classes9.dex）：
  *   `private J9(I)Z` = 档位是否需要大会员（≥2 为真），`private D9(I)V` = 应用档位，
  *   `private aa(I)V` = 点行后的处理；UI 侧只给 1..3 三档（宿主自己的选择器上限 `HOST_MAX = 3`）。
  *   `DownloadingActivity.smali:1663` 确有 `invoke-static {}, Lcom/bilibili/videodownloader/utils/n;->b()I` 调用点（数值来源坐实）。
@@ -32,15 +32,15 @@ package com.bilipnp.app.feature.roam
  * 4. 自己的动作行：弹 1..64 的数字选择器 → 写本模块配置 + 调宿主 `n.d(int)` 落盘（两边一致，不出现两份状态）。
  *
  * ## 已知取舍（刻意偏离，均有单测锁定）
- * - 上游是"取代宿主选择器"（把 1..3 换成 1..64）；本模块不动宿主 UI，改为**自己的菜单动作行**，
+ * 当前实现是"取代宿主选择器"（把 1..3 换成 1..64）；本模块不动宿主 UI，改为**自己的菜单动作行**，
  *   宿主原选择器保持可用（改它等于改宿主布局，7.4.0 是 Compose/自定义 View，成本与风险都不划算）。
- * - 数值上限取 64（与上游一致），宿主档位上限 3 保留为 `HOST_MAX` 只用于文案提示。
- * - 开关默认关、数值默认 1（BLOCKER-3：装上即无行为变化）。
- * - `n.b()` 只读不截图：我们**不**在关闭时改写宿主返回值（避免"关了还在生效"的鬼故事）。
+ * 数值上限取 64（一致），宿主档位上限 3 保留为 `HOST_MAX` 只用于文案提示。
+ * 开关默认关、数值默认 1（BLOCKER-3：装上即无行为变化）。
+ * `n.b()` 只读不截图：我们**不**在关闭时改写宿主返回值（避免"关了还在生效"的鬼故事）。
  */
 internal object DownloadThreadPolicy {
 
-    // ---- 7.4.0 宿主锚点 ----
+    // 7.4.0 宿主锚点 ----
     /** 宿主数值类：`com.bilibili.videodownloader.utils.n`（classes6.dex，未混淆）。 */
     internal const val HOST_CLASS = "com.bilibili.videodownloader.utils.n"
 
@@ -63,8 +63,8 @@ internal object DownloadThreadPolicy {
      * 宿主改线程池大小的方法：`public final h(I)V`（`manager/i.smali:2910`）。
      *
      * 全部调用点只有两处（子代理对 18 个 dex 全量扫描 + smali 取证）：
-     * - `com.bilibili.videodownloader.service.VideoDownloadService` 客户端注册分支用 `n.b()` 的结果调它；
-     * - IPC `0x411`（宿主下载页那个 BottomSheet 选完档位）经 `VideoDownloadService$d` 分发调它。
+     * `com.bilibili.videodownloader.service.VideoDownloadService` 客户端注册分支用 `n.b()` 的结果调它；
+     * IPC `0x411`（宿主下载页那个 BottomSheet 选完档位）经 `VideoDownloadService$d` 分发调它。
      *
      * ⇒ **只拦 `n.b()` 是不够的**：用户一碰宿主选择器，池子就被 `h(1/2/3)` 缩回去。这一处是
      * 「只钩 getter」唯一会漏的真实运行期路径。
@@ -80,14 +80,14 @@ internal object DownloadThreadPolicy {
     /** 宿主自己的档位范围（文案用）。 */
     internal const val HOST_MAX = 3
 
-    /** 本模块允许的并发数范围（与上游数字选择器一致）。 */
+    /** 本模块允许的并发数范围（与数字选择器一致）。 */
     internal const val MIN_COUNT = 1
     internal const val MAX_COUNT = 64
 
     /** 默认值 = 宿主未开会员时的原值。 */
     internal const val DEFAULT_COUNT = 1
 
-    // ---- 文案 ----
+    // 文案 ----
     internal const val DIALOG_TITLE = "自定义同时缓存数"
     internal const val BUTTON_OK = "确定"
     internal const val BUTTON_CANCEL = "取消"
@@ -97,7 +97,7 @@ internal object DownloadThreadPolicy {
     internal const val MSG_FAILED = "设置失败：宿主下载组件不支持"
     internal const val SUMMARY_OFF = "关闭（沿用宿主档位 1-$HOST_MAX，2 及以上需大会员）"
 
-    // ---- 纯逻辑 ----
+    // 纯逻辑 ----
 
     /** 收敛到 [MIN_COUNT]..[MAX_COUNT]。 */
     fun clamp(count: Int): Int = count.coerceIn(MIN_COUNT, MAX_COUNT)
@@ -127,8 +127,8 @@ internal object DownloadThreadPolicy {
      * 开启且自定义值**大于**宿主本次传入值时返回我们的值；否则 `null`（原样放行）。
      *
      * 只往大处改的两条理由：
-     * - 宿主自己把池子调大（后续版本给出更高档位）时不去跟宿主对抗，宁可让宿主赢；
-     * - 关闭时恒 `null` —— 装上即无行为变化（BLOCKER-3）。
+     * 宿主自己把池子调大（后续版本给出更高档位）时不去跟宿主对抗，宁可让宿主赢；
+     * 关闭时恒 `null` —— 装上即无行为变化（BLOCKER-3）。
      */
     fun guardPoolSize(enabled: Boolean, stored: Int, incoming: Int): Int? {
         if (!enabled) return null

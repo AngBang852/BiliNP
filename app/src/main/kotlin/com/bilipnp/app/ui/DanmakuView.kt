@@ -17,7 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * **B 站弹幕**（2026-11-07）。
  *
- * 独立播放器（`UnlockPlayerActivity`）之前没有弹幕 —— 这是用户明确提过的缺口。
+ * 独立播放器（`UnlockPlayerActivity`）的弹幕渲染。
  *
  * ## 数据来源
  *

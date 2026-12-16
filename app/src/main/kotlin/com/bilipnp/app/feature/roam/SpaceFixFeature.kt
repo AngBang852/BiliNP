@@ -11,13 +11,13 @@ import com.bilipnp.app.core.hook.IHookBridge
  *
  * 与 [SpaceJsonFeature]（site 105，去 `data.hidden_attribute`）同一宿主汇聚点
  * `com.bilibili.lib.moss.util.a#intercept`，但职责不同：
- * - site 105 是「响应还能用，只删一个字段」→ 走 [OkHttpJsonRewrite.arm]；
- * - site 112 是「响应已经坏了（`code != 0`），整条换成用账号卡重建的空间」→ 走
+ * site 105 是「响应还能用，只删一个字段」→ 走 [OkHttpJsonRewrite.arm]；
+ * site 112 是「响应已经坏了（`code != 0`），整条换成用账号卡重建的空间」→ 走
  *   [OkHttpJsonRewrite.armTransform]，因为重建需要请求 URL 里的 `vmid`，
  *   而 `arm` 的 `rewrite` 只拿得到响应文本。
  *
  * 取卡片用 [HttpText.getText]（`HttpURLConnection`，5s/8s 超时，失败返 null 不抛）；
- * 本钩子跑在 okhttp 的工作线程上，同步取一次卡片不会卡主线程 —— 与上游 `BiliRoamingApi.getSpace`
+ * 本钩子跑在 okhttp 的工作线程上，同步取一次卡片不会卡主线程 —— 与
  * 在同一 hook 里同步 `HttpClient.get` 的行为一致。
  */
 internal object SpaceFixFeature {
@@ -85,7 +85,7 @@ internal object SpaceFixFeature {
     /**
      * 只在「确实坏了」时重建：`code != 0` 且能从 URL 里取到 `vmid`。
      *
-     * 取不到 `vmid` / 卡片接口异常 / 卡片缺字段 ⇒ 返回 null，宿主原响应原样下发（上游同此行为）。
+     * 取不到 `vmid` / 卡片接口异常 / 卡片缺字段 ⇒ 返回 null，宿主原响应原样下发（同此行为）。
      */
     internal fun rebuildFromHost(url: String?, text: String?): String? {
         if (!SpaceFixPolicy.shouldFix(text)) return null

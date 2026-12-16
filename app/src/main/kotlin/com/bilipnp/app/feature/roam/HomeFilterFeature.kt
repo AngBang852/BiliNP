@@ -11,12 +11,12 @@ import java.lang.reflect.Method
  * 「首页 JSON 面」六项的装钩层（site 64/65/66），纯逻辑见 [HomeFilterPolicy]。
  *
  * 三个装钩点：
- * - site 64 `show.popular.v1.PopularMoss#list(PopularResultReq)`：热门四件（上游
+ * site 64 `show.popular.v1.PopularMoss#list(PopularResultReq)`：热门四件
  *   `PegasusPatch#getToRemovePopularIndexes` → `filterPopular`），后置按索引**倒序** `removeItems(int)`；
- * - site 65 `com.bilibili.pegasus.api.BaseTMApiParser#d(JSONObject)`：禁止自动刷新（上游
+ * site 65 `com.bilibili.pegasus.api.BaseTMApiParser#d(JSONObject)`：禁止自动刷新
  *   `customPegasusConfig`），**前置**把入参 JSON 里 `"config"` 子对象的
  *   `autoRefreshTimeByActive` / `autoRefreshTimeByAppear` 改成 `-1L`；
- * - site 66 `fastjson`（`RecommendModeGuidanceConfig` → `null`）：钩面在
+ * site 66 `fastjson`（`RecommendModeGuidanceConfig` → `null`）：钩面在
  *   [com.bilipnp.app.feature.adblock.JsonHookFeature] 的
  *   `JSON.parse/parseObject` 上（同一个钩，本类**不重复挂**），本类只提供
  *   [shouldDropJson] 判定并登记状态行。
@@ -53,7 +53,7 @@ internal object HomeFilterFeature {
 
     /**
      * [com.bilipnp.app.feature.adblock.JsonHookFeature] 的 fastjson 钩面用它决定
-     * 是否把整条结果丢成 `null`（等价上游 `JSONPatch.java:204` 的 `return null`）。
+     * 是否把整条结果丢成 `null`（等价 `JSONPatch.java:204` 的 `return null`）。
      */
     internal fun shouldDropJson(className: String?): Boolean {
         // ★ 2026-10-20：**不再把解析结果丢成 null**。
@@ -79,7 +79,7 @@ internal object HomeFilterFeature {
         Logger.i("roam", HookRegistry.report())
     }
 
-    // ---- site 64：热门四件 ----------------------------------------------------------
+    // site 64：热门四件 ----------------------------------------------------------
 
     private fun armPopular(xp: IHookBridge, cl: ClassLoader) {
         val site = HomeFilterPolicy.SITE_POPULAR
@@ -105,7 +105,7 @@ internal object HomeFilterFeature {
     }
 
     /**
-     * 上游 `getToRemovePopularIndexes` + `filterPopular`：逐卡抽事实 → 纯函数给倒序索引 → 逐个删。
+     *  `getToRemovePopularIndexes` + `filterPopular`：逐卡抽事实 → 纯函数给倒序索引 → 逐个删。
      * `removeItems(int)` 按下标删，正序会错位，所以必须倒序。
      */
     private fun applyPopular(reply: Any?) {
@@ -120,7 +120,7 @@ internal object HomeFilterFeature {
         }
     }
 
-    /** 一次反射读全部事实，交给 [HomeFilterPolicy] 判（判定顺序与上游逐字一致）。 */
+    /** 一次反射读全部事实，交给 [HomeFilterPolicy] 判（判定顺序与逐字一致）。 */
     private fun facts(card: Any?): HomeFilterPolicy.CardFacts {
         card ?: return HomeFilterPolicy.CardFacts(false, false, null, null)
         return HomeFilterPolicy.CardFacts(
@@ -142,7 +142,7 @@ internal object HomeFilterFeature {
         return CompatReflect.callMethod(base, "getCardGoto") as? String
     }
 
-    // ---- site 65：禁止自动刷新 ------------------------------------------------------
+    // site 65：禁止自动刷新 ------------------------------------------------------
 
     private fun armAutoRefresh(xp: IHookBridge, cl: ClassLoader) {
         val site = HomeFilterPolicy.SITE_AUTO_REFRESH
@@ -170,7 +170,7 @@ internal object HomeFilterFeature {
     }
 
     /**
-     * 上游 `customPegasusConfig(Config)` 的 JSON 等价做法：把 `"config"` 子对象的两个刷新时间写成 `-1L`。
+     *  `customPegasusConfig(Config)` 的 JSON 等价做法：把 `"config"` 子对象的两个刷新时间写成 `-1L`。
      * 只认宿主自己那个 `Config` 类名（避免误伤其他模型的同名字段）。
      */
     private fun applyAutoRefresh(args: List<Any?>) {
@@ -208,7 +208,7 @@ internal object HomeFilterFeature {
         }
     }
 
-    // ---- site 66：屏蔽个性化推荐指引（钩面在 JsonHookFeature） ------------------------
+    // site 66：屏蔽个性化推荐指引（钩面在 JsonHookFeature） ------------------------
 
     private fun registerGuidance(cl: ClassLoader) {
         if (!RoamFeature.enabled()) {
@@ -232,7 +232,7 @@ internal object HomeFilterFeature {
         )
     }
 
-    // ---- 公共 ---------------------------------------------------------------------
+    // 公共 ---------------------------------------------------------------------
 
     /** 只认「1 个参数 + 返回非 void」的同步重载；异步那条是 2 参 (Req, Handler)。 */
     private fun resolveSync(cl: ClassLoader, mossName: String, methodName: String): Method? {

@@ -7,7 +7,6 @@ import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Proxy
 
 /**
- * 菜单项「按类型净化搜索结果」（上游 `Settings.FilterSearchType` + `SearchAll`）的装钩层。
  *
  * **为什么这次可以直接钩数据面**（与旧方案「隐藏热门活动图标」的取舍相反）：
  * `dxq.py method 'Lcom/bapis/bilibili/polymer/app/search/v1/SearchMoss;'` 实测返回
@@ -137,7 +136,6 @@ internal object SearchPurifyFeature {
     /**
      * 把 [RESPONSE] 里命中类型的条目删掉。
      *
-     * 删法是**逆序** `removeItem(index)`（上游 `SearchAll.kt:150` 同款）—— 正序删会让后面的下标失效。
      */
     private fun filterReply(reply: Any?): Any? {
         if (reply == null) return reply

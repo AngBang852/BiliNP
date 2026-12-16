@@ -107,11 +107,10 @@ class AdFilterTest {
         }
     }
 
-    // ---- 相关推广 goto（哔哩漫游 B 类批1，2026-10-13）----
+    // ---- 相关推广 goto（2026-10-13）----
 
     @Test
     fun `promo goto values match upstream semantics`() {
-        // 上游「移除视频下方的相关推广」= 游戏 / 课程 / 会员购
         for (g in listOf("game", "course", "cheese", "mall")) {
             assertTrue("goto=$g should be promo", AdFilter.isPromoGoto(g))
         }

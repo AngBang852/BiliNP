@@ -13,15 +13,15 @@ import com.bilipnp.app.core.util.dialogThemeOf
 /**
  * 「需要隐藏的底栏项目」的动作层 —— **勾选 = 隐藏**，默认一个都不勾 = 全部显示。
  *
- * ## 语义统一（2026-10-19 用户定案）
+ * ## 语义统一（2026-10-19 ）
  *
- * 用户原话：「怎么又和需要展示的底栏项目语义相反了？算了统一语义吧，都做成勾选隐藏好吧。
+ * 「怎么又和需要展示的底栏项目语义相反了？算了统一语义吧，都做成勾选隐藏好吧。
  * 另外默认情况下就是没有设置的情况下就是都不勾选都显示。」
  *
  * 于是底栏对齐顶部标签（[HomeTabAction]）的口径：
- * - 勾中 = 隐藏该项；不勾 = 显示；
- * - 配置默认空 ⇒ 全都不勾 ⇒ 全部显示；
- * - 全勾 = 把底栏清空 ⇒ 拒绝保存（[BottomBarPolicy.MSG_KEEP_ONE]）。
+ * 勾中 = 隐藏该项；不勾 = 显示；
+ * 配置默认空 ⇒ 全都不勾 ⇒ 全部显示；
+ * 全勾 = 把底栏清空 ⇒ 拒绝保存（[BottomBarPolicy.MSG_KEEP_ONE]）。
  *
  * 存储仍是 `roam.hide_bottom_items`（隐藏集），勾选项**原样写入**，UI 层不再取反；
  * 运行期过滤与 `roam.drawer` 直接吃这份集合。
@@ -29,8 +29,8 @@ import com.bilipnp.app.core.util.dialogThemeOf
  * ## 旧键迁移（不留暗坑）
  *
  * 旧键 `adblock.home.tabs` 仍被 `JsonHookFeature.purifyHomeTabs` 消费但没有 UI 入口了：
- * - 打开对话框时，勾选状态 = 「在 `roam.hide_bottom_items` 里 **或** 在 `adblock.home.tabs` 里」；
- * - 保存时把两份并集里的「当前存在的项」写进 `roam.hide_bottom_items`，并把旧键写空
+ * 打开对话框时，勾选状态 = 「在 `roam.hide_bottom_items` 里 **或** 在 `adblock.home.tabs` 里」；
+ * 保存时把两份并集里的「当前存在的项」写进 `roam.hide_bottom_items`，并把旧键写空
  *   （一次迁移，之后单一来源）。
  */
 internal object BottomBarAction {
@@ -88,9 +88,9 @@ internal object BottomBarAction {
     /**
      * 勾选结果落地：[checked] 与 [entries] 等长，**勾中 = 隐藏**。
      *
-     * - 一个都不勾 ⇒ 写空串并关掉开关（= 恢复「全部显示」，这是默认状态）；
-     * - 全勾 ⇒ 拒绝（底栏会空，首页无法导航）；
-     * - 顺带清空旧键 `adblock.home.tabs`（迁移，见类注释）。
+     * 一个都不勾 ⇒ 写空串并关掉开关（= 恢复「全部显示」，这是默认状态）；
+     * 全勾 ⇒ 拒绝（底栏会空，首页无法导航）；
+     * 顺带清空旧键 `adblock.home.tabs`（迁移，见类注释）。
      */
     fun saveHide(checked: BooleanArray, entries: List<BottomBarPolicy.BottomEntry>): String {
         if (entries.isEmpty()) return BottomBarPolicy.MSG_NO_CAPTURE

@@ -25,7 +25,7 @@ import kotlin.math.sqrt
  * 4. `depthEffect` 叠一个朝圆心的分量，让玻璃看起来有厚度；色散强度乘 `centered.x*centered.y`，
  *    所以彩虹光晕只出现在四个角。
  */
-internal object XmarkDockOptics {
+internal object DockOptics {
     /** 位移总量上限，避免异常参数把背景拉穿。 */
     const val MAX_DISPLACEMENT = 120f
 
@@ -92,7 +92,7 @@ internal object XmarkDockOptics {
      * 一次取样的偏移（dx, dy），含 `depthEffect` 的向心分量。
      *
      * [refractionAmount] 传 **正值**（"折射深度"），内部按参考实现取负 —— 与 [LensShader.configure]
-     * 的同名 uniform 完全一致，这样 GPU 与 CPU 两条路径不会出现方向相反。
+     * 同名 uniform 完全一致，这样 GPU 与 CPU 两条路径不会出现方向相反。
      *
      * @param x,y 表面局部坐标；[width],[height] 表面尺寸；[radius] 已按短边夹好。
      */

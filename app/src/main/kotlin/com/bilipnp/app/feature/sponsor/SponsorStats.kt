@@ -1,9 +1,7 @@
 package com.bilipnp.app.feature.sponsor
 
 /**
- * 本地统计的**按分类来源分列**半边（上游 `上游/LocalSkipStats.kt` 语义）。
  *
- * 上游 `LocalSkipStats` 是按**来源进程**分列（`generation`/`count`/`saved_ms` 三键一组）；
  * 7.4.0 侧本模块只用单进程，因此改为按**分类**分列 —— 这是「本地统计」清单行里
  * 明确写着的缺口（「按分类来源分列未做」）。
  *

@@ -7,20 +7,20 @@ import com.bilipnp.app.feature.roam.BlockColorfulPolicy
 import com.bilipnp.app.feature.roam.TextListAction
 
 /**
- * 「视频详情页」页 —— 对应 上游 `biliroaming_setting_customize_video_detail.xml`。
+ * 「视频详情页」页。
  *
- * 上游条目名与顺序照抄，但 ★ 2026-10-23 用户定案：**删掉重复/无效项**。
+ * ★ 2026-10-23 **删掉重复/无效项**。
  *
- * ## 本轮删除（用户：「视频详情页有很多重复的项目看一下多的删掉」）
+ * ## 本轮删除
  *
  * | 条目 | 删除理由 |
  * | --- | --- |
- * | 替换竖版视频 | 用户明确要求删（7.4.0 找不到可靠触发点） |
- * | 隐藏竖屏按钮 | 用户明确要求删 |
+ * | 替换竖版视频 | 删（7.4.0 找不到可靠触发点） |
+ * | 隐藏竖屏按钮 | 删 |
  * | 竖屏模式视频过滤 | 同一竖屏专题，随上面两项一起清 |
  * | 竖屏模式按关键词过滤 | 同上 |
  * | 竖屏模式页面样式 | 同上；且本项早已标注「7.4.0 无法生效」（宿主不读该 pref 键） |
- * | 视频下方推荐列表（合并开关） | **功能重复**：它自称「等价于上三项的合并开关」，与「仅UP主投稿视频」+「移除所有内容」完全重叠 |
+ * | 视频下方推荐列表（合并开关） | **功能重复**：与「仅UP主投稿视频」+「移除所有内容」重叠 |
  * | 评论关键词过滤说明 | 纯说明行，没有可操作控件 |
  * | 移除充电专属视频 | 纯说明行（7.4.0 无判据），没有可操作控件 |
  *
@@ -62,7 +62,7 @@ internal object VideoMenu {
                 MenuKit.switchRow(ctx, cl, Prefs.K_VIDEO_HIDE_ACTIVITY_TAB, "隐藏活动标签", ""),
             )
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_DM_TIME_AIRBORNE, "时间点空降", ""))
-            // 2026-10-29 用户要求删除：「恢复旧版弹幕设置面板」——菜单行下线。
+            // 菜单行下线。
             // 底层键 K_ROAM_DM_OLD_PANEL 与消费点保留（默认关 = 零行为），需要时可经配置导入打开。
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RELATE_PROMO, "移除推广", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_VIDEO_RELATE_CLEAN, "净化视频推荐列表", ""))
@@ -70,7 +70,7 @@ internal object VideoMenu {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_VIP_TIP, "屏蔽开通大会员提示", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_RM_UP_VIP_LABEL, "移除UP主大会员标识", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_HONOR, "移除UP主荣誉/认证标识", ""))
-            // 2026-10-29 用户要求删除：「外部视频下载器」与「外部下载器包名」两行下线。
+            // 与「外部下载器包名」两行下线。
             // 底层键仍然有效（K_ROAM_EXTERNAL_DOWNLOADER / _PKG），需要时可经配置导入打开。
         }
 
@@ -94,7 +94,7 @@ internal object VideoMenu {
         }
 
         MenuKit.section(screen, ctx, cl, "") {
-            // 2026-11-29 用户要求删除：禁止自动订阅合集 / 过滤渐变色弹幕 /
+            // 2026-11-29 删除：禁止自动订阅合集 / 过滤渐变色弹幕 /
             // 修复合集分P播放 / 修复稍后再看。菜单行与对应装钩一起下线。
         }
     }

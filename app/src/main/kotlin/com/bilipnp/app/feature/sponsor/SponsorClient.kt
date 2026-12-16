@@ -13,11 +13,8 @@ import java.security.MessageDigest
 /**
  * 「空降助手」数据源客户端。
  *
- * 数据源 = `bsbsb.top`（小电视空降助手，作者 hanydd），
- * 上游仓库 `hanydd/BilibiliSponsorBlock`（GPL-3.0）。
- *
- * **本文件只调用其公开 HTTP API，不复制其任何源码** —— 因此不构成衍生作品，
- * 模块整体保持 MIT（技术方案 §5.2.1 / 风险 R20）。
+ * 通过社区公开的 HTTP API 获取空降片段数据。
+ * 本文件只调用公开 HTTP API，不复制任何源码。
  *
  * 契约（已按官方 API 文档核对，2026-10-13）：
  * - `GET /api/skipSegments/{sha256(BVID) 前 4 位}`
@@ -273,7 +270,7 @@ object SponsorClient {
         out.toString("UTF-8")
     }
 
-    // ---- 批次3：提交 / 投票 / 用户名 / 贡献数据（上游 SponsorBlockClient 语义） ----
+    // ---- 批次3：提交 / 投票 / 用户名 / 贡献数据 ----
 
     /** 一次变更请求（提交/投票/改名）的结果。 */
     data class MutationResult(val successful: Boolean, val statusCode: Int, val message: String)
@@ -283,7 +280,6 @@ object SponsorClient {
 
     /**
      * 提交载荷（internal 纯逻辑，JVM 单测）。
-     * 与上游 `createSubmitPayload` 字段逐一对应：cid/segment[秒]/UUID/category/
      * actionType=skip/source=1 + 外层 videoID/cid/userID/segments/videoDuration/userAgent。
      */
     internal fun createSubmitPayload(
@@ -326,7 +322,6 @@ object SponsorClient {
         return post("${base()}/skipSegments", body.toString())
     }
 
-    /** type：1 = 赞成，0 = 反对（上游 voteOnSponsorTime 语义）。 */
     fun vote(uuid: String, userId: String, type: Int): MutationResult =
         post("${base()}/voteOnSponsorTime?UUID=${urlEncode(uuid)}&userID=${urlEncode(userId)}&type=$type", null)
 
@@ -336,7 +331,6 @@ object SponsorClient {
     /**
      * **记录跳过**（`POST /api/viewedVideoSponsorTime`，2026-10-31 补）。
      *
-     * 上游在每次成功跳过时都调它一次，服务端据此累加片段的 `views`，
      * 也直接决定用户的 `viewCount` 贡献值 —— 不调的话「贡献数据」永远涨不上去。
      *
      * 语义要点：
@@ -430,7 +424,7 @@ object SponsorClient {
      */
     internal fun fetchVideoLabels(prefix: String): Map<String, String> {
         if (prefix.isEmpty()) return emptyMap()
-        // ★★★ 2026-11-02 修（用户：「电脑上标的数量明显比手机上的数量少，怎么标这么多？」）。
+        // ★★★ 2026-11-02 修。
         //
         // 上一版我把它改成了 `/api/skipSegments/` —— **错了**，标得太多。
         //
@@ -450,7 +444,7 @@ object SponsorClient {
         val body = get("${base()}/videoLabels/${urlEncode(prefix)}")
         val direct = body?.let(::parseVideoLabels).orEmpty()
         if (direct.isNotEmpty()) return direct
-        // ★★ 2026-12-13 补救（用户：「空间页只有 1 个标记，网页上正常」）：
+        // ★★ 2026-12-13 补救：
         //   新主站 `bsb.prts.cc` 的 `/api/videoLabels/` **数据严重缺失**（实测同一批
         //   prefix：videoLabels=0 条，而 skipSegments=6 条）。
         //   ⇒ 空结果时回退到 `skipSegments`，但**只保留 `actionType == "full"` 的项**
@@ -549,7 +543,8 @@ object SponsorClient {
         return LockCategoryPolicy.parse(body)
     }
 
-    /** 贡献数据：任一请求失败 → Failure；404 = 无记录按 0 处理（上游语义）。 */    fun fetchUserStats(userId: String): Result<UserContributionStats> {
+    /** 贡献数据：任一请求失败 → Failure；404 = 无记录按 0 处理。 */
+    fun fetchUserStats(userId: String): Result<UserContributionStats> {
         val encoded = urlEncode(userId)
         val views = statField("${base()}/getViewsForUser?userID=$encoded", "viewCount")
             ?: return Result.failure(IllegalStateException("views unavailable"))

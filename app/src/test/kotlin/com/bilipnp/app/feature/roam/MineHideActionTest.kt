@@ -9,12 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「我的页 → 需要隐藏的项目」子页的动作层（上游 `CustomizeDrawerFragment`）单测。
  *
  * 覆盖两件事：
- * 1. **候选收集**：与上游 `JSONPatch.customizeMine` 同一个钩点（`applyMineHide`）把
  *    分区 / 项目 / 按钮三类写进快照，子页据此铺勾选列表；
- * 2. **值域序列化**：勾选结果按行写 `roam.mine.hide`（上游用 id，我们用标题，理由见 MineHideAction）。
  */
 class MineHideActionTest {
 
@@ -130,7 +127,7 @@ class MineHideActionTest {
 
     @Test
     fun `subpage route id matches upstream xml key`() {
-        // 用户 2026-10-21 第二次修正：「需要隐藏的项目」不再套子页，点行直接弹勾选。
+        // 21 第二次修正：「需要隐藏的项目」不再套子页，点行直接弹勾选。
         // 这里只锁值域口径（标题而非 id）与入口排除规则。
         assertEquals("需要隐藏的项目", MineHideAction.TITLE)
         assertEquals("哔哩NP", MineHideAction.MINE_ENTRY_TITLE)
@@ -139,7 +136,7 @@ class MineHideActionTest {
     @Test
     fun `candidates exclude our own mine entry`() {
         // 「哔哩NP」是本模块插的入口，不是宿主项目 —— 不能出现在可隐藏清单里
-        //（用户：子页隐藏项目里还有哔哩np？）。
+        //（子页隐藏项目里还有哔哩np？）。
         val mine = FakeMine(
             sectionListV2 = mutableListOf(
                 FakeSection(
@@ -171,7 +168,7 @@ class MineHideActionTest {
     @Test
     fun `filterMineItems keeps items when only the section title matches`() {
         // 分区标题命中只隐藏标题（渲染点 GONE 分区头），条目照常渲染 ——
-        // 否则「更多服务」里的「设置」「哔哩NP」会被一起清掉（2026-10-21 用户）。
+        // 否则「更多服务」里的「设置」「哔哩NP」会被一起清掉。
         val original = listOf<Any?>(FakeItem("我的课程"), FakeItem("我的钱包"))
         val filtered = MinePurifyFeature.filterMineItems(original, FakeSection("我的服务"), "我的服务")
         assertNull("分区命中但条目没命中时不该过滤条目", filtered)
@@ -197,7 +194,7 @@ class MineHideActionTest {
         assertEquals(2, original.size)
     }
 
-    // ---- 受保护条目与分区（用户：设置/哔哩NP 没勾选也被隐藏） --------------------------
+    // 受保护条目与分区（设置/哔哩NP 没勾选也被隐藏） --------------------------
 
     @Test
     fun `protected titles are never hidden even when listed`() {
@@ -213,7 +210,7 @@ class MineHideActionTest {
     fun `section with protected item keeps them and still hides its title`() {
         // 2026-10-21 最终口径：「更多服务」里有模块入口「哔哩NP」——
         //   分区**标题**照样隐藏（shouldHideSectionTitle 只看标题命中），
-        //   但条目列表不清空，受保护的两条留着（用户：「更多服务没隐藏」+「模块入口怎么也被隐藏」）。
+        // 但条目列表不清空，受保护的两条留着（+「模块入口怎么也被隐藏」）。
         val section = FakeSection(
             "更多服务",
             mutableListOf(FakeItem("哔哩NP"), FakeItem("联系客服"), FakeItem("听视频")),
@@ -269,7 +266,7 @@ class MineHideActionTest {
         assertEquals(listOf("哔哩NP", "听视频"), items)
     }
 
-    // ---- 已隐藏条目的可逆性（用户：勾了以后取消不了） ---------------------------------
+    // 已隐藏条目的可逆性（勾了以后取消不了） ---------------------------------
 
     @Test
     fun `candidates restore already hidden titles so they can be unchecked`() {
@@ -302,7 +299,7 @@ class MineHideActionTest {
         assertEquals(listOf("离线缓存"), merged.map { it.label })
     }
 
-    // ---- 分区标题隐藏后「后面的补空位」（2026-10-22 用户口径） -------------------------
+    // ---- 分区标题隐藏后「后面的补空位」 -------------------------
 
     /** 与宿主 `holder/b` 同形的假适配器：只有一个数据列表字段 `b`。 */
     class FakeAdapter(@JvmField var b: MutableList<Any?> = mutableListOf()) {
@@ -316,7 +313,6 @@ class MineHideActionTest {
 
     @Test
     fun `no merge when no title is hidden`() {
-        // 用户：「当我的服务和更多服务没隐藏时，我的服务里有空位，更多服务里的图标也不去补」。
         val prev = FakeAdapter(mutableListOf(FakeItem("我的课程")))
         val items = listOf<Any?>(FakeItem("联系客服"))
         // Prefs 未初始化 ⇒ 隐藏集为空 ⇒ 不合并

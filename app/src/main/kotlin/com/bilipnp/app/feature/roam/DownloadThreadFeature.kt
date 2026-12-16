@@ -6,16 +6,16 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 批次7 E 区第 8 项「自定义同时缓存数」的**装钩层**（上游键 `custom_download_thread`，清单行 251）。
+ * 批次7 E 区第 8 项「自定义同时缓存数」的**装钩层**（键 `custom_download_thread`，清单行 251）。
  *
- * 上游是"取代宿主下载设置行的选择器"（数字 1..64 写进宿主行 tag）；7.4.0 实况不一样，
+ * 当前实现是"取代宿主下载设置行的选择器"（数字 1..64 写进宿主行 tag）；7.4.0 实况不一样，
  * 数值由一个**未混淆的独立工具类**管着，故本模块改成两个小而准的锚点（详见 [DownloadThreadPolicy] 文件头）：
  *
- * - site34：`com.bilibili.videodownloader.utils.n#b()`（`public static int`）——宿主读取并发的唯一入口。
+ * site34：`com.bilibili.videodownloader.utils.n#b()`（`public static int`）——宿主读取并发的唯一入口。
  *   开关开且自定义值 > 1 时直接用我们的值；否则原样 `proceed()`（关闭时绝不掺和）。
- * - site35：`tv.danmaku.bili.ui.offline.DownloadingActivity#J9(int)`（`private boolean`，≥2 档的会员门槛）。
+ * site35：`tv.danmaku.bili.ui.offline.DownloadingActivity#J9(int)`（`private boolean`，≥2 档的会员门槛）。
  *   开关开时返回 `false`，让宿主 UI、下载服务都按新档位走，不再弹"大会员专享"。
- * - site36：`com.bilibili.videodownloader.manager.i#h(int)`（`public final void`，改线程池大小）。
+ * site36：`com.bilibili.videodownloader.manager.i#h(int)`（`public final void`，改线程池大小）。
  *   宿主自己的档位选择器（IPC `0x411`）把池子改小时接管，保证并发数不被缩回 1..3。
  *
  * 值的落盘走宿主自己的写方法 `n.d(int)`（见 [DownloadThreadAction]），避免出现两份互相打架的状态。
@@ -40,7 +40,7 @@ internal object DownloadThreadFeature {
     internal const val SIG_VIP_GATE = "roam.custom_download_thread(DownloadingActivity.J9 vip gate)"
     internal const val SIG_MANAGER = "roam.custom_download_thread(manager.i.h pool guard)"
 
-    /** 功能开关（本模块自己的键；上游没有键，这是"动作型读取点"的等价物）。 */
+    /** 功能开关（本模块自己的键；没有键，这是"动作型读取点"的等价物）。 */
     internal fun downloadThreadOn(): Boolean {
         if (Prefs.bool(Prefs.K_ROAM_CUSTOM_DOWNLOAD_THREAD)) return true
         // ★★ 2026-12-04 修：原式是
@@ -59,7 +59,7 @@ internal object DownloadThreadFeature {
     internal fun storedCount(): Int =
         DownloadThreadPolicy.storedCount(Prefs.int(Prefs.K_ROAM_DOWNLOAD_THREAD_COUNT))
 
-    // ------------------------------------------------------------------ 安装
+    // 安装
 
     fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!RoamFeature.enabled() || !downloadThreadOn()) {
@@ -94,7 +94,7 @@ internal object DownloadThreadFeature {
         HookRegistry.register(F, SITE_MANAGER, SIG_MANAGER, resolved, armed, reason)
     }
 
-    // ------------------------------------------------------------------ site34
+    // site34
 
     private fun installGetter(xp: IHookBridge, host: Class<*>) {
         val getter = CompatReflect.findMethod(host, DownloadThreadPolicy.HOST_GETTER, 0)
@@ -130,12 +130,12 @@ internal object DownloadThreadFeature {
         }
         HookRegistry.register(
             F, SITE_GETTER, SIG_GETTER, resolved = true, armed = armed,
-            reason = if (armed) "n.b() returns roam.download_thread_count (upstream custom_download_thread equivalent)"
+            reason = if (armed) "n.b() returns roam.download_thread_count (custom_download_thread equivalent)"
             else "hook() rejected by framework",
         )
     }
 
-    // ------------------------------------------------------------------ site35
+    // site35
 
     private fun installVipGate(xp: IHookBridge, cl: ClassLoader) {
         val activity = runCatching { Class.forName(DownloadThreadPolicy.HOST_ACTIVITY, false, cl) }.getOrNull()
@@ -177,7 +177,7 @@ internal object DownloadThreadFeature {
         )
     }
 
-    // ------------------------------------------------------------------ site36
+    // site36
 
     /**
      * 站点 36：`manager.i#h(int)` 守卫。

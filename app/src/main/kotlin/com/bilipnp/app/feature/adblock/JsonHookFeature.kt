@@ -14,25 +14,22 @@ import java.lang.reflect.Modifier
 /**
  * fastjson 钩面（批1净化补全，2026-10-14）。
  *
- * 源自哔哩漫游 C0122fb.b() + C0012ab 的 JSON 层净化语义：
  * 钩 `com.alibaba.fastjson.JSON` 全部 **static parse/parseObject(String, …)** 重载，
- * after 按返回值运行时类名白名单分发 —— 这是漫游在 7.4.x 上的原始做法
- * （钩 fastjson parse(String,Type,int,Feature[]) 全量面）。
+ * after 按返回值运行时类名白名单分发（覆盖 fastjson parse(String,Type,int,Feature[]) 全量面）。
  *
  * 分发目标（对应批1功能清单）：
  * - [K_ADBLOCK_PURIFY_SPACE]  → BiliSpace：`adV2` 字段置 null + `adblock.space.keys`
- *   自定义字段名集合逐键置 null（漫游 customize_space set 语义）；
- * - [K_ADBLOCK_PURIFY_GAME]   → EventEntranceModel：`online`=null、`hash`=""（漫游 purify_game）；
+ *   自定义字段名集合逐键置 null；
+ * - [K_ADBLOCK_PURIFY_GAME]   → EventEntranceModel：`online`=null、`hash`=""；
  * - [K_ADBLOCK_PURIFY_REDDOT] → AccountMine：`sectionListV2` 每个 section 的 `itemList`
- *   项目红点清零（漫游 C0078db `setIntField(obj,"redDot",0)`；本节额外清 `localRedDot`/
+ *   项目红点清零（`setIntField(obj,"redDot",0)`；本节额外清 `localRedDot`/
  *   `globalRedDot` 两个同义载体，见 [REDDOT_FIELDS]）；
- * - [K_ADBLOCK_RM_MY_VIP_BANNER] → AccountMine：`vipSectionRight`=null（漫游无条件置 null，
- *   这里跟随开关：默认关 = 装上即无行为变化，BLOCKER-3）；
+ * - [K_ADBLOCK_RM_MY_VIP_BANNER] → AccountMine：`vipSectionRight`=null（
+ *   本模块跟随开关：默认关 = 装上即无行为变化，BLOCKER-3）；
  * - [K_ROAM_DRAWER_STYLE]      → AccountMine：`sectionListV2` 每个 section（= `MenuGroup`，
- *   7.4.0 泛型实测）的 `style` int 改写（漫游 C0012ab L223-224 `drawer_style_switch` +
- *   `drawer_style` 两键合一，见 [drawerStyleValue]）；
+ *   7.4.0 泛型实测）的 `style` int 改写（两键合一，见 [drawerStyleValue]）；
  * - [K_ROAM_MINE_HIDE]         → AccountMine：按标题集隐藏分区/项目/按钮/提示条
- *   （漫游 `customize_drawer` + `hided_drawer_items`，见 [applyMineHide]）；
+ *   （见 [applyMineHide]）；
  * - [K_ADBLOCK_PURIFY_REDDOT]  → 我的页红点（AccountMine.redDot）。
  *
  * 红线：
@@ -45,7 +42,7 @@ object JsonHookFeature {
     private const val F = HookRegistry.FEATURE_ADBLOCK
     private const val FASTJSON = "com.alibaba.fastjson.JSON"
 
-    // 分发白名单（漫游 C0122fb findClassIfExists 清单的 7.4.0 子集；
+    // 分发白名单（7.4.0 子集；
     // BiliSpace classes14 定义已实测，其余运行时 findClass 探测）
     private const val BILI_SPACE = "com.bilibili.app.authorspace.api.BiliSpace"
     private const val EVENT_ENTRANCE = "tv.danmaku.bili.ui.main.event.model.EventEntranceModel"
@@ -57,33 +54,33 @@ object JsonHookFeature {
     internal const val TAB_RESPONSE = "tv.danmaku.bili.ui.main2.resource.MainResourceManager\$TabResponse"
     internal const val GAME_URI_PREFIX = "bilibili://game_center/home"
 
-    // ---- 我的页面样式（漫游 drawer_style_switch + drawer_style 两键合一） -----------------
+    // ---- 我的页面样式（两键合一） -----------------
 
-    /** 模式：保持宿主原样（上游 drawer_style_switch=false）。 */
+    /** 模式：保持宿主原样。 */
     internal const val DRAWER_STYLE_OFF = "off"
 
-    /** 模式：列表样式（上游 drawer_style_switch=true && drawer_style=true）。 */
+    /** 模式：列表样式。 */
     internal const val DRAWER_STYLE_LIST = "list"
 
-    /** 模式：按钮样式（上游 drawer_style_switch=true && drawer_style=false）。 */
+    /** 模式：按钮样式。 */
     internal const val DRAWER_STYLE_BUTTON = "button"
 
     /**
      * `MenuGroup.style` 取值。
      *
-     * ★ 2026-10-20 真机改判（用户：「点了切换没生效没变化，为什么不是列表切换？」）：
+     * ★ 2026-10-20 真机改判：
      * 7.4.0 的渲染分支取证 `smali9\tv\danmaku\bili\ui\main2\mine\holder\t.smali:445-482`：
      * ```
      * style == holder/b.d (1) 或 == holder/b.e (3) → GridLayoutManager(ctx, 4)  ← 四列（按钮/宫格）
      * 其它（0 / 2 / 任意值）                        → GridLayoutManager(ctx, 1)  ← 单列（列表）
      * ```
-     * 上游的 2/0 **两个值都落在单列分支**（所以切换看不出变化）。现在：
+     * 2/0 两个值都落在单列分支（切换看不出变化）。现在：
      * 列表 = 2（单列），按钮 = **1**（四列）—— 两个模式视觉上才真的不同。
      */
     internal const val STYLE_VALUE_LIST = 2
     internal const val STYLE_VALUE_BUTTON = 1
 
-    /** 我的页面项目红点的 int 载体（漫游 C0078db 只清 `redDot`，这里一并清同义字段）。 */
+    /** 我的页面项目红点的 int 载体（同时清 redDot 与同义字段）。 */
     internal val REDDOT_FIELDS = listOf("redDot", "localRedDot", "globalRedDot")
 
     /** AccountMine 的 section 列表字段（7.4.0 泛型 `List<MenuGroup>` 实测）。 */
@@ -91,7 +88,7 @@ object JsonHookFeature {
 
     // ---- 「我的」页分区标题常量 --------------------------------------------------------
 
-    /** 目标分区标题（上游逐字比较）。 */
+    /** 目标分区标题。 */
     internal const val MORE_SERVICES_TITLE = "更多服务"
 
     /** 宿主真宫格分区的标题（`moduleType=4` 的来源）。 */
@@ -108,7 +105,7 @@ object JsonHookFeature {
         else -> null
     }
 
-    // ---- 自定义「我的」页面（漫游 customize_drawer / hided_drawer_items） ----------------
+    // ---- 自定义「我的」页面 ----------------
 
     internal const val KIND_SECTION = "分区"
     internal const val KIND_ITEM = "项目"
@@ -135,8 +132,6 @@ object JsonHookFeature {
     /**
      * 受保护条目：`设置`（宿主设置入口）与 `哔哩NP`（本模块入口）。
      *
-     * ★ 2026-10-21 用户反馈：「设置没勾选怎么被隐藏？模块入口都没选项怎么也被隐藏？」
-     * 根因是整块隐藏分区时把这两条一起删了。上游同样显式保护 `设置`
      * （`JSONPatch.customizeMine`：`!"设置".equals(itemTitle)`）。
      */
     internal val PROTECTED_MINE_TITLES = setOf("设置", "哔哩NP")
@@ -159,7 +154,7 @@ object JsonHookFeature {
         synchronized(mineSnapshot) { ArrayList(mineSnapshot) }
 
     /**
-     * 渲染点补录条目（2026-10-29 用户：「我的页里面的需要隐藏的项目的条目不全」）。
+     * 渲染点补录条目。
      *
      * 根因：候选原来只有 `applyMineHide` 一个来源 —— 它只在 **fastjson 解析 AccountMine**
      * 时跑一次。而「我的」页有两条装配路径：
@@ -234,7 +229,6 @@ object JsonHookFeature {
                         .intercept { chain ->
                             val r = chain.proceed()
                             runCatching { dispatch(r) }
-                            // 批次14：唯一「整条丢成 null」的维度（上游 JSONPatch.java:204 的 return null）。
                             // 其余维度都是原地净化，绝不丢包；这里也只在命中 RecommendModeGuidanceConfig
                             // 且开关开启时返回 null，别的类一律原样返回。
                             if (HomeFilterFeature.shouldDropJson(r?.javaClass?.name)) null else r
@@ -279,9 +273,8 @@ object JsonHookFeature {
     internal fun dispatch(result: Any?) {
         if (result == null) return
         when (result.javaClass.name) {
-            // 用户空间页净化/添加专栏标签已按用户要求删除（2026-11-30）。
+        // 用户空间页净化/添加专栏标签已删除（2026-11-30）。
             EVENT_ENTRANCE -> {
-                // 上游 C0012ab.java:119-125：`purify_game && hidden`。
                 if (HiddenGateFeature.gate(Prefs.bool(Prefs.K_ADBLOCK_PURIFY_GAME, false))) purifyGame(result)
             }
             ACCOUNT_MINE -> {
@@ -290,7 +283,6 @@ object JsonHookFeature {
                     .onFailure { Logger.d("roam", "mine dump failed: ${it.javaClass.simpleName}") }
                 if (Prefs.bool(Prefs.K_ADBLOCK_PURIFY_REDDOT, false)) clearMineRedDot(result)
                 if (Prefs.bool(Prefs.K_ADBLOCK_RM_MY_VIP_BANNER, false)) clearVipBanner(result)
-                // 屏蔽活动条：上游 `JSONPatch.java:361` → mine.liveTip = null; mine.gameTips = null;
                 if (Prefs.bool(Prefs.K_ROAM_BLOCK_TIPS, false)) blockMineTips(result)
                 val mode = Prefs.string(Prefs.K_ROAM_DRAWER_STYLE)
                 if (drawerStyleValue(mode) != null) applyDrawerStyle(result, mode)
@@ -309,21 +301,20 @@ object JsonHookFeature {
     }
 
     /**
-     * 首页标签净化（漫游 C0012ab L108-127 语义）：
+     * 首页标签净化：
      * tabData.bottom 按 adblock.home.tabs（tabId 集，换行分隔）移除；
-     * 净化游戏中心开时 tabData.top 移除游戏中心入口（Y0.f：uri 前缀 bilibili://game_center/home）。
-     * 游戏入口那一半带上游 `hidden` 总闸（C0012ab.java:119-125 是 `purify_game && hidden`）；
-     * 按 tabId 的底栏移除是上游 `purify_home` 语义、无 hidden 门控，故不受总闸影响。
+     * 净化游戏中心开时 tabData.top 移除游戏中心入口（uri 前缀 bilibili://game_center/home）。
+     * 游戏入口那一半带 `hidden` 总闸；按 tabId 的底栏移除不受总闸影响。
      */
     @Suppress("UNCHECKED_CAST")
     private fun purifyHomeTabs(resp: Any) {
         val hidden = parseHiddenTabs(Prefs.string(Prefs.K_ADBLOCK_HOME_TABS))
-        // 用户 2026-11-29 明确要「隐藏游戏中心图标」：不再要求额外开启隐藏总闸，
+        // 29 明确要「隐藏游戏中心图标」：不再要求额外开启隐藏总闸，
         // 开关本身就是唯一门控（TabResponse 的 top 游戏入口 + EventEntranceModel 同键）。
         val dropGame = Prefs.bool(Prefs.K_ADBLOCK_PURIFY_GAME, false)
         val hideTop = HomeTabPolicy.parse(Prefs.string(HomeTabPolicy.KEY))
         // ★ 2026-10-21：净化红点同时覆盖底栏 tab 角标（MainResourceManager$Tab.redDot，
-        //   RedDot{number,type}；用户：「底栏关注按钮有红点」——关注流未读数 9 那个）。
+        // RedDot{number,type}；——关注流未读数 9 那个）。
         // ★ 2026-11-30：底栏红点新增独立开关（功能 → 底栏 → 净化红点），
         //   与「我的页净化红点」互不影响；任一开启即清底栏角标。
         val clearTabRedDot = Prefs.bool(Prefs.K_ADBLOCK_PURIFY_REDDOT, false) ||
@@ -333,7 +324,7 @@ object JsonHookFeature {
         if (clearTabRedDot) {
             val bottom = getFieldValue(tabData, "bottom") as? List<Any?>
             if (bottom != null) {
-                // 一次性诊断（2026-10-22 用户「底栏关注按钮又有红点了」）：
+                // 一次性诊断：
                 // 把底栏每个 tab 的角标/扩展字段打出来，判断那个红圈到底由哪个字段驱动。
                 if (tabDump.compareAndSet(false, true)) {
                     runCatching {
@@ -363,7 +354,6 @@ object JsonHookFeature {
             filterInPlace(bottom) { shouldDropHomeTab(getFieldValue(it, "tabId") as? String, hidden) }
         }
         if (hideTop.isNotEmpty()) {
-            // 上游 customizeHomeTab → configTab：`data.tab.removeIf` 按 uri 的 switch 分类，
             // 7 类对应 live/promo/hottopic/bangumi/movie/korea/other_tabs（见 HomeTabPolicy.keyOf）。
             val top = getFieldValue(tabData, "tab") as? MutableList<Any?>
                 ?: getFieldValue(tabData, "top") as? MutableList<Any?>
@@ -388,11 +378,11 @@ object JsonHookFeature {
         raw.orEmpty().split('\n', ',', '，', '、')
             .map { it.trim() }.filter { it.isNotEmpty() }.take(32).toSet()
 
-    /** 漫游 C0078db case1：按 tabId 命中隐藏集即移除（tabId 取不到=保留，宁漏勿误杀）。 */
+    /** 按 tabId 命中隐藏集即移除（tabId 取不到=保留，宁漏勿误杀）。 */
     internal fun shouldDropHomeTab(tabId: String?, hidden: Set<String>): Boolean =
         tabId != null && tabId in hidden
 
-    /** 漫游 Y0.f：uri 前缀命中游戏中心即移除。 */
+    /** uri 前缀命中游戏中心即移除。 */
     internal fun isGameCenterTab(uri: String?): Boolean =
         uri != null && uri.startsWith(GAME_URI_PREFIX)
 
@@ -449,7 +439,7 @@ object JsonHookFeature {
         }.getOrNull()
     }
 
-    /** BiliSpace：adV2 置 null + 自定义字段集逐键 null（漫游 d0(obj,key,null) 语义）。 */
+    /** BiliSpace：adV2 置 null + 自定义字段集逐键 null。 */
     private fun purifySpace(space: Any) {
         setField(space, "adV2", null)
         Prefs.string(Prefs.K_ADBLOCK_SPACE_KEYS)
@@ -458,9 +448,9 @@ object JsonHookFeature {
     }
 
     /**
-     * BiliSpace：「投稿」子标签里补一个「专栏」（漫游 `Settings.AddArticleTab`）。
+     * BiliSpace：「投稿」子标签里补一个「专栏」。
      *
-     * 上游语义（`JSONPatch.customizeSpace`，逐字）：只处理 `param == "contribute"` 的顶层 tab，
+     * 只处理 `param == "contribute"` 的顶层 tab，
      * 先扫 `tab.items` 的 `param` —— 遇到 `article` 就不再补；遇到第一个 `opus` 记下下标并停止；
      * 若「没有 article 且找到 opus」则 new 一个 `Tab { title = "专栏"; param = "article" }` 插在 opus 前。
      * 新 Tab 的类取自同级 subTab 的 `javaClass`（取不到再按 `BiliSpace$Tab` 全限定名找）。
@@ -496,7 +486,7 @@ object JsonHookFeature {
     }
 
 
-    /** AccountMine 的活动条字段（漫游 `Settings.BlockTips` → `mine.liveTip = null; mine.gameTips = null;`）。 */
+    /** AccountMine 的活动条字段：`mine.liveTip = null; mine.gameTips = null;`。 */
     internal val MINE_TIP_FIELDS: List<String> = listOf("liveTip", "gameTips")
 
     private fun blockMineTips(mine: Any) {
@@ -506,7 +496,6 @@ object JsonHookFeature {
     }
 
     /**
-     * 「专栏」子标签该插在第几个位置（纯函数，可单测）。逐字对齐上游：
      * 遇到 `article` → 不插（null）；遇到第一个 `opus` → 插在它的下标上；都没有 → 不插（null）。
      */
     internal fun articleInsertIndex(params: List<String?>): Int? {
@@ -520,7 +509,7 @@ object JsonHookFeature {
         return if (opusIndex >= 0) opusIndex else null
     }
 
-    /** EventEntranceModel：online=null + hash=""（漫游 purify_game）。 */
+    /** EventEntranceModel：online=null + hash=""。 */
     private fun purifyGame(model: Any) {
         setField(model, "online", null)
         setField(model, "hash", "")
@@ -529,8 +518,7 @@ object JsonHookFeature {
     /**
      * AccountMine：`sectionListV2` → 每个 section（`MenuGroup`）的 `itemList` → 项目红点清零。
      *
-     * 漫游 C0078db（`purify_drawer_reddot`，标题「净化我的页面红点」，summary
-     * 「净化【我的】页面下方项目红点」）对 `itemList` 项 `setIntField(obj,"redDot",0)`；
+     * 对 `itemList` 项 `setIntField(obj,"redDot",0)`；
      * 7.4.0 的 `MenuGroup$Item` 另有 `localRedDot`/`globalRedDot` 两个 int 载体，
      * 一并清零（宿主可能用其中之一渲染角标）。返回清零成功的字段次数，便于日志/测试。
      */
@@ -551,7 +539,6 @@ object JsonHookFeature {
     /**
      * AccountMine：`sectionListV2` → 每个 section（`MenuGroup`）的 `style` int 改写。
      *
-     * 上游 C0012ab L223-224：`if (drawer_style_switch) setIntField(next,"style", drawer_style ? 2 : 0)`
      * —— `next` 即 sectionListV2 的元素；7.4.0 实测该元素类型为 `com.bilibili.lib.homepage.mine.MenuGroup`
      * （classes3，`public int style`）。返回改写成功的 section 数。
      */
@@ -569,7 +556,7 @@ object JsonHookFeature {
         var patched = 0
         var failed = 0
         for (section in mineSections(mine)) {
-            // ★ 2026-10-21 用户定案：「按钮样式」就是要让「更多服务」也变成图标宫格（四列图标+文字），
+            // 就是要让「更多服务」也变成图标宫格（四列图标+文字），
             //   之前那版「只对原生宫格分区生效」的保守闸门让这一档形同虚设，已撤回。
             //   分段 runCatching：某一段字段类型意外时只跳过它，不能让整个我的页解析崩掉。
             runCatching { setIntField(section, "style", value) }
@@ -580,7 +567,7 @@ object JsonHookFeature {
         //   `style` 只决定 GridLayoutManager 的列数，视图类型由 `moduleType` 决定：
         //     group[我的服务] moduleType=4 → 图标在上、文字在下、无箭头（真宫格）
         //     group[更多服务] moduleType=0 → 小图标 + 单行文字（省略号）+ `>`（行式）
-        //   所以按钮档要把「更多服务」的 moduleType 照抄「我的服务」那个值（不写死 4）。
+        //   所以按钮档要把「更多服务」的 moduleType 沿用「我的服务」那个值（不写死 4）。
         val gridType = sectionTemplateModuleType(mine)
         if (value == STYLE_VALUE_BUTTON && gridType != 0) {
             gridModuleType = gridType
@@ -618,11 +605,7 @@ object JsonHookFeature {
             ?: emptyList()
 
     /**
-     * 自定义「我的」页面：按标题集隐藏分区/项目/按钮/提示条（上游 C0012ab L132-248）。
      *
-     * 上游用同一个 `hided_drawer_items` StringSet 匹配四处：
-     * 1. 分区 `title` 命中 → 整块移除（上游 `C0100eb` 过滤 `sectionListV2`）；
-     * 2. 项目 `itemList[].title` 命中 → 移除该项（上游 `C0078db` case3）；
      * 3. `button.text` 命中 → `button=null`；
      * 4. `liveTip.id` 命中 → `liveTip=null`。
      *
@@ -681,18 +664,16 @@ object JsonHookFeature {
         return changed
     }
 
-    /** 字段值转文本（上游 `String.valueOf(getObjectField(...))` 语义；取不到返回 null）。 */
+    /** 字段值转文本（取不到返回 null）。 */
     private fun textOf(obj: Any, field: String): String? = getFieldValue(obj, field)?.toString()
 
-    /** AccountMine：vipSectionRight=null（漫游 C0012ab L250-253）。 */
+    /** AccountMine：vipSectionRight=null。 */
     private fun clearVipBanner(mine: Any) {
         setField(mine, "vipSectionRight", null)
     }
 
     /**
-     * 直播间卡片类浮窗净化（上游 `json/JSONPatch.java:119-145`，2026-10-16）。
      *
-     * 上游 `purify_live_popups` 是多选集合，本模块暴露为**一个开关**，一次清掉上游那几个"整块置 null"的维度：
      * `functionCard.followCard`（关注引导卡）、`functionCard.wishlistCard`（心愿单卡）、
      * `bannerInfo`（横幅）、`revenueGiftPendantInfo.liveGiftStarPendantInfo`（礼星挂件）、
      * `dmComboInfo`（连击信息）。字段缺失 = 7.4.0 没有这一块，跳过（宁漏勿误杀）。
@@ -717,7 +698,6 @@ object JsonHookFeature {
     }
 
     /**
-     * 直播间播放器水印（上游 `remove_live_watermark`）：
      * `roomInfo.newSwitchInfo["room-player-watermark"] = 0`。
      *
      * `newSwitchInfo` 是 `Map<String,Object>`，用反射调 `put` 而不是 Kotlin 强转，

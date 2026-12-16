@@ -20,8 +20,8 @@ import java.util.concurrent.atomic.AtomicReference
  * 功能页「免 root 打包」的状态机：选适配目标 → 选 APK → 校验 → 后台打包 → 安装。
  *
  * 单例：离开功能页再回来时仍能看到上次进度/产物；I/O 全部在单线程执行器上跑，
- * 主线程只刷新 TextView（避免主线程重活）。流程参考 SBPlus 的 PatchActivity/PatchEngine
- * 与 Morphe Manager 的「选 APK → 本机 patch → 安装」。
+ * 主线程只刷新 TextView（避免主线程重活）。流程分为选包、处理、安装三步，
+ * 全部在本机完成。
  */
 object PatchController {
 

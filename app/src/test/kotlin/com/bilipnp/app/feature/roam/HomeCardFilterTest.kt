@@ -9,7 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [HomeCardFilter] 的 JVM 单测 —— 语义对齐上游 `PegasusPatch.java:193-227 / 786-866`。
  * 宁漏勿误杀：判定异常/字段缺失一律不过滤（有测试固化）。
  */
 class HomeCardFilterTest {
@@ -59,7 +58,7 @@ class HomeCardFilterTest {
 
     // ---- 低播放 ----
 
-    // ---- 播放量区间（用户 2026-10-19 定案：开关 + 上限/下限）----
+    // 播放量区间（-19 结论：开关 + 上限/下限）----
 
     @Test
     fun `play range keeps inside and drops outside`() {
@@ -107,7 +106,6 @@ class HomeCardFilterTest {
     }
 
     /**
-     * 与上游不同的**有意改判**（2026-10-19 用户定案换成区间语义）：
      * 时长读不出来（0）时**不再**被下限误杀 —— 宁漏勿误杀，也避免直播卡/无时长卡被整批清掉。
      */
     @Test

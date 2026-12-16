@@ -40,7 +40,7 @@ class SrPolicyTest {
 
     @Test
     fun `default target is native`() {
-        // 用户明确要求「默认手机实际分辨率」
+    // 「默认手机实际分辨率」
         assertEquals("native", SrPolicy.DEFAULT_TARGET)
     }
 

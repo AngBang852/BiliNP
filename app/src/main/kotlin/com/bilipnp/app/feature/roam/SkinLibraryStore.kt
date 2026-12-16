@@ -12,9 +12,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * **新的本地装扮库**（2026-12-05）。
  *
  * 与旧实现的分工：
- * - `SkinIndex`：PC 侧生成的 `np-skin-index.json`，只作为**首次迁移源**与兜底；
- * - `SkinMall`：在线目录（`id+name`），只作为迁移补充与探测；
- * - 本对象：`files/bilipnp/skin-index.json`，是「拉取数据」之后列表的唯一主源。
+ * `SkinIndex`：PC 侧生成的 `np-skin-index.json`，只作为**首次迁移源**与兜底；
+ * `SkinMall`：在线目录（`id+name`），只作为迁移补充与探测；
+ * 本对象：`files/bilipnp/skin-index.json`，是「拉取数据」之后列表的唯一主源。
  *
  * 字段比旧库多：`cover`（列表/详情兜底）、`parts`（筛选）、`verifiedAt`（TTL）、
  * `kind`（suit/single）、`hasPkg`、`source`（catalog/legacy/preset）。
@@ -125,7 +125,7 @@ internal object SkinLibraryStore {
         return ok
     }
 
-    // ---- 空壳黑名单 ---------------------------------------------------------
+    // 空壳黑名单 ---------------------------------------------------------
 
     fun rejected(ctx: Context): Map<Long, Long> = runCatching {
         val f = rejectedFile(ctx)
@@ -150,7 +150,7 @@ internal object SkinLibraryStore {
         return now - at <= REJECT_TTL_MS
     }
 
-    // ---- 上次同步时间 -------------------------------------------------------
+    // 上次同步时间 -------------------------------------------------------
 
     fun lastSyncAt(ctx: Context): Long = Prefs.long("roam.skin.last_sync", 0L)
 
@@ -158,7 +158,7 @@ internal object SkinLibraryStore {
         Prefs.putLocal("roam.skin.last_sync", at)
     }
 
-    // ---- 首次迁移 -----------------------------------------------------------
+    // 首次迁移 -----------------------------------------------------------
 
     /**
      * 把旧双源并成新库。

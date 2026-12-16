@@ -12,7 +12,7 @@ import com.bilipnp.app.feature.sponsor.SponsorWhitelist
 import com.bilipnp.app.ui.nativeui.UiNode
 
 /**
- * 子页 ⑤「空降助手」（2026-12-13 按用户要求重新规划成「主页 + 四个分组子页」）。
+ * 子页 ⑤「空降助手」（2026-12-13 重新规划成「主页 + 四个分组子页」）。
  *
  * ## 结构
  *
@@ -26,7 +26,7 @@ import com.bilipnp.app.ui.nativeui.UiNode
  * └── 服务器连接    → sponsor_server
  * ```
  *
- * ## 2026-12-13 用户定案
+ * ## 2026-12-13
  *
  * 1. **删除「允许联网获取片段」开关** —— 不联网本来就取不到片段，开关多余。
  *    `Prefs.K_SPONSOR_NET` 键保留（老配置导入不炸），但**不再被任何代码读取**，
@@ -34,7 +34,7 @@ import com.bilipnp.app.ui.nativeui.UiNode
  * 2. 「跳过行为 / 分类 / 提示与显示 / 账号与统计」四组从**平铺卡片**改成**独立子页**，
  *    主页只留一行入口 —— 原来一屏塞 20+ 行，找一项要滚半天。
  * 3. 「UP 主白名单」从主页移进**跳过行为**子页（它本就是跳过行为的约束条件）。
- * 4. **每页只留一张卡片**（用户：「几个卡片不要分开了，合成一个卡片」）：
+ * 4. **每页只留一张卡片**：
  *    主页四张 → 一张；「显示与提示」两张 → 一张；「跳过行为」并入白名单后仍是一张。
  *
  * 子页渲染由 [ModuleMenu] 的 `when (page)` 分派，路由 id 见 `MenuKit.PAGE_SPONSOR_*`。
@@ -44,7 +44,6 @@ internal object SponsorMenu {
     // ---- 主页 ----------------------------------------------------------------
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        // 2026-12-13 用户：「空降助手这个小标题删掉，…五行的小字说明删掉」。
         // 渲染侧对空标题的 Section 有明确分支（`UiRenderer`：`title.isNotBlank()` 才切卡，
         // 否则 flatGroup = true），所以传 "" 就是「不出现小标题、行仍在一张卡里」。
         MenuKit.section(screen, ctx, cl, "") {
@@ -78,7 +77,7 @@ internal object SponsorMenu {
                     "", MenuKit.PAGE_SPONSOR_ACCOUNT,
                 ),
             )
-            // ---- 服务器连接（2026-11-04 用户：「服务器卡片放到最后面去」）----
+            // 服务器连接（----
             // 这一行保留副标题：它是**只读状态**（当前主站 + 候选节点数），不是说明文字。
             it(
                 MenuKit.nav(
@@ -92,8 +91,8 @@ internal object SponsorMenu {
     // ---- 子页 ①：跳过行为 ------------------------------------------------------
 
     fun fillSkip(screen: Any, ctx: Context, cl: ClassLoader) {
-        // ★ 2026-12-13 用户：「跳过行为/片段分类/显示与提示/账号与统计/服务器连接子页里
-        //   的页面小标题删掉，和大标题重复了」—— 子页顶部已有页面大标题（header），
+        // ★ 2026-12-13 「跳过行为/片段分类/显示与提示/账号与统计/服务器连接子页里
+        //   页面小标题删掉，和大标题重复了」—— 子页顶部已有页面大标题（header），
         //   卡片小标题与它逐字重复；传 "" 走 UiRenderer 的空标题分支（行连成一张卡）。
         MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_SPONSOR_SKIP_ON_SEEK, "跳过中途进入的片段", "关闭后，用进度条直接拖进片段不再自动跳过"))
@@ -103,12 +102,11 @@ internal object SponsorMenu {
                     arrayOf<CharSequence>("不限", "1 秒", "2 秒", "5 秒", "10 秒"),
                     arrayOf<CharSequence>("0", "1", "2", "5", "10"),
                     read = { Prefs.int(Prefs.K_SPONSOR_MIN_SECONDS, 1).toString() },
-                    // 2026-12-13 用户：「最短跳过时长里的卡片里的『最短跳过时长』几个字删掉」——
                     // 子页顶部已有页面标题，卡片里再写一遍是重复（bodyTitle="" = 不显示）。
                     bodyTitle = "",
                 ) { choice -> choice.toIntOrNull()?.let { Prefs.putLocal(Prefs.K_SPONSOR_MIN_SECONDS, it) } },
             )
-            // ★ 2026-10-31 补：静音片段（上游 `muteSegments`）与跳过上报（上游 `trackViewCount`）。
+            // ★ 2026-10-31 补：静音片段与跳过上报。
             it(
                 MenuKit.switchRow(
                     ctx, cl, Prefs.K_SPONSOR_MUTE, "静音片段",
@@ -121,7 +119,7 @@ internal object SponsorMenu {
                     "每次成功跳过向服务器记一次（匿名计数，只带片段 UUID）",
                 ),
             )
-            // ★ 2026-11-01 第二批：弹幕空降（上游 enableDanmakuSkip）。B 站特有。
+            // ★ 2026-11-01 第二批：弹幕空降。B 站特有。
             it(
                 MenuKit.switchRow(
                     ctx, cl, Prefs.K_SPONSOR_DANMAKU_SKIP, "弹幕空降",
@@ -129,8 +127,7 @@ internal object SponsorMenu {
                 ),
             )
             // ★★ 2026-11-01 第二批：白名单。
-            // 2026-12-13 用户：「把 up 主白名单项目移入到跳过行为里去」—— 从主页移到这里。
-            // 2026-12-13 用户：「up 主白名单的输入框做成可上下拉动改变输入框大小的样式」——
+            // 从主页移到这里。
             // 改用 textAreaRowPlain（UiNode.TextArea → ResizableTextArea，底部带拖拽角标）。
             it(
                 MenuKit.textAreaRowPlain(
@@ -141,7 +138,7 @@ internal object SponsorMenu {
                     // 提示行：当前已保存几条（`SponsorWhitelist.summary()` = 「N 个 UP 主」/「未设置」）。
                     summary = SponsorWhitelist.summary(),
                     write = { raw ->
-                        // 2026-12-13 用户要求：存完要有可见反馈 —— 非数字会被 `parseMid` 过滤，
+                        // 2026-12-13 存完要有可见反馈 —— 非数字会被 `parseMid` 过滤，
                         // 光看框里的内容看不出「到底存进去几条」，所以这里落地后再报一次。
                         val ok = SponsorWhitelist.replace(raw)
                         val n = SponsorWhitelist.current().size
@@ -162,7 +159,6 @@ internal object SponsorMenu {
         MenuKit.section(screen, ctx, cl, "") {
             for (cat in SponsorCategory.entries) {
                 val key = Prefs.K_SPONSOR_MODE_PREFIX + cat.key
-                // ★ 2026-11-01 用户：「分类卡片哪些选择项选择状态改为圆点不要勾」。
                 //   四个模式是**互斥取值**（自动跳过 / 手动跳过 / 仅标注 / 关闭），
                 //   用勾选框表达会被误读成「可以同时勾」。圆点 = 单选语义。
                 it(
@@ -179,18 +175,17 @@ internal object SponsorMenu {
     // ---- 子页 ③：显示与提示 ----------------------------------------------------
 
     fun fillDisplay(screen: Any, ctx: Context, cl: ClassLoader) {
-        // 2026-12-13 用户：「几个卡片不要分开了，合成一个卡片」——
         // 原来「显示」「提示」是两张卡，合并成一张（顺序：显示在前、提示在后）。
         MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_SPONSOR_PROGRESS_MARKERS, "进度条标记", "在播放器进度条上画分类色块（颜色与浏览器插件一致）"))
-            // ★ 2026-11-01：首页缩略图标签（对齐上游 fullVideoLabelsOnThumbnails 的最小版本）
+            // ★ 2026-11-01：首页缩略图标签（最小版本）
             it(
                 MenuKit.switchRow(
                     ctx, cl, Prefs.K_SPONSOR_THUMB_LABEL, "首页封面标签",
                     "首页推荐流的卡片封面上标出分类角标（走轻量接口，按哈希前缀缓存 1 小时）",
                 ),
             )
-            // ★ 2026-11-02 用户：「放到显示卡片」—— 只影响「跳过」按钮停留多久，不影响跳转本身。
+            // 只影响「跳过」按钮停留多久，不影响跳转本身。
             it(
                 MenuKit.radioSubRow(
                     ctx, cl, Prefs.K_SPONSOR_SKIP_BTN_DURATION,
@@ -198,7 +193,6 @@ internal object SponsorMenu {
                     arrayOf<CharSequence>("片段时长（一直显示）", "5 秒", "3 秒"),
                     arrayOf<CharSequence>("segment", "5s", "3s"),
                     read = { Prefs.string(Prefs.K_SPONSOR_SKIP_BTN_DURATION, "segment") },
-                    // 2026-12-13 用户：「跳过按钮显示时长页里的『跳过按钮显示时长』几个字去掉」——
                     // 子页顶部已有页面标题，卡片里再写一遍是重复。
                     bodyTitle = "",
                 ) { Prefs.putLocal(Prefs.K_SPONSOR_SKIP_BTN_DURATION, it) },
@@ -217,7 +211,7 @@ internal object SponsorMenu {
     // ---- 子页 ④：账号与统计 ----------------------------------------------------
 
     fun fillAccount(screen: Any, ctx: Context, cl: ClassLoader) {
-        // ★★ 2026-10-31 用户三条定案：
+        // ★★
         //   ①「私有用户 ID 应该输入框直接在下面显示不要弹窗，而且应该是自动生成的 id」
         //   ②「私有用户 ID、公开用户名、公开 ID（派生）这三个是一个东西吧？」—— 不是，见下方注释
         //   ③「本地统计、贡献数据不要弹窗直接显示出来」
@@ -266,7 +260,7 @@ internal object SponsorMenu {
                     SponsorAccountAction.statsText(),
                 ),
             )
-            // 2026-12-13 用户：「按钮…放一起么」—— 用 ActionRow：标题/正文在左、按钮在同一行右侧。
+            // 用 ActionRow：标题/正文在左、按钮在同一行右侧。
             sink(
                 UiNode.ActionRow(
                     title = SponsorAccountAction.TITLE_STATS,
@@ -275,7 +269,7 @@ internal object SponsorMenu {
                     actionLabel = "清空",
                     danger = true,
                 ) {
-                    // 清空不可逆 → 二次确认（2026-12-13 用户要求）。
+                // 清空不可逆 → 二次确认（2026-12-13 ）。
                     val theme = com.bilipnp.app.core.util.dialogThemeOf(ctx)
                     runCatching {
                         android.app.AlertDialog.Builder(ctx, theme)

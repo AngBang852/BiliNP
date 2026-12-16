@@ -30,7 +30,7 @@ import javax.net.ssl.SSLSocketFactory
  *
  * ## 测的是什么
  *
- * **时延 + 速度**（2026-10-31 用户：「你这个是测的延迟应该还加上速度」）。
+ * **时延 + 速度**。
  *
  * 1. **时延 ms**：对每条线路 `443` 做 TCP 建连 + TLS 握手，取 2 次最小值；
  * 2. **速度 kbps**：拿**当前视频的一条真实播放地址**（`UposFeature` 抓到的样本路径），
@@ -39,9 +39,9 @@ import javax.net.ssl.SSLSocketFactory
  * ⚠ 没有样本路径时只测时延（kbps = 0），菜单里会显示「—」而不是编一个数字。
  * 样本只在**内存**里留一份，不落盘 —— 播放地址带签名与 deadline，写进 SP 属于泄漏面。
  *
- * ## 为什么不像上游那样「先调自己服务器拿地址」
+ * ## 为什么不像那样「先调自己服务器拿地址」
  *
- * 上游 `SpeedTestDialog` 走 `BiliRoamingApi.getPlayUrl(...)`。本模块**没有也不会有**那种服务器
+ *  `SpeedTestDialog` 走 。本模块**没有也不会有**那种服务器
  * （设计红线：不代理网络、不引入自建服务）。用「用户自己正在播的那条地址」等价且不联网外发。
  */
 internal object UposSpeedTestAction {
@@ -110,7 +110,7 @@ internal object UposSpeedTestAction {
         }
     }
 
-    // ---------------------------------------------------------------- 时延测量
+    // 时延测量
 
     /**
      * 测一条线路：返回毫秒（取 [ATTEMPTS] 次的最小值），全部失败返回 -1。
@@ -152,7 +152,7 @@ internal object UposSpeedTestAction {
     internal fun formatResult(ms: Long, kbps: Long): String =
         if (kbps > 0L) "${formatMs(ms)} · ${formatKbps(kbps)}" else formatMs(ms)
 
-    // ---------------------------------------------------------------- 带宽测量
+    // 带宽测量
 
     /**
      * 用 [UposSample] 里那条真实路径，向 [host] 拉一小段算吞吐（kbps）。
@@ -206,10 +206,10 @@ internal object UposSpeedTestAction {
         }
     }
 
-    // ---------------------------------------------------------------- 弹框：服务器设置
+    // 弹框：服务器设置
 
 
-    // ---------------------------------------------------------------- 弹框（旧路径保留）
+    // 弹框（旧路径保留）
 
 
 

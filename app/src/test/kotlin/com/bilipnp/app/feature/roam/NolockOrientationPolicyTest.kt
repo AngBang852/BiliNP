@@ -10,7 +10,6 @@ import org.junit.Test
 /**
  * 「不锁定屏幕旋转方向」的纯逻辑单测（批次19）。
  *
- * 上游落点：`patches/protobuf/hooks/PlayURLPlayViewUGC.kt:61-80`（运行期响应侧，
  * 不是 patcher 注入）——`Utils.isHd() && NotLockOrientation()` →
  * `height > width ? SCREEN_ORIENTATION_UNSPECIFIED : SCREEN_ORIENTATION_BEHIND`。
  *
@@ -53,8 +52,6 @@ class NolockOrientationPolicyTest {
         assertTrue(note, note.contains("streamListList"))
         assertTrue(note, note.contains("dashVideo"))
         assertTrue(note, note.contains("VideoDetailsActivity"))
-        // 半装事实：没有上游的 isHd 前置
-        assertTrue(note, note.contains("isHd"))
         assertTrue(note, note.contains("半装"))
     }
 
@@ -71,7 +68,6 @@ class NolockOrientationPolicyTest {
     @Test
     fun `landscape and square video ask for behind`() {
         assertEquals(NolockOrientationPolicy.ORIENT_BEHIND, NolockOrientationPolicy.orientationFor(1920, 1080))
-        // 正方形不算竖屏（上游条件是严格的 height > width）
         assertEquals(NolockOrientationPolicy.ORIENT_BEHIND, NolockOrientationPolicy.orientationFor(1080, 1080))
         assertEquals(NolockOrientationPolicy.ORIENT_BEHIND, NolockOrientationPolicy.orientationFor(1, 1))
     }

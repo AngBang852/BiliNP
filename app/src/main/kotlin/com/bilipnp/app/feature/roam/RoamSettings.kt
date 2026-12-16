@@ -1,19 +1,19 @@
 package com.bilipnp.app.feature.roam
 
 /**
- * 哔哩漫游 lite 的开关注册表 —— 纯逻辑，无 Android 依赖。
+ * 漫游功能开关注册表 —— 纯逻辑，无 Android 依赖。
  *
- * 范围（用户定案 D4：漫游留在 v1；D1/D2：以 上游 功能集为基准、
+ * 范围（以既有行为为基准、
  * 独立重写、保持 MIT）。本注册表只收录**数据层/体验层**功能，
- * 每一项对应一个未来要装的行为钩（上游 基准文件见括号）：
+ * 每一项对应一个后续要安装的行为钩：
  *
- * - [COMMENT_COPY_ENHANCE] 长按自由复制（2026-12-03 由「去除长按复制 + 长按自由复制」合并，
+ * [COMMENT_COPY_ENHANCE] 长按自由复制（2026-12-03 由「去除长按复制 + 长按自由复制」合并，
  *   长按复制时吞掉原写入并弹可选框）
- * - [PLAYBACK_SPEED] 倍速记忆（RememberPlaybackSpeedPatch / OverridePlaybackSpeedPatch）
- * - [SUBTITLE_SAVE] 字幕导入/保存（SubtitleImportSavePatch）
- * - [HOME_FILTER] 首页推荐关键词过滤（FilterHomeRcmdByKeyword）
- * - [LIVE_FLOAT] 直播间自动浮窗抑制（ForbidLiveRoomAutoFloatPatch）
- * - [LIVE_QOE] 直播间 QoE 弹窗抑制（"block live room qoe popup"）
+ * [PLAYBACK_SPEED] 倍速记忆（RememberPlaybackSpeedPatch / OverridePlaybackSpeedPatch）
+ * [SUBTITLE_SAVE] 字幕导入/保存（SubtitleImportSavePatch）
+ * [HOME_FILTER] 首页推荐关键词过滤（FilterHomeRcmdByKeyword）
+ * [LIVE_FLOAT] 直播间自动浮窗抑制（ForbidLiveRoomAutoFloatPatch）
+ * [LIVE_QOE] 直播间 QoE 弹窗抑制（"block live room qoe popup"）
  *
  * ★ 法律红线（技术方案 §5.4.4 / 风险 R11，永不实现，也**永不出现键**）：
  *   播放鉴权改写 / 受限付费番剧改写 / 隐蔽代理 / CDN 回源改写。

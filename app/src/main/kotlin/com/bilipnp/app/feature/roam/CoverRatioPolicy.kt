@@ -1,38 +1,38 @@
 package com.bilipnp.app.feature.roam
 
 /**
- * 推荐封面比例（上游键 `pegasus_cover_ratio`）：首页双列小卡的封面宽高比。
+ * 推荐封面比例（键 `pegasus_cover_ratio`）：首页双列小卡的封面宽高比。
  *
- * ## 上游语义（逐行核对）
+ * ## 实现语义
  *
- * - 设置项：`jadx-biliroaming\resources\res\xml\_0_resource_name_obfuscated_res_0x23090001.xml:232-238`
+ * 设置项：
  *   —— `<ListPreference android:key="pegasus_cover_ratio" android:defaultValue="0">`，
  *   选项数组在 `resources\res\values\arrays.xml:183-192`：
  *   `默认（使用云控值）` = `0`、`16:9` = `1.777778`、`4:3` = `1.333333`。
  *   中文串在 `resources\res\values\strings.xml`（`推荐封面比例` / `自定义首页推荐小卡（双列显示的）封面比例`）。
- * - 运行时：`biliroaming\Pd.java:200-201` 在读设置时把字符串转 float 存进字段 `B`；
+ * 运行时： 在读设置时把字符串转 float 存进字段 `B`；
  *   `Pd.java:275-281` 在首页数据到达后**把该 float 写进宿主配置对象**：
  *   `XposedHelpers.setFloatField(objB, "smallCoverWhRatio", f)`（`f != 0.0f` 才写）。
- *   ⇒ 上游是「改宿主配置 bean 的字段」，0 表示「不动」。
+ *   ⇒ 当前实现是「改宿主配置 bean 的字段」，0 表示「不动」。
  *
  * ## 7.4.0 实测锚点（本模块据此改成钩"应用处"，见 [CoverRatioFeature]）
  *
- * - 字段仍在：`D:\bilinp_tmp\smali4audit\com\bilibili\pegasus\api\modelv2\Config.smali:250`
+ * 字段仍在：`D:\bilinp_tmp\smali4audit\com\bilibili\pegasus\api\modelv2\Config.smali:250`
  *   `.field public smallCoverWhRatio:F`（classes4.dex；`D:\bilinp_tmp\smali4audit` 为本段新反汇编产物）。
- * - 读取点唯一：`...\pegasus\promo\index\IndexFeedFragmentV2.smali:2275`
+ * 读取点唯一：`...\pegasus\promo\index\IndexFeedFragmentV2.smali:2275`
  *   `iget v2, p1, Lcom/bilibili/pegasus/api/modelv2/Config;->smallCoverWhRatio:F`
  *   （`Config` 为 null 时用宿主兜底 `const v0, 0x3fcccccd` = 1.6f），随后
  *   `:2283 invoke-static {v2}, Lcom/bilibili/pegasus/promo/index/config/PegasusConfigHandleKt;->d(F)V`。
- * - `PegasusConfigHandleKt.d(F)V`（同 dex，`:122-150`）只做两件事：打日志
+ * `PegasusConfigHandleKt.d(F)V`（同 dex，`:122-150`）只做两件事：打日志
  *   `handleCoverRatio ratio:` 然后 `c.b(F)` 真正落地比例 ⇒ **这是最小充分钩点**，
  *   不需要碰 `Config` bean（也就不会与云控 JSON 解析、fastjson 钩面互相干扰）。
  *
  * ## 刻意偏离
  *
- * 1. 上游写 bean 字段（有副作用：影响所有持有该 Config 的代码路径）；本模块只改"应用比例"的入参，
- *    作用面更小，且宿主界面刷新时机与上游一致（都是数据到达时）。
- * 2. 上游 0 = 不写字段（保留云控值）；本模块沿用同一语义：`0` 与空串 = 跟随云控。
- * 3. 额外提供 `1.6`（宿主在 `Config == null` 时的兜底值）作为显式选项 —— 上游没有这一档，
+ * 1. 写 bean 字段（有副作用：影响所有持有该 Config 的代码路径）；本模块只改"应用比例"的入参，
+ *    作用面更小，且宿主界面刷新时机一致（都是数据到达时）。
+ * 2.  0 = 不写字段（保留云控值）；本模块沿用同一语义：`0` 与空串 = 跟随云控。
+ * 3. 额外提供 `1.6`（宿主在 `Config == null` 时的兜底值）作为显式选项 —— 没有这一档，
  *    它解决的是"想让双列封面回到宿主默认比例、但云控又在推别的值"的场景。
  * 4. 非法/越界值一律按"跟随云控"处理（不写崩溃、不猜测），范围见 [MIN_RATIO]/[MAX_RATIO]。
  */
@@ -48,13 +48,13 @@ internal object CoverRatioPolicy {
     /** 宿主在 Config 缺失时使用的兜底比例（`0x3fcccccd`）。 */
     internal const val HOST_FALLBACK_RATIO = 1.6f
 
-    /** 「跟随云控」的存储值（与上游 `android:defaultValue="0"` 一致）。 */
+    /** 「跟随云控」的存储值（与 `android:defaultValue="0"` 一致）。 */
     internal const val OFF_VALUE = "0"
 
     internal const val MIN_RATIO = 0.5f
     internal const val MAX_RATIO = 4.0f
 
-    /** 选项与上游数组逐条对齐（顺序也保持一致），末尾多一档宿主兜底值。 */
+    /** 选项与数组逐条对齐（顺序也保持一致），末尾多一档宿主兜底值。 */
     internal data class RatioOption(val value: String, val label: String)
 
     internal val OPTIONS: List<RatioOption> = listOf(

@@ -1,12 +1,10 @@
 package com.bilipnp.app.feature.sponsor
 
 /**
- * 跳过判定门（上游 上游 `SkipController.kt` 尾部纯函数语义移植）：
  * - [shouldAutoSkip]：自动跳过（AUTO_SKIP 分类）是否生效；
  * - [shouldPresentManualNotice]：MANUAL_SKIP 分类是否弹「跳过」操作提示；
  * - [enteredContinuously]：播放位置是否**连续播放**进入片段（非用户 seek 跳入）。
  *
- * 连续播放判定（上游常量原样）：长按倍速最多 3×，留少量容差；
  * 两次采样间隔超过 5s 视为不连续（可能 seek 过）。
  */
 internal object SkipGate {

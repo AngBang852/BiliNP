@@ -6,7 +6,7 @@ import org.json.JSONObject
 /**
  * 批次17「用户空间页」okhttp JSON 改写项的纯逻辑：「允许查看拉黑你的UP主空间」。
  *
- * 上游出处（`上游参考源码\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\Space.kt`）：
+ * 实现要点：
  * ```
  * shouldHook = (FixSpace() || SkinJson().isNotEmpty() || IgnoreBlacklist())
  *              && url.contains("/x/v2/space?") && status.isOk
@@ -17,12 +17,12 @@ import org.json.JSONObject
  * 不在本键范围内：前者需要 appkey/appsec 签名（本模块没有签名器），后者属图片替换面。
  *
  * 7.4.0 宿主实测（dxq.py，18 个 classes*.dex，2026-10-17）：
- * - `str "/x/v2/space?"` → 0 hit；`str "/x/v2/space"` → 34 hit（classes14=29 / classes2=4 / classes9=1）
- *   ⇒ 7.4.0 的路径判定不能照抄上游的带 `?` 写法，本模块改用路径前缀判定；
- * - `str "hidden_attribute"` → 1 hit（classes14.dex，仅字符串表条目）。
+ * `str "/x/v2/space?"` → 0 hit；`str "/x/v2/space"` → 34 hit（classes14=29 / classes2=4 / classes9=1）
+ *   ⇒ 7.4.0 的路径判定不能沿用的带 `?` 写法，本模块改用路径前缀判定；
+ * `str "hidden_attribute"` → 1 hit（classes14.dex，仅字符串表条目）。
  *
- * 与上游的后果差异（如实写明）：上游只把 `data.hidden_attribute` 去掉，让客户端认为对方没拉黑你；
- * 若服务端本身对响应做了裁剪（例如 `data` 为空），本项无法补回内容 —— 与上游一致，不做额外编造。
+ * 后果差异（如实写明）：只把 `data.hidden_attribute` 去掉，让客户端认为对方没拉黑你；
+ * 若服务端本身对响应做了裁剪（例如 `data` 为空），本项无法补回内容 —— 一致，不做额外编造。
  */
 internal object SpaceJsonPolicy {
 
@@ -72,7 +72,7 @@ internal object SpaceJsonPolicy {
             data.remove(FIELD_HIDDEN)
             changed = true
         }
-        // 2026-12-04：禁用节日主题（对齐漫游X `disable_comm_skin`：删 data.common_equip）。
+        // 2026-12-04：禁用节日主题。
         // 公共装扮就是 B站 在节日给所有人套的那套主题；删掉后按用户自己的装扮渲染。
         if (FestivalThemePolicy.enabled() && FestivalThemePolicy.stripCommonEquip(data)) {
             changed = true
@@ -103,6 +103,6 @@ internal object SpaceJsonPolicy {
      * 版本说明（单测守护：这里的宿主事实必须与 dxq 取证一致，改代码时不许静默漂移）。
      */
     internal fun versionNote(): String =
-        "7.4.0: $PATH_SPACE 在宿主 dex 中有 34 处引用（上游的 \"/x/v2/space?\" 写法 0 hit），" +
+        "7.4.0: $PATH_SPACE 在宿主 dex 中有 34 处引用（\"/x/v2/space?\" 写法 0 hit），" +
             "字段 $FIELD_HIDDEN 亦在宿主字符串表内；改写点是 okhttp ResponseBody 重建"
 }

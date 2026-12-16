@@ -129,7 +129,7 @@ internal object MineV2Compat {
                         .onFailure { Logger.w("roam", "mine_v2 view rules failed: ${it.javaClass.simpleName}") }
                 }
             }
-            // ★ 2026-11-28 用户反馈「勾不勾都不显示」：从设置页回来时 Fragment 不会重建，
+            // 从设置页回来时 Fragment 不会重建，
             //   onViewCreated 只跑一次，页面用的还是**改配置前**渲染的组。onResume 时把
             //   渲染点规则重放一遍（applyMineViewRules 现读 Prefs，改完切页即生效）。
             val onResumeFn = fragCls.declaredMethods.firstOrNull { it.name == "onResume" && it.parameterCount == 0 }
@@ -235,7 +235,7 @@ internal object MineV2Compat {
                     runCatching {
                         val frag = chain.thisObject
                         filterLegacyGroups(frag)
-                        // ★ 2026-11-29 用户「下拉刷新后又出现空白」：Uf 重建数据后要在
+                        // Uf 重建数据后要在
                         //   布局完成后重新跑一遍视图规则（adapter 列表是新的，之前那次规则只
                         //   作用在旧列表上）；两次延迟覆盖首帧与异步图片/排版完成。
                         val view = frag?.javaClass?.getMethod("getView")?.invoke(frag) as? android.view.View
@@ -272,7 +272,7 @@ internal object MineV2Compat {
         }
         val out = ArrayList<Any?>(groups.size)
         var changed = false
-        // ★ 2026-11-29 用户口径：图标模式下「设置」要排在「个性装扮」后面。
+        // ★ 图标模式下「设置」要排在「个性装扮」后面。
         //   当连续多个分区标题都被隐藏时，把它们的存活条目合并进**同一个**无标题分区，
         //   否则每组各占一行（个性装扮一行、设置一行），看起来就是「设置没挪过来」。
         var mergedItems: MutableList<Any?>? = null
@@ -298,7 +298,7 @@ internal object MineV2Compat {
             }
             if (MineV2Purify.shouldHideTitle(t, hidden)) {
                 // ★ 分区标题命中 ≠ 整块清空：只藏标题，**未勾选的条目照常显示**
-                //   （用户口径：勾了「我的服务」标题，但没勾 免流量服务/我的直播/公益/充电 时，
+                //   （勾了「我的服务」标题，但没勾 免流量服务/我的直播/公益/充电 时，
                 //   这四项应该继续在页面上）。全部条目都被勾掉时才整组消失。
                 changed = true
                 if (kept.isNullOrEmpty()) continue
@@ -402,7 +402,7 @@ internal object MineV2Compat {
             treeDumped.set(false)
             dumpTreeOnce(recycle)
         }
-        // ★ 2026-11-28 用户实测翻案：32 条隐藏清单不是误全选，是用户真实要隐藏一大片 ——
+        // ★ 翻案：32 条隐藏清单不是误全选，是用户真实要隐藏一大片 ——
         //   旧「size>30 忽略」闸门把整份清单拦掉了（真机日志 mine_v2 hidden=32 ignored as
         //   accidental select-all），这正是「需要隐藏的项目未生效」的直接原因。撤掉该闸门，
         //   改为全量应用（MineHideAction.MAX_ROWS=64、parse 上限 32，全选本来就是合法输入）。

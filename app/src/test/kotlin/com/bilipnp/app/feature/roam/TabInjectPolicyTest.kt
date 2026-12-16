@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * 首页 tab 注入的纯逻辑（[TabInjectPolicy]）单测。
- * 规格表逐字对照上游 `biliroaming\C0122fb.java`（tabId/name/uri/reportId/pos 五字段）。
+ * 规格表含 tabId/name/uri/reportId/pos 五字段。
  */
 class TabInjectPolicyTest {
 

@@ -36,7 +36,7 @@ class SplashPolicyTest {
 
     @Test
     fun `other schemes are rejected`() {
-        // ★ 2026-12-06 校正：`file://` 自 2026-11-08 起是**合法**的（用户要「选本地图片」，
+        // ★ 2026-12-06 校正：`file://` 自 要「选本地图片」，
         //   模块把它复制到私有目录后以 file:// 传给宿主图片加载器）。
         //   这里改成：content:// / ftp:// / data: / 裸文件名 / 协议相对地址一律拒。
         for (bad in listOf("content://media/1", "ftp://a/b.png", "data:image/png;base64,AA", "a.png", "//a/b.png")) {
@@ -158,7 +158,7 @@ class SplashPolicyTest {
         assertEquals("启动图与启动 Logo", SplashPolicy.TITLE)
         assertTrue(SplashPolicy.SUMMARY.contains("启动图"))
         // ★ 2026-12-06 校正：自 2026-11-08 起这两项都是**直接弹系统图库**
-        //   （用户：「怎么还能输地址啊？」），标题也从「…URL」改成了「选择…」。
+        // 标题也从「…URL」改成了「选择…」。
         assertEquals("选择启动页 Logo", SplashAction.TITLE_LOGO)
         assertEquals("选择启动图", SplashAction.TITLE_IMAGE)
     }

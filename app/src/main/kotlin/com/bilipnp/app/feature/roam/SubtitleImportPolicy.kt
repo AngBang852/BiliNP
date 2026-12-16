@@ -5,18 +5,18 @@ import com.bilipnp.app.core.config.Prefs
 /**
  * 批次31 · 导入及保存字幕。
  *
- * ## 上游形态（`patches/okhttp/hooks/Subtitle.kt` + `patches/okhttp/hooks/DmView.kt`）
- * - 供料侧：宿主请求 `…?zh_converter=import&import_index=N` 时，`Subtitle.kt:72-75` 直接返回
+ * ## 实现语义
+ * 供料侧：宿主请求 `…?zh_converter=import&import_index=N` 时，`Subtitle.kt:72-75` 直接返回
  *   `importedSubtitles.second[N]`（整段字幕体）；
- * - 注入侧：`DmView.kt:137-200` 在 `dmView` 响应的 `subtitle.subtitlesList` 非空且
+ * 注入侧：`DmView.kt:137-200` 在 `dmView` 响应的 `subtitle.subtitlesList` 非空且
  *   `cid == req.oid` 时，逐条 `addSubtitles(SubtitleItem(lan=zh-Hans, lanDoc="漫游导入$n",
  *   type=CC, id=114514+n, subtitleUrl=…?zh_converter=import&import_index=n))`；
- * - 文件侧：`SubtitleImportSavePatch` 在字幕面板里加「导入 / 保存」两个按钮，走 SAF 选文件。
+ * 文件侧：`SubtitleImportSavePatch` 在字幕面板里加「导入 / 保存」两个按钮，走 SAF 选文件。
  *
  * ## 7.4.0 差异（如实写明）
  * 本模块**不注入字幕面板按钮**（那属于宿主 UI 注入），改「目录式」：
  * `…/files/bilipnp/subtitles/` 下的 `.bcc` / `.json` / `.srt` 由菜单里的「扫描字幕目录」导入；
- * `.ass` 不转换（上游有 `ass2Bcc`，本模块不搬）。
+ * `.ass` 不转换（有 `ass2Bcc`，本模块不搬）。
  */
 internal object SubtitleImportPolicy {
 
@@ -54,7 +54,7 @@ internal object SubtitleImportPolicy {
 
     fun isImportRequest(url: String?): Boolean = url != null && url.contains(IMPORT_FLAG)
 
-    /** 从请求 URL 里取 `import_index`；取不到返回 null（上游此时不替换正文）。 */
+    /** 从请求 URL 里取 `import_index`；取不到返回 null（此时不替换正文）。 */
     fun importIndexOf(url: String?): Int? {
         if (url == null) return null
         val raw = url.substringAfter("$IMPORT_INDEX_PARAM=", "").substringBefore('&')
@@ -92,7 +92,7 @@ internal object SubtitleImportPolicy {
     }
 
     /**
-     * SRT → bcc 的最小转换（上游有 `SubtitleHelper.ass2Bcc`，本模块只做 SRT）。
+     * SRT → bcc 的最小转换（有 `SubtitleHelper.ass2Bcc`，本模块只做 SRT）。
      * 解析失败返回 null（调用方跳过该文件，不抛）。
      */
     fun srtToBcc(text: String?): String? {
@@ -151,8 +151,7 @@ internal object SubtitleImportPolicy {
         return parts.joinToString(" + ")
     }
 
-    fun versionNote(): String =
-        "上游 Subtitle.kt 的 import 分支 + DmView.kt 的 addSubtitles 注入；" +
-            "7.4.0 改「目录式导入」(${FILE_EXTENSIONS.joinToString("/")})，只做 SRT→bcc，" +
-            "半装：不注入字幕面板按钮、不转 .ass、不搬 t2cn/s2cn 词典"
+    fun versionNote(): String =
+            "7.4.0 使用「目录式导入」(${FILE_EXTENSIONS.joinToString("/")})，只做 SRT→bcc，" +
+            "半装：不注入字幕面板按钮、不转 .ass、不带 t2cn/s2cn 词典"
 }

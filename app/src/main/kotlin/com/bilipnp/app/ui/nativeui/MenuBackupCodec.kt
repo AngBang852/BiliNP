@@ -95,7 +95,7 @@ internal object MenuBackupCodec {
             is Int -> (v as? Int)?.takeIf { n -> when(k){
                 "schema" -> n in 1..AppearanceValues.SCHEMA
                 "accent.custom" -> true
-                "accent" -> n in 0..XmarkTheme.ACCENT_CUSTOM_INDEX
+                "accent" -> n in 0..UiTokens.ACCENT_CUSTOM_INDEX
                 "background" -> n in 0..8; "background.dim" -> n in 0..80; "background.blur" -> n in 0..24
                 "background.zoom" -> n in 100..180; "background.x","background.y","aberration","glass" -> n in 0..100
                 "saturation","brightness" -> n in (if(k=="brightness")40 else 0)..180

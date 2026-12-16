@@ -7,7 +7,6 @@ class AppearanceValuesTest {
     @Test fun emptyStorageHasReferenceDefaults() {
         val v = AppearanceValues.fromMap(emptyMap<String, Any>())
         assertEquals(1, v.background)
-        // ★ 2026-10-30：blur 默认值对齐上游滑杆 18（schema 4 起），此前是 4。
         assertEquals(18, v.blur)
         assertEquals(26, v.refraction)
         assertEquals(34, v.edge)
@@ -36,7 +35,6 @@ class AppearanceValuesTest {
     }
     @Test fun currentSchemaKeepsEveryOpticsValue() {
         val stored = AppearanceValues(refraction = 32, edge = 22, tint = 4).toMap()
-        // ★ SCHEMA 已升到 4（blur 默认对齐上游 18）。断言跟着常量走，别再写死数字。
         assertEquals(AppearanceValues.SCHEMA, stored["schema"])
         val v = AppearanceValues.fromMap(stored)
         assertEquals(32, v.refraction); assertEquals(22, v.edge); assertEquals(4, v.tint)

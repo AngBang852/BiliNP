@@ -7,7 +7,7 @@ import android.content.ContextWrapper
 /**
  * 宿主进程里取「当前可用的 Activity」——**尤其给 `startActivityForResult` 用**。
  *
- * ## 为什么必须单独有它（2026-11-07 真机定案）
+ * ## 为什么必须单独有它（2026-11-07 真机结论）
  *
  * 用户报「宿主内菜单『本地图片』点了没反应」，日志断在：
  *

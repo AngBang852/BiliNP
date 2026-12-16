@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * **收藏集目录库**（2026-11-11 用户：
+ * **收藏集目录库**（2026-11-11
  * 「要全量数据库，要有刷新目录可以拉取新的收藏集入库。要有搜索框。其实就是和本地装扮库一样」）。
  *
  * 存储：`files/bilipnp/dcard-index.json` = `[{id,name,sold}]`。

@@ -5,12 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * [DmFeedbackFeature] 的 JVM 单测（漫游X「屏蔽弹幕氛围反馈」的运行时等价实现）。
- *
- * 口径逐字对齐上游 `DmQoeShow.kt`：只认 `/x/v2/dm/qoe/show` 且 HTTP 200，
- * 响应体换成固定 `{"code":0,"data":{"show":false,"info":null}}`。
- */
+/** [DmFeedbackFeature] 的 JVM 单测：只认 `/x/v2/dm/qoe/show` 且 HTTP 200，响应体换成固定 JSON。 */
 class DmFeedbackFeatureTest {
 
     @Test

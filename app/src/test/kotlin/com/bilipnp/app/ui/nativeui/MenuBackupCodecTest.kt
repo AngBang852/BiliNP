@@ -46,7 +46,7 @@ class MenuBackupCodecTest {
         val result=MenuBackupCodec.decode(bad);assertTrue(result.features.isEmpty());assertEquals(mapOf("motion" to false),result.appearance);assertEquals(mapOf("page_motion" to "miuix"),result.navigation);assertEquals(10,result.skipped)
     }
     @Test fun invalidTruncatedOrAmbiguousDocumentsAreNotPlans(){
-        for(bad in listOf("",sample.dropLast(1),sample+" garbage",sample.replace("true","NaN"),sample.replace("true","Infinity"),sample.replace("true","1e500"),sample.replace("true","true,\"master\":false"),sample.replace("true","true,"),sample.replace("\"master\"","master"),sample.replace("2,\"values\"","999,\"values\""),sample.replace("bilipnp-config","wekit"),sample.replace("\"values\":{\"master\":true}","\"values\":[]"),sample.replace("\"navigation\":{","\"navigation\":null,\"z\":{"))){rejected{MenuBackupCodec.decode(bad)}}
+        for(bad in listOf("",sample.dropLast(1),sample+" garbage",sample.replace("true","NaN"),sample.replace("true","Infinity"),sample.replace("true","1e500"),sample.replace("true","true,\"master\":false"),sample.replace("true","true,"),sample.replace("\"master\"","master"),sample.replace("2,\"values\"","999,\"values\""),sample.replace("bilipnp-config","other-config"),sample.replace("\"values\":{\"master\":true}","\"values\":[]"),sample.replace("\"navigation\":{","\"navigation\":null,\"z\":{"))){rejected{MenuBackupCodec.decode(bad)}}
         rejected{MenuBackupCodec.read(byteArrayOf(0xC3.toByte(),0x28).inputStream())}
     }
     @Test fun sizeAndDepthAreBoundedBeforeDeserializing(){

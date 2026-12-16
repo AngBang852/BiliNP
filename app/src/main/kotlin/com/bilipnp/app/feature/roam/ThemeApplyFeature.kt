@@ -12,9 +12,9 @@ import java.net.URL
 import java.util.zip.ZipInputStream
 
 /**
- * 主题实际应用（2026-11-08，按上游 `Themes.kt` 移植）。
+ * 主题实际应用（2026-11-08）。
  *
- * 只把皮肤 JSON 存进配置是**不会生效**的。上游 `applyCustomTheme` 的真实链路：
+ * 只把皮肤 JSON 存进配置是**不会生效**的。 `applyCustomTheme` 的真实链路：
  * ```
  * user_equip.package_url → 下载皮肤包 zip → 解压到 files/garb/<mid>/<id>/<ver>
  * → convertToGarb（资源路径换成本地 file://）→ 写 garb.conf → 发 garb.GARB_CHANGE 广播
@@ -337,7 +337,7 @@ internal object ThemeApplyFeature {
         props: JSONObject,
         onResult: (String) -> Unit,
     ): String {
-        // ★★ 2026-12-06（用户：「我的主题里出现只有编号没有缩略图的条目」）：
+        // ★★ 2026-12-06：
         //   调用方从「装扮库 → 皮肤」应用时传的是**空名字**，于是 Garb.name 为空，
         //   主题库里那一行就退化成 `装扮#63784`。名字在入口处补全一次，
         //   后面 Garb / 主题库 / 当前皮肤标题都跟着对。
@@ -380,7 +380,6 @@ internal object ThemeApplyFeature {
             garbConf(ctx).writeText(garb.toString())
             // 与 apply() 同样的双份存储：宿主会覆盖磁盘 garb.conf，钩子读这份
             Prefs.putLocal(K_ROAM_THEME_GARB, garb.toString())
-            // ★ 2026-11-09 用户：「我的主题里也没有显示下载的新的项目」——
             //   applyFromProps 之前只写了 garb.conf，没进主题库，所以「我的主题」里看不到。
             //   这里补一份 user_equip 形态的条目入库（与仓库/爬取路径同一种格式）。
             saveToLibrary(itemId, realName, props)
@@ -479,7 +478,7 @@ internal object ThemeApplyFeature {
         garb.put("tailIconColorSelectedNight", hexToInt(data.optString("tail_icon_color_selected_dark")))
 
         // 2026-11-09：优先用已下载的本地文件（file://），没有才退回远程 URL。
-        //   实测只塞 http URL 时宿主只认颜色、图全丢（用户反馈「只是底栏变透明了」）。
+        //   实测只塞 http URL 时宿主只认颜色、图全丢。
         // 2026-11-10：递归收集（逐图下载是扁平目录，但旧数据可能带子目录）
         val local = HashMap<String, File>()
         runCatching {
@@ -521,7 +520,7 @@ internal object ThemeApplyFeature {
         return runCatching { android.graphics.Color.parseColor(s) }.getOrDefault(0)
     }
 
-    /** 上游 `convertToGarb` 同形：properties + 本地资源目录 → 宿主可读的 garb JSON。 */
+    /**  `convertToGarb` 同形：properties + 本地资源目录 → 宿主可读的 garb JSON。 */
     private fun convertToGarb(
         eq: JSONObject,
         assetsDir: File,

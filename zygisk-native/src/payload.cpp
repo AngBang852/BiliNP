@@ -1,6 +1,6 @@
 // 载荷：模块 APK 的发布与内存 DEX 装载。
 //
-// 与 WeKit 同构的两条约束：
+// 装载约束：
 //   1. pre 阶段（zygote 权限）只能拿 fd；post 阶段（app 沙箱）才能写文件。
 //   2. dex 不落盘：post 阶段从副本里读字节 → InMemoryDexClassLoader。
 
@@ -281,7 +281,7 @@ jobject make_loader(JNIEnv *env, Published &published, std::string *err) {
 
     // ★ 2026-12-14 性能修复：优先用 **PathClassLoader(已落盘的 module-<hash>.apk)**。
     //   之前的 InMemoryDexClassLoader 要在每个 bili 进程里把 17 个 dex（约 38MB）
-    //   解压进内存，冷启动直接多出数百毫秒 + 几十 MB 常驻 —— 用户实测「比 LSPosed 卡多了」。
+    //   解压进内存，冷启动直接多出数百毫秒 + 几十 MB 常驻 —— 实测比 LSPosed 卡明显。
     //   走文件后 ART 可以 mmap 并生成 vdex/oat，第二次启动更快，内存也降下来。
     jclass path_loader = env->FindClass("dalvik/system/PathClassLoader");
     if (path_loader != nullptr) {

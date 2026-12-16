@@ -84,7 +84,6 @@ internal object FeatureOverview {
      * @param toupperTop true = 这段的最上沿**不收圆角**（与上方内容连成一张卡）。
      * @param toupperBottom true = 这段的最下沿**不收圆角**（与下方内容连成一张卡）。
      *
-     * 2026-12-04 用户：「视觉上必须分开两张卡么？不能只显示 1 张卡么？」
      * —— 固定头（搜索框/翻页条）与滚动列表本来就是同一张卡的两段，只是滚动行为不同；
      * 让接缝两侧都不收圆角、也不留间距，看上去就是完整的一张卡。
      */
@@ -177,7 +176,7 @@ internal object FeatureOverview {
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
         val clear = iconButton(ctx, "clear", "清除搜索") { input.text.clear() }.apply { visibility = View.GONE }
         bar.addView(clear, LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)))
-        // 搜索框与下方分类卡片之间留一道呼吸位（2026-12-04 用户：「功能页的搜索框不要
+        // 搜索框与下方分类卡片之间留一道呼吸位（2026-12-04 「功能页的搜索框不要
         // 挨着下面的空降助手这些项目卡片」）。原来只有 topMargin，底部是 0，卡片紧贴。
         column.addView(bar, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(ctx, 10)

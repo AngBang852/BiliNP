@@ -21,9 +21,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * 于是老的 site139/140（`AccountMine` + `MenuGroup`，fastjson 面）在 9.20 上全程空转：
  * 数据改得再对，页面读的是另一套对象。真机日志证据（2026-11-27）：
- * - `mine_style ... patched=5 sections=5`（老对象解析成功、也确实被改了）；
- * - 但页面上「游戏中心」右侧的活动条与已勾选的隐藏项一个都没消失；
- * - `mine_v2 group hook` / `mine_v2 projector hit` 一次都没出现（Compose 里那些方法没被调用）。
+ * `mine_style ... patched=5 sections=5`（老对象解析成功、也确实被改了）；
+ * 但页面上「游戏中心」右侧的活动条与已勾选的隐藏项一个都没消失；
+ * `mine_v2 group hook` / `mine_v2 projector hit` 一次都没出现（Compose 里那些方法没被调用）。
  *
  * ## 钩点
  *
@@ -45,9 +45,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * ## 红线
  *
- * - 三个开关都关 = 一个字段都不动（BLOCKER-3）；
- * - 全反射、全 runCatching，字段名/类型变了只跳过，绝不抛到宿主；
- * - 只改内容，不重建对象（`itemList` 等是 final 引用，但 `List` 内容可变）。
+ * 三个开关都关 = 一个字段都不动（BLOCKER-3）；
+ * 全反射、全 runCatching，字段名/类型变了只跳过，绝不抛到宿主；
+ * 只改内容，不重建对象（`itemList` 等是 final 引用，但 `List` 内容可变）。
  */
 internal object MineV2Purify {
 
@@ -278,7 +278,7 @@ internal object MineV2Purify {
         }
 
         var gi = -1
-        // ★ 2026-11-28 最终架构定案：
+        // ★ 2026-11-28 最终架构结论：
         //   - 服务器下发的 D（本路径）每次刷新重建，**在此处做组/条目隐藏是安全的**——
         //     下一轮网络数据会带回全量；此前「持久缺组」的真正源头是 adapter 路径
         //     把删过的列表写回宿主字段（已改软操作+备份），不是这里。
@@ -386,7 +386,7 @@ internal object MineV2Purify {
         return t in JsonHookFeature.PROTECTED_MINE_TITLES
     }
 
-    // ---- 反射工具（final 字段用 Unsafe 兜底） ---------------------------------------
+    // 反射工具（final 字段用 Unsafe 兜底） ---------------------------------------
 
     private fun allFields(cls: Class<*>): List<Field> {
         val out = ArrayList<Field>(48)
@@ -449,7 +449,7 @@ internal object MineV2Purify {
             ?.firstOrNull() as? Class<*>
     }.getOrNull()
 
-    // ---- sw0 state holder hook -----------------------------------------------------
+    // sw0 state holder hook -----------------------------------------------------
     // 9.20 mineV2 里，VM 处理完后把 MenuGroupV2 列表塞进 sw0.d（sectionListV2），
     // AccountMineV2.D 在 VM 里可能只包含部分组或为空；sw0.d 才是 Compose 页面真正消费的列表。
     // 构造器和 copy 方法 `a(...)` 都 hook，保证不漏。

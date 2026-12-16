@@ -22,7 +22,6 @@ internal object HostLiquidDockLayout {
     fun translateX(box: Indicator, formerOrigin: Int, currentOrigin: Int): Indicator =
         box.copy(x = box.x + (formerOrigin - currentOrigin).toFloat())
 
-    // ★ 2026-12-13 用户：「液态底栏的宽度要随着底栏项目的隐藏减少，宽度也要跟着减少」。
     //   v1（比例递减）在只剩 2 项时用户仍觉得宽；v2 贴内容：壳宽 = 格数 × 单格 76.8dp +
     //   两端 16dp，但**不超过满格时的 84% 屏宽**（满格观感与旧版完全一致），
     //   格数越少壳越窄且单调递减，仍以 48dp×格数 与 400dp 为上下限。

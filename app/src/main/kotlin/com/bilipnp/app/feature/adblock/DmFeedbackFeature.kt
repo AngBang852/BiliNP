@@ -7,16 +7,10 @@ import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.feature.compat.PlayerUniteFix
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 菜单项「屏蔽弹幕氛围反馈」（漫游X `misc/…/patch/…` 的 `Settings.BlockDmFeedback` +
- * `patches/okhttp/hooks/DmQoeShow.kt`）的装钩层。
+ * 菜单项「屏蔽弹幕氛围反馈」的装钩层。
  *
- * 上游实现（16 行，逐字）：
- * ```
- * override fun shouldHook(url, status) = Settings.BlockDmFeedback() &&
- *     url.contains("/x/v2/dm/qoe/show") && status.isOk
- * override fun hook(...) = """{"code":0,"data":{"show":false,"info":null}}"""
- * ```
- * 即：**命中该接口且返回 200 时，直接把响应体换成固定 JSON**，弹幕氛围反馈就不会弹。
+ * 规则：**命中 `/x/v2/dm/qoe/show` 且响应 200 时，直接把响应体换成
+ * `{"code":0,"data":{"show":false,"info":null}}`**，弹幕氛围反馈就不会弹。
  *
  * LSPosed 侧挂在 [PlayerUniteFix.OKHTTP_INTERCEPTOR]（`com.bilibili.lib.moss.util.a#intercept`）
  * —— 这是本模块已有的 okhttp 汇聚点（[PlayerUniteFix] 用它标记 playViewUnite 通道），
@@ -36,10 +30,8 @@ internal object DmFeedbackFeature {
 
     private const val SIG = "adblock.dm_feedback(moss okhttp intercept)"
 
-    /** 上游判据里的 URL 片段；运行期用 `encodedPath` 精确比对。 */
     internal const val TARGET_PATH = "/x/v2/dm/qoe/show"
 
-    /** 上游给的固定响应体（逐字）。 */
     internal const val FIXED_BODY = """{"code":0,"data":{"show":false,"info":null}}"""
 
     private const val OKHTTP_RESPONSE_BODY = "okhttp3.ResponseBody"

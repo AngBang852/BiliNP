@@ -47,7 +47,7 @@ internal object ThumbnailLabel {
      * **立刻摘掉这张卡上的角标**（2026-11-05）。
      *
      * `overlay` 挂在**封面 ImageView** 上，而 RecyclerView 复用时封面对象往往就是同一个
-     * ⇒ 角标会「跟着复用过去的封面」出现在**另一条视频**上（用户：「一滑动变到别的地方」）。
+     * ⇒ 角标会「跟着复用过去的封面」出现在**另一条视频**上。
      * 绑定面（`fromBind=true`，即确定换了视频）必须先摘，再由重扫重新判定。
      */
     fun detach(itemView: View) {
@@ -370,7 +370,7 @@ internal object ThumbnailLabel {
             canvas.drawText(label, cx + iconSize + gap, baseline, textPaint)
         }
 
-        /** 盾牌：上宽下尖的简化轮廓，和上游 SponsorBlock 图标同构。 */
+        /** 盾牌：上宽下尖的简化轮廓。 */
         private fun drawShield(canvas: Canvas, left: Float, top: Float, size: Float) {
             shield.reset()
             val w = size

@@ -22,7 +22,7 @@ import org.json.JSONObject
  * }
  * ```
  *
- * ★ schema 2（2026-10-29 用户：「备份是要备份模块本身的设置和功能页的设置」）：
+ * ★ schema 2：
  *   - `values`    = **功能页配置**（[Prefs]，宿主侧 SharedPreferences，键形如 `roam.*`）
  *   - `appearance`= **模块界面设置**（[com.bilipnp.app.ui.nativeui.UiPrefs]，
  *     独立 SP 文件 `bilipnp_ui`，键形如 `theme.mode` / `radius` / `background`）
@@ -31,7 +31,6 @@ import org.json.JSONObject
  *
  * ★ 设计取舍：**只备份"已修改项"**，不备份默认值表（理由见 [Prefs.snapshot]）。
  * ★ 类型：只支持 Boolean / String / Int / Long 四类标量 —— 与 [Prefs.write] 的支持面
- *   严格一致。上游用 StringSet 存的键（`hided_drawer_items` 等）在本模块一律是
  *   **换行分隔的字符串**，所以备份格式里**不存在数组**；解析时遇到数组一律跳过并留证，
  *   而不是猜一个分隔符去还原（猜错就是静默数据损坏）。
  */

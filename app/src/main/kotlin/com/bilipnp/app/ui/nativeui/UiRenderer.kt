@@ -44,7 +44,7 @@ internal object UiRenderer {
             contentCol.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             // 固定区必须和滚动列**同宽居中**：`NativeUi.page` 的列会按 paneWidth 收窄
             // （真机 1440 屏实测列宽 1412，而 fixedBar 直接 MATCH_PARENT 是 1440），
-            // 不校正就会出现「上面宽、下面窄」的错位（2026-12-04 用户实测反馈）。
+            // 不校正就会出现「上面宽、下面窄」的错位。
             column.post {
                 val w = column.width
                 if (w > 0) {
@@ -71,7 +71,7 @@ internal object UiRenderer {
 
         val batch = ArrayList<UiNode>()
         var section: UiNode.Section? = null
-        /** 当前这一批来自「空标题分组」→ 行之间连成一张卡（2026-12-12 用户要求）。 */
+        /** 当前这一批来自「空标题分组」→ 行之间连成一张卡（2026-12-12 ）。 */
         var flatGroup = false
         // flush 的落点：有 Pinned 时**先**落固定区，遇到 Pinned 后切回滚动区。
         // （上一版写反了：Pinned 之后仍落 fixedBar，结果整页都挤进固定区、ScrollView 高度 0。）
@@ -83,13 +83,11 @@ internal object UiRenderer {
                 sink.addView(FeatureOverview.section(ctx, label.title).apply { tag = label.key })
             }
             // 空标题 = 这一页不要分组小标题；同时**不补 8dp 间隔**，让这些行连成一张卡
-            // （2026-12-12 用户：「小标题删掉，合并成一张卡片」）。
             FeatureOverview.segments(
                 sink, batch,
                 toupperTop = hasPinned && sink === list,
                 toupperBottom = hasPinned && sink === fixedBar,
                 // 固定区内部不许有接缝/分隔线：搜索框、按钮行、统计、翻页条是**一整块**工具区
-                // （2026-12-04 用户：「上面的按钮和文字之间不要有分隔横线」）。
                 flatInner = hasPinned && sink === fixedBar,
                 // 空标题分组的行连成一张卡：中间行不收圆角、不留缝
                 joined = flatGroup,
@@ -113,7 +111,7 @@ internal object UiRenderer {
                 }
                 is UiNode.Note -> {
                     if (node.inCard) {
-                        // 留在卡里：切卡会让「搜索框 / 列表」裂成两张，用户明确要求合成一张
+                    // 留在卡里：切卡会让「搜索框 / 列表」裂成两张，合成一张
                         batch.add(node)
                     } else {
                         flush()
@@ -218,13 +216,13 @@ internal object UiRenderer {
                 is UiNode.Thumb -> thumbRow(ctx, node, onChanged)
                 is UiNode.Info -> row(ctx, node.title, node.summary, null,
                     clickable = false, onClick = {})
-                // 标题/正文在左、按钮在右（2026-12-13 用户：「按钮…放一起」）
+                    // 标题/正文在左、按钮在右
                 is UiNode.ActionRow -> row(
                     ctx, node.title, node.summary,
                     actionButton(ctx, node.actionLabel, node.danger) { node.run(); onChanged() },
                 ) { node.run(); onChanged() }
                 is UiNode.Note -> NativeUi.note(ctx, node.title)
-                // 标题为空 = 这一页不要分组小标题（2026-12-12 用户：和大标题重复，没必要）
+                // 标题为空 = 这一页不要分组小标题（2026-12-12 和大标题重复，没必要）
                 is UiNode.Section -> if (node.title.isBlank()) View(ctx) else FeatureOverview.section(ctx, node.title)
                 // 下拉刷新不是一行（`render` 已用它改造 ScrollView），落到这里说明有人单独渲染它
                 is UiNode.PullRefresh -> View(ctx)
@@ -248,7 +246,7 @@ internal object UiRenderer {
         leading?.let { row.addView(it, LinearLayout.LayoutParams(NativeUi.px(ctx, 24), NativeUi.px(ctx, 24)).apply { marginEnd = NativeUi.px(ctx, 16) }) }
         val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
         texts.addView(NativeUi.text(ctx, title, FeatureOverview.TITLE_SP, bold = true).apply {
-            if (danger) setTextColor(XmarkTheme.danger(ctx))
+            if (danger) setTextColor(UiTokens.danger(ctx))
             FeatureOverview.markMatch(this, highlight)
         })
         if (summary.isNotBlank()) texts.addView(NativeUi.text(ctx, summary, FeatureOverview.DETAIL_SP, NativeUi.Tone.MUTED).apply {
@@ -279,9 +277,9 @@ internal object UiRenderer {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        texts.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+        texts.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
         if (node.summary.isNotBlank()) {
-            texts.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            texts.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(0, NativeUi.px(ctx, 4), 0, 0)
             })
         }
@@ -308,7 +306,7 @@ internal object UiRenderer {
                 isVerticalScrollBarEnabled = true
                 scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
             }
-            textSize = XmarkTheme.FS_XS * UiTheme.fontScale()
+            textSize = UiTokens.FS_XS * UiTheme.fontScale()
             typeface = UiTheme.bodyTypeface()
             setTextColor(UiTheme.text(ctx))
             setHintTextColor(UiTheme.textDim(ctx))
@@ -329,7 +327,7 @@ internal object UiRenderer {
     }
 
     /**
-     * **可拖动高度的多行输入框**（2026-12-05 用户：「美化页的导入主题的输入框重写优化下，
+     * **可拖动高度的多行输入框**（2026-12-05 「美化页的导入主题的输入框重写优化下，
      * 要可以拖动高度」）。
      *
      * 与 [textRow] 同构（标题 + 小字 + 可选开关，下方输入框），区别是输入框换成
@@ -347,9 +345,9 @@ internal object UiRenderer {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        texts.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+        texts.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
         if (node.summary.isNotBlank()) {
-            texts.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            texts.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(0, NativeUi.px(ctx, 4), 0, 0)
             })
         }
@@ -374,11 +372,11 @@ internal object UiRenderer {
             // 框高由 ResizableTextArea 控制；这里放开行数上限，让长内容在框内滚动。
             minLines = 1
             maxLines = 512
-            textSize = XmarkTheme.FS_XS * UiTheme.fontScale()
+            textSize = UiTokens.FS_XS * UiTheme.fontScale()
             typeface = UiTheme.bodyTypeface()
             // 关掉字体上下留白：框高按「行数 × 行高 + 内边距」算，留白会让最后一行被裁。
             includeFontPadding = false
-            // 文字/光标从框顶开始（2026-12-05 用户：「光标位置怎么上方有这么多空」）。
+            // 文字/光标从框顶开始。
             gravity = Gravity.TOP or Gravity.START
             setTextColor(UiTheme.text(ctx))
             setHintTextColor(UiTheme.textDim(ctx))
@@ -443,10 +441,10 @@ internal object UiRenderer {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        texts.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+        texts.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
         val sub = if (node.summary.isNotBlank()) node.summary else node.hint
         if (sub.isNotBlank()) {
-            texts.addView(NativeUi.text(ctx, sub, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            texts.addView(NativeUi.text(ctx, sub, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(0, NativeUi.px(ctx, 4), 0, 0)
             })
         }
@@ -461,13 +459,13 @@ internal object UiRenderer {
         val minEdit = numberEdit(ctx, "下限", node.readMin())
         val maxEdit = numberEdit(ctx, "上限", node.readMax())
         inputs.addView(minEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        inputs.addView(NativeUi.text(ctx, "～", XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+        inputs.addView(NativeUi.text(ctx, "～", UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
             gravity = Gravity.CENTER
             setPadding(NativeUi.px(ctx, 8), 0, NativeUi.px(ctx, 8), 0)
         })
         inputs.addView(maxEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (node.unit.isNotBlank()) {
-            inputs.addView(NativeUi.text(ctx, node.unit, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            inputs.addView(NativeUi.text(ctx, node.unit, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(NativeUi.px(ctx, 8), 0, 0, 0)
             })
         }
@@ -484,7 +482,7 @@ internal object UiRenderer {
     }
 
     /**
-     * 字幕预览行（2026-10-31 用户：「字幕样式里加上字幕预览」）。
+     * 字幕预览行。
      *
      * 用当前样式参数画一行示例字幕：模拟真实字幕的「描边在下、填充在上」两层绘制，
      * 所以描边色/填充色/字号/粗体/阴影/偏移都能一眼看出来。
@@ -500,9 +498,9 @@ internal object UiRenderer {
             val py = UiTheme.dp(ctx, 11f * UiTheme.spacing()).toInt()
             setPadding(NativeUi.px(ctx, 2), py, NativeUi.px(ctx, 2), py)
         }
-        wrap.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+        wrap.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
         if (node.summary.isNotBlank()) {
-            wrap.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            wrap.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(0, NativeUi.px(ctx, 4), 0, 0)
             })
         }
@@ -570,15 +568,15 @@ internal object UiRenderer {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        texts.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+        texts.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
         if (node.summary.isNotBlank()) {
-            texts.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            texts.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(0, NativeUi.px(ctx, 4), 0, 0)
             })
         }
         top.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val valueText = NativeUi.text(ctx, node.display(node.read()), XmarkTheme.FS_XS,
+        val valueText = NativeUi.text(ctx, node.display(node.read()), UiTokens.FS_XS,
             NativeUi.Tone.ACCENT, true)
         val enabledKey = node.enabledKey
         if (enabledKey != null) {
@@ -649,9 +647,9 @@ internal object UiRenderer {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        texts.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+        texts.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
         if (node.summary.isNotBlank()) {
-            texts.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            texts.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(0, NativeUi.px(ctx, 4), 0, 0)
             })
         }
@@ -716,7 +714,7 @@ internal object UiRenderer {
             isSingleLine = true
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             gravity = Gravity.CENTER
-            textSize = XmarkTheme.FS_XS * UiTheme.fontScale()
+            textSize = UiTokens.FS_XS * UiTheme.fontScale()
             typeface = UiTheme.bodyTypeface()
             setTextColor(UiTheme.text(ctx))
             setHintTextColor(UiTheme.textDim(ctx))
@@ -747,9 +745,9 @@ internal object UiRenderer {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            texts.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+            texts.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
             if (node.summary.isNotBlank()) {
-                texts.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED)
+                texts.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED)
                     .apply { setPadding(0, NativeUi.px(ctx, 4), 0, 0) })
             }
             head.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -766,14 +764,14 @@ internal object UiRenderer {
                 isClickable = true
                 foreground = UiTheme.rowRipple(ctx)
             }
-            line.addView(NativeUi.text(ctx, label, XmarkTheme.FS_XS),
+            line.addView(NativeUi.text(ctx, label, UiTokens.FS_XS),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            // 尾随按钮（2026-11-10 用户：「删除按钮放在和皮肤名一行在名字后面」）。
+            // 尾随按钮。
             // 只执行按钮动作、不改变选中态 —— 选中仍然只能靠点整行 / 点圆点。
             val tail = runCatching { node.optionAction?.invoke(value) }.getOrNull()
             if (tail != null) {
-                val fg = if (tail.danger) XmarkTheme.danger(ctx) else UiTheme.primary(ctx)
-                val btn = NativeUi.text(ctx, tail.label, XmarkTheme.FS_XS, NativeUi.Tone.ACCENT, true).apply {
+                val fg = if (tail.danger) UiTokens.danger(ctx) else UiTheme.primary(ctx)
+                val btn = NativeUi.text(ctx, tail.label, UiTokens.FS_XS, NativeUi.Tone.ACCENT, true).apply {
                     gravity = Gravity.CENTER
                     setTextColor(fg)
                     isClickable = true
@@ -838,13 +836,13 @@ internal object UiRenderer {
     /**
      * 勾选列表子页本体：每行「标题 + 勾选框」，勾一下立刻写配置（没有「保存」）。
      *
-     * 2026-10-28 用户：① 「不要开关勾选上就生效」；② 「点开才是勾选项」——
+     * 2026-10-28 ① 「不要开关勾选上就生效」；② 「点开才是勾选项」
      * 入口行由 `UiNode.CheckList` 之外的 Nav 负责（这里只渲染子页本体）。
      */
     private fun checkList(ctx: Context, node: UiNode.CheckList, onChanged: () -> Unit): View {
         val wrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         if (node.summary.isNotBlank()) {
-            wrap.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            wrap.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(0, 0, 0, NativeUi.px(ctx, 6))
             })
         }
@@ -858,11 +856,11 @@ internal object UiRenderer {
             )
         }
         if (items.isEmpty()) {
-            wrap.addView(NativeUi.text(ctx, node.emptyText, XmarkTheme.FS_XS, NativeUi.Tone.MUTED))
+            wrap.addView(NativeUi.text(ctx, node.emptyText, UiTokens.FS_XS, NativeUi.Tone.MUTED))
             return wrap
         }
         val picked = LinkedHashSet(items.filter { it.second }.map { it.first })
-        // 2026-11-08：项数 ≤ 3 一律并排一行（用户：「三个勾选不能并成一排么」）。
+        // 2026-11-08：项数 ≤ 3 一律并排一行。
         // 不再依赖节点上的 compact 标记，避免调用方漏设导致又变回三行。
         if (items.size <= 3 && (node.compact || items.size <= 3)) {
             val row = NativeUi.row(ctx).apply {
@@ -875,7 +873,7 @@ internal object UiRenderer {
                     foreground = UiTheme.rowRipple(ctx)
                 }
                 cell.addView(
-                    NativeUi.text(ctx, title, XmarkTheme.FS_XS),
+                    NativeUi.text(ctx, title, UiTokens.FS_XS),
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                 )
                 val box = checkControl(ctx, title, checked) { v ->
@@ -919,9 +917,9 @@ internal object UiRenderer {
                 isClickable = !locked
                 if (!locked) foreground = UiTheme.rowRipple(ctx)
             }
-            // ★ 2026-11-28 用户定案：禁用项（如「设置」）只显示、不可勾 —— 灰字 + 关闭的勾选框。
+            // ★ 2026-11-28 禁用项（如「设置」）只显示、不可勾 —— 灰字 + 关闭的勾选框。
             line.addView(
-                NativeUi.text(ctx, title, XmarkTheme.FS_XS, if (locked) NativeUi.Tone.MUTED else NativeUi.Tone.MAIN),
+                NativeUi.text(ctx, title, UiTokens.FS_XS, if (locked) NativeUi.Tone.MUTED else NativeUi.Tone.MAIN),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
             if (locked) {
@@ -933,7 +931,7 @@ internal object UiRenderer {
                 line.addView(dead, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = NativeUi.px(ctx, 12) })
             } else {
-                // ★ 2026-11-28 用户反馈「点一个项目界面闪一下」：checkbox 点击后整页 render()
+                // checkbox 点击后整页 render()
                 //   重建（80ms 延迟的 refreshFrame），所有行重画导致闪烁。勾选状态由 CheckBox
                 //   自身维护 + picked 闭包同步即可，无需整页刷新 —— onChanged 不触发。
                 //   （需要 onChanged 的汇总类页面应改用 switchRow，不走大清单。）
@@ -962,7 +960,7 @@ internal object UiRenderer {
         }
 
     /**
-     * Xmark 的箭头 `›`（`font-size:18px; opacity:.6`）。
+     * 箭头 `›`（`font-size:18px; opacity:.6`）。
      *
      * 用自绘 View 而不是 `TextView("›")`：`›`（U+203A）在部分 ROM 字体里缺失会显示方框，
      * 上一版就是因为硬编码字符踩了这个坑（源码里还留着乱码）。
@@ -1128,7 +1126,7 @@ internal object UiRenderer {
 
         if (node.title.isNotBlank()) {
             wrap.addView(
-                NativeUi.text(ctx, node.title, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+                NativeUi.text(ctx, node.title, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                     setPadding(NativeUi.px(ctx, 2), 0, 0, NativeUi.px(ctx, 6))
                 },
             )
@@ -1266,15 +1264,15 @@ internal object UiRenderer {
     }
 
     /**
-     * 「一行多个按钮」（2026-11-06 用户：保存和删除要两个按钮，添加也要做成按钮）。
+     * 「一行多个按钮」（2026-11-06 保存和删除要两个按钮，添加也要做成按钮）。
      *
      * 渲染成：上段标题（可选）+ 下段横向排开的胶囊按钮。按钮样式复用档位胶囊
      * （强调色底），`danger` 的用红色 —— 删除不可逆，颜色必须区分开。
      */
     /** [UiNode.Action] 右侧那颗按钮（样式与 [buttonsRow] 里的按钮一致）。 */
     private fun actionButton(ctx: Context, label: String, danger: Boolean, onClick: () -> Unit): View {
-        val fg = if (danger) XmarkTheme.danger(ctx) else UiTheme.primary(ctx)
-        return NativeUi.text(ctx, label, XmarkTheme.FS_SM, NativeUi.Tone.ACCENT, true).apply {
+        val fg = if (danger) UiTokens.danger(ctx) else UiTheme.primary(ctx)
+        return NativeUi.text(ctx, label, UiTokens.FS_SM, NativeUi.Tone.ACCENT, true).apply {
             gravity = Gravity.CENTER
             setTextColor(fg)
             background = GradientDrawable().apply {
@@ -1299,10 +1297,10 @@ internal object UiRenderer {
             setPadding(NativeUi.px(ctx, 2), py, NativeUi.px(ctx, 2), py)
         }
         if (node.title.isNotBlank()) {
-            wrap.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+            wrap.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
         }
         if (node.summary.isNotBlank()) {
-            wrap.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED).apply {
+            wrap.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED).apply {
                 setPadding(0, NativeUi.px(ctx, 4), 0, 0)
             })
         }
@@ -1311,11 +1309,10 @@ internal object UiRenderer {
             setPadding(0, NativeUi.px(ctx, 8), 0, 0)
         }
         for (item in node.items) {
-            val fg = if (item.danger) XmarkTheme.danger(ctx) else UiTheme.primary(ctx)
-            val btn = NativeUi.text(ctx, item.label, XmarkTheme.FS_SM, NativeUi.Tone.ACCENT, true).apply {
+            val fg = if (item.danger) UiTokens.danger(ctx) else UiTheme.primary(ctx)
+            val btn = NativeUi.text(ctx, item.label, UiTokens.FS_SM, NativeUi.Tone.ACCENT, true).apply {
                 gravity = Gravity.CENTER
                 setTextColor(fg)
-                // 2026-11-06 用户：「没有按钮边框只有文字」。
                 // 之前 stroke 用的是 46/255 透明度的强调色，几乎看不见；改成实色 1.5dp 描边
                 // + 卡片同色底，按钮边界才清晰。
                 background = GradientDrawable().apply {
@@ -1330,7 +1327,7 @@ internal object UiRenderer {
                     onChanged()
                 }
             }
-            // 2026-11-06 用户：「做成单独的方块按钮」。用 weight=1 + 固定高度，
+            // 用 weight=1 + 固定高度，
             // 两个按钮各占一半、四角圆角、之间有间距 —— 视觉上就是并排的两块按钮，
             // 而不是可点的一整行条目。
             bar.addView(btn, LinearLayout.LayoutParams(0, NativeUi.px(ctx, 40), 1f).apply {
@@ -1359,11 +1356,10 @@ internal object UiRenderer {
             setPadding(NativeUi.px(ctx, 2), py, NativeUi.px(ctx, 2), py)
         }
         val top = NativeUi.row(ctx)
-        // ★ 2026-11-14 用户：「评论背景缩略图和预览图小」——横条素材用宽扁框，
+        // 横条素材用宽扁框，
         //   48×48 的方框会把 972×162 的横图压成一个点。
         // ★★ 05:56 用户反复「还是太小」—— 不再只信 node.wide，
         //   只要 key 里带评论/卡片，也按横条渲染。
-        // ★★★ 2026-12-06 用户：「头像挂件页显示的缩略图现在是一长条根本显示不全」——
         //   **根因是这里第 4 个条件 `url.startsWith("data:image")`**：
         //   头像挂件 / 皮肤 / 表情的缩略图都是 `ensureLocalThumb` 生成的 data URL，
         //   一律被当成横条压进 176×29 的框里（方图裁成一条，当然看不清）。
@@ -1372,13 +1368,11 @@ internal object UiRenderer {
         val wideNow = node.wide ||
             node.key.contains("comment") ||
             node.key.contains(":card")
-        // ★★★ 2026-12-07 用户：「缩略图变成长条了缩略图都显示不全」——
         //   **根因**：宽条框只有 176×29（约 6:1），而 `ensureLocalThumb` 输出的缩略图
         //   是 160×90（16:9）或 96×96 方图，再叠加 CENTER_CROP ⇒ 上下被裁掉，
         //   只剩中间一条，图案当然显示不全。
         //   现在：宽条框按 16:9 给足高度（176×99），并改用 FIT_CENTER
         //   —— 任何比例的图都**完整装入**，绝不裁切。
-        // ★★★ 2026-12-08 用户：「评论背景缩略图还是太宽了」——
         //   直接**对齐头像挂件那一行**：方框 48×48，`FIT_CENTER` 完整装入。
         //   评论背景是 6:1 横条，装进方框后是居中一条（完整、不裁），
         //   行高与挂件页完全一致，不再顶宽列表。
@@ -1398,7 +1392,6 @@ internal object UiRenderer {
             contentDescription = node.title
         }
         top.addView(thumb, LinearLayout.LayoutParams(size, sizeH))
-        // 2026-12-05 用户：「缩略图可点开显示全图」
         if (node.preview != null) {
             thumb.isClickable = true
             thumb.isFocusable = true
@@ -1409,12 +1402,11 @@ internal object UiRenderer {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(NativeUi.px(ctx, 12), 0, 0, 0)
         }
-        texts.addView(NativeUi.text(ctx, node.title, XmarkTheme.FS_SM))
+        texts.addView(NativeUi.text(ctx, node.title, UiTokens.FS_SM))
         if (node.summary.isNotBlank()) {
-            texts.addView(NativeUi.text(ctx, node.summary, XmarkTheme.FS_XS, NativeUi.Tone.MUTED))
+            texts.addView(NativeUi.text(ctx, node.summary, UiTokens.FS_XS, NativeUi.Tone.MUTED))
         }
         top.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        // ★ 2026-12-05 用户：「应用和保存按钮移到右边，不要放在缩略图下面」
         //   + 「按钮小了点，而且要放一行，不要放两行」
         if (node.items.isNotEmpty()) {
             val actions = LinearLayout(ctx).apply {
@@ -1423,8 +1415,8 @@ internal object UiRenderer {
                 setPadding(NativeUi.px(ctx, 8), 0, 0, 0)
             }
             for (item in node.items) {
-                val fg = if (item.danger) XmarkTheme.danger(ctx) else UiTheme.primary(ctx)
-                val btn = NativeUi.text(ctx, item.label, XmarkTheme.FS_SM, NativeUi.Tone.ACCENT, true).apply {
+                val fg = if (item.danger) UiTokens.danger(ctx) else UiTheme.primary(ctx)
+                val btn = NativeUi.text(ctx, item.label, UiTokens.FS_SM, NativeUi.Tone.ACCENT, true).apply {
                     gravity = Gravity.CENTER
                     setTextColor(fg)
                     isClickable = true
@@ -1518,7 +1510,6 @@ internal object UiRenderer {
                     runCatching { java.io.File(url.removePrefix("file://")).readBytes() }
                         .getOrDefault(ByteArray(0))
                 } else {
-                    // ★ 2026-11-12 用户：「收藏集卡片有些缩略图没显示，但保存下来是正常的」——
                     //   这里是裸 `URL.openStream()`，没有 UA / Referer，`i0.hdslb.com` 对部分
                     //   路径（如 `/bfs/garb/open/…`）会直接拒；保存那条链路带了头，所以正常。
                     //   现在按保存同样的头去取，http 失败再试一次 https。
@@ -1549,7 +1540,7 @@ internal object UiRenderer {
 
     /** 档位胶囊：`.touch-btn.active` 的效果（强调色 12% 底 + 强调色文字）。 */
     private fun chip(ctx: Context, value: String): TextView =
-        NativeUi.text(ctx, value, XmarkTheme.FS_XS, NativeUi.Tone.ACCENT, true).apply {
+        NativeUi.text(ctx, value, UiTokens.FS_XS, NativeUi.Tone.ACCENT, true).apply {
             maxWidth = NativeUi.px(ctx, 140)
             gravity = Gravity.CENTER
             setPadding(NativeUi.px(ctx, 10), NativeUi.px(ctx, 5), NativeUi.px(ctx, 10), NativeUi.px(ctx, 5))

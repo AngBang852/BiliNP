@@ -231,7 +231,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         if (tab == Tabs.Tab.FEATURE && featureStack.size > 1) return null
         val target = Tabs.Tab.entries.getOrNull(tab.ordinal + direction) ?: return null
         if (target == tab) return null
-        // ★ 2026-12-13 用户「滑到日志页会闪一下」：预览直接构建真页面，并把产物缓存进
+        // 预览直接构建真页面，并把产物缓存进
         //   [previewBuilt]；提交时 render() 原位接管，不再 close/重建第二遍。
         return runCatching {
             val view = when (target) {

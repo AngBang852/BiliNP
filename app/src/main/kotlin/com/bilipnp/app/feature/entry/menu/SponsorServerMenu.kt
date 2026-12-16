@@ -25,7 +25,7 @@ import com.bilipnp.app.ui.nativeui.UiNode
  *   （服务端鉴权凭据）拼在查询串里发出 —— 落到这个节点就是凭据明文出站。
  *   现在官方清单只剩 https 节点，`SponsorClient.post` 还会再拒一次非 https 写请求。
  *
- * 用户 2026-11-04：「备用地址/自定义地址改成开关启用停用」——所以前几行都是
+ * 所以前几行都是
  * 右侧开关（`MenuKit.switchRow`），点行不再切换状态；只有「检测」「重置」是点行动作。
  *
  * 开关的键由 [SponsorServer.enabledKey] 给出：官方备用按 host 生成，
@@ -34,7 +34,7 @@ import com.bilipnp.app.ui.nativeui.UiNode
 internal object SponsorServerMenu {
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        // ★ 2026-12-13 用户：「子页里的页面小标题删掉，和大标题重复了」—— 与其余
+        // 与其余
         //   空降助手子页同一口径：顶部已有页面大标题，卡片不再重复写。
         MenuKit.section(screen, ctx, cl, "") { sink ->
             // ---- 主站（只读）----
@@ -86,7 +86,7 @@ internal object SponsorServerMenu {
                 ),
             )
 
-            // ---- 两个动作：并排按钮（2026-12-13 用户：「做成单独按钮放在一排」）----
+            // 两个动作：并排按钮（----
             sink(
                 UiNode.Buttons(
                     title = "",

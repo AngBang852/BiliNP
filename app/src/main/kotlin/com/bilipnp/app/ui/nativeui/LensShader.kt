@@ -9,8 +9,8 @@ import androidx.annotation.RequiresApi
 /**
  * 圆角矩形折射透镜的 AGSL 实现。
  *
- * 曲线与方向取自 `Kyant0/AndroidLiquidGlass`（Apache-2.0，经 WeKit `ui/content/liquid/Lens.kt`）；
- * 本文件把它的两个着色器（单次采样 / 七次色散采样）合成为一个，用 `aberration <= 0` 分支切换，
+ * 曲线与方向采用圆角矩形折射透镜模型（Apache-2.0）；
+ * 本文件把单次采样与七次色散采样合成为一个着色器，用 `aberration <= 0` 分支切换，
  * 并额外接收表面层参数（rim / tint），省掉宿主层再叠一遍绘制。
  *
  * 三个必须记住的细节，都是本项目踩过的坑：

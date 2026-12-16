@@ -3,9 +3,7 @@ package com.bilipnp.app.feature.compat
 import java.util.Locale
 
 /**
- * Smart Auto 解码策略 —— **纯决策引擎**，语义独立重写自 上游 的
- * `DecoderPolicy.java`（7040300 与 7420400 共用同一策略；本模块 v1 只做 7.4.0，
- * 策略本体与版本无关）。
+ * Smart Auto 解码策略 —— **纯决策引擎**（本模块 v1 只做 7.4.0，策略本体与版本无关）。
  *
  * 决策面（全部 fail-open 到宿主）：
  * - 范围不是普通 UGC → 宿主；
@@ -20,7 +18,7 @@ import java.util.Locale
  */
 object DecodePolicy {
 
-    // ---- 模式（宿主 SP `bili_part_fix` / key `decoder_mode` 的存储值） ------------
+    // ---- 模式（key `decoder_mode` 的存储值） ------------
 
     enum class CodecMode(val storedValue: String) {
         AUTO("auto"),

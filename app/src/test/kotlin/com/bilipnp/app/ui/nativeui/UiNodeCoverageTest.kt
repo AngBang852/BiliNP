@@ -42,7 +42,7 @@ class UiNodeCoverageTest {
     private fun nodeNames(): List<String> {
         // 不用 kotlin-reflect：单测 classpath 里没有它，K 的 sealedSubclasses 会抛
         // KotlinReflectionNotSupportedError（首跑已实测）。改用 Java 反射取 UiNode
-        // 的嵌套类，再过滤出真正的 UiNode 子类 —— 会混进 PreviewSpec 这类纯数据嵌套类。
+        // 嵌套类，再过滤出真正的 UiNode 子类 —— 会混进 PreviewSpec 这类纯数据嵌套类。
         val names = UiNode::class.java.declaredClasses
             .filter { UiNode::class.java.isAssignableFrom(it) }
             .map { it.simpleName.orEmpty() }

@@ -11,13 +11,13 @@ import java.lang.reflect.Method
  * 「弹幕与播放器 protobuf 面」六项的装钩层（site 67..72），纯逻辑见 [DmPlayerPolicy]。
  *
  * 六个装钩点（全部是 Moss 的**同步重载**：1 个参数 + 非 void 返回）：
- * - site 67 `DMMoss#dmSegMobile(DmSegMobileReq)`：时间点空降（上游 `DmSegMobile.kt:38-50`）；
- * - site 68 `DMMoss#dmView(DmViewReq)`：自动选择 AI 中文字幕（上游 `DmView.kt:165-171`）；
- * - site 72 `DMMoss#dmView(DmViewReq)`：恢复旧版弹幕设置面板（**与 site68 同一个方法**，
+ * site 67 `DMMoss#dmSegMobile(DmSegMobileReq)`：时间点空降（ `DmSegMobile.kt:38-50`）；
+ * site 68 `DMMoss#dmView(DmViewReq)`：自动选择 AI 中文字幕（ `DmView.kt:165-171`）；
+ * site 72 `DMMoss#dmView(DmViewReq)`：恢复旧版弹幕设置面板（**与 site68 同一个方法**，
  *   两个 site 各自一条 hook，id 由 `HookRegistry.makeId(feature, site, sig)` 区分）；
- * - site 69 `PlayURLMoss#playConf(PlayConfReq)`：记住无损设置开关状态；
- * - site 70 `ViewMoss#continuousPlay(ContinuousPlayReq)`：小窗播放时禁止自动连播；
- * - site 71 `ViewMoss#viewProgress(ViewProgressReq)`：全局关闭章节进度条。
+ * site 69 `PlayURLMoss#playConf(PlayConfReq)`：记住无损设置开关状态；
+ * site 70 `ViewMoss#continuousPlay(ContinuousPlayReq)`：小窗播放时禁止自动连播；
+ * site 71 `ViewMoss#viewProgress(ViewProgressReq)`：全局关闭章节进度条。
  *
  * 口径同前几批：全程反射 + `ExceptionMode.PROTECTIVE`；任何一步失败都**不改回包**（宁漏勿误杀）；
  * 开关关闭时登记 MISSED 并写明原因；末尾打一行**短状态行**再打 `HookRegistry.report()`
@@ -49,7 +49,7 @@ internal object DmPlayerFeature {
         Logger.i("roam", HookRegistry.report())
     }
 
-    // ---- site 67：时间点空降 --------------------------------------------------------
+    // site 67：时间点空降 --------------------------------------------------------
 
     private fun armTimeAirborne(xp: IHookBridge, cl: ClassLoader) {
         val site = DmPlayerPolicy.SITE_TIME_AIRBORNE
@@ -64,7 +64,7 @@ internal object DmPlayerFeature {
     }
 
     /**
-     * 上游 `DmSegMobile.kt:41-50`：逐条弹幕，已有 `airborne:` 前缀不动，命中时间点则把 action 写成
+     *  `DmSegMobile.kt:41-50`：逐条弹幕，已有 `airborne:` 前缀不动，命中时间点则把 action 写成
      * `airborne:<毫秒>`。改的是**回包里的弹幕对象**，不改请求。
      */
     private fun applyTimeAirborne(reply: Any?) {
@@ -79,12 +79,12 @@ internal object DmPlayerFeature {
         }
     }
 
-    // ---- site 68：自动选择 AI 中文字幕 ---------------------------------------------
+    // site 68：自动选择 AI 中文字幕 ---------------------------------------------
     // 2026-12-04：`armAiSubtitle` / `applyAiSubtitle` 已删除。
     // 该功能的开关 `roam.dm.auto_select_ai_subtitle` 菜单行早已移除（`feature/entry` 下无引用），
     // `install()` 也从未调用过它 —— 属下线功能。
 
-    // ---- site 72：恢复旧版弹幕设置面板 ---------------------------------------------
+    // site 72：恢复旧版弹幕设置面板 ---------------------------------------------
 
     private fun armOldPanel(xp: IHookBridge, cl: ClassLoader) {
         val site = DmPlayerPolicy.SITE_OLD_PANEL
@@ -99,7 +99,7 @@ internal object DmPlayerFeature {
     }
 
     /**
-     * 上游用 kv 实验位 `dm_config_panel_exp=false`；7.4.0 的 `DmViewReply` 没有 kv 字段，
+     * 用 kv 实验位 `dm_config_panel_exp=false`；7.4.0 的 `DmViewReply` 没有 kv 字段，
      * 改为清空 `playerConfig.danmukuPlayerConfigPanel`（不下发新版面板配置）。
      * 这是**另一种手法**，效果待真机确认 —— 差异写在 [DmPlayerPolicy] 的 KDoc 与菜单小字里。
      */
@@ -109,7 +109,7 @@ internal object DmPlayerFeature {
         CompatReflect.invokeVoid(playerConfig, DmPlayerPolicy.DM_CLEAR_PANEL)
     }
 
-    // ---- site 69：记住无损设置开关状态 ---------------------------------------------
+    // site 69：记住无损设置开关状态 ---------------------------------------------
 
     private fun armLossless(xp: IHookBridge, cl: ClassLoader) {
         val site = DmPlayerPolicy.SITE_LOSSLESS
@@ -127,7 +127,7 @@ internal object DmPlayerFeature {
     }
 
     /**
-     * 上游 `PlayURLPlayConf.kt:22-23`：`reply.playConf.lossLessConf.confValue.switchVal = 值`。
+     *  `PlayURLPlayConf.kt:22-23`：`reply.playConf.lossLessConf.confValue.switchVal = 值`。
      * 7.4.0 的链路是 `PlayConfReply.getPlayConf()`（`PlayAbilityConf`）→ `getLossLessConf()`
      * （`CloudConf`）→ `getConfValue()`（`ConfValue`）→ `setSwitchVal(Z)`。
      */
@@ -140,7 +140,7 @@ internal object DmPlayerFeature {
         CompatReflect.invokeVoid(confValue, DmPlayerPolicy.SET_SWITCH_VAL, value)
     }
 
-    // ---- site 70：小窗播放时禁止自动连播相关视频 -----------------------------------
+    // site 70：小窗播放时禁止自动连播相关视频 -----------------------------------
 
     private fun armAutoNext(xp: IHookBridge, cl: ClassLoader) {
         val site = DmPlayerPolicy.SITE_AUTO_NEXT
@@ -155,15 +155,15 @@ internal object DmPlayerFeature {
             return
         }
         arm(xp, site, sig, method) { reply ->
-            // 上游 ViewContinuousPlay.kt:22-23：reply.clearRelates()
+            //  ViewContinuousPlay.kt:22-23：reply.clearRelates()
             reply?.let { CompatReflect.invokeVoid(it, DmPlayerPolicy.CLEAR_RELATES) }
         }
     }
 
-    // ---- site 71：全局关闭章节进度条 ------------------------------------------------
+    // site 71：全局关闭章节进度条 ------------------------------------------------
     // 2026-12-04：`armSegmented` / `applySegmented` 已删除（同 site 68，开关菜单行已移除、从未被 install 调用）。
 
-    // ---- 公共 ---------------------------------------------------------------------
+    // 公共 ---------------------------------------------------------------------
 
     /**
      * 三层前置判定：master 开关 → 本项开关 → 登记 MISSED。

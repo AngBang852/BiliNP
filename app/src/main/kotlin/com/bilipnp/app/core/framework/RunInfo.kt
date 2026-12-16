@@ -1,7 +1,7 @@
 package com.bilipnp.app.core.framework
 
 /**
- * 「提示模块运行信息」（批次6 · E 区，上游哔哩漫游 `toast_running_info` 语义）。
+ * 「提示模块运行信息」（批次6 · E 区）。
  *
  * 纯文本拼装，**不碰 Android 运行时** —— 这样它可以被 JVM 单测完整覆盖，
  * 包括"总开关关掉时该说什么"这类容易写成谎话的分支。

@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 商城目录的**条目筛选**（2026-11-11，用户：「改」）。
+ * 商城目录的**条目筛选**（2026-11-11，。
  *
  * ## 背景（实测 2026-11-11，`/x/garb/v2/mall/partition/item/list?part_id=6`）
  *
@@ -42,7 +42,7 @@ internal object SkinMallPolicy {
     const val CATALOG_VERSION = 4
 
     /**
-     * **预置目录的条目过滤**（2026-11-11 用户：「本地装扮库是不是混入收藏集了？」）。
+     * **预置目录的条目过滤**。
      *
      * 预置文件 `np-mall-index.json` 是 PC 侧枚举的 3965 条，混进了收藏集（dlc_act）活动 id ——
      * 点开全是「官方接口里查不到这条装扮」。实测（每档抽 20 条打 `suit/detail`）：
@@ -88,7 +88,7 @@ internal object SkinMallPolicy {
      * 这条能不能进「本地装扮库」。
      *
      * 只排除**已知不是装扮**的类型（`dlc_act`），其它类型一律放行 ——
-     * 宁可多留几条，也不要因为上游改了 type 名字就把整个目录清空。
+     * 宁可多留几条，也不要因为改了 type 名字就把整个目录清空。
      */
     fun accepts(raw: Raw): Boolean {
         if (raw.id <= 0L) return false

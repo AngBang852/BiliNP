@@ -7,17 +7,17 @@ package com.bilipnp.app.feature.roam
  * 装钩层见 `UnlockFeature.kt`（核心解锁/解析服务器/其它地区搜索/添加分区/泰区评论）
  * 与 `DownloadRightsFeature.kt`（下载权限・下载限速・小窗・试看清晰度）。
  *
- * ## 上游语义（逐行核对，源：`逆向\哔哩哔哩\jadx-biliroaming\sources\biliroaming\`）
- * - `C0264m0.java:368`：模块入口读 `main_func` 与四个服务器键
+ * ## 实现语义
+ * `C0264m0.java:368`：模块入口读 `main_func` 与四个服务器键
  *   `hk_server` / `th_server` / `tw_server` / `cn_server`；
  *   **任一服务器非空才算「启用番剧解锁」**，否则提示「未启用番剧解锁功能，请检查解析服务器设置」（:369-371）。
- * - `C0331p1.java:454`：请求带 `area` / `access_key` / `appkey` / `build` / `mobi_app` / `platform`；
+ * `C0331p1.java:454`：请求带 `area` / `access_key` / `appkey` / `build` / `mobi_app` / `platform`；
  *   `:947`：泰区分支用 `th_server` + `access_key` + `mobi_app=bstar_a` + `build=1080003`。
- * - `R0.java:462/2493`：`search_area_bangumi || search_area_movie` 才动搜索；
+ * `R0.java:462/2493`：`search_area_bangumi || search_area_movie` 才动搜索；
  *   `R0.java:2055/2108/2684` 里这两个键**还要求 `hidden`（启用隐藏功能）才生效**。
- * - `C0122fb.java:40/65/85`：`add_bangumi` / `add_movie` / `add_korea` 三个独立分支。
- * - `C0331p1.java:1032/1038`、`C0527y0.java:90`：`force_th_comment` 改写 `rights` / `allow_comment`
- *   —— 上游自己把它归为**调试用途**（本模块保留同样的定位，不进默认推荐清单）。
+ * `C0122fb.java:40/65/85`：`add_bangumi` / `add_movie` / `add_korea` 三个独立分支。
+ * `C0331p1.java:1032/1038`、`C0527y0.java:90`：`force_th_comment` 改写 `rights` / `allow_comment`
+ *   —— 自己把它归为**调试用途**（本模块保留同样的定位，不进默认推荐清单）。
  *
  * ## 本模块的刻意约束
  * 1. **不内置任何第三方解析服务器**：服务器与访问密钥只能用户自己填，默认空 ⇒ 链路整体不激活。
@@ -27,7 +27,7 @@ package com.bilipnp.app.feature.roam
  */
 internal object UnlockPolicy {
 
-    /** 上游四个服务器键（`C0264m0.java:368`），顺序固定为 港/泰/台/陆 以便 UI 稳定展示。 */
+    /** 四个服务器键（`C0264m0.java:368`），顺序固定为 港/泰/台/陆 以便 UI 稳定展示。 */
     internal val AREAS: List<String> = listOf("hk", "th", "tw", "cn")
 
     /** 中文区名（仅用于设置页展示与日志，不参与判定）。 */
@@ -38,7 +38,7 @@ internal object UnlockPolicy {
         "cn" to "大陆",
     )
 
-    /** 上游 `mobi_app` / `build`：泰区走 `bstar_a` + `1080003`，其余走默认（`C0331p1.java:947`）。 */
+    /**  `mobi_app` / `build`：泰区走 `bstar_a` + `1080003`，其余走默认（`C0331p1.java:947`）。 */
     internal const val TH_MOBI_APP = "bstar_a"
     internal const val TH_BUILD = "1080003"
     internal const val DEFAULT_MOBI_APP = "android"
@@ -97,7 +97,7 @@ internal object UnlockPolicy {
     }
 
     /**
-     * 解锁链路是否激活：对齐上游 `C0264m0.java:368` —— `main_func` 开 **且** 至少一个服务器有效。
+     * 解锁链路是否激活：对齐 `C0264m0.java:368` —— `main_func` 开 **且** 至少一个服务器有效。
      *
      * 这是「开关开了但没填服务器 ⇒ 不做事」的形式化，避免用户以为开了就有用。
      */
@@ -111,7 +111,7 @@ internal object UnlockPolicy {
     /**
      * 其它地区搜索是否生效。
      *
-     * 上游 `R0.java:2055/2108/2684` 在这些键之外**还要求 `hidden`（启用隐藏功能）**，
+     *  `R0.java:2055/2108/2684` 在这些键之外**还要求 `hidden`（启用隐藏功能）**，
      * 这里如实反映：`searchEnabled = (bangumi || movie) && hidden`。
      */
     internal fun searchAreaEnabled(bangumi: Boolean, movie: Boolean, hidden: Boolean): Boolean =
@@ -135,15 +135,13 @@ internal object UnlockPolicy {
     /**
      * 泰区评论弹幕强开（`force_th_comment`）的生效条件。
      *
-     * 上游把它标为**调试用途**：它绕过 `rights.allow_comment = "0"`（`C0527y0.java:90`），
+     * 把它标为**调试用途**：它绕过 `rights.allow_comment = "0"`（`C0527y0.java:90`），
      * 对普通用户只会造成“这条番剧本来不让评论、你却强行开了”的怪异现象，
      * 所以本模块同样要求**总闸开 + 该键开**，并在 UI 摘要里如实标注「调试用途」。
      */
     internal fun forceThComment(enabled: Boolean, mainFunc: Boolean): Boolean = enabled && mainFunc
 
-    // ------------------------------------------------------------------
     // 下载权限 / 小窗（同属 A 区，锚点见 7.4.0 实证）
-    // ------------------------------------------------------------------
 
     /** 7.4.0 番剧详情「是否可下载」判定入口（`smali15\com\bilibili\bangumi\ui\page\detail\helper\i.smali:166`）。 */
     internal const val BANGUMI_RIGHTS_HELPER = "com.bilibili.bangumi.ui.page.detail.helper.i"
@@ -157,7 +155,7 @@ internal object UnlockPolicy {
     /** 上面那个类的读取方法名。 */
     internal const val UGC_CAN_DOWNLOAD_METHOD = "canDownload"
 
-    /** 小窗（MINIPLAYER）在宿主 `PlayConfig$PlayMenuConfig` 里的枚举常量名（上游按对象比较）。 */
+    /** 小窗（MINIPLAYER）在宿主 `PlayConfig$PlayMenuConfig` 里的枚举常量名（按对象比较）。 */
     internal const val MINI_PLAY_TYPE = "MINIPLAYER"
 
     /**
@@ -167,7 +165,7 @@ internal object UnlockPolicy {
     internal fun downloadAllowed(on: Boolean, hostAllows: Boolean): Boolean = hostAllows || on
 
     /**
-     * 小窗权限：上游 `C0161h6.java:1032` 要求 `main_func && allow_mini_play`，
+     * 小窗权限： `C0161h6.java:1032` 要求 `main_func && allow_mini_play`，
      * 且**只有当被构造的菜单类型就是 `MINIPLAYER` 时**才把「可用」位置真。
      */
     internal fun miniPlayForced(mainFunc: Boolean, miniPlayOn: Boolean, typeName: String?): Boolean {

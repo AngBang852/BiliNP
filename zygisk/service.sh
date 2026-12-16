@@ -5,7 +5,6 @@ LOG=/data/local/tmp/bilipnp_boot.log
 MOD=/data/adb/modules/bilipnp_zygisk
 HOST=tv.danmaku.bili
 STATUS=/data/user/0/$HOST/files/bilipnp/status.txt
-LAST=/data/local/tmp/bilipnp_last_desc.txt
 
 {
   echo "=== $(date) ==="
@@ -33,20 +32,38 @@ KS=$(command -v ksud 2>/dev/null)
 [ -n "$KS" ] || KS=/data/adb/ksu/bin/ksud
 export KSU_MODULE=bilipnp_zygisk
 BASE="哔哩哔哩模块的 Zygisk 注入模式"
+PREV=""
 
+# 清掉旧版写入的持久 override（否则模块被禁用、重启后临时配置被清，持久值又会冒出
+# 来显示旧的绿勾）。正常运行状态用 --temp：重启时 post-fs-data 自动清空，模块被禁用
+# 不会再残留「运行正常」；只有「模块未启用」用持久配置，禁用后重启也能看到红叉。
+if [ -x "$KS" ]; then
+  "$KS" module config delete override.description >/dev/null 2>&1
+fi
+
+# $1 = 描述，$2 = 1 表示写持久配置，否则写临时配置（重启自动清空）
 set_desc() {
-  [ "$1" = "$(cat "$LAST" 2>/dev/null)" ] && return 0
+  [ "$1" = "$PREV" ] && return 0
   if [ -x "$KS" ]; then
-    if "$KS" module config set override.description "$1" >/dev/null 2>&1; then
-      echo "$1" > "$LAST" 2>/dev/null
-      return 0
+    "$KS" module config delete override.description >/dev/null 2>&1
+    if [ "$2" = "1" ]; then
+      "$KS" module config set override.description "$1" >/dev/null 2>&1 || return 1
+    else
+      "$KS" module config set --temp override.description "$1" >/dev/null 2>&1 || return 1
     fi
+    PREV="$1"
+    return 0
   fi
   return 1
 }
 
 status_loop() {
   while true; do
+    if [ -f "$MOD/disable" ] || [ -f "$MOD/remove" ]; then
+      set_desc "❌ $BASE · 模块未启用" 1
+      sleep 15
+      continue
+    fi
     word=""
     reason=""
     if [ -f "$STATUS" ]; then
@@ -64,12 +81,12 @@ status_loop() {
       fi
     fi
     if [ "$word" = "OK" ]; then
-      set_desc "✅ $BASE · 运行正常"
+      set_desc "✅ $BASE · 运行正常" 0
     elif [ "$word" = "ERR" ]; then
       [ -n "$reason" ] || reason="注入异常"
-      set_desc "❌ $BASE · $reason"
+      set_desc "❌ $BASE · $reason" 0
     else
-      set_desc "⏳ $BASE · 等待哔哩哔哩启动"
+      set_desc "⏳ $BASE · 等待哔哩哔哩启动" 0
     fi
     sleep 15
   done

@@ -95,7 +95,7 @@ object ZygiskEntry {
 
     private fun installClassLoaderHook() {
         if (!classLoaderHookInstalled.compareAndSet(false, true)) return
-        // ★ 2026-12-14 真机定案：**不要**用 instantiateClassLoader 的返回值当宿主 CL。
+        // ★ 2026-12-14 真机结论：**不要**用 instantiateClassLoader 的返回值当宿主 CL。
         //   实测它拿到的是「还没有加载宿主 dex」的 loader，Class.forName 宿主类一律
         //   ClassNotFoundException（`MenuGroupV2` / `HomeUserCenterFragment` 全挂），
         //   于是所有业务锚点 MISS、我的页入口不出来。

@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * **本地空间头图**（2026-11-12 用户：
+ * **本地空间头图**（2026-11-12
  * 「应用到空间头图这个没生效，原本要开大会员才能自定义头图，
  *   就做本地自定义头图就行，别人看还是原来的，自己看是要已经改了的」）。
  *
@@ -21,9 +21,9 @@ import java.io.File
  * 完全不碰服务端：在 `/x/v2/space` 的响应里，把**这台设备要渲染的头图 URL**
  * 替换成本地文件（`file://…/space_bg.img`）。
  *
- * - 只改本进程收到的 JSON ⇒ 别人看还是原图，自己看是改过的；
- * - 服务端数据一个字节都没动；
- * - 失败（没开/没文件/解析不了）时原样放行。
+ * 只改本进程收到的 JSON ⇒ 别人看还是原图，自己看是改过的；
+ * 服务端数据一个字节都没动；
+ * 失败（没开/没文件/解析不了）时原样放行。
  */
 internal object SpaceCoverOverride {
 
@@ -36,7 +36,7 @@ internal object SpaceCoverOverride {
     /**
      * 菜单页「启用空间头图」开关写的键。
      *
-     * ★★ 2026-12-07 用户：「我开关关了怎么还替换头图呢？」——**根因**：
+     * **根因**：
      *   菜单开关（`BeautySubMenus.itemHome` 的通用「启用 + 标签」行）对 `space_bg`
      *   写的是 `roam.on.space_bg`（因为它不是 `LocalGarbAssets` 的装扮分类），
      *   而本功能读的是 `K_ON = roam.space_bg_local_on` —— **两个键互不相干**，
@@ -52,7 +52,7 @@ internal object SpaceCoverOverride {
     /**
      * **官方原头图 URL**（改写前记下来）。
      *
-     * ★ 2026-12-07 用户：「开关关了怎么还替换头图」「关掉后头图加载失败」——
+     * 「关掉后头图加载失败」——
      *   关掉开关后 JSON 不再改写，但页面/图片加载器**缓存着哨兵 URL** 还会来请求；
      *   返回 null 会 404（加载失败），返回本地字节又还是本地图。
      *   所以关掉时改为**代理官方原图**：把当初被替换掉的那个 URL 记下来，
@@ -118,9 +118,9 @@ internal object SpaceCoverOverride {
     /**
      * **本机渲染头图时该用的 URL**。
      *
-     * - 9.20+（含 9.21 H5）：H5 页面是 https 源，`file://` 会被混合内容拦掉 ⇒
+     * 9.20+（含 9.21 H5）：H5 页面是 https 源，`file://` 会被混合内容拦掉 ⇒
      *   返回哨兵 URL，由 `WebViewClient#shouldInterceptRequest` 回本地字节；
-     * - 更早的宿主：直接返回 `file://`（原生图片加载器认）。
+     * 更早的宿主：直接返回 `file://`（原生图片加载器认）。
      *
      * 返回 null = 没开或没文件。
      */
@@ -167,7 +167,7 @@ internal object SpaceCoverOverride {
     private var nameProbe = 0
 
     /**
-     * **9.21 H5 空间页：替换头像挂件层**（2026-12-07 用户：
+     * **9.21 H5 空间页：替换头像挂件层**（2026-12-07
      * 「头像挂件启用替换，只我的页替换了，空间页…都还是原来的」）。
      *
      * 真机 dump 实证：空间页头像也是分层模型，挂件层长这样 ——
@@ -224,7 +224,6 @@ internal object SpaceCoverOverride {
                                 PendantFeature.recordOfficialPendant(old0)
                             }
                         }
-                        // ★★ 2026-12-07 用户：「原来的挂件没有了但也没有替换新的挂件」——
                         //   **根因**：挂件层原本是 `res_type:4 / res_animation.webp_src`，
                         //   走的是**动图解码器**；我们供给的是静态图（PNG/静态 WebP），
                         //   解码器拿不到动画帧就什么都不画 ⇒ 原图没了、新图也不显示。
@@ -272,22 +271,22 @@ internal object SpaceCoverOverride {
     }
 
     /**
-     * **9.21 H5 空间页：改「装扮名称 + 编号」**（2026-12-07 用户：
+     * **9.21 H5 空间页：改「装扮名称 + 编号」**（2026-12-07
      * 「装扮名称、装扮编号没有跟着修改」「做关闭装扮名称编号、增加装扮名称编号两个功能开关」）。
      *
      * 真机 dump 实证，这两处是 H5 显示名称编号的数据源：
-     * - `data.images.collection_top_simple.top.result[i].title`
+     * `data.images.collection_top_simple.top.result[i].title`
      *   → `title`（名称）/ `sub_title`（`NO.xxxxxx`）
-     * - `data.fans_dress.item[i]`
+     * `data.fans_dress.item[i]`
      *   → `garb_title` / `fans_number`
      *
-     * - 开「关闭装扮名称编号」→ 全部置空（页面就不显示了）；
-     * - 开「增加装扮名称编号」→ 写用户填的名称/编号（留空则回落到原值）。
+     * 开「关闭装扮名称编号」→ 全部置空（页面就不显示了）；
+     * 开「增加装扮名称编号」→ 写用户填的名称/编号（留空则回落到原值）。
      *
-     * 只改这两处；**不再处理全屏**（头图下拉全屏已按用户要求删除）。
+     * 只改这两处；**不再处理全屏**（头图下拉全屏已删除）。
      */
     internal fun applyNameForWeb(data: JSONObject): Boolean {
-        // ★★ 2026-12-07 用户：「增加装扮名称编号没生效」——**根因**：
+        // **根因**：
         //   这里原来第一行是 `if (!switchOn()) return false`，即「必须先启用空间头图
         //   才能改名称编号」。但名称编号是**独立功能**（用户可能只想改名、不换图）。
         //   现在只按两个名称开关判断，与头图开关解耦。
@@ -321,7 +320,7 @@ internal object SpaceCoverOverride {
 
         var changed = false
 
-        // ---- 1) collection_top_simple.top.result[i].title ----
+        // 1) collection_top_simple.top.result[i].title ----
         data.optJSONObject("images")?.optJSONObject("collection_top_simple")
             ?.optJSONObject("top")?.optJSONArray("result")?.let { arr ->
                 for (i in 0 until arr.length()) {
@@ -342,7 +341,7 @@ internal object SpaceCoverOverride {
                 }
             }
 
-        // ---- 2) fans_dress.item[i].garb_title / fans_number ----
+        // 2) fans_dress.item[i].garb_title / fans_number ----
         data.optJSONObject("fans_dress")?.optJSONArray("item")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val it0 = arr.optJSONObject(i) ?: continue
@@ -360,8 +359,7 @@ internal object SpaceCoverOverride {
             }
         }
 
-        // ---- 3) 关闭时还要**把"粉丝装扮"整体伪装成没有** ----
-        // ★ 2026-12-07 用户：「关闭编号启用后，更换头图装扮按钮都还在，只编号去掉了」——
+        // 3) 关闭时还要**把"粉丝装扮"整体伪装成没有** ----
         //   H5 的「更换头图装扮」按钮（T 恤图标）由 `images.has_garb` 与
         //   `fans_dress.count/item` 决定，只清 title 当然还在。
         //   关掉时把 has_garb 置 false、fans_dress 清空，页面就按"普通用户"渲染，
@@ -369,7 +367,7 @@ internal object SpaceCoverOverride {
         if (off) {
             // `images` 里三个"有装扮"标记全关：真机 dump 实测 key 列表为
             // `imgUrl,night_imgurl,has_garb,show_reset,goods_available,digital_info,collection_top_simple`
-            // —— 只关 `has_garb` 时 T 恤按钮仍在（用户实测），所以三个一起关。
+            // 只关 `has_garb` 时 T 恤按钮仍在，所以三个一起关。
             data.optJSONObject("images")?.let { imgs ->
                 for (k in listOf("has_garb", "show_reset", "goods_available")) {
                     if (imgs.optBoolean(k, false)) {
@@ -550,14 +548,12 @@ internal object SpaceCoverOverride {
 
     /** 递归替换 `data` 里的头图 URL；有改动返回 true。 */
     internal fun apply(data: JSONObject): Boolean {
-        // ★★ 2026-12-07 用户：「我开关关了怎么还替换头图呢？」
         //   根因：`SpaceJsonFeature.needSpaceRewrite()` 只在**装钩时**判断一次，
         //   关闭开关后钩子仍在跑，而 `apply()` / `applyForWeb()` 里没有二次检查。
         //   这里补上运行时判定：开关关掉就一律不动。
         if (!switchOn()) return false
-        // ★★ 2026-12-14 用户：「空间头图替换把别人的空间头图都替换了」——
         //   根因：这里**只判开关、没判空间主人**。`/x/v2/space` 是所有用户空间共用
-        //   的接口，别人空间的数据流进来时同样命中这些 URL 字段，整页被换成本地图。
+        //   接口，别人空间的数据流进来时同样命中这些 URL 字段，整页被换成本地图。
         //   修法：响应体里带 `mid`（`data.mid` / `data.card.mid`）时，必须等于
         //   自己的 mid 才改写；`SelfMid` 拿不到自己 mid 时宁可不动（不能错杀别人空间）。
         val ownerMid = data.optLong("mid", 0L).takeIf { it > 0L }
@@ -608,7 +604,7 @@ internal object SpaceCoverOverride {
                                 changed = true
                             }
                         }
-                        // ★★ 2026-12-07 用户：「头图上面没有显示出来，应该和官方一样上面
+                        // ★★ 2026-12-07 「头图上面没有显示出来，应该和官方一样上面
                         //   显示是全的」—— 页面按 `width/height` 算展示区，声明尺寸与实际
                         //   文件不一致就会裁掉顶部。这里把尺寸改成**本地文件的真实尺寸**。
                         val (w, h) = localSize()

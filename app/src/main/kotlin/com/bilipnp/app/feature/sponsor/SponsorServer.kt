@@ -4,7 +4,7 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.util.Logger
 
 /**
- * 「空降助手」的**服务器连接**策略（2026-11-04，用户：「按浏览器插件加备用和自定义」）。
+ * 「空降助手」的**服务器连接**策略（2026-11-04，。
  *
  * ## 与浏览器插件对齐的三层
  *
@@ -45,7 +45,7 @@ internal object SponsorServer {
     /**
      * 备用节点（顺序即优先级）。
      *
-     * ★★ 2026-12-13 用户定案：「`[bsbsb.cc, bsbsb.top]` 不要留了」—— **清空**。
+     * **清空**。
      *
      * 两个原官方节点都已实测不可用（详见 [OFFICIAL_MAIN] 的 KDoc）：
      * - `bsbsb.top` 服务端彻底停止（404）；
@@ -158,7 +158,7 @@ internal object SponsorServer {
     fun custom(): String = Prefs.string(Prefs.K_SPONSOR_SERVER_CUSTOM)
 
     /**
-     * 某个节点的**开关键**（用户 2026-11-04：「备用地址/自定义地址改成开关启用停用」）。
+     * 某个节点的**开关键**。
      *
      * 官方备用按 host 生成（`sponsor.server.on.bsbsb.cc`）；
      * 自定义那格固定用 `sponsor.server.on.custom` —— 改地址不该丢开关状态。

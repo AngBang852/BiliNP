@@ -46,8 +46,8 @@ target_compile_definitions(bilipnp_xz PUBLIC
     XZ_DEC_SINGLE XZ_USE_CRC64 XZ_USE_SHA256 XZ_DEC_ARM64)
 
 # ---- Dobby（静态内联 hook）----
-# 用 prefab 预编译的 libdobby.a（纯 C 接口，无 STL 依赖）：Dobby 上游 master 在 NDK 27
-# 上编不过（core/arch/Cpu.h 路径与 OSMemory 声明都变了），不值得为它做移植。
+# 用 prefab 预编译的 libdobby.a（纯 C 接口，无 STL 依赖）：Dobby master 在 NDK 27
+# 上编不过（core/arch/Cpu.h 路径与 OSMemory 声明都变了），不值得为它做适配。
 set(DOBBY_PREFAB "${THIRD_PARTY}/prebuilt/dobby_prefab")
 add_library(dobby_static STATIC IMPORTED)
 set_target_properties(dobby_static PROPERTIES

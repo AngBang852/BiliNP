@@ -3,10 +3,9 @@ package com.bilipnp.app.feature.roam
 /**
  * 「关注页 → 按类型过滤 / 按关键词过滤」的值域与判定（纯逻辑，单测守护）。
  *
- * ## 上游依据
+ * ## 实现语义
  *
- * `_biliNP_rev\repos\上游\integrations\app\src\main\java\app\revanced\bilibili\patches\protobuf\hooks\`
- * - `DynListBase.kt#getToRemoveIdxList()`：
+ * `DynListBase.kt#getToRemoveIdxList()`：
  *   ```kotlin
  *   val typeArray = ArrayUtils.toIntArray(Settings.DynPurifyType())
  *   ...
@@ -14,21 +13,21 @@ package com.bilipnp.app.feature.roam
  *   if (typeArray.isNotEmpty() && typeArray.contains(cardType)) { idxList.add(idx); continue }
  *   ```
  *   ⇒ **类型过滤按 `DynamicItem.cardTypeValue`（int）判定**，命中即从列表移除；
- * - 关键词部分：取 `modulesList` 里 `moduleDesc.text`，以及 `extend.origDescList[].origText`，
+ * 关键词部分：取 `modulesList` 里 `moduleDesc.text`，以及 `extend.origDescList[].origText`，
  *   两者任一命中即移除（正则模式由 `DynPurifyContentRegexMode` 控制）。
  *
- * 类型清单来自上游 `settings-xml/arrays.xml` 的 `biliroaming_dynamic_type_entries` /
+ * 类型清单来自 `settings-xml/arrays.xml` 的  /
  * `_values`（24 项，编号是宿主 `DynamicType` 枚举的 number，服务端下发时用的就是这组数）。
  *
  * ## 本模块口径
  *
- * - 勾选 = **过滤掉**（与上游一致）；
- * - 值域存 [com.bilipnp.app.core.config.Prefs.K_ROAM_DYN_TYPES]（逗号/换行分隔的数字）；
- * - 判定失败一律不过滤（宁漏勿误杀）。
+ * 勾选 = **过滤掉**（一致）；
+ * 值域存 [com.bilipnp.app.core.config.Prefs.K_ROAM_DYN_TYPES]（逗号/换行分隔的数字）；
+ * 判定失败一律不过滤（宁漏勿误杀）。
  */
 internal object DynFilterPolicy {
 
-    /** 类型名（与上游 entries 逐字一致）。 */
+    /** 类型名（与 entries 逐字一致）。 */
     val TYPE_LABELS: List<String> = listOf(
         "转发", "投稿视频", "番剧、电影等", "付费内容 1", "付费内容 2", "折叠",
         "文字", "图文", "文章", "音频", "通用 方形", "通用 竖形",
@@ -37,7 +36,7 @@ internal object DynFilterPolicy {
         "话题集合", "通知",
     )
 
-    /** 类型编号（与上游 values 逐字一致；宿主 `DynamicType` 的 number）。 */
+    /** 类型编号（与 values 逐字一致；宿主 `DynamicType` 的 number）。 */
     val TYPE_VALUES: List<Int> = listOf(
         1, 2, 3, 4, 14, 5,
         6, 7, 8, 9, 10, 11,
@@ -52,15 +51,15 @@ internal object DynFilterPolicy {
     /** 「按关键词过滤」标题（菜单行文案）。 */
     const val KEYWORD_TITLE = "按关键词过滤"
 
-    // ---- 键（与「首页 → 过滤推荐内容」同构，2026-10-22 用户要求照搬） --------------------
+    // 键（与「首页 → 过滤推荐内容」同构，2026-10-22 沿用） --------------------
 
-    /** 键（与「首页 → 过滤推荐内容」同构，2026-10-22 用户要求照搬） -------------------- */
+    /** 键（与「首页 → 过滤推荐内容」同构，2026-10-22 沿用） -------------------- */
 
     /** 按类型过滤的**开关**（对应首页 `roam.home.types_enabled`）：关 = 保留勾选但不参与过滤。 */
     const val KEY_TYPES_ENABLED = "roam.dyn.types_enabled"
 
     /**
-     * 「按关键词过滤」子页的四个键（上游 `FilterDynamicByKeywordFragment` 四组逐条对齐）：
+     * 「按关键词过滤」子页的四个键（ `FilterDynamicByKeywordFragment` 四组逐条对齐）：
      * 内容 / UP主名 / UID / 话题。
      */
     const val KEY_CONTENT = "roam.dyn.keywords"
@@ -83,7 +82,7 @@ internal object DynFilterPolicy {
     const val KEY_COMMENT_FILTER = "roam.dyn.comment_filter"
     const val KEY_COMMENT_RANGE = "roam.dyn.comment_range"
 
-    /** 按点赞数过滤（2026-10-22 用户新增）：开关 + 区间。 */
+    /** 按点赞数过滤：开关 + 区间。 */
     const val KEY_LIKE_FILTER = "roam.dyn.like_filter"
     const val KEY_LIKE_RANGE = "roam.dyn.like_range"
 
@@ -135,12 +134,12 @@ internal object DynFilterPolicy {
     }
 
     /**
-     * 「按关键词过滤」四组规则（上游 `FilterDynamicByKeywordFragment` 的四组，2026-10-22）。
+     * 「按关键词过滤」四组规则（ `FilterDynamicByKeywordFragment` 的四组，2026-10-22）。
      *
      * @param content 内容关键词（正文 / 转发说明，可正则）
-     * @param up UP 主名（**全等**，上游 `ups.any { origName == it }`）
+     * @param up UP 主名（**全等**， `ups.any { origName == it }`）
      * @param uid UID 集合（数值全等）
-     * @param topic 话题关键词（**包含**，上游 `topics.any { topic.contains(it) }`）
+     * @param topic 话题关键词（**包含**， `topics.any { topic.contains(it) }`）
      */
     data class KeywordRules(
         val content: Set<String> = emptySet(),
@@ -154,7 +153,7 @@ internal object DynFilterPolicy {
     }
 
     /**
-     * 四组里任一命中即过滤（顺序与上游一致：内容 → UP → UID → 话题）。
+     * 四组里任一命中即过滤（顺序一致：内容 → UP → UID → 话题）。
      *
      * 取不到对应字段（null / 空）的组一律跳过 —— 宁漏勿误杀。
      */
@@ -179,9 +178,9 @@ internal object DynFilterPolicy {
      * 三道区间判定（时长 / 播放量 / 评论数）。
      *
      * 与首页过滤同一套口径（[HomeRangeFilter.keep]）：
-     * - 区间未配置（null）⇒ 不过滤；
-     * - 数值读不出来（null / <0）⇒ 不过滤（宁漏勿误杀）；
-     * - 落在区间外 ⇒ 过滤。
+     * 区间未配置（null）⇒ 不过滤；
+     * 数值读不出来（null / <0）⇒ 不过滤（宁漏勿误杀）；
+     * 落在区间外 ⇒ 过滤。
      *
      * @param values 三个数值（秒 / 播放 / 评论），读不到的传 null
      * @param ranges 与 [RANGE_KEYS] 同序的三个区间

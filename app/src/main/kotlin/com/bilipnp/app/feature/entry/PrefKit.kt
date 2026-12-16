@@ -49,9 +49,9 @@ internal object PrefKit {
      * 「读 `getFragment()` → 开新 Fragment」的路径就永远走不到，真机上表现为
      * 「菜单里每一行点下去都没反应」。
      *
-     * ★★ 2026-10-17 真机根因（用户原话「首次点能进子页，后面点无反应」）：这里**原来是瞬时全局**
+     * ★★ 2026-10-17 真机根因：这里**原来是瞬时全局**
      * （`HostSettingsEntry.swapToMenu` 的 `finally` 立刻把它清成 null）。于是所有走**宿主点击路由**
-     * 的行（`Preference.performClick()` → 我们挂在行上的 `OnPreferenceClickListener`）在回调里拿到的
+     * 行（`Preference.performClick()` → 我们挂在行上的 `OnPreferenceClickListener`）在回调里拿到的
      * `navHost` **必然是 null**，只能 `selfNav=false` 什么也不做 —— 真机日志里那 22 行
      * `nav click: key=bilipnp_nav_* … selfNav=false` 就是它。
      *
@@ -226,7 +226,7 @@ internal object PrefKit {
      * 直接写 `Preference.mSummary` 字段，**绕开 `setSummary()` 触发的 notifyChanged()**。
      *
      * ★ 2026-10-23「上下滑动排序会变 / 同一行出现两次」的最终根因：
-     * `MenuKit.alignToUpstream` 在整页已挂到屏幕上之后，对 43 行逐行 `setSummary(...)`；
+     * `MenuKit.applyEntrySummaries` 在整页已挂到屏幕上之后，对 43 行逐行 `setSummary(...)`；
      * androidx 的 `Preference.setSummary()` 每次都 `notifyChanged()` → adapter
      * `notifyItemChanged(i)`，43 行 = 43 次通知。RecyclerView 在滚动过程中反复重绑 child，
      * 复用错位累积，屏幕上的行就与偏好树的 position 对不上（真机 `rv children: pos=-1`）。
@@ -259,7 +259,7 @@ internal object PrefKit {
     /**
      * 显式排序位。
      *
-     * ★ 2026-10-16 真机反馈（用户 m01075-2）：根菜单里「解锁番剧限制 / 空降助手」跑到了列表**最下面**，
+     * ★ 2026-10-16 真机反馈（-2）：根菜单里「解锁番剧限制 / 空降助手」跑到了列表**最下面**，
      * 而不是游X 原样的最上面。`Preference` 的 `order` 默认是 `DEFAULT_ORDER`，
      * `PreferenceGroup.findInsertIndex` 在同序时的插入位置由宿主版本决定，不能依赖。
      * 现在每个分组与组内每一行都显式给定递增的 order，插入位置与渲染顺序都可确定。
@@ -288,12 +288,12 @@ internal object PrefKit {
      */
     fun hardenPreferenceList(rv: Any?) {
         if (rv == null) return
-        // ★ 2026-10-23 定案：**只关 ItemAnimator，其它一律不碰**。
+        // ★ 2026-10-23 结论：**只关 ItemAnimator，其它一律不碰**。
         //
         //   排查记录（真机逐步验证）：
         //   - 不滚动、刚进页 → 无重复（`duplicates: none`）；
         //   - 滚动之后 → 同一行出现在两个 y 上（如 `移除所有内容` @645/@857）。
-        //   ⇒ 重复来自 RecyclerView 的**动画中间态**：`MenuKit.alignToUpstream` 在整页挂载后
+        //   ⇒ 重复来自 RecyclerView 的**动画中间态**：`MenuKit.applyEntrySummaries` 在整页挂载后
         //     逐行改摘要，androidx 每行 `notifyChanged()` → 43 个 change 动画排队播放；
         //     动画期间 child 处于「旧位置 + 新位置」两个副本状态，截屏正好抓到两层。
         //
@@ -342,7 +342,7 @@ internal object PrefKit {
      * 只依赖 `getPreferenceCount()` / `getPreference(int)` 两个 androidx 长期稳定的公开方法
      * （[childCount] / [childAt]），不碰任何混淆名，宿主升级也不会失效。
      *
-     * ★★ 2026-10-17 真机实证修正（用户 m01131「菜单项和实际进的页面不符，好像都是往下移了一位」）：
+     * ★★ 2026-10-17 真机实证修正：
      * 根 `PreferenceScreen` **自己不是 adapter 里的一行** —— 宿主的 `PreferenceGroupAdapter`
      * 只列出 screen 的**子项**（分组则仍是「自己先占一行、再递归它的子项」）。
      * 原来这里 `walk(screen)` 把 screen 也塞进 `flat[0]`，于是 `flat[pos]` 恒比真实行**早一位**，
@@ -377,7 +377,7 @@ internal object PrefKit {
     // ---- 监听器（宿主接口只能靠动态代理实现） ----------------------------------
 
     /**
-     * 取宿主「偏好监听器」接口的**真实类** —— 严禁按上游名硬编码。
+     * 取宿主「偏好监听器」接口的**真实类** —— 严禁按未混淆方法名硬编码。
      *
      * ★★ 2026-10-17 真机根因（「菜单点击完全没反应」的最终根因，必须保留）：
      * 宿主 7.4.0 的 dex 里 `androidx.preference.Preference` 这个**类名被保留**，
@@ -388,16 +388,16 @@ internal object PrefKit {
      *   · `:406/:944` `getOnPreferenceClickListener()` / `setOnPreferenceClickListener(Preference.d)`
      *     ⇒ `OnPreferenceClickListener` → **`Preference$d`**
      * 于是宿主里 `Class.forName("androidx.preference.Preference$OnPreferenceClickListener")`
-     * 必然 ClassNotFoundException ⇒ 老实现（按上游名 `load`）返回 null，而所有调用点都是
+     * 必然 ClassNotFoundException ⇒ 老实现（按旧方法名 `load`）返回 null，而所有调用点都是
      * 静默的 `?.let { call(...) }` ⇒ **每一行都没装上监听器** ⇒
      * `Preference.performClick()`（`Preference.java:1063`）走到 `mOnClickListener == null`
-     * 的回退分支，又因 `mIntent == null` 什么也不做 ⇒ 用户看到「点下去连水花都没有」。
+     * 回退分支，又因 `mIntent == null` 什么也不做 ⇒ 用户看到「点下去连水花都没有」。
      * 真机取证：17229 行日志里 `todo row clicked`（该行 handler 必打）**一次都没有**，
      * 而 nav 行能点通 —— 因为 nav 行是 [HostSettingsEntry.selfNavigate] 自己导航，
      * 不走监听器。
      *
      * 现在改为**按方法签名取接口**：`setter` 的形参类型就是那个接口（形参类型跟接口名
-     * 是否被混淆无关），对混淆与版本升级都稳。上游名只留作第二退路。
+     * 是否被混淆无关），对混淆与版本升级都稳。旧方法名只留作第二退路。
      */
     private fun listenerIface(
         cl: ClassLoader,
@@ -421,7 +421,7 @@ internal object PrefKit {
             }
             return byParam
         }
-        // ② 退路：上游名（未混淆的宿主/旧版本）
+        // ② 退路：旧方法名（未混淆的宿主/旧版本）
         load(upstreamSimple, cl)?.let { return it }
         // ③ 退路：扫 owner 的嵌套 interface，找声明了目标方法的那一个
         owner?.declaredClasses
@@ -447,7 +447,7 @@ internal object PrefKit {
         //   · `:112-114` `public interface c { boolean a(Preference, Object); }`  ← change 接口
         //     ⇒ 方法名是 **`a`**，不是 `onPreferenceChange`
         //   · `:117-119` `public interface d { boolean onPreferenceClick(Preference); }` ← click 接口
-        //     ⇒ 只有这一个侥幸保留了上游名
+        //     ⇒ 只有这一个侥幸保留了旧方法名
         // 老实现按 `name == "onPreferenceChange"` 派发 ⇒ 永远走 `else -> null` ⇒ 宿主
         // `TwoStatePreference` 拆箱 boolean 时抛 NPE（真机：
         // `listener callback threw: java.lang.NullPointerException: Expected to unbox a 'boolean'
@@ -486,14 +486,14 @@ internal object PrefKit {
         Logger.i(
             "entry",
             "listener method: ${iface.name} -> $method" +
-                if (method != upstream) "（上游名 $upstream 已被 R8 改名）" else "",
+                if (method != upstream) "（旧方法名 $upstream 已被 R8 改名）" else "",
         )
     }
 
     /**
      * 取接口里那个「真正干活」的方法名（跳过 Object 的三件套）。
      *
-     * ★ 2026-10-17：宿主会连方法名一起混淆（`Preference$c.a`），所以**任何按上游方法名硬编码的
+     * ★ 2026-10-17：宿主会连方法名一起混淆（`Preference$c.a`），所以**任何按旧方法名硬编码的
      * `if (name == "onXxx")` 派发都是隐患** —— 这里从接口自身取真名。
      */
     private fun ifaceMethod(iface: Class<*>): String? =
@@ -547,7 +547,7 @@ internal object PrefKit {
     /**
      * 「点行只执行它自己的监听器、不走 `performClick()`」的 key 集合。
      *
-     * ★ 2026-10-20 真机根因（用户连报两次「开关打不开」）：日志里一行点击出现**两次**状态变化：
+     * ★ 连报两次「开关打不开」）：日志里一行点击出现**两次**状态变化：
      * ```
      * entry: switch: roam.fix_region -> true     ← 我们挂在行上的点击监听器
      * entry: switch: roam.fix_region -> false    ← TwoStatePreference.performClick() 自己又取反一次
@@ -588,8 +588,8 @@ internal object PrefKit {
         val pref = new(ctx, cl, "SwitchPreferenceCompat") ?: return null
         set(pref, "setKey", key)
         set(pref, "setTitle", title)
-        // 摘要为空时**不追加**「（已开启）/（已关闭）」小字：用户 m01075-1 要求
-        // 「入口和主菜单和漫游X要一样不需要说明小字」，漫游X 的开关本身没有状态小字。
+        // 摘要为空时**不追加**「（已开启）/（已关闭）」小字：-1 要求
+        // 开关本身不需要状态小字；摘要为空时不追加「（已开启）/（已关闭）」。
         fun summaryText(on: Boolean): String =
             if (summary.isBlank()) "" else if (on) "$summary（已开启）" else "$summary（已关闭）"
         set(pref, "setSummary", summaryText(checked))
@@ -645,7 +645,7 @@ internal object PrefKit {
     /**
      * 导航行：点击进入宿主设置子页，由 [HostSettingsEntry] 把该子页换成模块子菜单。
      *
-     * 用户定案（2026-10-13）：模块菜单必须**两级** —— 主项目列表点进去才是各子功能开关，
+     * （2026-10-13）：模块菜单必须**两级** —— 主项目列表点进去才是各子功能开关，
      * 而不是把所有开关平铺成一长条。
      *
      * 用显式 `setFragment(<类名>)` + extras 传目标 feature（无隐式 action，防钓鱼；安全评审 A3）。
@@ -823,7 +823,7 @@ internal object PrefKit {
             // 要等动画结束才被移除 ⇒ 那 220ms 里新旧两页**同时半透明地叠在一起**，看起来就是
             // 「字都重叠了」；慢的页面（几十行偏好）渲染吃紧时这个窗口更明显。
             // 这里改成：事务立刻执行（旧页马上销毁，不存在两页共存），然后由模块自己做**不透明**
-            // 的整页滑入 —— 既没有叠影，又是原生"从右推入"的手感。
+            // 整页滑入 —— 既没有叠影，又是原生"从右推入"的手感。
             call(tx, "replace", containerId, fragment)
             call(tx, "addToBackStack", null)
             call(tx, "commit")

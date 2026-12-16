@@ -14,7 +14,6 @@ import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 
 /**
- * 去广告（源自 上游 语义，独立重写）。
  *
  * 锚点（7.4.0 逐个核验过，`docs/阶段记录-2026-10-13.md`）：site0-13 + 评论 site14-16
  * 全部在位（评论锚点 classes13 实测），仅以下路径缺失并如实登记 MISSED：
@@ -25,7 +24,6 @@ import java.lang.reflect.Method
  * 1. 过滤**永远新建列表**，绝不 in-place 修改宿主集合（验收 HIGH-5 前例：
  *    CfhPurge 原地删除导致 pager 错位、画面拉伸）。
  * 2. 只处理数据层；播放器内的广告位视图折叠走"bind 完成后 GONE + 压高度"，
- *    不挂全局 `View.setVisibility`（上游注释：一处 bind 回调优于全局钩）。
  * 3. 谓词判定全部集中在 [AdFilter]（可单测），钩层只做反射接线。
  * 4. 每条判定失败按"非广告"处理（宁可漏放，不可误杀）。
  */
@@ -136,7 +134,6 @@ object AdblockFeature {
 
     /**
      * site 41：屏蔽弹幕氛围反馈（`/x/v2/dm/qoe/show` → 固定 `show=false`）。
-     * 上游 `Settings.BlockDmFeedback` + `patches/okhttp/hooks/DmQoeShow.kt`；
      * 实现在 [DmFeedbackFeature]（挂在 moss okhttp 汇聚点上重建响应体）。
      */
     private fun site41DmFeedback(xp: IHookBridge, cl: ClassLoader) {
@@ -324,7 +321,6 @@ object AdblockFeature {
 
     // ---- site 58：9.21 开屏选片汇聚点（路径⑤，**最有效的一条**）--------------------
     //
-    // 2026-12-05 用户：「杂项里的净化开屏页面没有生效，有时启动还有开屏广告」。
     //
     // 为什么前面四条在 9.21 上都挡不住（真机日志 + 反编译双向确认）：
     // - site0 钩的是 `ui.splash.brand.model.BrandShowInfo#isValid` —— 那是**品牌启动图**
@@ -385,13 +381,12 @@ object AdblockFeature {
     // ---- site 1：ViewReply.getRelatesList 过滤 hasCm + 相关推广条目 ---------------
 
     /**
-     * 「同时应用于视频下方推荐」（`roam.home.also_relate`，上游 checkbox 语义）。
      * relate 域只应用 home 过滤器的**标题关键词/正则**维度（保守，见
      * [HomeCardFilter.shouldFilterRelate]）；返回 null = 未开启或未配置关键词。
      * 分隔符集合与 [HomeFilterConfig] 一致（`,`, `，`, `\n`, `、`）。
      */
     private fun relateTitleFilter(): ((String?) -> Boolean)? {
-        // 「按关键词过滤（视频下方推荐）」已按用户要求删除。
+    // 「按关键词过滤（视频下方推荐）」已删除。
         return null
     }
 
@@ -415,11 +410,10 @@ object AdblockFeature {
         val sig = "$VIEW_REPLY#getRelatesList"
         val promoOn = Prefs.bool(Prefs.K_ADBLOCK_RELATE_PROMO, true)
         val kw = relateTitleFilter()
-        // 「移除视频下方所有内容」模式（哔哩漫游 remove_video_relate_{nothing,only_av} 归一）
+        // 「移除视频下方所有内容」模式
         val relateMode = AdFilter.normalizeRelateMode(Prefs.string(Prefs.K_ROAM_RELATE_MODE, "off"))
-        // 批次16：上游另有两个独立开关（仅UP主投稿视频 / 移除所有内容），并进同一处过滤，
-        // 优先级 nothing > only_av > relateMode（上游 RemoveRelateNothing 本来就清空全部）。
-        // 「仅UP主投稿视频 / 移除所有内容」已按用户要求删除，不再读取旧配置。
+        // 过滤优先级：nothing > only_av > relateMode（nothing 清空全部）。
+        // 「仅UP主投稿视频 / 移除所有内容」已删除，不再读取旧配置。
         val sweepAll = relateMode == "nothing"
         val avOnly = !sweepAll && relateMode == "only_av"
         val ok = runCatching blk@{
@@ -668,7 +662,7 @@ object AdblockFeature {
                             }
                         }
                     hit = true
-                    break // 上游只钩第一个匹配签名的方法
+                    break // 只钩第一个匹配签名的方法
                 }
             }
             hit
@@ -696,17 +690,16 @@ object AdblockFeature {
     )
 
     private fun siteComments(xp: IHookBridge, cl: ClassLoader) {
-        // 评论关键词/正则/等级/屏蔽评论区已按用户要求删除；保留 onlyAt/goods/feedback。
+    // 评论关键词/正则/等级/屏蔽评论区已删除；保留 onlyAt/goods/feedback。
         val keywords = emptySet<String>()
         val regexMode = false
         val onlyAt = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_ONLYAT, false)
-        // 按评论等级过滤已按用户要求删除。
+        // 按评论等级过滤已删除。
         val levelThreshold = 0
-        // 「屏蔽视频评论区」（哔哩漫游 He De(4)：MainListReq.getType()==1 → 空 MainListReply）
+        // 「屏蔽视频评论区」：MainListReq.getType()==1 → 空 MainListReply
         val blockComment = false
-        // 屏蔽UP主带货评论（上游 Settings.BlockCommentGoods → ReplyListBase.needRemove(goods)）
+        // 屏蔽UP主带货评论
         val goods = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_GOODS, false)
-        // 屏蔽评论氛围反馈（上游 Settings.BlockCommentFeedback → reply.qoe.type==3 清 qoe）
         val commentFeedback = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_FEEDBACK, false)
         val configured = keywords.isNotEmpty() || onlyAt || levelThreshold > 0 || goods || commentFeedback
 
@@ -731,8 +724,6 @@ object AdblockFeature {
             val getMember = runCatching { replyInfoCls.getDeclaredMethod("getMember") }.getOrNull()
             val getLevel = runCatching { memberCls.getDeclaredMethod("getLevel") }.getOrNull()
 
-            // ---- 带货评论探测（2026-10-16，对齐上游 ReplyListBase.needRemove(goods)） --------
-            // 上游读 content.urlsMap 里每个 URL 的 extra（goodsCmControl / goodsItemId /
             // goodsPrefetchedCache）与 appUrlSchema。宿主 7.4.0 上这些字段名未经 dex 证实，
             // 故**每一环都 runCatching**：拿不到就退化成「只按正文里的带货短链判定」，
             // 绝不因为反射失败而误杀（fail-open）。
@@ -770,7 +761,6 @@ object AdblockFeature {
                 return runCatching { map.values.map { probeOf(it) } }.getOrDefault(emptyList())
             }
 
-            // 屏蔽评论氛围反馈（上游 ReplyMainList.kt:50：reply.qoe.type == 3 → clearQoe()）
             fun clearFeedbackQoe(reply: Any?) {
                 if (reply == null) return
                 runCatching {
@@ -798,7 +788,7 @@ object AdblockFeature {
                 }.getOrDefault(false)
             }
 
-            // getType 判定（漫游用 int 1；proto3 下 getTypeValue 更稳，getType 枚举 ordinal 兜底）
+            // getType 判定：proto3 下优先 getTypeValue，getType 枚举 ordinal 兜底
             val mainReqCls = Class.forName(COMMENT_SITES[0].reqType, false, cl)
             val getType = runCatching { mainReqCls.getDeclaredMethod("getType") }.getOrNull()
             val getTypeValue = runCatching { mainReqCls.getDeclaredMethod("getTypeValue") }.getOrNull()
@@ -905,7 +895,7 @@ object AdblockFeature {
             else "(Req,MossResponseHandler) overloads unhooked; delivery path unverified (§5.1.3)")
     }
 
-    // ---- site 12：移除视频下方的获得荣誉（哔哩漫游 B 类批1，2026-10-13） ------------
+    // ---- site 12：移除视频下方的获得荣誉（2026-10-13） ------------
     // 锚点实测：ViewReply.hasHonor() 存在于 classes12（dex12_dump.txt 行 968643 起）。
     // 只钩 hasHonor —— proto3 语义下渲染层先判 has 再取 get；把 get 置 null 反而有 NPE 风险。
 
@@ -924,7 +914,7 @@ object AdblockFeature {
             reason = if (ok) "honor hidden (hasHonor -> false)" else "hasHonor() not found")
     }
 
-    // ---- site 13：屏蔽直播预约（哔哩漫游 B 类批1，2026-10-13） ----------------------
+    // ---- site 13：屏蔽直播预约（2026-10-13） ----------------------
     // 锚点实测：ViewReply.hasLiveOrderInfo() + LiveOrderInfo 在 view/v1（classes12）。
 
     private fun site13LiveOrder(xp: IHookBridge, cl: ClassLoader) {
@@ -943,19 +933,19 @@ object AdblockFeature {
     }
 
     // ---- site 18：ViewReply 扩展净化（批1，2026-10-14） -----------------------------
-    // 三维度（哔哩漫游 He.java，7.4.0 签名级复核）：
+    // 三维度：
     //   - 屏蔽评论引导：getLikeCustom().clearLikeComment() + getReplyPreface().clearBadgeType()
-    //     （He：ViewReply 上 VideoGuide 5 provider 槽；7.4.0 走 ViewReply 自身字段，反射缺失即跳过该维度）
+    //     （ViewReply 自身字段；反射缺失即跳过该维度）
     //   - 移除视频下方的分集列表：hasUgcSeason -> false（site12 同款 proto3 has+get 语义）
-    //   - 移除UP大会员标识：getOwnerExt().getVip().clearLabel()（漫游 remove_up_vip_label）
+    //   - 移除UP大会员标识：getOwnerExt().getVip().clearLabel()
 
     private fun site18ViewReplyExtras(xp: IHookBridge, cl: ClassLoader) {
         val guideOn = Prefs.bool(Prefs.K_ADBLOCK_COMMENT_GUIDE, false)
-        // 「移除视频下方的分集列表」已按用户要求删除。
+        // 「移除视频下方的分集列表」已删除。
         val seasonRaw = false
         val vipLabelRaw = Prefs.bool(Prefs.K_ADBLOCK_RM_UP_VIP_LABEL, false)
-        // 上游 He.java:379-384：分集列表与UP大会员标识都在 `hidden && 该项开关` 的门控里，
-        // 本模块照做（见 HiddenGatePolicy.GATED）。评论引导无对应上游门控证据，不联动。
+        // 分集列表与UP大会员标识都在 `hidden && 该项开关` 的门控里，
+        // 见 HiddenGatePolicy.GATED。评论引导不受此门控。
         val seasonOn = HiddenGateFeature.gate(seasonRaw)
         val vipLabelOn = HiddenGateFeature.gate(vipLabelRaw)
         val gateBlocked = buildList {
@@ -966,7 +956,7 @@ object AdblockFeature {
         if (!guideOn && !seasonOn && !vipLabelOn) {
             HookRegistry.register(F, 18, sig, resolved = true, armed = false,
                 reason = if (gateBlocked.isEmpty()) "disabled by config"
-                else "blocked by hidden gate: $gateBlocked (上游 hidden && 该项)")
+                else "blocked by hidden gate: $gateBlocked (hidden && 该项)")
             return
         }
         val done = mutableListOf<String>()
@@ -1048,7 +1038,7 @@ object AdblockFeature {
     }
 
     // ---- site 19：评论关键词搜索行内链接（批1，2026-10-14） -------------------------
-    // 哔哩漫游 He Fe(0)：reply.v1.Content.internalGetUrls 的 Map 结果里删掉
+    // reply.v1.Content.internalGetUrls 的 Map 结果里删掉
     // getAppUrlSchema().startsWith("bilibili://search?from=appcommentline_search") 的项。
     // 7.4.0 内部 Map 就是普通 Map，直接按键值前缀删（proto MapField 可变底层表）。
 
@@ -1083,7 +1073,7 @@ object AdblockFeature {
     }
 
     // ---- site 20：移除视频浮窗（批1，2026-10-14） -----------------------------------
-    // 哔哩漫游 C0308o0(27)：ViewMoss.viewProgress 之后 result.clearDm() +
+    // ViewMoss.viewProgress 之后 result.clearDm() +
     // result.getVideoGuide().clearContractCard()。7.4.0 ViewMoss.viewProgress 引用实测在
     // （dump c2/c4/c11/c13）；DmMoss(dm.v1) 7.4.0 无 → 只做 viewProgress 通道。
 
@@ -1091,10 +1081,9 @@ object AdblockFeature {
         val viewMoss = "com.bapis.bilibili.app.view.v1.ViewMoss"
         val sig = "$viewMoss#viewProgress"
         val cmdDmsRaw = Prefs.bool(Prefs.K_ADBLOCK_RM_CMD_DMS, false)
-        // 上游 He.java:379-384 + C0260li.java:46-47：浮窗净化同样在 `hidden && 该项` 门控里。
         if (!HiddenGateFeature.gate(cmdDmsRaw)) {
             HookRegistry.register(F, 20, sig, resolved = true, armed = false,
-                reason = if (cmdDmsRaw) "blocked by hidden gate: rm_cmd_dms (上游 hidden && 该项)"
+                reason = if (cmdDmsRaw) "blocked by hidden gate: rm_cmd_dms (hidden && 该项)"
                 else "disabled by config")
             return
         }
@@ -1243,7 +1232,6 @@ object AdblockFeature {
         case is Enum<*> && AdFilter.isCmName(case.name)
     }.getOrDefault(false)
 
-    /** 上游 clearLegacyVideoAds：把模型里的广告字段置 null（字段不存在则忽略）。 */
     private fun clearAdFields(detail: Any?) {
         if (detail == null) return
         for (f in listOf("cmUnderPlayer", "cms")) {

@@ -13,7 +13,7 @@ import kotlin.math.abs
  *
  * 单元测试能证明公式自洽，却证明不了「玻璃里到底显示什么」。这个测试构造一张模拟背景
  * （渐变 + 每 24px 一条细竖线当"文字笔画" + 四角色块），在 240x96 的表面上逐像素跑
- * [XmarkDockOptics.shade]，把「无透镜 / 有透镜 / 带色散」三张图写到 `build/lens-preview` 目录下的
+ * [DockOptics.shade]，把「无透镜 / 有透镜 / 带色散」三张图写到 `build/lens-preview` 目录下的
  * BMP 文件（Android 单测里没有 java.awt，所以手写 24 位 BMP；主机侧再转 PNG 看图）。
  *
  * 断言的三条性质，都是**只看数值断言看不出来、必须出图才能确认**的：
@@ -45,14 +45,14 @@ class LensRenderTest {
                 val lx = x + 0.5f
                 val ly = y + 0.5f
                 plain[y * surfaceW + x] =
-                    XmarkDockOptics.bilinear(tile, tileW, tileH, originX + lx, originY + ly)
-                lensed[y * surfaceW + x] = XmarkDockOptics.shade(
+                    DockOptics.bilinear(tile, tileW, tileH, originX + lx, originY + ly)
+                lensed[y * surfaceW + x] = DockOptics.shade(
                     tile, tileW, tileH, originX, originY, lx, ly,
                     surfaceW.toFloat(), surfaceH.toFloat(), radius,
                     refractionHeight, refractionAmount, false, 0f,
                     0f, 0f, 0f, normal,
                 )
-                fringed[y * surfaceW + x] = XmarkDockOptics.shade(
+                fringed[y * surfaceW + x] = DockOptics.shade(
                     tile, tileW, tileH, originX, originY, lx, ly,
                     surfaceW.toFloat(), surfaceH.toFloat(), radius,
                     refractionHeight, refractionAmount, false, 0.5f,
@@ -68,9 +68,9 @@ class LensRenderTest {
         val offset = FloatArray(2)
         for (y in 0 until surfaceH) {
             for (x in 0 until surfaceW) {
-                val edgeDistance = XmarkDockOptics.edgeDistanceOf(
+                val edgeDistance = DockOptics.edgeDistanceOf(
                     x + 0.5f, y + 0.5f, surfaceW.toFloat(), surfaceH.toFloat(), radius)
-                XmarkDockOptics.offset(x + 0.5f, y + 0.5f, surfaceW.toFloat(), surfaceH.toFloat(),
+                DockOptics.offset(x + 0.5f, y + 0.5f, surfaceW.toFloat(), surfaceH.toFloat(),
                     radius, refractionHeight, refractionAmount, false, offset)
                 val moved = abs(offset[0]) > 0.01f || abs(offset[1]) > 0.01f
                 if (edgeDistance >= refractionHeight) {

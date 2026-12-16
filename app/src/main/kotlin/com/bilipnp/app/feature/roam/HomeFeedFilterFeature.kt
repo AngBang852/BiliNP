@@ -26,9 +26,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 读不到就当作该维度缺失（宁漏勿误杀）。
  *
  * 纪律：
- * - 配置为空 ⇒ 零动作（[HomeFilterConfig.isConfigured]）；
- * - 过滤失败一律放行原列表（异常不落到宿主）；
- * - 只记数量（dropped/kept），不记卡片标题。
+ * 配置为空 ⇒ 零动作（[HomeFilterConfig.isConfigured]）；
+ * 过滤失败一律放行原列表（异常不落到宿主）；
+ * 只记数量（dropped/kept），不记卡片标题。
  */
 internal object HomeFeedFilterFeature {
 
@@ -221,7 +221,7 @@ internal object HomeFeedFilterFeature {
     private fun filter(src: List<*>, appContext: Context?, checkCaller: Boolean = true): List<*>? {
         if (checkCaller && isNonHomeCaller()) return null
         val ctx = appContext ?: return null
-        // 没有「过滤推荐内容」总开关：只看有没有配置（用户 2026-10-19 定案）。
+        // 没有「过滤推荐内容」总开关：只看有没有配置（-19 结论）。
         // ★ 2026-12-14 性能：read + compileRegexes 改成按代次缓存的快照。
         //   原来这里每次调用都重读 20+ 个 SP 键 + 重编正则，实测单次 13~15ms，
         //   而 getItems 是每页/每帧都会进的路径（90+51 次调用 = 2 秒纯模块开销）。
@@ -293,7 +293,7 @@ internal object HomeFeedFilterFeature {
         return out
     }
 
-    // ---- 过滤结果缓存（同一批卡反复 getItems 时不重复反射）----
+    // 过滤结果缓存（同一批卡反复 getItems 时不重复反射）----
     @Volatile private var fSrc: List<*>? = null
     @Volatile private var fOut: List<*>? = null
     @Volatile private var fGen: Long = Long.MIN_VALUE

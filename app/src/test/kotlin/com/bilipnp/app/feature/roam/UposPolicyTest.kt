@@ -10,7 +10,6 @@ import org.junit.Test
 /**
  * 批次8 C 区「UPOS / CDN」四项的纯逻辑单测（site50）。
  *
- * 覆盖三块：线路判定（`classify`）、上游两段改写语义（`replaceUpos` 对齐 `UposReplacer`、
  * `pickStable` 对齐 `PlayUrlPatch`）、以及菜单/缓存用的小工具。
  *
  * 这里全部跑在桌面 JVM 上 —— 所以 [UposPolicy] 刻意不 import `android.net.Uri`
@@ -68,14 +67,12 @@ class UposPolicyTest {
     fun `oss authority classifies as oss`() {
         assertEquals(UposPolicy.Line.OSS, UposPolicy.classify("https://oss-acc.example.com/x.m4s"))
         assertEquals(UposPolicy.Line.OSS, UposPolicy.classify("https://upos-oss.bilivideo.com/x.m4s"))
-        // 上游 `isOssUpos()` 只看 authority，所以「路径里有 oss」不算 —— 这里刻意锁住这个口径，
         // 免得以后有人按 path 放宽（放宽会让镜像线路被误判成不稳定线路）。
         assertEquals(UposPolicy.Line.MIRROR, UposPolicy.classify("https://foo.bilivideo.com/oss/x.m4s"))
     }
 
     @Test
     fun `ipv4 check rejects out of range octets`() {
-        // 256 不是合法八位组 ⇒ 不当成 IP，回落成镜像（与上游正则的宽松口径一致）
         assertEquals(UposPolicy.Line.MIRROR, UposPolicy.classify("http://256.1.1.1/x.m4s"))
         assertEquals(UposPolicy.Line.MIRROR, UposPolicy.classify("http://1.2.3/x.m4s"))
     }
@@ -122,7 +119,6 @@ class UposPolicyTest {
 
     @Test
     fun `replace upos rewrites the authority even without a query string`() {
-        // 上游 `replaceUpos` 是 `uri.buildUpon().authority(newUpos)`：换 host 不依赖查询串，
         // 所以无 query 的 URL 也必须换；`bw` 只做归一、**不新增**参数。
         val url = "https://old.bilivideo.com/a.m4s"
         val out = UposPolicy.replaceUpos(url, "upos-sz-mirrorhw.bilivideo.com")

@@ -128,7 +128,7 @@ internal object LiveRoomQnFeature {
     /**
      * 响应侧：每条 `format.codec` 只留最优一条。
      *
-     * 结构固定为 `data.playurl_info.playurl.stream[].format[].codec[]`（与上游同一路径）。
+     * 结构固定为 `data.playurl_info.playurl.stream[].format[].codec[]`（与同一路径）。
      * 任何一层缺失 ⇒ 返回 null（不改写），绝不把宿主 JSON 写坏。
      */
     private fun filterBestCodec(url: String?, text: String?): String? {

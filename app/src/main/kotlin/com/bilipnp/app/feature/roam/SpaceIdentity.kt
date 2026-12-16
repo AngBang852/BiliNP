@@ -8,9 +8,9 @@ import org.json.JSONObject
  * ## 为什么需要它
  * 9.21 的用户空间页是 `LocalAuthorSpaceActivity`，**纯 Compose 渲染**，而且实测：
  *
- * - View 树里没有 `TextView`（`findTextViewAt` 返回 null）；
- * - `decorView.createAccessibilityNodeInfo()` 拿不到语义子树；
- * - `AndroidComposeView` 的语义节点也没暴露出来（真机日志 `tv=null textLen=null`）。
+ * View 树里没有 `TextView`（`findTextViewAt` 返回 null）；
+ * `decorView.createAccessibilityNodeInfo()` 拿不到语义子树；
+ * `AndroidComposeView` 的语义节点也没暴露出来（真机日志 `tv=null textLen=null`）。
  *
  * 也就是说「按坐标取文本」这条路在这个页面上是死的。但昵称和签名**一定会经过网络**：
  * `/x/space/wbi/acc/info`（或旧版 `/x/v2/space`、`/x/web-interface/card`）的响应里
@@ -18,9 +18,9 @@ import org.json.JSONObject
  * 顺手把这两个字段记下来即可 —— 不额外发请求、不改变响应内容。
  *
  * ## 边界（如实写明）
- * - 只缓存**最近一次**看到的空间页身份，[TTL_MS] 内有效，过期即失效；
- * - 拿不到就不编：两个字段都空时 [text] 返回 null，调用方不弹框；
- * - 弹框正文是「昵称 + 空行 + 签名」两段：长按落点无法精确区分（Compose 没有可
+ * 只缓存**最近一次**看到的空间页身份，[TTL_MS] 内有效，过期即失效；
+ * 拿不到就不编：两个字段都空时 [text] 返回 null，调用方不弹框；
+ * 弹框正文是「昵称 + 空行 + 签名」两段：长按落点无法精确区分（Compose 没有可
  *   查询的节点边界），给两段让用户自己选，符合「自由复制」的语义。
  */
 internal object SpaceIdentity {

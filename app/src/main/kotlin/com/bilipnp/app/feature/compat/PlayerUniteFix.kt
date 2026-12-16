@@ -10,7 +10,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.WeakHashMap
 
 /**
- * site7：普通/充电 UGC「升级至最新版本」播放兜底（源自 上游 `PlayerUniteFix`）。
  *
  * PlayURLMoss.playView 返回 87002（版本过旧）时，用现有凭据直连
  * playerunite.v1 的 PlayViewUnite 通道拿一份可用流；试看流会装上
@@ -118,7 +117,6 @@ internal object PlayerUniteFix {
         Logger.i("compat", "player-unite fallback armed (surfaces=$surfaces)")
     }
 
-    /** 上游条件：无 videoInfo、无 playLimit、命中 87002、非下载、非青少年模式。 */
     private fun shouldFallback(reply: Any, request: Any): Boolean {
         if (CompatReflect.callMethod(reply, "hasVideoInfo") == true) return false
         if (CompatReflect.callMethod(reply, "hasPlayLimit") == true) return false
@@ -426,7 +424,6 @@ internal object PlayerUniteFix {
         return null
     }
 
-    /** unite 播放开关号 → 旧版 PlayArcConf 字段号（上游逐条映射）。 */
     internal fun mapArcConf(source: ByteArray): ByteArray {
         val result = ProtoWire.Writer()
         for (f in ProtoWire.read(source)) {

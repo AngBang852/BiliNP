@@ -9,9 +9,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 首页 feed 过滤的**真正着力点**：pegasus 解析器的 `convert(Object)` 出口（site136）。
  *
- * ## 依据：老漫游（BiliRoaming）就是这么做的
+ * ## 依据：现有实现就是这么做的
  *
- * `jadx-biliroaming\sources\biliroaming\Pd.java:506` 起，`startHook: Pegasus` 之后它对
+ *  起，`startHook: Pegasus` 之后它对
  * **两个** 解析器类的 **`convert(Object)`** 各挂了一个 `Od` 回调：
  * ```
  * D8 d8D = AbstractC0425t8.d(new Object[]{Object.class});
@@ -29,15 +29,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * .method public bridge synthetic convert(Ljava/lang/Object;)Ljava/lang/Object;
  * ```
  * 实测在位：`b0` / `c0` / `e` / `h` / `BaseListApiParser` / `TMChannelInfoParser(V2)` 等。
- * 本类对**全部**这些类挂同一个回调（老漫游是精确挑两个，但它的版本号表我们拿不到，
+ * 本类对**全部**这些类挂同一个回调（现有实现是精确挑两个，但它的版本号表我们拿不到，
  * 全挂 + 首条日志标明命中类，比赌一个更稳）。
  *
  * ## 纪律
  *
- * - 命中后返回 `null` ⇒ 该条被丢弃（宿主自己会跳过 null，与老漫游一致）；
- * - 只有配置非空（[HomeFilterConfig.isConfigured]）才判定，否则只做一次类名留痕；
- * - 异常一律放行原对象；
- * - 首条丢弃/首条命中各记一行日志，便于真机判断是哪条路在起作用。
+ * 命中后返回 `null` ⇒ 该条被丢弃；
+ * 只有配置非空（[HomeFilterConfig.isConfigured]）才判定，否则只做一次类名留痕；
+ * 异常一律放行原对象；
+ * 首条丢弃/首条命中各记一行日志，便于真机判断是哪条路在起作用。
  */
 internal object HomeFeedConvertFeature {
 
@@ -67,7 +67,7 @@ internal object HomeFeedConvertFeature {
      * 信封对象（`GeneralResponse`）就地过滤：取 `data` → 找它上面的条目 List → 逐条判定 → 移除命中项。
      *
      * 这是真机证据逼出来的形态：`b0.convert(Object)` 返回的是 `GeneralResponse`，不是条目本身，
-     * 所以「在 convert 出口按 item 判定」这个老漫游式思路必须落到信封内部的那张列表上。
+     * 所以「在 convert 出口按 item 判定」这个现有实现式思路必须落到信封内部的那张列表上。
      */
     private fun filterEnvelope(
         envelope: Any,

@@ -31,7 +31,6 @@ class BottomBarPolicyTest {
 
     @Test
     fun `upstream key names are pinned`() {
-        // 上游键名是审计取证用的，改名会让清单里的对照表失效。
         assertEquals("customize_bottom_bar", BottomBarPolicy.UPSTREAM_KEY)
         assertEquals("hided_bottom_items", BottomBarPolicy.UPSTREAM_HIDDEN_KEY)
         assertEquals("drawer", BottomBarPolicy.UPSTREAM_DRAWER_KEY)
@@ -48,7 +47,6 @@ class BottomBarPolicyTest {
         assertEquals("tabId", BottomBarPolicy.FIELD_TAB_ID)
         assertEquals("name", BottomBarPolicy.FIELD_NAME)
         assertEquals("uri", BottomBarPolicy.FIELD_URI)
-        // 与上游 Y0.java:28 同值，改这里等于改了「我的」项的判据。
         assertEquals("bilibili://user_center/mine", BottomBarPolicy.MINE_URI_PREFIX)
     }
 
@@ -105,7 +103,6 @@ class BottomBarPolicyTest {
 
     @Test
     fun `plan always keeps at least one entry`() {
-        // 上游靠设置页文案约束「至少保留一个元素」；本模块在代码里硬保证（MIN_KEEP=1）。
         // 2026-12-12：全部勾掉时留下的是「我的」（index 3）—— `isProtected` 让「我的」永不删除
         // （用户把它删掉之后模块菜单入口就没了，见 `BottomBarPolicy.isProtected` 的事故注释）。
         assertEquals(setOf(3), BottomBarPolicy.plan(bottom, setOf("首页", "动态", "热门", "我的")))
@@ -120,7 +117,6 @@ class BottomBarPolicyTest {
 
     @Test
     fun `is mine entry matches only the mine uri prefix`() {
-        // 上游 Y0.java:28 判据：uri.startsWith("bilibili://user_center/mine")。
         assertTrue(BottomBarPolicy.isMineEntry(entry("mine", "我的", "bilibili://user_center/mine")))
         assertTrue(BottomBarPolicy.isMineEntry(entry("mine", "我的", "  bilibili://user_center/mine?from=x")))
         assertFalse(BottomBarPolicy.isMineEntry(entry("home", "首页", "bilibili://home")))
@@ -154,7 +150,7 @@ class BottomBarPolicyTest {
     @Test
     fun `summary reports counts and captured names`() {
         val noCapture = BottomBarPolicy.summary("", emptyList())
-        // 空候选时必须说清两条来源与下一步（用户 2026-10-19 反馈「点不开」的文案依据）。
+        // 空候选时必须说清两条来源与下一步（-19 反馈「点不开」的文案依据）。
         assertTrue(noCapture.contains("还没读到当前底栏"))
         assertTrue(noCapture.contains(BottomBarPolicy.HOST_TAB_CACHE_FILE))
         assertTrue(noCapture.contains("先打开一次首页"))
@@ -204,7 +200,7 @@ class BottomBarPolicyTest {
 
     @Test
     fun `hide semantics are direct now - no inversion`() {
-        // 勾选=隐藏：勾中的项原样成为隐藏集，默认空集=全显示（用户 2026-10-19 定案）。
+    // 勾选=隐藏：勾中的项原样成为隐藏集，默认空集=全显示（-19 结论）。
         val entries = BottomBarPolicy.parseCandidates(realCacheJson)
         assertTrue(BottomBarPolicy.plan(entries, BottomBarPolicy.parseHidden("")).size == entries.size)
         val hidden = BottomBarPolicy.parseHidden("dynamic\n我的Bo")

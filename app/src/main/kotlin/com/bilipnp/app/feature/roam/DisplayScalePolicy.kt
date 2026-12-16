@@ -6,14 +6,14 @@ import kotlin.math.roundToInt
 /**
  * 「调整显示大小」（批次24）的纯逻辑。
  *
- * 上游 `patches/DpiPatch.java` 是**编译期注入**：
+ *  `patches/DpiPatch.java` 是**编译期注入**：
  *
  * ```java
  * @Keep
  * public static void onCronSetDisplayDensity(float density) { ... }
  * ```
  *
- * 由 ReVanced patcher 把宿主自己的「密度设置」调用点换成它。7.4.0 里没有可注入的字节码，
+ * 由 静态补丁器 把宿主自己的「密度设置」调用点换成它。7.4.0 里没有可注入的字节码，
  * 而且 `_scratch/dxq.py str "setDisplayDensity"` 只命中 classes2.dex 一条**字符串表条目**、
  * `owner` 找不到持有类 ⇒ 宿主侧不存在运行期可钩的密度设置方法。
  *
@@ -23,9 +23,9 @@ import kotlin.math.roundToInt
  * 整机（本进程内）的文本与控件尺寸会跟着变。
  *
  * **半装边界**（同时写在 [Prefs.K_ROAM_DISPLAY_SCALE] 的 KDoc 与菜单小字里）：
- * - 只改 `density` / `scaledDensity` / `densityDpi`，不动 `widthPixels`/`heightPixels`；
- * - 已经 inflate 出来、已经量过尺寸的视图不会自动重排，需要重新进入页面才看得到效果；
- * - px 硬编码尺寸不受影响（那是像素，不是 dp）。
+ * 只改 `density` / `scaledDensity` / `densityDpi`，不动 `widthPixels`/`heightPixels`；
+ * 已经 inflate 出来、已经量过尺寸的视图不会自动重排，需要重新进入页面才看得到效果；
+ * px 硬编码尺寸不受影响（那是像素，不是 dp）。
  */
 internal object DisplayScalePolicy {
 
@@ -92,7 +92,7 @@ internal object DisplayScalePolicy {
     }
 
     fun versionNote(): String =
-        "上游 DpiPatch 是编译期注入 onCronSetDisplayDensity；7.4.0 无宿主密度入口" +
+        "7.4.0 无宿主密度入口" +
             "（setDisplayDensity 只有字符串表条目）⇒ 本模块钩框架 $HOST_RESOURCES#" +
             "$METHOD_GET_DISPLAY_METRICS()，按比例改 density / scaledDensity / densityDpi。" +
             "半装：不重排已 inflate 的视图，不动 px 硬编码。"

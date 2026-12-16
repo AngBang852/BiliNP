@@ -12,26 +12,26 @@ import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 哔哩漫游 lite 装配…
+ * 漫游功能装配…
  *
  * ⚠️ 2026-12-12 编码事故留痕：本文件部分 KDoc 曾在非 UTF-8 编辑中被破坏，
  * 损坏字节已按字节清理成「…」标记（原文**不可恢复**，勿按省略号处补写技术结论）。
  * 代码逻辑不受影响；实现语义以 `docs/技术方案.md` 与各 feature 自身的 KDoc 为准。
  *
  * 已落地：
- * - 设置层：[RoamSettings] 8 开关（默认关）+ 红线回归测试…
- * - 行为…site1…*抑制直播间自动小…* —…DexKit 字符串锚…
+ * 设置层：[RoamSettings] 8 开关（默认关）+ 红线回归测试…
+ * 行为…site1…*抑制直播间自动小…* —…DexKit 字符串锚…
  *   `"live_float_window_is_open"` + `"bundle_key_player_params_controller_enable_live_window_play"`
- *   （上游 `LiveRoomSetFloatWindowFingerprint` 语义；两串已实测存在…
+ *   （ `LiveRoomSetFloatWindowFingerprint` 语义；两串已实测存在…
  *   7.4.0 …classes.dex / classes16 / classes17），命中 `(Z)V` 设定方法后，
- *   开关开启时把入参强制改…false（等价于上游"跳过调用"）…
+ *   开关开启时把入参强制改…false（等价于"跳过调用"）…
  *
  * 批次7（2026-10-15，2026-12-03 合并）：`roam.comment_copy_enhance`（长按自由复制）
- * 落地为 [CopyGuardFeature]（site27..29）——上游锚点在 7.4.0 全不可用，故等价重建为
+ * 落地为 [CopyGuardFeature]（site27..29）——锚点在 7.4.0 全不可用，故等价重建为
  * 框架级剪贴板汇聚点 + 调用栈分类；开关开启时吞掉原写入并弹自由复制框。
  *
  * 批次8…026-10-15）：`playback_speed` …*应用半边**落地…[PlaybackSpeedFeature]
- * （site7）—…上游 `DefaultPlaybackSpeedPatch` 的插桩点…onPrepared 里那…`(F)V`
+ * （site7）—… `DefaultPlaybackSpeedPatch` 的插桩点…onPrepared 里那…`(F)V`
  * 调用….4.0 对应 `r0.u8`（onPrepared）与 `r0.b(F)V`（更新倍速），用一次性标志把
  * 语义收敛到同一条路径；取证…[PlaybackSpeedPolicy]…
  *
@@ -45,7 +45,7 @@ object RoamFeature {
 
     private const val F = HookRegistry.FEATURE_ROAM
 
-    /** live_float …?DexKit 字符串锚点（上游指纹同源…?.4.0 字节级命中）…?*/
+    /** live_float …?DexKit 字符串锚点（指纹同源…?.4.0 字节级命中）…?*/
     private const val ANCHOR_LIVE_FLOAT_FLAG = "live_float_window_is_open"
     private const val ANCHOR_LIVE_FLOAT_KEY =
         "bundle_key_player_params_controller_enable_live_window_play"
@@ -125,7 +125,7 @@ object RoamFeature {
                     // ★ 2026-12-14 性能：按代次缓存的快照（原来每次重读 20+ SP 键 + 重编正则）。
                     val snapshot = HomeFilterConfig.readCached(appContext)
                     val config = snapshot.config
-                    // 2026-10-19 用户定案：过滤推荐内…*没有总开…*，生效与否只看有没有配置…
+                    // 2026-10-19 过滤推荐内…*没有总开…*，生效与否只看有没有配置…
                     if (!enabled() || !HomeFilterConfig.isConfigured(config)) {
                         return@intercept chain.proceed()
                     }
@@ -197,9 +197,9 @@ object RoamFeature {
     }
 
     /**
-     * 关注页过滤（2026-10-22 按用户定案重写：**只留两项** —…按类型、按关键词）…
+     * 关注页过滤（2026-10-22 重写：**只留两项** —…按类型、按关键词）…
      *
-     * 上游依据（`patches/protobuf/hooks/DynListBase.kt#getToRemoveIdxList`）：
+     * 依据（`patches/protobuf/hooks/DynListBase.kt#getToRemoveIdxList`）：
      * ```kotlin
      * val cardType = item.cardTypeValue
      * if (typeArray.isNotEmpty() && typeArray.contains(cardType)) { idxList.add(idx); continue }
@@ -211,10 +211,10 @@ object RoamFeature {
      * ```
      *
      * 本模块：
-     * - 判定值域…[DynFilterPolicy]（类…= `cardTypeValue` 数字；关键词 = 正文/转发说明文本）；
-     * - 落点 **两条回包**：`DynamicMoss.dynAll(DynAllReq)` …`DynamicMoss.dynVideo(DynVideoReq)`
+     * 判定值域…[DynFilterPolicy]（类…= `cardTypeValue` 数字；关键词 = 正文/转发说明文本）；
+     * 落点 **两条回包**：`DynamicMoss.dynAll(DynAllReq)` …`DynamicMoss.dynVideo(DynVideoReq)`
      *   （上…`DynAll.kt` / `DynVideo.kt` 正是分别挂这两处）；
-     * - 红线：新建列表（[ProtoListFilter]）；判定失败不过滤；两项配置全空 = 零动作…
+     * 红线：新建列表（[ProtoListFilter]）；判定失败不过滤；两项配置全空 = 零动作…
      */
     /** 入口先行模式只装动态页过滤（不装其它漫游功能）。 */
     internal fun installDynFilterOnly(xp: IHookBridge, cl: ClassLoader) {
@@ -238,10 +238,10 @@ object RoamFeature {
      * `DmPlayerPolicyTest` 守护，删了会连带删掉锚点值证据。
      *
      * **刻意保留的"看似字幕相关"文件**：
-     * - `SubtitleStylePolicy.kt` —— 它的 `parseColor` / `formatColor` / `hsvToHex`
+     * `SubtitleStylePolicy.kt` —— 它的 `parseColor` / `formatColor` / `hsvToHex`
      *   被 `AppearanceScreen` / `ColorWheelDialog` / `UiRenderer` 复用（外观系统的色盘），
      *   不是字幕专用；
-     * - `DynFilterPolicy.kt` —— 仍被 `RangeRowDecorator` 与 `shouldDropDyn` 引用。
+     * `DynFilterPolicy.kt` —— 仍被 `RangeRowDecorator` 与 `shouldDropDyn` 引用。
      *
      * 回退：`docs/回退/20261204-清理下线功能/`（47 个文件，`main__` / `test__` 前缀）。
      */
@@ -265,7 +265,7 @@ object RoamFeature {
 
     private fun installDynFilter(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.dyn_filter(dynAll+dynVideo)"
-        // ★★ 2026-12-03 用户定案：动态页六项过滤（类型/关键词/时长/播放/评论/点赞）**已整块删除**，
+        // ★★ 2026-12-03 动态页六项过滤（类型/关键词/时长/播放/评论/点赞）**已整块删除**，
         //   菜单里只剩「移除 up主的推荐」（见 `DynamicMenu.kt` 类注释；`PAGE_DYN_TYPES` /
         //   `PAGE_DYN_KEYWORD` 两个页面已无导航入口，属孤儿分派）。
         //   ⇒ 下面这些值**故意**保持为空，它们是"下线状态"，不是漏接线。
@@ -276,7 +276,7 @@ object RoamFeature {
         val types = emptySet<Int>()
         val typesEnabled = false
         // 「按关键词过滤」四组（内容 / UP主名 / UID / 话题），…[DynFilterPolicy.KeywordRules]…
-        // 四组各自有开关（2026-10-22 用户：子…4 项都要有开关）——关掉的组不参与过滤…
+        // 四组各自有开关（2026-10-22 子…4 项都要有开关）——关掉的组不参与过滤…
         // 读配置的小工具：下线状态下**没有调用点**（恢复过滤时用它，免得重写四组拼接）。
         @Suppress("unused")
         fun group(enabledKey: String, dataKey: String): Set<String> =
@@ -710,8 +710,8 @@ object RoamFeature {
      * 取用于区间判定的四个数值（顺序…[DynFilterPolicy.RANGE_KEYS] 一致）…*时长(… / 播放…/ 评论…/ 点赞…*…
      *
      * 来源（classes11 实测访问器）…
-     * - 时长、播放量在投稿卡 `moduleDynamic.dynArchive`（`MdlDynArchive#getDuration`(J) / `#getView`(I)）；
-     * - 评论数在 `moduleStat.reply`（`ModuleStat#getReply`(J)）；点赞数在 `moduleStat.like`（`getLike`(J)）…
+     * 时长、播放量在投稿卡 `moduleDynamic.dynArchive`（`MdlDynArchive#getDuration`(J) / `#getView`(I)）；
+     * 评论数在 `moduleStat.reply`（`ModuleStat#getReply`(J)）；点赞数在 `moduleStat.like`（`getLike`(J)）…
      * 取不到的…null —…判定侧对 null 一律「不参与」（宁漏勿误杀）…
      */
     private fun dynFacts(item: Any): List<Long?> {
@@ -837,7 +837,7 @@ object RoamFeature {
 
     /**
      * 话题名（`modulesList` …`moduleTopic.name` 的第一个非空值）；取不到返回 null…
-     * 上游：`modulesList.firstNotNullOfOrNull { if (it.hasModuleTopic()) it.moduleTopic.name else null }`…
+     * `modulesList.firstNotNullOfOrNull { if (it.hasModuleTopic()) it.moduleTopic.name else null }`…
      */
     private fun dynTopic(item: Any): String? = runCatching {
         val modules = item.javaClass.getMethod("getModulesList").invoke(item) as? List<*>
@@ -861,9 +861,9 @@ object RoamFeature {
      * `PopularMoss.list(PopularResultReq) -> PopularReply`（同步重载，classes12
      * dump 实测；items 元素…`app.card.v1.Card`）。按 `roam.hot.items` 配置
      * 过滤 `Card.getItemCase()` …ItemCase 名：
-     * - `topbar` …`POPULAR_TOP_ENTRANCE`（热门顶栏）
-     * - `topic`  …`HOT_TOPIC`（热门话题）
-     * - `follow` …`RCMD_ONE_ITEM`（推荐关注单…—…卡型对应关系为静态推断，
+     * `topbar` …`POPULAR_TOP_ENTRANCE`（热门顶栏）
+     * `topic`  …`HOT_TOPIC`（热门话题）
+     * `follow` …`RCMD_ONE_ITEM`（推荐关注单…—…卡型对应关系为静态推断，
      *   真机日志待验；判错的影响是多…漏滤一张卡，不崩溃…
      * 异步 (Req, MossResponseHandler) 递回路径未验，先不钩（同 site8/site17 纪律）…
      * 红线：新建列表（[ProtoListFilter]）；枚举读取失败一律不过滤；配置空 = 零动作…
@@ -959,7 +959,7 @@ object RoamFeature {
                     .setId(HookRegistry.makeId(F, 1, sig))
                     .intercept { chain ->
                         if (enabled() && toggleEnabled(RoamToggle.LIVE_FLOAT)) {
-                            // 强制 false = 上游"跳过开启小窗调…的运行时等价
+                            // 强制 false = "跳过开启小窗调…的运行时等价
                             chain.proceed(arrayOf(false))
                         } else {
                             chain.proceed()
@@ -980,7 +980,7 @@ object RoamFeature {
     /**
      * playback_speed「记忆」半边：3 个字符串锚点….4.0 字节级命中：
      * choose-speed / option-more …classes4/classes10；full-more …classes4）…
-     * 命中 `(F)V` 方法（用户选定速度），after 读取入参并以 raw-bits Long …SP…
+     * 命中 `(F)V` 方法（速度），after 读取入参并以 raw-bits Long …SP…
      * `MenuService$createSpeed$1` + `theseus-united` 锚点…7.4.0 不存在（实测），
      * 对应路径如实 MISSED…
      */

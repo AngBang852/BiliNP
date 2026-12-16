@@ -14,7 +14,7 @@ import org.junit.Test
  */
 class DownloadThreadPolicyTest {
 
-    // 区间与合法性：上游数字选择器是 1..64，本模块照抄
+    // 区间与合法性：数字选择器范围 1..64。
     @Test
     fun `range matches upstream picker`() {
         assertEquals(1, DownloadThreadPolicy.MIN_COUNT)

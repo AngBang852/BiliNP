@@ -140,7 +140,7 @@ object PlayerHook {
                 }.map { it.name }
                 Logger.i("sponsor", "state class no-arg numeric methods(${all.size}): ${all.joinToString(",")}")
             }
-            // ★★ 2026-11-01 修（用户：「显示了标记但没有跳过」）：
+            // ★★ 2026-11-01 修：
             //   真机 dump 证明 `r0` 里 **`getCurrentPosition` 是存在的**，
             //   只是它返回 **`int`**，而这里的过滤只认 `long` ⇒ 一开始就被跳过了。
             //   现在 int / long / Integer / Long 四种都收，取值时统一转 Long。

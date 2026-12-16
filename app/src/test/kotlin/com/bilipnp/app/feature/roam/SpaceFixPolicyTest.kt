@@ -12,16 +12,14 @@ import org.junit.Test
 /**
  * 「修复UP主空间」的纯逻辑单测（批次22）。
  *
- * 上游落点：`patches/okhttp/hooks/Space.kt:41-47`（`!respOk && Settings.FixSpace()` 分支）
- * + `api/BiliRoamingApi.kt:567-591 getSpace(mid)`（用公开账号卡
- * `https://account.bilibili.com/api/member/getCardByMid?mid=` 重建空间 JSON）。
+ * 规则：公开账号卡接口 `https://account.bilibili.com/api/member/getCardByMid?mid=` 重建空间 JSON。
  *
  * 宿主锚点（dxq.py，2026-10-17）：`/x/v2/space` 34 hit、`hidden_attribute` 1 hit（classes14.dex）。
  * ★ 该卡片接口不需要签名，所以本项与 `AppSigner` 无关。
  */
 class SpaceFixPolicyTest {
 
-    /** 账号卡接口的响应形状：`card` 在**顶层**（上游 `BiliRoamingApi.kt:568-572` 逐字如此）。 */
+    /** 账号卡接口的响应形状：`card` 在**顶层**。 */
     private val cardJson = """
         {"code":0,"card":{
           "mid":"42","name":"示例UP","sex":"男","rank":"10000","face":"http://example/face.jpg",
@@ -88,7 +86,6 @@ class SpaceFixPolicyTest {
         assertFalse(SpaceFixPolicy.shouldFix("""{"code":0,"data":{}}"""))
         assertTrue(SpaceFixPolicy.shouldFix("""{"code":-404,"message":"啥都木有"}"""))
         assertTrue(SpaceFixPolicy.shouldFix("""{"code":-352}"""))
-        // 解析失败 / null：上游同样会走重建分支
         assertTrue(SpaceFixPolicy.shouldFix("not json at all"))
         assertTrue(SpaceFixPolicy.shouldFix(null))
     }

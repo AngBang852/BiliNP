@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * 装钩引擎与原 Zygisk 模式完全一致（LSPlant + [ArtHookBridge] + [ZygiskHookBridge]），
  * 所以业务代码零改动。区别：本模式下模块类与宿主类在同一个 ClassLoader 里（与 LSPosed
- * 的 parent-first 查找顺序语义一致），不再需要额外的宿主 ClassLoader 钩子。
+ * parent-first 查找顺序语义一致），不再需要额外的宿主 ClassLoader 钩子。
  */
 object PatchRuntime {
 

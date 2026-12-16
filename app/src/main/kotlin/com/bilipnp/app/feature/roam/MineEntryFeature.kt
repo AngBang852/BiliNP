@@ -12,13 +12,13 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 把**模块自己的 drawable** 注入宿主 Resources，拿到真实资源 id —— 老漫游同款（`Tj.java:50`）：
+ * 把**模块自己的 drawable** 注入宿主 Resources，拿到真实资源 id —— 现有实现同款（`Tj.java:50`）：
  * ```
  * AssetManager assets = context.getResources().getAssets();
  * XposedHelpers.callMethod(assets, "addAssetPath", moduleApkPath);
  * ```
  * 拿到 id 后交给宿主控件自己画：不落盘、不走 `file://`、不自行着色，
- * 观感与宿主原生图标完全一致（用户要的「正常图标模式」）。
+ * 观感与宿主原生图标完全一致。
  *
  * 模块 APK 路径：宿主进程里 `PackageManager`（模块在 user 150）、`/data/app`（SELinux）、
  * `codeSource`（框架 dex 注入，为 null）三条都拿不到 ⇒ 改成**从自己 ClassLoader 的 dexElements 里取**：
@@ -72,15 +72,15 @@ internal object ModuleRes {
 /**
  * 「我的」页的模块入口（站点 138）—— **用用户提供的图标**，菜单本身不动。
  *
- * ## 形态（老漫游同款入口 + 现有菜单）
+ * ## 形态
  *
- * 老漫游帮助文案（`jadx-biliroaming\resources\res\values\strings.xml` 的 `_0x230700a2`）：
- * > 进入【我的】页面，就能看到【哔哩漫游设置】
+ 
+ *
  *
  * ⇒ 入口 = 「我的」页里一条「哔哩NP」条目，点它进模块菜单（由前台 Activity 打开模块网页，
  * 该链路早先已真机验证可用）。菜单结构不做任何改动。
  *
- * ## 图标（用户给的透明图标，用户 2026-10-21：我给图标了，就用它）
+ * ## 图标（用户给的透明图标，-21：我给图标了，就用它）
  *
  * 宿主渲染链路（`mine/holder/f#p2`）：
  * ```
@@ -220,7 +220,7 @@ internal object MineEntryFeature {
     private val notifyGuard = AtomicBoolean(false)
 
     /**
-     * **入口自愈的重试时刻**（2026-11-11 用户：「模块入口有时不出现需要换页面才出现」）。
+     * **入口自愈的重试时刻**。
      *
      * 首屏 `M0` 常常早于适配器 attach / 早于数据落进 `b`，一次性 notify 未必赶上这一帧；
      * 这里在 0 / 150 / 400 / 900 / 1800ms 各查一次，缺了就补、补了就 notify，
@@ -781,7 +781,7 @@ internal object MineEntryFeature {
         Logger.w("roam", "mine_entry v2 clone err=" + it.javaClass.simpleName + ":" + it.message)
     }.getOrNull()
 
-    // ---- 图标数据 --------------------------------------------------------------
+    // 图标数据 --------------------------------------------------------------
 
     private fun iconBytes(): ByteArray? = runCatching {
         android.util.Base64.decode(ENTRY_ICON_B64, android.util.Base64.DEFAULT)
@@ -917,7 +917,7 @@ internal object MineEntryFeature {
         return armed
     }
 
-    // ---- 点击 ------------------------------------------------------------------
+    // 点击 ------------------------------------------------------------------
 
     /** 点击：`mine.holder.a#onClick(View)`（两种样式的 holder 都 super 到这里，真机确证命中）。 */
     private fun hookClick(xp: IHookBridge, cl: ClassLoader): Boolean {
@@ -949,7 +949,7 @@ internal object MineEntryFeature {
         }.getOrElse { false }
     }
 
-    // ---- 插入 ------------------------------------------------------------------
+    // 插入 ------------------------------------------------------------------
 
     /** 列表样式：解析出口那份 `MenuGroup.itemList`（调用点见 `JsonHookFeature` 的 `ACCOUNT_MINE`）。 */
     @Suppress("UNCHECKED_CAST")
@@ -978,10 +978,10 @@ internal object MineEntryFeature {
                     // 真机诊断（2026-10-21）：只插 `MenuGroup.itemList` 时 `oursInAdapter=0` ——
                     // 说明宫格渲染的是**另一份** section（宿主把数据转成了自己的视图模型），
                     // 所以宫格这条必须往适配器入参里插；两处各自按 list 内容去重，不会叠加。
-                    // ★ 2026-10-21 根因（用户「还是 3 个入口」）：`M0(List, MenuGroup)` 是**每个 section
+                    // ★ 2026-10-21 根因：`M0(List, MenuGroup)` 是**每个 section
                     //   各调用一次**（`holder/t` 为每个分组建一个适配器），早先在这里无条件插 ⇒ 三个宫格
                     //   分组各插一条 = 3 个入口。现在只对「更多服务」那个 section 插。
-                    // ★ 2026-10-21 第二个真机问题（用户：「离线缓存旁多个模块入口，图标文字挤在一起、
+                    // ★ 2026-10-21 第二个真机问题（「离线缓存旁多个模块入口，图标文字挤在一起、
                     //   文字显示不出来」）：早先这里写的是 `sectionTitle == null || sectionTitle == 更多服务`，
                     //   那条 **null 兜底**会把入口也插进「我的」页顶部的快捷入口分区（离线缓存那一排，3 条），
                     //   把那排挤到 4 条、文字全部渲染不出来。真机日志可对号：
@@ -1022,7 +1022,7 @@ internal object MineEntryFeature {
                         }
                     }
                     val r = chain.proceed()
-                    // ★ 2026-10-29：入口必须**一直可见**（用户：「不能出现有时没有有时有的情况」）。
+                    // ★ 2026-10-29：入口必须**一直可见**。
                     //   `M0` 的入参列表不等于适配器真正渲染的 `b`（宿主自己 addAll；分区被合并时
                     //   入参还会被清空），所以 proceed 之后再看一次 `b`，缺了就补。
                     if (sectionTitle == MORE_SERVICES_TITLE) {
@@ -1030,13 +1030,12 @@ internal object MineEntryFeature {
                         // 2026-11-11：首屏时序兜底 —— 见 scheduleSelfHeal 的 KDoc
                         runCatching { scheduleSelfHeal(chain.thisObject) }
                     }
-                    // ★ 2026-10-22 用户：「启动 b 站进我的页，模块入口和设置项不见，必须切换页面才会出现」。
                     //   根因：`M0` 注入发生在适配器已经开始**测量/布局**之后，宿主这一帧用的是旧列表；
                     //   要等下一次 relayout（切页 / 滚动）才重新读 ⇒ 首屏缺条目。
                     //   这里在 proceed 之后主动通知适配器数据变了，让宿主立刻重排。
                     if (injectedNow && notifyGuard.compareAndSet(false, true)) {
                         // 投到主线程下一帧：此刻 RecyclerView 可能正处在 layout 中，
-                        // 同步 notifyDataSetChanged 会触发 IllegalStateException("Cannot call this method 
+                        // 同步 notifyDataSetChanged 会触发 IllegalStateException("Cannot call this method
                         // while RecyclerView is computing a layout")。
                         runCatching {
                             val adapter = chain.thisObject
@@ -1069,7 +1068,7 @@ internal object MineEntryFeature {
      *
      * 目的：找出「我的服务」（宿主真宫格：图标在上、文字在下、无箭头）与「更多服务」
      * （行式：小图标 + 单行文字 + `>`）在数据上到底差哪个字段 —— `style` 只决定 GridLayoutManager
-     * 的列数，视图类型由别的字段决定。每类分区只打一次，避免刷屏。
+     * 列数，视图类型由别的字段决定。每类分区只打一次，避免刷屏。
      */
     private fun dumpSection(group: Any?, title: String?, items: List<*>?) {
         val key = title ?: "null"
@@ -1124,7 +1123,7 @@ internal object MineEntryFeature {
 
     private fun injectInto(items: MutableList<Any?>, from: String): Boolean {
         if (items.any { isOurs(it) }) return false
-        // ★ 2026-10-21 用户「有两个入口」：`M0` 每个 section 调一次；两个 section 都命中判定 ⇒ 两条。
+        // `M0` 每个 section 调一次；两个 section 都命中判定 ⇒ 两条。
         // 每套样式各插一次（宫格与列表读的是两份不同 List），但**总条目数仍为 1**：
         // 用「列表引用 → 已插过」的记忆代替全局一次性标记（2026-10-21 真机：全局标记把宫格也挡掉了，
         // 出现「列表有、宫格没有」）。
@@ -1134,7 +1133,7 @@ internal object MineEntryFeature {
         //   时第一次就把这个单例登记成"已插过"，之后所有空分区全被跳过 ⇒ 永远插不进去。
         //   改为「按列表内容判断是否已含我们的条目」（上面那行 `items.any { isOurs(it) }` 已经是
         //   这个语义），不再需要按对象身份的记忆 —— 空列表本来就没有内容可去重。
-        // ★★ 2026-10-21 用户第二轮：「按钮模式下，更多服务下面那些项目的图标还是小图标，文字挤成省略号
+        // ★★ 第二轮：「按钮模式下，更多服务下面那些项目的图标还是小图标，文字挤成省略号
         //   没在图标下方，> 号还在」——根因（`holder/b` 反编译 classes9.dex 确证）：
         //   ```
         //   public static int d = 1;   // 宫格
@@ -1146,7 +1145,7 @@ internal object MineEntryFeature {
         //   ```
         //   我们 `newItem()` 出来的条目 `type` 是默认值 0 ⇒ 必然走**行式** holder.c，
         //   所以在四列宫格里就成了「小图标 + 挤成省略号的文字 + 箭头」。
-        //   ⇒ 照抄**同分区兄弟条目**的 `type`（不写死 1：列表样式下宿主给的值不一样）。
+        //   ⇒ 沿用**同分区兄弟条目**的 `type`（不写死 1：列表样式下宿主给的值不一样）。
         val sibling = items.firstOrNull { it != null && !isOurs(it) }
         val siblingType = readField(sibling, "type")
         val item = newItem(items) ?: return false
@@ -1161,7 +1160,6 @@ internal object MineEntryFeature {
         // 图标**给一份真实地址**（见 [entryIconFileUrl]）：空 icon 在宫格分支下会把整个分区渲染弄塌。
         // 观感仍由 [hookIconBind] 的兜底 setImageDrawable 保证（两处都是同一张图）。
         set(item, "icon", appContext?.let { entryIconFileUrl(it) } ?: "")
-        // ★ 2026-10-21 用户：「模块入口插在设置下面后面不要在前面了」。
         //   定位宿主「设置」那一行，插到它**后面**；找不到「设置」就追加到末尾
         //   （不退回 index 0 —— 那样又变成排在频道中心前面了）。
         val at = insertionIndex(items)
@@ -1181,7 +1179,6 @@ internal object MineEntryFeature {
     /**
      * 入口该插在第几位（纯逻辑，单测守护）。
      *
-     * 用户 2026-10-21：「模块入口插在设置下面后面不要在前面了」——
      * 找标题逐字等于 [HOST_SETTINGS_TITLE] 的那一行，插在它**之后**；
      * 该分区没有「设置」时追加到末尾（保持「排在最后」的语义，不回落到 index 0）。
      */
@@ -1215,12 +1212,12 @@ internal object MineEntryFeature {
         return null
     }
 
-    // ---- 杂项 ------------------------------------------------------------------
+    // 杂项 ------------------------------------------------------------------
 
     /**
      * 入口必须**一直在**：在 `M0` 返回后检查适配器真正渲染用的列表（字段 `b`），缺了就补。
      *
-     * ★ 2026-10-29 用户：「能启动 B 站后入口不可见，切换一下页面才出现。怎么样才能一直可见？
+     * ★ 2026-10-29 「能启动 B 站后入口不可见，切换一下页面才出现。怎么样才能一直可见？
      *   不能出现有时没有有时有的情况，只要模块启用了就要一直显示」。
      *
      * 根因（真机日志可对号）：`M0(List, MenuGroup)` 的入参列表**不是**适配器最终渲染的那份 ——
@@ -1240,7 +1237,6 @@ internal object MineEntryFeature {
         //   所以入口要补到**当前可见的那个网格**（`MinePurifyFeature.currentGridItems()`），
         //   而不是这个已经空掉的分区。
         //
-        // ★ 2026-11-11 用户：「模块入口有时不出现需要换页面才出现」——
         //   `currentGridItems()` 依赖 `lastVisibleAdapter`，**首帧还没 bind 过任何可见分区时它是 null**，
         //   于是这里直接 return false、什么也不做 ⇒ 首屏没有入口，切页重绑才补上。
         //   兜底：拿不到「可见网格」就用**这个适配器自己的 `b`**（`M0` 的 thisObject 就是它）。
@@ -1293,7 +1289,7 @@ internal object MineEntryFeature {
     }
 
     /**
-     * **入口自愈**（2026-11-11 用户：「模块入口有时不出现需要换页面才出现」）。
+     * **入口自愈**。
      *
      * 现状：入口在 `M0` 里插进分区 `itemList` + 入参 + 适配器 `b`（[ensureInAdapter]）。
      * 但首屏时序很刁钻 —— `M0` 可能发生在
@@ -1370,7 +1366,6 @@ internal object MineEntryFeature {
     /**
      * 拿一个**能弹 Dialog 的 Context**。
      *
-     * ★ 2026-10-29 用户：「点哔哩NP怎么会先跳转 B 站设置页再出现模块设置页？」
      *
      * 根因：这里原来先试 `holder.getClass().getMethod("getContext")` —— 但
      * `RecyclerView.ViewHolder` **没有** `getContext()`（那是 `View` 的方法），反射必然失败，

@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
  * 用自绘 View 而不是 `android.widget.Switch`：系统 Switch 在国产 ROM 上会被主题改得面目全非
  * （Samsung / OPPO 都会换掉 thumb 与 track），而且尺寸固定 52×32 无法对齐 Xmark 的 42×24。
  */
-internal class XmarkSwitch(
+internal class UiSwitch(
     ctx: Context,
     checked: Boolean,
     private val onChange: (Boolean) -> Unit,
@@ -118,7 +118,7 @@ internal class XmarkSwitch(
 
         // 轨道：关闭 35% 蓝灰，开启 --ok 绿
         val offColor = 0x59788C9F
-        val onColor = XmarkTheme.ok(context)
+        val onColor = UiTokens.ok(context)
         track.color = blendColor(offColor, onColor, progress)
         canvas.drawRoundRect(rect, r, r, track)
         // `border:1px solid rgba(255,255,255,.5)`

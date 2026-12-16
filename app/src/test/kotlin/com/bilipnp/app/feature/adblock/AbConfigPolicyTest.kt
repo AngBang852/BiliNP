@@ -12,10 +12,8 @@ import org.junit.Test
  *
  * 这一批测试盯三件事：
  *
- * 1. **键名逐字对齐上游**（`ff.` / `ijkplayer.` 前缀抄错一个字符 = 覆盖永不命中，
  *    而宿主不会报错，真机上表现为「开关开了但没效果」这种最难查的故障）；
  * 2. **覆盖表只含开启项**（未开启的键不出现在表里 ⇒ 不干预宿主）；
- * 3. **P2P 一键三键的目标值方向相反**（AB 族 true / ijk 族 false，上游逐字），
  *    这是最容易在重构里被「顺手统一」掉的地方。
  */
 class AbConfigPolicyTest {
@@ -47,7 +45,6 @@ class AbConfigPolicyTest {
         }
     }
 
-    // ---- AB 键字面量（逐字抄上游）----------------------------------------------
 
     @Test
     fun `ab key literals match upstream verbatim`() {
@@ -59,7 +56,6 @@ class AbConfigPolicyTest {
         assertEquals("ijkplayer.p2p_hot_push", AbConfigPolicy.KEY_P2P_HOT_PUSH)
         assertEquals("ijkplayer.p2p_upload", AbConfigPolicy.KEY_P2P_UPLOAD)
         assertEquals("ijkplayer.p2p_download", AbConfigPolicy.KEY_P2P_DOWNLOAD)
-        // 不在上游表里、但 7.4.0 真正在用的键（证据见 KDoc）
         assertEquals("ff_image_avif_disable", AbConfigPolicy.KEY_IMAGE_AVIF_DISABLE)
     }
 
@@ -90,7 +86,6 @@ class AbConfigPolicyTest {
 
     @Test
     fun `p2p switch flips three keys in opposite directions`() {
-        // 上游逐字：AB 族置 true、ijk 族置 false。统一方向会「关掉 p2p 却让直播 p2p 保持开启」。
         val out = AbConfigPolicy.overrides(AbConfigPolicy.Switches.ALL_OFF.copy(disableP2pUpload = true))
         assertEquals(
             mapOf(
@@ -104,7 +99,6 @@ class AbConfigPolicyTest {
 
     @Test
     fun `prefer stable cdn switch only disables p2p download`() {
-        // 上游 Settings.kt:42 + ConfigPatch.kt:63：这条挂在已有的「优选稳定CDN」开关上，
         // 不在菜单上新增条目（线路层在 UposFeature，这里只是缺的那一半）。
         val out = AbConfigPolicy.overrides(AbConfigPolicy.Switches.ALL_OFF.copy(preferStableCdn = true))
         assertEquals(mapOf(AbConfigPolicy.KEY_P2P_DOWNLOAD to false), out)
@@ -112,7 +106,6 @@ class AbConfigPolicyTest {
 
     @Test
     fun `disable avif switch also writes the 7_4_0 key`() {
-        // 上游那两个键在 7.4.0 的 dex 里连字面量都不存在（原始字节搜索 0 命中），宿主真正读的是
         // ff_image_avif_disable（classes3.dex，引用者 Lcom/bilibili/lib/image2/fresco/format/a;->a()Z）。
         // 少了这一条，「禁用AVIF图像格式」在真机上就是开了没效果。
         val out = AbConfigPolicy.overrides(AbConfigPolicy.Switches.ALL_OFF.copy(disableAvif = true))
@@ -151,7 +144,6 @@ class AbConfigPolicyTest {
     fun `type gate passes through when defValue is not a Boolean`() {
         val overrides = AbConfigPolicy.overrides(AbConfigPolicy.Switches.ALL_OFF.copy(forceOldFav = true))
         // 同一个键被按 String / Long / null 读取时【绝不】返回 Boolean：
-        // 上游是无条件返回定值，那会把 ClassCastException 打进宿主逻辑。
         for (defValue in listOf<Any?>(null, 1L, "yes", 1.5, listOf("x"))) {
             assertNull(
                 "defValue=$defValue",

@@ -12,7 +12,7 @@ import java.util.zip.ZipFile
  *     libbilipnp_patch.so（补丁模式 JNI 入口）。
  *
  * 好处：不需要单独的 assets/runtime.dex 构建步骤 —— 模块装的是什么版本，打进去的就是什么版本
- * （「所见即所得」；SBPlus 曾因缓存旧 runtime.dex 踩过「改了代码打出来还是旧行为」的坑）。
+ * （「所见即所得」；避免缓存旧 runtime.dex 导致「改了代码打出来还是旧行为」）。
  */
 object PatchAssets {
 

@@ -5,18 +5,18 @@ import com.bilipnp.app.core.config.Prefs
 /**
  * 「禁止自动订阅合集」的纯逻辑（批次28）。
  *
- * 上游 `patches/SettingsTransfer.kt` 是编译期注入：
+ *  `patches/SettingsTransfer.kt` 是编译期注入：
  * `fun shouldAutoSubscribe(original: Boolean): Boolean = if (Settings.DisableAutoSubscribe()) false else original`，
  * 由 patcher 把宿主"收藏时是否自动订阅合集"的判定切成这个空桩。
  *
  * 7.4.0 没有这个静态调用的运行期落点（`str "shouldAutoSubscribe"` 0 hit），
  * 但**收藏请求本身**在运行期可见：`POST /x/v2/fav/video/add`（classes6.dex 有该字符串），
  * 请求体是 `application/x-www-form-urlencoded`，其中 `subscribe=1` 就是"顺带订阅"。
- * 因此本模块改在请求侧把该字段改成 `0`，语义等价于上游"判定为 false"。
+ * 因此本模块改在请求侧把该字段改成 `0`，语义等价于"判定为 false"。
  *
  * 半装边界（如实写进 [versionNote]）：
- * - 只拦视频收藏这一条请求；合集页/追番订阅等其它入口不拦；
- * - 只认表单体与 JSON 两种形状，其它形状原样放行。
+ * 只拦视频收藏这一条请求；合集页/追番订阅等其它入口不拦；
+ * 只认表单体与 JSON 两种形状，其它形状原样放行。
  */
 internal object FavSubscribePolicy {
 
@@ -84,7 +84,7 @@ internal object FavSubscribePolicy {
     }
 
     fun versionNote(): String =
-        "上游是编译期注入 shouldAutoSubscribe(original)=false；7.4.0 无该静态调用，本模块改拦收藏请求体，" +
+        "7.4.0 无 shouldAutoSubscribe 静态调用，本模块改拦收藏请求体，" +
             "把 subscribe 置 0（只覆盖视频收藏这一条请求，合集页/追番入口不拦）。"
 
     val KEYS: List<String> = listOf(KEY)

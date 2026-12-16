@@ -24,10 +24,10 @@ import java.util.concurrent.Executors
  * 背景：主题应用后宿主会切到另一套底栏容器（`h0q0`/`d0q0`），它自带 `tail_bg` 背景和
  * 主题图标，会盖住液态底栏。这里在宿主底栏之上叠一层：
  *
- * - 画一层与液态底栏同色的圆角材质，盖住宿主原来的背景/图标；
- * - 按主题的 `tailIconPath` / `tailIconSelectedPath` 画 5 组图标（选中态用 selected 组）；
- * - 画 tab 文字（`emp0.a.b` 的名字），用主题的 `tailColor` / `tailColorSelected`；
- * - 触摸事件原样转发给下面的宿主 ComposeView，选中/切换逻辑仍由宿主处理。
+ * 画一层与液态底栏同色的圆角材质，盖住宿主原来的背景/图标；
+ * 按主题的 `tailIconPath` / `tailIconSelectedPath` 画 5 组图标（选中态用 selected 组）；
+ * 画 tab 文字（`emp0.a.b` 的名字），用主题的 `tailColor` / `tailColorSelected`；
+ * 触摸事件原样转发给下面的宿主 ComposeView，选中/切换逻辑仍由宿主处理。
  *
  * 这样主题图标/文字保留、液态底栏背景保留，宿主主题底栏的 `tail_bg` 被材质盖住。
  */

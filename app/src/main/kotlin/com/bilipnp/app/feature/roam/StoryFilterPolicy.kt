@@ -3,9 +3,9 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 
 /**
- * 批次16「竖屏模式视频过滤」的纯逻辑（菜单标题上游 `filter_story`）。
+ * 批次16「竖屏模式视频过滤」的纯逻辑（菜单标题 `filter_story`）。
  *
- * 上游实现：`patches\json\PegasusPatch.java:1339 filterStory(StoryFeedResponse)`——
+ * 实现：`patches\json\PegasusPatch.java:1339 filterStory(StoryFeedResponse)`——
  * `Set<String> filterTypes = Settings.FilterStory.get()`，逐条
  * `items.removeIf { isTypeMatchedStory(story, filterTypes) || … }`，其中
  * `isTypeMatchedStory` 逐字：
@@ -19,18 +19,18 @@ import com.bilipnp.app.core.config.Prefs
  * ⇒ **按 `StoryDetail.goto` 的子串命中过滤**，类型集合为空 = 不过滤。
  *
  * 7.4.0 锚点实测（dxq.py，classes6.dex）：
- * - `Lcom/bilibili/video/story/api/StoryFeedResponse;`：`getItems()Ljava/util/List;`（0x11 public）、
+ * `Lcom/bilibili/video/story/api/StoryFeedResponse;`：`getItems()Ljava/util/List;`（0x11 public）、
  *   `getData()…$Data;`；`…$Data;`：`getItems()Ljava/util/List;`、`setItems(Ljava/util/List;)V`；
- * - `Lcom/bilibili/video/story/StoryDetail;`：`getGoto()Ljava/lang/String;`、`getTitle()`、
+ * `Lcom/bilibili/video/story/StoryDetail;`：`getGoto()Ljava/lang/String;`、`getTitle()`、
  *   `getOwner()`、`getAid()J`。
- * ⇒ 上游用的 `com.bilibili.pegasus.api.modelv2.StoryFeedResponse` 在 7.4.0 **不存在**（0 hit），
+ * ⇒ 用的 `com.bilibili.pegasus.api.modelv2.StoryFeedResponse` 在 7.4.0 **不存在**（0 hit），
  * 但宿主自有的 `com.bilibili.video.story.api.StoryFeedResponse` 结构等价可用（同样有 items + goto）。
  *
- * 与上游的差异（如实写明）：
- * - 上游还联动「首页过滤」的播放量/时长/UP/uid/标题关键词（`HomeFilterApplyToStory`），
+ * 差异（如实写明）：
+ * 还联动「首页过滤」的播放量/时长/UP/uid/标题关键词（`HomeFilterApplyToStory`），
  *   本模块只搬「按类型过滤」这一段，其余维度沿用「首页 → 过滤推荐内容」的既有实现（视频下方）
  *   ——故菜单小字标注为按类型过滤，不假装全量。
- * - 上游菜单是类型多选，本模块用「每行一个类型片段」的文本清单（与模块内其他文本清单一致）。
+ * 菜单是类型多选，本模块用「每行一个类型片段」的文本清单（与模块内其他文本清单一致）。
  */
 internal object StoryFilterPolicy {
 
@@ -60,7 +60,7 @@ internal object StoryFilterPolicy {
 
     internal fun types(): List<String> = parseTypes(Prefs.string(Prefs.K_VIDEO_STORY_TYPES))
 
-    /** 上游逐字：goto 为空不命中；`goto.contains(type)` 命中即过滤。 */
+    /** 逐字：goto 为空不命中；`goto.contains(type)` 命中即过滤。 */
     internal fun isBlocked(goto: String?, types: List<String>): Boolean {
         if (goto == null || goto.isEmpty()) return false
         return types.any { goto.contains(it) }
@@ -74,5 +74,5 @@ internal object StoryFilterPolicy {
      */
     internal fun versionNote(): String =
         "7.4.0: $HOST_CLASS#$METHOD_ITEMS 与 $DETAIL_CLASS#$DETAIL_GET_GOTO 在位；" +
-            "上游的 com.bilibili.pegasus.api.modelv2.StoryFeedResponse 在本版本不存在"
+            "com.bilibili.pegasus.api.modelv2.StoryFeedResponse 在本版本不存在"
 }

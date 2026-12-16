@@ -34,7 +34,6 @@ internal object HttpText {
     /**
      * 表单 POST（`application/x-www-form-urlencoded`），语义与 [getText] 一致：失败返 null 不抛。
      *
-     * 用于「自动领取卡券及经验」这类**由本模块自己发起**的宿主后端调用（上游 `CouponAutoReceiver` 同款）。
      */
     fun postForm(
         url: String,
@@ -57,7 +56,6 @@ internal object HttpText {
      * 原样提交一段**已编码**的表单体。
      *
      * 给需要签名的接口用：签名是对「拼好的 query」整体算的，二次编码会破坏签名，
-     * 所以这里不做任何转义（上游 `CouponAutoReceiver.receiveShareExperience` 也是直接发 `signQuery` 的结果）。
      */
     fun postRawForm(
         url: String,
@@ -129,7 +127,7 @@ internal object HttpText {
                 setRequestProperty("User-Agent", USER_AGENT)
                 // ★ 2026-11-08 审核修复 H-2：调用方显式给了 Content-Type 就必须保留。
                 //   旧写法在 body != null 分支里**无条件**覆盖成表单类型，于是 postJson
-                //   的 `application/json` 被改写，微软翻译（Azure v3 只认 JSON 体）恒 400，
+                //   `application/json` 被改写，微软翻译（Azure v3 只认 JSON 体）恒 400，
                 //   parseMicrosoft 拿到 null → 字幕翻译静默退回英文。
                 for ((k, v) in headersWithContentType(headers, hasBody = body != null)) {
                     setRequestProperty(k, v)

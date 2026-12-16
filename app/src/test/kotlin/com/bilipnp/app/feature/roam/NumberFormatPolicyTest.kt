@@ -10,7 +10,6 @@ import org.junit.Test
 /**
  * 「数量精确展示」的纯逻辑单测（批次18）。
  *
- * 上游落点：`patches/NumberFormatPatch.kt` 的 `@Keep` 回调
  * `onMineBindAccountState` / `onSpaceBindAccountState`（宿主侧无该调用点）。
  *
  * 宿主锚点（dxq.py）：`Lcom/bilibili/base/util/NumberFormat;`（classes16.dex），

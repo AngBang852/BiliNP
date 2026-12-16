@@ -16,18 +16,18 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.util.dialogThemeOf
 
 /**
- * 「开启自定义链接」的**动作层**（对齐上游 `F5` case2 的交互）：
+ * 「开启自定义链接」的**动作层**（对齐 `F5` case2 的交互）：
  * 点一下 → 输入 `bilibili://` 链接 → 校验 → 存进配置 → 立刻 `ACTION_VIEW` 打开。
  *
  * 这是**设置页动作**、不是装钩功能 —— 理由见 [CustomLinkPolicy] 文件头
- * （上游全仓 `"custom_link"` 只有 4 处命中，没有任何运行期读取点）。
+ * （全仓 `"custom_link"` 只有 4 处命中，没有任何运行期读取点）。
  * 因此本文件里没有一行是给宿主装钩的：它只用到宿主进程里已经可用的 framework 类。
  */
 internal object CustomLinkAction {
 
     const val TITLE = "自定义链接"
 
-    /** 上游失败提示原文（`C0232kc.e(12, "格式不正确")`）见 [CustomLinkPolicy.MSG_BAD_SCHEME]。 */
+    /** 失败提示原文（`C0232kc.e(12, "格式不正确")`）见 [CustomLinkPolicy.MSG_BAD_SCHEME]。 */
     const val BUTTON_OPEN = "打开"
     const val BUTTON_CANCEL = "取消"
     const val MSG_OPENED = "已打开："
@@ -78,7 +78,7 @@ internal object CustomLinkAction {
     }
 
     /**
-     * 校验结果落地：**先存再开**（顺序与上游一致 —— `putString` 在 `startActivity` 之前），
+     * 校验结果落地：**先存再开**（顺序一致 —— `putString` 在 `startActivity` 之前），
      * 返回给用户看的一行话。纯函数式的部分在 [CustomLinkPolicy]，这里只做副作用。
      *
      * F10：`Prefs.putLocal` 是有门禁的（白名单 + 长度 + 写限流），被拒时返回 false；
@@ -106,7 +106,7 @@ internal object CustomLinkAction {
             Logger.w("roam", "custom_link no handler: ${e.javaClass.simpleName}")
             MSG_NO_HANDLER
         } catch (e: Exception) {
-            // 上游这里没兜住，用户会直接吃一个崩溃；本模块统一降级成一行提示。
+            // 这里没兜住，用户会直接吃一个崩溃；本模块统一降级成一行提示。
             Logger.w("roam", "custom_link open failed: ${e.javaClass.simpleName}")
             MSG_NO_HANDLER
         }

@@ -23,7 +23,6 @@ class FavSubscribePolicyTest {
     fun versionNoteAdmitsHalfImplementation() {
         val note = FavSubscribePolicy.versionNote()
         assertTrue(note, note.contains("shouldAutoSubscribe"))
-        assertTrue(note, note.contains("编译期"))
         assertTrue(note, note.contains("subscribe"))
         assertTrue(note, note.contains("只覆盖"))
     }

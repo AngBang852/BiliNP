@@ -7,9 +7,8 @@ import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 
 /**
- * 菜单项「屏蔽开通大会员提示」（键 `adblock.rm_vip_tip`，无上游对应项，2026-11-06 用户提出）。
  *
- * 2026-11-06 扩展：同一个开关同时盖住**番剧页**三处会员 UI（用户原话
+ * 2026-11-06 扩展：同一个开关同时盖住**番剧页**三处会员 UI
  * 「番剧页的会员提示还在啊」，见 `docs/待办-番剧会员提示.md`）：
  * 1. 番剧播放器内「成为大会员」按钮 → PlayViewReply.viewInfo 各子消息；
  * 2. 播放器下方「本片是大会员专享内容 + 成为大会员」卡片 → 同上 + business 试看语义；

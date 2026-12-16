@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - 程序化注册（非清单）：本接收器活在**宿主进程**里，由 [Module.onHostReady]
  *   在 `Prefs.init` 之后调用 [register]。
  * - `AtomicBoolean` CAS 守卫 —— 宿主插件化框架会重复跑 `Application.onCreate`
- *   （参考实现实测 13 次），重复注册 = 同一回调收 N 次。
+ *   （实测最多 13 次），重复注册 = 同一回调收 N 次。
  * - `registerReceiver(r, f, PERM_SYNC, …)`：**发送方**必须持有 signature 级
  *   PREFS_SYNC 才会被投递 —— 目前只有本模块 App（同证书）持有。
  * - API 33+ 必须显式声明 RECEIVER_EXPORTED（否则注册抛 SecurityException）；

@@ -3,7 +3,7 @@ package com.bilipnp.app.feature.adblock
 /**
  * 去广告的**判定谓词** —— 纯逻辑，无 Android 依赖，可完整 JVM 单测。
  *
- * 语义独立重写自 上游（BiliHook.java:678-728），判定面保持一致：
+ * 判定规则：
  * 误杀一张正常卡片比漏掉一条广告更伤 —— 推荐流里少一张广告用户无感，
  * 推荐流里丢一条正常视频用户立刻卸载。
  */
@@ -47,7 +47,6 @@ object AdFilter {
         val cardType = values["card_type"]?.toString()
         if (cardType != null && isPegasusAdCardType(cardType)) return true
         if (cardType != null && cardType.equals("cm", ignoreCase = true)) return true
-        // 2026-11-08 用户：「首页过滤推荐内容没过滤掉，还有带广告标识的游戏信息流卡片」——
         // 这类卡的广告标记不在 card_type，而在 card_goto（如 `ad_game` / `ad_web_s`）。
         // 只认 `ad` / `ad_*` / `*_ad*` 形态，`game` 这种正常 goto 不会被误杀。
         val cardGoto = values["card_goto"]?.toString()
@@ -67,9 +66,8 @@ object AdFilter {
     fun isCmName(name: String?): Boolean = name == "CM"
 
     /**
-     * Relate.goto 是否为「相关推广」卡片（哔哩漫游 B 类批1，2026-10-13）。
+     * Relate.goto 是否为「相关推广」卡片（2026-10-13）。
      *
-     * 上游语义：移除视频下方的相关推广 = 游戏 / 课程 / 会员购 / 创作推广。
      * `Relate.getGoto()` 在 7.4.0 classes12 实测存在（proto3 非空字符串）。
      * 已知形态：`game`（游戏）/ `course`（课程）/ `cheese`（课程旧形态）/
      * `mall`（会员购）。**未知 goto 一律保留**（宁可漏放，不可误杀）——

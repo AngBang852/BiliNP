@@ -86,7 +86,7 @@ internal object VideoLabelCache {
 
     private fun fetch(prefix: String, request: Pending) {
         val block = if (HomeFeedLabels.enabled()) runCatching { SponsorClient.fetchVideoLabels(prefix) }.getOrNull() else null
-        // ★ 2026-12-13 诊断（用户：「空间页还是只有一个标记，和网页对比过」）：
+        // ★ 2026-12-13 诊断：
         //   这条日志回答三个问题 —— 请求成没成、拉回来几条、拿到的是什么分类。
         //   分类名是固定英文枚举，不含 bvid / 标题，可以走明文通道。
         if (block == null) {

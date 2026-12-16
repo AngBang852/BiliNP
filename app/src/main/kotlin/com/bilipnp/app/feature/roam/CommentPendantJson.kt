@@ -8,16 +8,16 @@ import com.bilipnp.app.core.hook.IHookBridge
 import org.json.JSONObject
 
 /**
- * **评论区头像挂件（okhttp JSON 层，2026-12-07 定案）**。
+ * **评论区头像挂件（okhttp JSON 层，2026-12-07 结论）**。
  *
  * ## 为什么必须在 JSON 层做
  *
  * 评论列表在 9.21 是 **Compose 渲染**，实测证据（真机）：
- * - `ViewGroup#addView` 探针里评论区只出现 `ComposeView` / `AndroidComposeView`；
- * - 三个原生头像钩子（`LayerAvatarView` / `PendantAvatarView` /
+ * `ViewGroup#addView` 探针里评论区只出现 `ComposeView` / `AndroidComposeView`；
+ * 三个原生头像钩子（`LayerAvatarView` / `PendantAvatarView` /
  *   `CommentWrapAvatarFrameLayout`）**全部零命中**；
- * - protobuf `MemberV2$Garb#getPendantImage`、`Member#getGarbPendantImage` **零命中**；
- * - 转换后的模型 `BiliComment#getPendant()` / `#getFace()` **零命中**。
+ * protobuf `MemberV2$Garb#getPendantImage`、`Member#getGarbPendantImage` **零命中**；
+ * 转换后的模型 `BiliComment#getPendant()` / `#getFace()` **零命中**。
  *
  * 结论：UI 不经过这些入口读数据 ⇒ 只能在**接口响应**里改，
  * 这与空间头图（`SpaceJsonPolicy`）用的是同一条通道。
@@ -26,7 +26,7 @@ import org.json.JSONObject
  *
  * 评论列表接口（`/x/v2/reply*`、`/x/v2/reply/wbi/main`）的
  * `data.replies[].member` 里，自己的那条：
- * - `member.user_sailing.pendant.image` ← 配置的挂件 URL（没有 `user_sailing` 就造一个）
+ * `member.user_sailing.pendant.image` ← 配置的挂件 URL（没有 `user_sailing` 就造一个）
  *
  * 别人的评论一律不动（`member.mid` 与登录 mid 比对）。
  */

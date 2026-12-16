@@ -106,7 +106,7 @@ internal object BeautySubMenus {
     internal fun confirmDelete(ctx: Context, what: String, onDone: (Boolean) -> Unit) {
         val host = com.bilipnp.app.core.util.dialogThemeOf(ctx)
         val px = { v: Int -> com.bilipnp.app.ui.nativeui.NativeUi.px(ctx, v) }
-        // ★ 2026-12-06 用户两轮反馈：
+        // ★
         //   ① 「删除框位置不对，没有和文字对齐、挨着」——带 text 的 CheckBox 在宿主主题下
         //      按钮/文字基线各走各的，再加 48px 左内边距，看起来勾选框缩在左边、文字很远；
         //   ② 「删除框和文字都没和上面的标题对齐」——对话框内容面板的左右内边距与标题
@@ -142,7 +142,7 @@ internal object BeautySubMenus {
             )
             setOnClickListener { check.performClick() }
         }
-        // 2026-11-12 用户：「点删除没反应」——弹框本身可能失败（ctx 不是 Activity /
+        // 弹框本身可能失败（ctx 不是 Activity /
         // 主题不兼容），原来被 runCatching 吞掉，什么都不发生。
         // 现在：弹不出来就按「只从列表移除」直接执行，保证删除一定生效。
         val shown = runCatching {
@@ -183,24 +183,20 @@ internal object BeautySubMenus {
      * 每个项目一行，右侧是该项目自己的总开关（暂时放在子页里，见 todo）。
      */
     fun myTheme(ctx: Context, cl: ClassLoader): List<UiNode> = listOf(
-        // ★ 2026-11-10 用户：「美化页里我的主题下面不需要显示什么皮肤」——
         //   这一行原本在摘要位显示当前主题名（`皮肤 xxx` / `未应用`），一并去掉。
         //   当前生效的是哪套，进「皮肤」子页看圆点就够了。
         UiNode.Nav("主题皮肤", "beauty:my:skin", "", MenuKit.PAGE_SKIN_HOME),
         UiNode.Nav("启动图", "beauty:my:splash", "", MenuKit.PAGE_SPLASH_HOME),
         UiNode.Nav("头像挂件", "beauty:my:pendant", "", MenuKit.PAGE_ITEM_PREFIX + "pendant"),
         UiNode.Nav("空间头图", "beauty:my:space_bg", "", MenuKit.PAGE_ITEM_PREFIX + "space_bg"),
-        // ★ 2026-12-09 用户决定：「表情功能删掉」——
         //   9.21 私信是纯 Compose，dex 里 `IMInputView$k#a(List,boolean,boolean)`
         //   **只有接口自身、零实现类**（DexKit 全 dex 扫描实证），
         //   任何"点表情直接发出去"的实现路径都不存在 ⇒ 整个入口下线。
         //   要恢复：取消本行注释，并恢复 Module.kt 里对应的 install。
         // UiNode.Nav("表情", "beauty:my:emoji", "", MenuKit.PAGE_ITEM_PREFIX + "emoji"),
-        // ★ 2026-12-11 用户：「将我的主题里的动态卡片项目功能删除，包括代码」——
         //   动态卡片不再提供应用入口；本地装扮库仍可按「动态卡片」筛选，
         //   装扮详情仍可把卡面保存到相册。
         // UiNode.Nav("动态卡片", "beauty:my:card", "", MenuKit.PAGE_ITEM_PREFIX + "card"),
-        // ★ 2026-12-11 用户：「评论背景、点赞效果、加载动画、进度条全删除包括代码」——
         //   四项都不再提供应用入口；本地装扮库仍可按这四项筛选，装扮详情保留「保存」。
         // UiNode.Nav("评论背景", "beauty:my:comment_bg", "", MenuKit.PAGE_ITEM_PREFIX + "comment_bg"),
         // UiNode.Nav("点赞效果", "beauty:my:thumbup", "", MenuKit.PAGE_ITEM_PREFIX + "thumbup"),
@@ -220,7 +216,6 @@ internal object BeautySubMenus {
                 ),
             )
         }
-        // ★ 2026-12-11 用户：「评论背景、点赞效果、加载动画、进度条全删除包括代码」——
         //   四项应用功能下线，只保留「本地装扮库筛选 + 装扮详情保存」。
         if (cat == "comment_bg" || cat == "card_bg" || cat == "thumbup" ||
             cat == "loading" || cat == "play_icon"
@@ -275,7 +270,7 @@ internal object BeautySubMenus {
         // ★ 2026-11-13：挂件有两个开关键（页面写 `roam.on.pendant`、功能读
         //   `roam.pendant_on`），以前各写各的 → 开关是假的。这里统一读写功能真正认的键；
         //   `key` 仍用页面寻址键（WebUI 靠它找节点调 read/write）。
-        // ★★ 2026-12-07 用户：「我开关关了怎么还替换头图呢？」——**根因**：
+        // **根因**：
         //   这一行对 `space_bg` 写的是通用键 `roam.on.space_bg`，而功能读的是
         //   `roam.space_bg_local_on`，两键互不相干 ⇒ 关开关不生效。
         //   现在 `space_bg` 的开关**同时写两个键**（页面键 + 功能键），
@@ -311,7 +306,6 @@ internal object BeautySubMenus {
             "emoji" -> Prefs.string("roam.emoji_pack_url")
             else -> ""
         }
-        // 2026-11-12 用户：「空间头图 / 头像挂件也要和启动图页一样：当前预览 + 列表名称来源」
         // ★★★ 2026-11-17 02:30 **「没有当前应用显示的（预览图）名称」根因**：
         //   原来用 `current`（已经是 data URL）去和列表里的 url 比 —— 列表存的是**官方 http 地址**，
         //   两者永远不相等 ⇒ curEntry 恒为 null ⇒ 名称/来源都拼不出来，只剩"已开启"。
@@ -320,7 +314,6 @@ internal object BeautySubMenus {
         val curSrc = Prefs.string("roam.local." + canonCat(cat) + ".src")
         val curEntry = curList.firstOrNull { sameLocalSrc(it.optString("url"), curSrc) }
             ?: curList.firstOrNull()
-        // ★ 2026-12-08 用户：「启用表情下面不用出现当前表情了」——
         //   表情页只保留「启用表情」开关 + 本地表情包列表，不再显示「当前表情」缩略图。
         if (cat != "emoji") {
             if (current.isNotBlank() || curEntry != null) {
@@ -348,7 +341,6 @@ internal object BeautySubMenus {
                     // ensureLocalThumb（那一步会把它再裁成 160×90，宽图就变形了）。
                     url = if (current.startsWith("data:")) current
                     else ensureLocalThumb(ctx, com.bilipnp.app.feature.roam.GarbImageKeys.normalize(current)),
-                    // ★ 2026-12-07 用户：「点缩略图要能一样显示大图」——
                     //   空间头图的当前项接 previewMedia：静图看大图、动图（本地 mp4）循环播放。
                     preview = if (cat == "space_bg") {
                         val motion = com.bilipnp.app.feature.roam.SpaceCoverOverride.localMotionFile()
@@ -369,7 +361,6 @@ internal object BeautySubMenus {
             nodes.add(UiNode.Note("当前" + label + "：未设置"))
         }
         }
-        // ★ 2026-12-07 用户：「把里面的头图下拉全屏删了，这个不要了不做全屏了」——
         //   「头图下拉全屏」开关已删除，SpaceCoverImageHook 里的下拉/全屏代码也一并移除。
         //   只保留「装扮名称编号」两项。
         if (cat == "space_bg") {
@@ -415,7 +406,6 @@ internal object BeautySubMenus {
                     title = "装扮名称",
                     key = "beauty:space_name",
                     summary = "显示在头图上的名称（留空则用当前头图来源名）",
-                    // 用户：「修改框里的名称默认也不是图片的名称，收藏集图片是有名称的用这个默认名称」
                     hint = catList("space_bg").firstOrNull()?.optString("name")
                         ?.takeIf { it.isNotBlank() } ?: "装扮名称",
                     enabledKey = null,
@@ -451,7 +441,6 @@ internal object BeautySubMenus {
                 val url = entry.optString("url")
                 val name = entry.optString("name").ifBlank { label + " " + (i + 1) }
                 val source = entry.optString("source")
-                // 2026-11-11 用户：「不要预览按钮，应该直接显示预览缩略图」
                 // 2026-11-12：「列表名称和来源」⇒ 副标题显示来源
                 nodes.add(
                     UiNode.Thumb(
@@ -460,7 +449,7 @@ internal object BeautySubMenus {
                         wide = false,
                         summary = source,
                         // 本地图片记录的 url 是 file://（页面加载不了），有 thumb 就优先用它
-                        // ★★ 04:12 用户：「不同主题怎么都显示的一样图案」——
+                        // ★★ 04:12
                         //   我上一版把所有列表项都指向了「当前生效」那张缩略图（viewUrl），
                         //   于是每一行都是同一张。列表项必须用**它自己记录里的 url**。
                         // ★★★ 07:02 诊断实锤：列表项 url 只有 105/79 字符 = `file://…` 路径，
@@ -490,7 +479,7 @@ internal object BeautySubMenus {
                             fn
                         } else null,
                         items = buildList {
-                            // ★★ 2026-12-07 用户：「空间头图是点应用后弹对话框选静图还是动图，
+                            // ★★ 2026-12-07 「空间头图是点应用后弹对话框选静图还是动图，
                             //   启动图页又是直接分开点。能不能统一？」
                             //   ⇒ 统一成**启动图页那套**：动图记录直接给两个按钮
                             //   「应用动图 / 应用静图」，不再弹对话框。
@@ -558,7 +547,6 @@ internal object BeautySubMenus {
     /**
      * 应用「我的主题 → 某部件」里的一条本地记录（2026-11-11）。
      *
-     * ★ 用户：「表情里面表情包点应用，表情列表里没有」——
      *   表情包光写 `roam.emoji_pack_url` 宿主是不认的，必须同时把
      *   `suit_items.emoji_package` 写进当前主题（那一份才是宿主表情面板的数据源）。
      *   这里从本地表情库按包名/封面 URL 把整套表情还原成 `item_emoji_list` 再写。
@@ -591,7 +579,7 @@ internal object BeautySubMenus {
             } else if (cat == "space_bg") {
                 // 空间头图必须落成本地文件（SpaceCoverOverride 只认本地文件）
                 val rec = catList("space_bg").firstOrNull { it.optString("url") == url }
-                // ★★ 2026-12-07 用户：「应用后，空间头图显示的都一样」——**根因**：
+                // **根因**：
                 //   旧记录的 `anim` 全指向共享的 `space_bg.motion.mp4`，应用任何一条
                 //   都会把同一份视频写成"当前生效" ⇒ 头图永远是同一个。
                 //   现在只认记录自己的 `src/<hash>.mp4`；文件不在就不带动图（静图应用）。
@@ -603,7 +591,6 @@ internal object BeautySubMenus {
             } else if (cat == "comment_bg" || cat == "card_bg" || cat == "thumbup" ||
                 cat == "loading" || cat == "play_icon"
             ) {
-                // ★ 2026-12-11 用户：「评论背景、点赞效果、加载动画、进度条全删除包括代码」——
                 //   这四项只保留「本地装扮库筛选 + 装扮详情保存」，不再应用。
                 MenuKit.toast(
                     ctx,
@@ -698,7 +685,7 @@ internal object BeautySubMenus {
     }
 
     private fun ensureLocalThumb(ctx: Context, url: String): String {
-        // ★★★ 2026-11-16 11:00 用户：「缩略图大块空白 / 预览图黑背景」——
+        // ★★★ 2026-11-16 11:00
         //   素材是 972×162 的卡图，**图案只占中间一块，四周是透明像素**；
         //   object-fit:cover 只裁「超出框的部分」，对「图内的透明」无效。
         //   所以必须在这里真的把透明裁掉：http 先下载、data URL 先解码，
@@ -735,10 +722,8 @@ internal object BeautySubMenus {
         val cropped = runCatching {
             val decoded = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
                 ?: return@runCatching null
-            // ★ 2026-11-24 用户：「加载动画缩略图是一长串图，看不清」——
             //   `loading_frame_url` 是**雪碧图/帧条**（宽高比极大），整条塞进缩略图必然糊。
             //   宽高比 > 4 的一律只取**第一帧方形**再走后面的透明裁切。
-            // ★★★ 2026-12-07 用户：「评论背景缩略图都显示不全」——
             //   阈值 4 把**评论背景 972×162（6:1）也当成帧条**，只截了最左边的
             //   162×162 方块：那块通常是透明留白（图案在右侧编号左边），
             //   于是缩略图要么空白、要么只剩图案的一角。
@@ -761,7 +746,7 @@ internal object BeautySubMenus {
             fun colHas(x: Int): Boolean {
                 var y = 0
                 while (y < h) {
-                    // ★ 11:37 用户：「背景是黑色」—— 素材其实是**黑底 + 图案**（不是透明底），
+                    // ★ 11:37 —— 素材其实是**黑底 + 图案**（不是透明底），
                     //   只按 alpha 判会把整张黑底都当成内容 ⇒ 裁不掉、图里一圈黑。
                     //   所以「透明」和「近黑」都算空白。
                     if (isContent(bmp.getPixel(x, y))) return true
@@ -772,7 +757,7 @@ internal object BeautySubMenus {
             fun rowHas(y: Int): Boolean {
                 var x = 0
                 while (x < w) {
-                    // ★ 11:37 用户：「背景是黑色」—— 素材其实是**黑底 + 图案**（不是透明底），
+                    // ★ 11:37 —— 素材其实是**黑底 + 图案**（不是透明底），
                     //   只按 alpha 判会把整张黑底都当成内容 ⇒ 裁不掉、图里一圈黑。
                     //   所以「透明」和「近黑」都算空白。
                     if (isContent(bmp.getPixel(x, y))) return true
@@ -791,14 +776,12 @@ internal object BeautySubMenus {
             //   釜底抽薪：**直接把图缩放到目标像素**，图片本身就这么大，CSS 只负责显示，
             //   不再依赖 .row-thumb / .row-thumb-wide 的尺寸规则。
             //
-            // ★★★ 2026-12-06 用户：「头像挂件页显示的缩略图现在是一长条根本显示不全」——
             //   这里原来**永远**输出 160×90 横条画布：头像挂件是方图，被塞进横条后
             //   再由 UI 的 48×48 `CENTER_CROP` 二次裁切，两头就没了。
             //   现在按裁切后的真实宽高比选画布：横条素材（评论背景 972×162 / 卡片 438×132）
             //   仍用 160×90；方图素材（头像挂件 / 皮肤 / 表情）用 96×96，两者都**完整装入不裁切**。
             val cw = right - left + 1
             val ch = bottom - top + 1
-            // ★★★ 2026-12-08 用户：「评论背景的缩略图还是太宽了，看看头像挂件缩略图对齐一下」——
             //   **根因**：评论背景素材是 972×162（6:1），整条塞进 48dp 方框后
             //   只剩一根细横线（48×8），看着就是"一条太宽的东西"，跟头像挂件的方图完全不像。
             //   改法：**横条素材取内容中心的方形裁切**（边长 = 内容高度），
@@ -821,7 +804,7 @@ internal object BeautySubMenus {
             }
             val boxW = 96
             val boxH = 96
-            // ★★★ 12:40 用户：「被裁切显示不全」—— 这里用 maxOf 是「放大到盖满再裁」，
+            // ★★★ 12:40 —— 这里用 maxOf 是「放大到盖满再裁」，
             //   所以图案两头被切掉（CSS 改 contain 也救不回来，因为图本身已经被裁了）。
             //   改成 minOf：整张图**完整装进**画布并居中，绝不裁切。
             val scale = minOf(boxW.toFloat() / srcW, boxH.toFloat() / srcH)
@@ -835,7 +818,6 @@ internal object BeautySubMenus {
             //   「裁剪范围 = 整张图」「目标尺寸 = 原尺寸」时会**直接返回源对象**，
             //   无脑 recycle 会把马上要返回的那张图也回收掉（表现为缩略图空白）。
             if (cropped0 !== small && cropped0 !== bmp) cropped0.recycle()
-            // ★★★ 2026-12-07 用户：「缩略图都显示不全」——
             //   原来还要再画一张固定 160×90（或 96×96）的**带透明边**画布，
             //   横条素材只占画布中间一条，UI 再按框缩放时图案被压得很小、还容易裁。
             //   现在**画布贴着内容走**（sw×sh），ImageView 用 FIT_CENTER 就能把图案放到最大
@@ -862,7 +844,7 @@ internal object BeautySubMenus {
         //   应用任意一个都会覆盖另外两个。现在三个分类彻底独立。
         // ★★★ 2026-11-17 01:45 **「本地装扮库应用评论背景 → 菜单页看不到」的最终答案**：
         //   B 站套装里「评论背景」这个键就叫 **card_bg**（CAT_LABEL 里 card_bg 与 comment_bg
-        //   的中文名都是"评论背景"），而菜单页读的是 comment_bg ⇒ 永远对不上。
+        //   中文名都是"评论背景"），而菜单页读的是 comment_bg ⇒ 永远对不上。
         //   现在把 comment_bg 归一化到 card_bg：两边读写同一份列表与同一个文件槽。
         //   注意 `card`（动态卡片）保持独立，不受影响。
         // ★ 2026-11-17 03:00 **撤销 01:48 的归一化**：它导致「应用评论背景跑到动态卡片页」。
@@ -990,7 +972,7 @@ internal object BeautySubMenus {
         // 否则旧记录点「应用」还是会把协议相对地址写回功能键，挂件依旧不显示。
         val target = com.bilipnp.app.feature.roam.GarbImageKeys.normalize(url)
         val list = catList(canon).toMutableList()
-        // ★★ 2026-12-07 用户：「明明应用的是动图，点开缩略图显示的是静图」——**根因**：
+        // **根因**：
         //   这里原来遇到同 url 记录就 `return`，于是**重新应用同一张动图时
         //   `anim` 永远不会被更新**，记录里留着的还是旧的共享路径（已被忽略）⇒ 静图。
         //   改成：已存在就**更新** thumb/anim/name，而不是直接返回。
@@ -1018,7 +1000,7 @@ internal object BeautySubMenus {
      * 「皮肤」子页（2026-11-10）：总开关 + 当前应用 + 本地已保存主题列表。
      */
     /**
-     * 「收藏集卡面」首页（2026-11-11 用户：
+     * 「收藏集卡面」首页（2026-11-11
      * 「收藏集卡面里一样做成翻页的。要全量数据库，要有刷新目录可以拉取新的收藏集入库。
      *   要有搜索框。其实就是和本地装扮库一样」）。
      *
@@ -1207,19 +1189,17 @@ internal object BeautySubMenus {
                     key = "beauty:dcard_" + c.image,
                     summary = (c.rarity.ifBlank { act.name }) + (if (c.isVideo) " · 动图" else ""),
                     url = c.image,
-                    // 2026-12-05 用户：「缩略图可点开显示全图」；动图卡优先播视频
+                    // 动图卡优先播视频
                     preview = { previewCard(ctx, c) },
                     items = listOf(
-                        // 2026-11-11 用户：「每个卡片的应用启动图和空间头图也是放在应用按钮里选择」
                         UiNode.Buttons.Item(label = "应用") {
-                            // 2026-11-12 用户：「启动图显示的收藏集卡片来源要显示收藏集的名字」
                             //   ⇒ name = 卡名，source = 收藏集名
                             // 2026-12-06：动图卡把签名 mp4 一起传下去，应用菜单里才有
                             //   「启动图（动图）/（静图）」二选一。
                             promptImageTarget(ctx, c.image, c.name, act.name, c.animation)
                         },
                         UiNode.Buttons.Item(label = "保存") {
-                            // 2026-12-05 用户：「动图保存应该同时保存静图和动图，
+                            // 2026-12-05 「动图保存应该同时保存静图和动图，
                             //   静图保存就只保存静图」。
                             //   ⇒ 动图卡传 [静图, mp4] 两个地址，saveOne 按扩展名分流；
                             //     静态卡只有一个地址，行为不变。
@@ -1240,7 +1220,7 @@ internal object BeautySubMenus {
     /**
      * 卡面预览（2026-12-05 重做）。
      *
-     * 用户反馈：「点缩略图看大图必须要全屏么」——不要全屏。
+     * 不要全屏。
      * 现在统一用 [compactDialog]：宽度铺满内容区、高度封顶在屏幕 62%，
      * 圆角 + 跟随界面风格，图片 `FIT_CENTER` 留边，不再铺满整屏。
      *
@@ -1261,7 +1241,7 @@ internal object BeautySubMenus {
     }
 
     /**
-     * 大图预览：**静图与动图共用一套框**（2026-12-06 用户：
+     * 大图预览：**静图与动图共用一套框**（2026-12-06
      * 「我的主题启动图页点缩略图应该要能和收藏集一样显示大图来看包括静图动图」）。
      *
      * - `motionUrl` 空 → 静态大图（[showImageIn] 异步解码，支持 data:/file:///http）；
@@ -1283,7 +1263,7 @@ internal object BeautySubMenus {
             return
         }
         // file:// / data: 直接交给 VideoView；http(s) 先带 UA/Referer 下载到缓存，
-        // 避免 VideoView 裸请求被 CDN 403（用户 2026-12-11「点开只显示静图」）。
+        // 避免 VideoView 裸请求被 CDN 403（-11「点开只显示静图」）。
         if (!motionUrl.startsWith("http")) {
             showVideoPreview(ctx, title, still, motionUrl)
             return
@@ -1443,7 +1423,7 @@ internal object BeautySubMenus {
             root.addView(
                 com.bilipnp.app.ui.nativeui.NativeUi.text(
                     act, title,
-                    com.bilipnp.app.ui.nativeui.XmarkTheme.FS_SM,
+                    com.bilipnp.app.ui.nativeui.UiTokens.FS_SM,
                     com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED,
                 ).apply { setPadding(0, 0, 0, (8 * dm.density).toInt()) },
             )
@@ -1460,7 +1440,7 @@ internal object BeautySubMenus {
         root.addView(body, android.widget.LinearLayout.LayoutParams(-1, -2))
         val close = com.bilipnp.app.ui.nativeui.NativeUi.text(
             act, "关闭",
-            com.bilipnp.app.ui.nativeui.XmarkTheme.FS_SM,
+            com.bilipnp.app.ui.nativeui.UiTokens.FS_SM,
             com.bilipnp.app.ui.nativeui.NativeUi.Tone.ACCENT, bold = true,
         ).apply {
             gravity = android.view.Gravity.END
@@ -1508,7 +1488,6 @@ internal object BeautySubMenus {
     /**
      * 这条记录**原本是不是动图**（只看有没有 `anim` 字段，不看文件在不在）。
      *
-     * 2026-12-07 用户：「空间头图列表里明明应用的是动图，点开缩略图怎么显示的是静图」
      * 「要和启动图页一样列表要能选择应用动图还是静图」——
      * 之前用「文件存在」判定，旧记录指向的共享 mp4 被删掉后就被当成静图，
      * 于是既不播动图、也不弹二选一。现在按**字段**判定：只要记录里写过 anim，
@@ -1526,13 +1505,12 @@ internal object BeautySubMenus {
     /**
      * 「应用到哪里？」—— 启动图 / 空间头图（2026-11-11，2026-11-12 带上名称与来源）。
      *
-     * ★ 2026-12-06 用户：「收藏集里动图应用时应该要能选择是应用动图还是静图」——
      *   动图卡的应用菜单从两项变成三项：
      *   `启动图（动图）` / `启动图（静图）` / `空间头图`。选「静图」时**同时清掉**
      *   动图标记与 `image.mp4`，否则换了静图启动页还在播上一张的动图。
      *
      * @param name 启动图列表里显示的名字（卡面 = 卡名）
-     * @param source 来源（2026-11-12 用户：「来源要显示收藏集的名字」）——收藏集名 / 「本地文件」
+     * @param source 来源（——收藏集名 / 「本地文件」
      * @param anim 动图（签名 mp4）地址；空 = 静图，菜单里不出现「动图」这一项
      */
     private fun promptImageTarget(
@@ -1547,7 +1525,6 @@ internal object BeautySubMenus {
             return
         }
         val hasMotion = anim.isNotBlank()
-        // ★ 2026-12-07 用户：「收藏集里应用，动图应用到空间头图要能选择是应用动图还是静图」——
         //   动图卡的应用菜单从三项扩成四项：启动图（动/静）+ 空间头图（动/静）。
         val labels = if (hasMotion) {
             arrayOf("启动图（动图）", "启动图（静图）", "空间头图（动图）", "空间头图（静图）")
@@ -1581,13 +1558,12 @@ internal object BeautySubMenus {
     /**
      * 任意图片 → 启动页（模块自己的启动图替换）。
      *
-     * ★ 2026-11-12 用户：「收藏集卡面应用到启动页还是不显示」——**根因找到了**：
+     * **根因找到了**：
      *   `SplashFeature.localSplashBitmap()` 只认 `data:image` / `file://` / `local` 三种，
      *   直接写 http URL 会落到 `else -> null`，永远没图。
      *   ⇒ 这里**先把图下载到本地**（`splash/image.img`），再写 `local` 哨兵，
      *   符合 2026-11-08 v4 的存储契约。
      *
-     * ★ 2026-12-06 用户：「动图应用启动图后，启动时显示的是静图不是动图」——
      *   加了 `anim` 参数：动图卡除了首帧 `image.img`，还把签名 mp4 下到
      *   `splash/image.mp4` 并打开 `roam.splash_image_motion`；覆盖层用
      *   `TextureView + MediaPlayer` 播它。**静图始终保留**（首帧兜底 / 窗口背景 /
@@ -1703,7 +1679,7 @@ internal object BeautySubMenus {
      * 任意图片 → 空间头图：合成一个 `space_bg` 部件写进当前主题（宿主自己渲染）。
      *
      * 卡面是**竖版**（1242×1863），横图槽位也用同一张 —— 宿主会自己裁，
-     * 至少比留空强；用户要的是「能应用」。
+     * 目标是在选图后能实际应用。
      */
     private fun applyImageAsSpaceBg(ctx: Context, url: String, name: String = "", anim: String = "") {
         Thread {
@@ -1768,7 +1744,7 @@ internal object BeautySubMenus {
                 motionFile.length() > 0L
             }.getOrDefault(false)
         }
-        // ★★ 2026-12-07 用户：「点每一个缩略图显示的大图都是一样的」——**根因**：
+        // **根因**：
         //   记录里的 `anim` 全都指向同一个 `space_bg.motion.mp4`（"当前生效"那份，
         //   每次应用都被覆盖），所以点任何一条都播同一个视频。
         //   这里给每条记录各存一份**独立的动图源文件**（按内容 hash 命名），
@@ -1811,7 +1787,6 @@ internal object BeautySubMenus {
             com.bilipnp.app.feature.roam.SpaceCoverImageHook.K_APPLIED_NAME,
             name.ifBlank { "本地空间头图" },
         )
-        // ★ 2026-11-13 用户：「空间头图预览图没显示出来」——
         //   `file://` 在 WebUI（about:blank 页面）里加载不了，这里额外生成一张
         //   256px 的 data URL 给页面缩略图用（原图 3MB 直接 base64 会拖死 WebView）。
         var thumbData = ""
@@ -1836,7 +1811,7 @@ internal object BeautySubMenus {
         }
         // ★ 2026-11-13：记录里**不能**都指向 `space/space_bg.img` —— 那是"当前生效"
         //   那一份，每次应用都会覆盖它，于是列表里点旧记录「应用」看到的是最后一张图
-        //   （用户：「头图列表应用怎么不生效了」）。这里给每个来源各存一份 src 文件，
+        // 这里给每个来源各存一份 src 文件，
         //   记录指向自己那份；应用某条记录时再把它复制成 space_bg.img。
         val recordPath = runCatching {
             val bytes = if (url.startsWith("file://")) {
@@ -1935,7 +1910,7 @@ internal object BeautySubMenus {
         }.apply { isDaemon = true }.start()
     }
 
-    // ★ 2026-12-09 「本地表情」页整体删除（用户：表情功能删掉，只保留装扮库里的
+    // ★ 2026-12-09 「本地表情」页整体删除（表情功能删掉，只保留装扮库里的
     //   筛选 / 查看 / 保存）。原来这里是一个独立页面，列出所有已收进
     //   `LocalEmotes` 的表情并提供「保存到相册」——`LocalEmotes` 已随表情功能一起删掉。
 
@@ -1945,7 +1920,7 @@ internal object BeautySubMenus {
     /**
      * 「皮肤」子页（2026-12-06 重排：对齐启动图页）。
      *
-     * 用户原话：「做我的主题里的皮肤页的项目的缩略图显示，皮肤页改成和启动页一样的
+     * 「做我的主题里的皮肤页的项目的缩略图显示，皮肤页改成和启动页一样的
      * 下面显示列表有应用有删除，上面显示当前应用的皮肤。」
      *
      * 布局：
@@ -2257,7 +2232,6 @@ internal object BeautySubMenus {
     /**
      * 「启动图」子页（2026-11-12 重排）。
      *
-     * 用户要求：
      * - 「选择本地图片」「选择 Logo 图片」改成**按钮放一行**；
      * - 启动图列表直接给**预览缩略图**，不要「预览」按钮；
      * - 标题不用「启动图 1/2」，直接显示**文件名**（本地图=本地文件名，卡面=原名称）；
@@ -2332,7 +2306,6 @@ internal object BeautySubMenus {
                 write = { Prefs.putLocal(Prefs.K_ROAM_SPLASH_DARK_BG, it) },
             ),
         )
-        // 2026-11-12 用户：「还是没有当前启动图这几个字」——
         //   标题固定写「当前启动图」，名称与来源放副标题，两者都不会再被空值吃掉。
         val curRaw = Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL)
         if (curRaw.isNotBlank()) {
@@ -2345,13 +2318,12 @@ internal object BeautySubMenus {
                 curRaw == "local" && stillFile.isFile -> "file://" + stillFile.absolutePath
                 else -> curRaw
             }
-            // ★ 2026-12-06：当前启动图如果是动图，点缩略图要能看动图（用户第 3 条）。
+            // ★ 2026-12-06：当前启动图如果是动图，点缩略图要能看动图。
             val motionNow = Prefs.bool(Prefs.K_ROAM_SPLASH_MOTION) && motionFile.isFile &&
                 motionFile.length() > 0L
             val curName = Prefs.string(K_SPLASH_CUR_NAME)
                 .ifBlank { splashEntries().firstOrNull { it.url != "local" }?.name.orEmpty() }
             val curSource = Prefs.string(K_SPLASH_CUR_SOURCE)
-            // 2026-11-12 用户：「当前启动图不需要显示已开启三个字」
             val sub = buildString {
                 if (curName.isNotBlank()) append(curName)
                 if (curSource.isNotBlank()) {
@@ -2388,11 +2360,11 @@ internal object BeautySubMenus {
         } else {
             nodes.add(UiNode.Note("本地启动图库（" + saved.size + "）"))
             for (e in saved) {
-                // 动图记录给两个应用按钮，静图记录只有一个（2026-12-06 用户第 1 条）。
+                // 动图记录给两个应用按钮，静图记录只有一个。
                 val applyItems = ArrayList<UiNode.Buttons.Item>(2)
                 applyItems.add(
                     UiNode.Buttons.Item(label = if (e.motion) "应用动图" else "应用") {
-                        // ★★ 2026-12-06 真机根因（用户：「启动图替换不生效」）：
+                        // ★★ 2026-12-06 真机根因：
                         //   这里原来直接把 **http URL** 写进 `roam.splash_image_url`，
                         //   而 `SplashFeature.localSplashBitmap()` 只解 `data:` / `file://`
                         //   / `local` 三种形态 —— 于是启动图恒为空，
@@ -2428,7 +2400,6 @@ internal object BeautySubMenus {
                             e.source
                         },
                         url = e.url,
-                        // 2026-12-06 用户：「点缩略图应该要能和收藏集一样显示大图来看包括静图动图」
                         // ★ 2026-12-11：列表里的远程 `anim` 签名约 2 小时过期。
                         //   当前正在用的那条记录，本地 `splash/image.mp4` 就是它的动图，
                         //   预览优先用本地文件，避免签名过期后只剩静图。
@@ -2460,7 +2431,7 @@ internal object BeautySubMenus {
                     ),
                 )
             }
-            // 2026-11-12 用户：「清空本地启动图库选项就不要了」⇒ 删除该按钮
+            // ⇒ 删除该按钮
         }
         return nodes
     }
@@ -2471,7 +2442,6 @@ internal object BeautySubMenus {
     const val K_IMPORT_TEXT = "roam.import_text"
 
     fun importTheme(ctx: Context, cl: ClassLoader): List<UiNode> = listOf(
-        // 2026-12-05 用户：「导入主题的输入框重写优化下，要可以拖动高度」
         // ⇒ 换成可拖动高度的多行输入框，粘贴长 JSON 时能自己把框拉大。
         UiNode.TextArea(
             title = "主题 JSON",
@@ -2485,7 +2455,7 @@ internal object BeautySubMenus {
             read = { Prefs.string(K_IMPORT_TEXT) },
             write = { Prefs.putLocal(K_IMPORT_TEXT, it) },
         ),
-        // 2026-11-10 用户：把「操作」两个字去掉
+        // 2026-11-10 把「操作」两个字去掉
         UiNode.Buttons(
             title = "",
             key = "beauty:import_actions",
@@ -2527,7 +2497,7 @@ internal object BeautySubMenus {
     @Volatile private var skinPage = 0
 
     /**
-     * 搜索词**只放内存**（2026-11-11 用户：
+     * 搜索词**只放内存**（2026-11-11
      * 「看了只有两页是搜索框有文字，这个应该自动清除啊」）。
      *
      * 早先存在 `roam.skinlib_query` 里，于是上次搜过的词会一直留着 ——
@@ -2699,7 +2669,6 @@ internal object BeautySubMenus {
         val syncSnap = SyncEngine.snapshot()
         nodes.add(
             UiNode.Note(
-                // 2026-12-04 用户：「按钮下面的在线什么本地那一行字就不要显示排序、筛选了」。
                 // 排序/筛选现在直接写在按钮上，这行再重复一遍是噪音；只留数量与搜索词。
                 "本地 " + libAll.size + " 套 · 已核验 " + verified + " · 上次更新 " + lastText +
                     (if (syncSnap.active && syncSnap.kind == "skin") " · 拉取中 " + syncSnap.percent + "%" else "") +
@@ -2753,7 +2722,7 @@ internal object BeautySubMenus {
             nodes.add(UiNode.Note("没有匹配的装扮", inCard = true))
         } else {
             for ((id, name) in slice) {
-                // 2026-11-10 用户：点条目不再直接应用，进详情子页
+            // 2026-11-10 点条目不再直接应用，进详情子页
                 nodes.add(
                     UiNode.Nav(
                         title = name,
@@ -2772,7 +2741,6 @@ internal object BeautySubMenus {
     /**
      * 详情缓存（2026-11-10 第二轮重做）：**每套一个文件**。
      *
-     * 用户：「有些主题点开一是显示加载，重新加载和返回上一页还一直跳动」。
      *
      * 根因有两条，都出在旧实现「所有详情塞进一个 Prefs 字符串」：
      * 1. `suit/detail` 一份响应 ~38KB，`Prefs` 单值上限 256KB ⇒ **缓存到第 7 套左右就写不进去了**
@@ -2896,7 +2864,7 @@ internal object BeautySubMenus {
     /**
      * 装扮详情（2026-11-10 改版）：**每个部件分类一行**，右侧显示数量，点进去才是具体条目。
      *
-     * 用户原话：「装扮库里点开皮肤应该改成显示收藏集、卡面背景、表情包等等这些条目
+     * 「装扮库里点开皮肤应该改成显示收藏集、卡面背景、表情包等等这些条目
      * 多张的不单独一个个显示，应该点进去再显示有几个并显示缩略图和应用和保存按钮，
      * 外面就不要应用和保存按钮了」。
      *
@@ -2932,7 +2900,6 @@ internal object BeautySubMenus {
         val name = policy.nameOf(detail).ifBlank { "装扮 #$id" }
         nodes.add(UiNode.Note(name))
 
-        // ★ 2026-11-10 用户：「有些没有数据是真的官方下架了么？」
         //   实测详情接口只有三种形态（见 GarbDetailPolicy 的 KDoc）：
         //   ① 套装（有 suit_items）② 单品（顶层 properties 就是皮肤）③ 空壳（真没数据）。
         //   旧代码只认 ①，②③ 一律报「suit_items 缺失」，所以看起来"全是没数据"。
@@ -3042,7 +3009,6 @@ internal object BeautySubMenus {
                         // 2026-11-11：表情包**顺手存进本地表情库**。
                         // 宿主表情面板发了不出去（服务端按「是否购买」校验），
                         // 但存成图片后可以用宿主自带的发图按钮直接发。
-                        // ★ 2026-11-12 用户：「保存是下载到相册」——
                         //   保存**只管下载**，不进本地表情库、不算「已应用」。
                         //   （表情入库 / 上表情面板的唯一入口是「应用」。）
                     },
@@ -3079,7 +3045,7 @@ internal object BeautySubMenus {
     }
 
     /**
-     * 翻页行（2026-11-10 用户：首页 / 上一页 / 页码 / 下一页 / 末页，用图形按钮省空间）。
+     * 翻页行（2026-11-10 首页 / 上一页 / 页码 / 下一页 / 末页，用图形按钮省空间）。
      *
      * 标签用符号：⏮ ◀ ▮N/M▮ ▶ ⏭ —— 一行放下，不占地方。
      */
@@ -3169,7 +3135,7 @@ internal object BeautySubMenus {
     /**
      * 每类部件的**缩略图优先键** —— 已抽到 [com.bilipnp.app.feature.roam.GarbImageKeys]。
      *
-     * 为什么必须这样（2026-11-10 用户：「收藏集卡面显示的缩略图不对……卡面背景也是感觉
+     * 为什么必须这样（2026-11-10 「收藏集卡面显示的缩略图不对……卡面背景也是感觉
      * 不太对。空间背景显示的第一张感觉不太对」）：
      * `suit/detail` 的 properties 里混着 `image_preview_small`（小预览）和
      * `fan_no_image`（粉丝牌图标），`JSONObject` 键序不保证，按"所有 http 图"收就会抓错。
@@ -3234,7 +3200,6 @@ internal object BeautySubMenus {
                 continue
             }
             val urls = collectUrls(cat, props)
-            // 2026-11-11 用户：「表情包点保存都只有一张保存，应该是有一套的表情包啊？」
             //   emoji_package 的 properties 里有 `item_emoji_list`（整包 20 张），
             //   旧实现只存了包封面 `image` 一张。
             val saveUrls = when {
@@ -3279,7 +3244,7 @@ internal object BeautySubMenus {
             val msg = runCatching {
                 when (cat) {
                     "skin" -> {
-                        // ★★ 2026-12-06（用户：「我的主题里出现只有编号没有缩略图的条目」）：
+                        // ★★ 2026-12-06：
                         //   这里原来传空名字给 applyFromProps，然后再拿 Garb JSON 以
                         //   `装扮#<id>` 为名**存第二次**。applyFromProps 内部已经
                         //   saveToLibrary（带真名 + user_equip 形态，缩略图可算），

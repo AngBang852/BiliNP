@@ -10,27 +10,27 @@ import android.util.TypedValue
 /**
  * 全应用的设计 token 访问层。
  *
- * **视觉规范全部来自 [XmarkTheme]**（逐值照搬 上游 的 `:root`）：改用 Xmark 的 iOS 系统色、
+ * **视觉规范来自 [UiTokens]**：iOS 系统色、
  * 字号阶梯、圆角和弹簧。这里只做三件事：
  *
- * 1. 保留 [UiPrefs] 的用户可调项（强调色、字号倍率、圆角、间距），把默认值指向 Xmark 的值；
+ * 1. 保留 [UiPrefs] 的用户可调项（强调色、字号倍率、圆角、间距），默认值取自 [UiTokens]；
  * 2. 提供 `dp/sp/withAlpha/blend` 这类工具；
  * 3. 让 24 处旧调用点无需改动就拿到新皮肤。
  *
- * 尺寸对齐：Xmark `.container` 左右 16、卡片内距 16、卡片间距 16、圆角 16、底栏高 64。
+ * 尺寸：页面左右 16、卡片内距 16、卡片间距 16、圆角 16、底栏高 64。
  */
 internal object UiTheme {
-    const val RADIUS_PILL = XmarkTheme.R_PILL
-    const val PAD_PAGE = XmarkTheme.PAD_PAGE
-    const val PAD_CARD = XmarkTheme.PAD_CARD
-    const val GAP_CARD = XmarkTheme.GAP_CARD
-    const val DOCK_HEIGHT = XmarkTheme.DOCK_HEIGHT
+    const val RADIUS_PILL = UiTokens.R_PILL
+    const val PAD_PAGE = UiTokens.PAD_PAGE
+    const val PAD_CARD = UiTokens.PAD_CARD
+    const val GAP_CARD = UiTokens.GAP_CARD
+    const val DOCK_HEIGHT = UiTokens.DOCK_HEIGHT
 
-    const val FS_SM_BASE = XmarkTheme.FS_SM
+    const val FS_SM_BASE = UiTokens.FS_SM
     fun fsSm() = FS_SM_BASE * fontScale()
 
     // ---- 语义色（iOS 系统色） ----
-    val OK: Int get() = XmarkTheme.OK
+    val OK: Int get() = UiTokens.OK
 
     /** Global menu optical size; Android system font and the saved user scale still apply. */
     fun fontScale() = .92f * UiPrefs.fontScale()
@@ -39,12 +39,12 @@ internal object UiTheme {
     fun accentText(ctx: Context): Int =
         if (isDark(ctx)) blend(accent(), Color.WHITE, 0.30f) else accent()
 
-    fun isDark(ctx: Context): Boolean = XmarkTheme.dark(ctx)
+    fun isDark(ctx: Context): Boolean = UiTokens.dark(ctx)
     fun isLight(ctx: Context) = !isDark(ctx)
 
-    fun text(ctx: Context) = XmarkTheme.text(ctx)
-    fun textDim(ctx: Context) = XmarkTheme.textDim(ctx)
-    fun textFaint(ctx: Context) = XmarkTheme.textFaint(ctx)
+    fun text(ctx: Context) = UiTokens.text(ctx)
+    fun textDim(ctx: Context) = UiTokens.textDim(ctx)
+    fun textFaint(ctx: Context) = UiTokens.textFaint(ctx)
 
     /** Appearance family is orthogonal to the theme mode, page transition and lens quality. */
     fun isMiuix(ctx: Context) = StyleOptions.uiStyle(ctx) == StyleOptions.MIUIX
@@ -80,7 +80,7 @@ internal object UiTheme {
     )
 
     fun rowRipple(ctx: Context): android.graphics.drawable.Drawable {
-        val mask = GradientDrawable().apply { cornerRadius = dp(ctx, XmarkTheme.R_MD); setColor(Color.WHITE) }
+        val mask = GradientDrawable().apply { cornerRadius = dp(ctx, UiTokens.R_MD); setColor(Color.WHITE) }
         return android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(withAlpha(accent(), 36)), null, mask)
     }
@@ -106,8 +106,8 @@ internal object UiTheme {
     fun sp(ctx: Context, v: Float) =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, ctx.resources.displayMetrics)
 
-    // ---- 字体（Xmark 的五级降级链） ----
-    fun titleTypeface(): Typeface = XmarkTheme.titleTypeface()
-    fun bodyTypeface(): Typeface = XmarkTheme.bodyTypeface()
-    fun monoTypeface(): Typeface = XmarkTheme.monoTypeface()
+    // ---- 字体（五级降级链） ----
+    fun titleTypeface(): Typeface = UiTokens.titleTypeface()
+    fun bodyTypeface(): Typeface = UiTokens.bodyTypeface()
+    fun monoTypeface(): Typeface = UiTokens.monoTypeface()
 }

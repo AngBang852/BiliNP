@@ -1,57 +1,57 @@
 package com.bilipnp.app.feature.roam
 
 /**
- * 自定义底栏（上游键 `customize_bottom_bar`）：把首页底部导航里的某些项藏起来。
+ * 自定义底栏（键 `customize_bottom_bar`）：把首页底部导航里的某些项藏起来。
  *
- * ## 上游语义（逐行核对）
+ * ## 实现语义
  *
- * - 设置项：`jadx-biliroaming\resources\res\xml\_0_resource_name_obfuscated_res_0x23090001.xml`（`customize_bottom_bar`），
- *   值存成 StringSet 键 `hided_bottom_items`（`biliroaming\G5.java:48` 写、`D5.java:26` 清除）。
- * - 运行期：`biliroaming\C0012ab.java:108-118` 在首页 tab 响应处理里
+ * 设置项：（`customize_bottom_bar`），
+ *   值存成 StringSet 键 `hided_bottom_items`。
+ * 运行期： 在首页 tab 响应处理里
  *   `objectField = XposedHelpers.getObjectField(obj, "tabData")`，
  *   再 `list4 = getObjectField(objectField, "bottom")` 并用
  *   `AbstractC0375r2.W(list4, new C0078db(stringSet, 1))` 过滤。
- * - 过滤规则（`biliroaming\C0078db.java:55-60`，case 1）：
+ * 过滤规则：
  *   `str3 = getObjectField(item, "uri")`、`str4 = getObjectField(item, "tabId")`，
  *   `zContains = hidden.contains(str4)`；**返回 true 的项被移除**，同时把
- *   `(name, uri, tabId, !hidden)` 记进上游自己的候选列表（`C0122fb.b`）供设置页展示。
- * - 上游设置页提示：**至少保留一个元素**（`strings.xml` 里该键的 summary），
+ *   `(name, uri, tabId, !hidden)` 记进自己的候选列表（`C0122fb.b`）供设置页展示。
+ * 设置页提示：**至少保留一个元素**（`strings.xml` 里该键的 summary），
  *   以及该改动需要重启两次生效（与首页缓存 `home_tab_v2.data` 有关）。
  *
  * ## 7.4.0 实测（本模块据此实现）
  *
- * - 宿主钩点与 [TabInjectFeature] 相同：`tv.danmaku.bili.ui.main2.resource.a#k(MainResourceManager$TabResponse)`，
+ * 宿主钩点与 [TabInjectFeature] 相同：`tv.danmaku.bili.ui.main2.resource.a#k(MainResourceManager$TabResponse)`，
  *   方法在 `D:\bilinp_tmp\smali9\tv\danmaku\bili\ui\main2\resource\a.smali:311`（`static k(...)Z`），
  *   响应到达的第一处静态调用在 `MainResourceManager.smali:463`。
- * - 字段实名同型：`MainResourceManager$TabData.bottom:List`、`MainResourceManager$Tab` 的
+ * 字段实名同型：`MainResourceManager$TabData.bottom:List`、`MainResourceManager$Tab` 的
  *   `tabId:String` / `name:String` / `uri:String`（`smali9\...\MainResourceManager$Tab.smali:112/62/124`）。
- *   ⇒ 上游的 `getObjectField(item, "tabId")` 在 7.4.0 是字符串取值，无需类型适配。
+ *   ⇒ 的 `getObjectField(item, "tabId")` 在 7.4.0 是字符串取值，无需类型适配。
  *
  * ## 刻意偏离（每条都有理由）
  *
- * 1. **值与配置方式**：上游用 StringSet（宿主内图形多选）；本模块存**换行分隔的字符串**（键 `roam.hide_bottom_items`），
+ * 1. **值与配置方式**：用 StringSet（宿主内图形多选）；本模块存**换行分隔的字符串**（键 `roam.hide_bottom_items`），
  *    与既有 `roam.mine.hide` 一致，走同一套推送/校验通道（`Prefs` 的 Set 分支虽支持，但菜单侧不方便展示候选）。
- * 2. **匹配面更宽**：上游只按 `tabId` 匹配；本模块按 `tabId` **或** `name` 匹配 —— 用户看到的是中文名（例如「动态」），
+ * 2. **匹配面更宽**：只按 `tabId` 匹配；本模块按 `tabId` **或** `name` 匹配 —— 用户看到的是中文名（例如「动态」），
  *    要求他去查 tabId 不现实；两条都命中即视为隐藏。
- * 3. **保留至少一项**：上游靠设置页文案约束；本模块在代码里硬保证（全被隐藏时保留第一项），
+ * 3. **保留至少一项**：靠设置页文案约束；本模块在代码里硬保证（全被隐藏时保留第一项），
  *    否则底栏空掉会让首页无法导航。
- * 4. **只减不增**：本模块不提供「新增底栏项」（上游 `add_custom_button` 是另一个键，属未移植项），也不改顺序与红点。
+ * 4. **只减不增**：本模块不提供「新增底栏项」（ `add_custom_button` 是另一个键，属未实现项），也不改顺序与红点。
  *
- * ## 「移动我的页面到侧边栏」（上游键 `drawer`，本模块键 `roam.drawer`）
+ * ## 「移动我的页面到侧边栏」（键 `drawer`，本模块键 `roam.drawer`）
  *
- * - 上游：`biliroaming\C0012ab.java:115-117` —— 条件为
+ * 条件为
  *   `getBoolean("drawer", false) && !getBoolean("hidden", false)`（即开了 drawer 且**没**开隐藏功能总闸），
  *   命中后对同一个 `tabData.bottom` 列表再跑一遍 `AbstractC0375r2.W(list3, Y0.e)`；
  *   `Y0.java:20-33` case 2 的判定是
  *   `"uri"` 字段 `startsWith("bilibili://user_center/mine")` → **返回 true 的项被移除**。
- *   ⇒ 上游语义就是「把底栏里指向『我的』页的项移除」，改由左侧抽屉/头像入口进入。
- *   设置项：`biliroaming\Mg.java:938` 注册键 `drawer`。
- * - 7.4.0 同型：`MainResourceManager$Tab.uri:String`（见上），无需额外适配。
- * - 本模块偏离 6：**不与「启用隐藏功能」总闸联动**（该项在 7.4.0 尚未实现，参见 `docs\阶段记录-2026-10-15.md` §14.1）；
+ *   ⇒ 语义就是「把底栏里指向『我的』页的项移除」，改由左侧抽屉/头像入口进入。
+ *   设置项： 注册键 `drawer`。
+ * 7.4.0 同型：`MainResourceManager$Tab.uri:String`（见上），无需额外适配。
+ * 本模块偏离 6：**不与「启用隐藏功能」总闸联动**（该项在 7.4.0 尚未实现，参见 `docs\阶段记录-2026-10-15.md` §14.1）；
  *   只按本开关本身生效。
  */
 internal object BottomBarPolicy {
-    /** 上游键名，仅作审计取证。 */
+    /** 键名，仅作审计取证。 */
     internal const val UPSTREAM_KEY = "customize_bottom_bar"
     internal const val UPSTREAM_HIDDEN_KEY = "hided_bottom_items"
     internal const val UPSTREAM_DRAWER_KEY = "drawer"
@@ -65,10 +65,10 @@ internal object BottomBarPolicy {
      * 「底栏 Tab → 页面项」转换器。
      *
      * 取证（`D:\bilinp_tmp\smali9\tv\danmaku\bili\ui\main2\resource\`）：
-     * - `MainResourceManager.smali:2371` `.method static w(Ljava/util/List;I)Ljava/util/List;`
+     * `MainResourceManager.smali:2371` `.method static w(Ljava/util/List;I)Ljava/util/List;`
      *   —— 方法体第一件事就是 `Collections.sort(p0, n)`，随后逐项 `new l` 并拷
      *   `Tab.tabId → l.a`、`Tab.name → l.b`…；
-     * - 全 dex 只有两处调用：`a.smali:757`（`a#g()` 底栏读取，int=2）与
+     * 全 dex 只有两处调用：`a.smali:757`（`a#g()` 底栏读取，int=2）与
      *   `MainResourceManager.smali:410`（`S()` 首次装配，int=0）。
      *
      * 之所以不能在 `a#k` 之后改 `tabData.bottom`：`S()` 是**先转换、后调 `a#k`**，
@@ -76,9 +76,9 @@ internal object BottomBarPolicy {
      * 详见 `BottomBarFeature.installBottomConvert` 的 KDoc。
      */
     /**
-     * **生效面**钩点（与上游 BiliRoaming 完全同一条路）：fastjson 的 `JSON.parseObject`。
+     * **生效面**钩点：fastjson 的 `JSON.parseObject`。
      *
-     * 上游取证（`逆向\哔哩哔哩\jadx-biliroaming\sources\biliroaming\C0155h0.java:2407-2435`）：
+     * 实现要点：
      * 版本表先用字符串锚点 **`"toJSON error"`** 在 dex 里找到 `JSON` 类，再按 `"parseObject"`
      * 取方法（未混淆时用 `parseObject`，混淆时退化为 `a`），hook 的形参是
      * `(String, Type, int, Feature[])`；回调 `C0012ab.afterHookedMethod` 里判
@@ -96,7 +96,7 @@ internal object BottomBarPolicy {
     internal const val JSON_SIG = "roam.hide_bottom(JSON.parseObject)"
 
     /**
-     * 上游同款类定位锚点：用**字符串**在 dex 里找 JSON 类，而不是写死类名
+     * 同款类定位锚点：用**字符串**在 dex 里找 JSON 类，而不是写死类名
      * （`C0155h0.java:2409` `findMethodUsingString("toJSON error", …)` → 声明类 → `parseObject`）。
      * 本模块走 DexKit `usingStrings("toJSON error")` 拿到方法再取 `declaringClass`。
      */
@@ -119,18 +119,18 @@ internal object BottomBarPolicy {
      * 宿主自己把首页 tab 数据落盘的缓存文件名。
      *
      * 取证（`D:\bilinp_tmp\smali9\tv\danmaku\bili\ui\main2\resource\a.smali`）：
-     * - `a#k(TabResponse)` 第 4~8 行：`new File(getFilesDir(), "home_tab_v2.data")` → 存在先删 →
+     * `a#k(TabResponse)` 第 4~8 行：`new File(getFilesDir(), "home_tab_v2.data")` → 存在先删 →
      *   `FileUtils.writeStringToFile(file, JSON.toJSONString(response))`；
-     * - `a#j()` 第 3~14 行：内存里没有 TabResponse 时 `readFileToString` 再
+     * `a#j()` 第 3~14 行：内存里没有 TabResponse 时 `readFileToString` 再
      *   `JSON.parseObject(text, MainResourceManager$TabResponse.class)`。
      *
      * ⇒ 这个文件就是**宿主自己的 tab 数据快照**，结构与内存对象一致（`tabData.bottom`）。
      * 设置页读它 = 与宿主同源，不需要猜任何 tabId 常量。
      *
-     * ★ 为什么必须有这条退路（2026-10-19 用户反馈「需要展示的底栏项目点不开」的根因）：
+     * ★ 为什么必须有这条退路（的根因）：
      * 运行期捕获只发生在 `a#k` 被调用的那一瞬间（即真的收到一次 tab 响应）。宿主冷启动时
-     * 大量情况下直接走 `a#j()` 从磁盘缓存恢复、根本不调 `k`（这也是上游「需要重启两次生效」
-     * 的由来）⇒ 捕获列表为空 ⇒ 多选对话框没候选可列 ⇒ 用户看到的就是「点不开、设置不了」。
+     * 大量情况下直接走 `a#j()` 从磁盘缓存恢复、根本不调 `k`（这也是「需要重启两次生效」
+     * 由来）⇒ 捕获列表为空 ⇒ 多选对话框没候选可列 ⇒ 用户看到的就是「点不开、设置不了」。
      */
     internal const val HOST_TAB_CACHE_FILE = "home_tab_v2.data"
     /** 缓存文件读取上限：正常只有几十 KB；超过 1 MiB 视为异常文件，不解析。 */
@@ -157,16 +157,16 @@ internal object BottomBarPolicy {
     internal const val FIELD_TAB_DATA = "tabData"
     internal const val FIELD_BOTTOM = "bottom"
 
-    /** 顶部标签列表的字段名（`MainResourceManager$TabData.tab`，上游 `customizeHomeTab` 过滤的就是它）。 */
+    /** 顶部标签列表的字段名（`MainResourceManager$TabData.tab`， `customizeHomeTab` 过滤的就是它）。 */
     internal const val FIELD_TOP_TABS = "tab"
     internal const val FIELD_TAB_ID = "tabId"
     internal const val FIELD_NAME = "name"
     internal const val FIELD_URI = "uri"
 
-    /** 「我的」页的 uri 前缀（上游 `Y0.java:28` 同值）。 */
+    /** 「我的」页的 uri 前缀（ `Y0.java:28` 同值）。 */
     internal const val MINE_URI_PREFIX = "bilibili://user_center/mine"
 
-    /** 至少保留的底栏项数（上游设置页用文案约束，本模块用代码保证）。 */
+    /** 至少保留的底栏项数（设置页用文案约束，本模块用代码保证）。 */
     internal const val MIN_KEEP = 1
 
     /** 配置上限（与 `Prefs` 的字符串长度上限 1000 相容：32 项 × 32 字符足够）。 */
@@ -176,15 +176,15 @@ internal object BottomBarPolicy {
     /**
      * 菜单入口标题。
      *
-     * ★ 2026-10-19 用户定案（语义统一）：底栏与顶部标签**都按「勾选 = 隐藏」**处理，
-     * 默认一个都不勾 = 全部显示。上游 `showing_bottom_items` 是白名单语义，本模块按用户要求
+     * ★ 2026-10-19 （语义统一）：底栏与顶部标签**都按「勾选 = 隐藏」**处理，
+     * 默认一个都不勾 = 全部显示。 `showing_bottom_items` 是白名单语义，本模块
      * 反了过来 —— 这样两个多选项的行为一致，用户不用在两行之间切换思维。
      * 存储仍是隐藏集（`roam.hide_bottom_items`，勾选的项原样写入），运行期过滤与
      * `roam.drawer` 都直接吃这份集合，UI 层不再做取反。
      */
     internal const val TITLE_HIDE = "底栏项目管理"
 
-    /** 旧名保留给文档/审计对照（上游就是「展示」语义），代码里不再使用。 */
+    /** 旧名保留给文档/审计对照（就是「展示」语义），代码里不再使用。 */
     internal const val TITLE_SHOWING_UPSTREAM = "需要展示的底栏项目"
     internal const val BUTTON_OK = "保存"
     internal const val BUTTON_CANCEL = "取消"
@@ -243,11 +243,11 @@ internal object BottomBarPolicy {
      * `tabId`/`name`/`uri` 均为 `String`）。也兼容 `tabData` 与根对象两种历史形状（见 [CACHE_FIELD_DATA]）。
      *
      * 纪律：
-     * - **只取 `bottom`**，绝不把 `tab`/`top`/`top_more` 里的条目录进来（它们也是带 tabId 的对象，
+     * **只取 `bottom`**，绝不把 `tab`/`top`/`top_more` 里的条目录进来（它们也是带 tabId 的对象，
      *   混进来等于让用户去隐藏顶部标签，语义错位）；
-     * - 解析失败 / 文件结构变化一律返回空列表（宁可不给候选，也不给错候选），
+     * 解析失败 / 文件结构变化一律返回空列表（宁可不给候选，也不给错候选），
      *   并用 [describeCache] 把结构打进日志，下一位排查的人不必再猜；
-     * - 逐项去重（同 id 或同名），最多 [MAX_ENTRIES] 项，与配置上限一致。
+     * 逐项去重（同 id 或同名），最多 [MAX_ENTRIES] 项，与配置上限一致。
      *
      * @return 按缓存里的原始顺序（宿主 tab 顺序）返回。
      */
@@ -322,7 +322,7 @@ internal object BottomBarPolicy {
         return entry.name.isNotEmpty() && hidden.contains(entry.name)
     }
 
-    /** 是否是指向「我的」页的底栏项（上游 `Y0.java:28` 的同一判据，见「移动我的页面到侧边栏」）。 */
+    /** 是否是指向「我的」页的底栏项（ `Y0.java:28` 的同一判据，见「移动我的页面到侧边栏」）。 */
     internal fun isMineEntry(entry: BottomEntry): Boolean =
         entry.uri.trim().startsWith(MINE_URI_PREFIX)
 

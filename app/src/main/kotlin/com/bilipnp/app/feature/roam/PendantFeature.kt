@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * | h | Boolean | 动图自动播放（默认 TRUE） | `x()` |
  * | o | int | 形态：1=纯头像；2=头像+挂件；3=直播头像 | 决定 `A()`/`y()`/`z()` |
  *
- * ## 旧实现为什么「应用后没变化」（2026-11-13 用户反馈）
+ * ## 旧实现为什么「应用后没变化」（2026-11-13 ）
  *
  * 旧 `rewrite()` 只把「看起来像 URL 的 String 字段」换成挂件图，**从没碰形态字段 `o`**：
  * `A()` 里 `if (o != 2) { 隐藏挂件; return; }` —— 普通用户（本来没有挂件）拿到的
@@ -61,8 +61,8 @@ internal object PendantFeature {
      *   → setAvatarShowParam(a) → 渲染 s()/o()/q()
      * ```
      * 实测子类：
-     * - `tv.danmaku.bili.ui.main2.mine.widgets.MineAvatarFrameLayout`（我的页，extends PendantAvatarView）
-     * - `com.bilibili.app.comm.comment2.phoenix.view.CommentAvatarFrameLayout`（评论区，同上）
+     * `tv.danmaku.bili.ui.main2.mine.widgets.MineAvatarFrameLayout`（我的页，extends PendantAvatarView）
+     * `com.bilibili.app.comm.comment2.phoenix.view.CommentAvatarFrameLayout`（评论区，同上）
      *
      * 参数类 `com.bilibili.lib.avatar.a`（AvatarShowParam）的字段：
      * ```
@@ -111,7 +111,7 @@ internal object PendantFeature {
     private const val SIG_LAYER = "roam.pendant(LayerAvatarView#show)"
 
     /**
-     * **最稳的挂件替换入口**（2026-12-07 定案，替代走不通的「改图层模型」）。
+     * **最稳的挂件替换入口**（2026-12-07 结论，替代走不通的「改图层模型」）。
      *
      * 钩 `LayerAvatarView#onDraw(Canvas)`：宿主按图层模型画完头像与各插件后，
      * 拦截器里 `chain.proceed()` 返回，再把我们的挂件位图（从 `roam.pendant_url`
@@ -268,7 +268,7 @@ internal object PendantFeature {
         Prefs.string(K_OFFICIAL).takeIf { it.startsWith("http") }
 
     /**
-     * **Compose 图片层**（2026-12-07 评论区定案）。
+     * **Compose 图片层**（2026-12-07 评论区结论）。
      *
      * 反编译实证：
      * ```
@@ -325,7 +325,7 @@ internal object PendantFeature {
     }
 
     /**
-     * **图片层精确替换**（2026-12-07 评论区定案）。
+     * **图片层精确替换**（2026-12-07 评论区结论）。
      *
      * 钩 `com.bilibili.lib.image2.ImageRequestBuilder#url(String)` /
      * `#uri(Uri)`：请求的是**你自己那份官方挂件**时，改成本地挂件 URL。
@@ -377,7 +377,7 @@ internal object PendantFeature {
         Logger.i(TAG, "pendant: image url hook armed=" + n)
     }
 
-    // ---- enabled() 的 1 秒 TTL 缓存（2026-12-15）----
+    // enabled() 的 1 秒 TTL 缓存（2026-12-15）----
     // `ImageRequestBuilder#url` 每次图片请求都会进拦截器，而 `enabled()` 原来要读
     // 3 个 SharedPreferences 键（string + 2 bool）。真机 LSPosed 计量：该钩子 184µs/次、
     // 57 次/10s。1 秒内复用上一次判定，改开关最多延迟 1 秒生效（可接受）。
@@ -414,7 +414,7 @@ internal object PendantFeature {
             HookRegistry.register(F, SITE, SIG, false, false, "class not found: $LAYOUT")
             return
         }
-        // ---- 先找 9.21 锚点（show + ShowParams），再回落 7.4 的 w + $a ----------------
+        // 先找 9.21 锚点（show + ShowParams），再回落 7.4 的 w + $a ----------------
         // 9.21 的 ShowParams 是**明文嵌套类**，字段名也是明文（mPendantImgUrl / e / mAutoPlayPendantAnimation）；
         // 7.4 才是混淆过的 `$a` + `b`/`f`/`o`/`h`。两代都试，谁先命中用谁。
         val modernParam = runCatching { Class.forName(SHOW_PARAMS_921, false, cl) }.getOrNull()
@@ -539,10 +539,10 @@ internal object PendantFeature {
      * 只换 `pendantImgUrl` 一个字段就够（`hasPendant()` 判定非空即渲染）。
      *
      * ★ 2026-12-06 9.21 实证（`jadx --single-class` `host921/base.apk`）：
-     * - 方法：7.4 是混淆的 `z(a)`，9.21 是明文 **`show(AvatarShowParam)`**（`setAvatarShowParam` 是 protected，钩不到）；
-     * - 参数类：7.4 `com.bilibili.lib.avatar.a`，9.21 **`com.bilibili.lib.avatar.AvatarShowParam`**；
-     * - 挂件图字段：两代都是 **`c`**（`getPendantImgUrl()` 返回的就是它）；
-     * - 挂件动图开关：`i`（`getAutoPlayPendantAnimation()`）。
+     * 方法：7.4 是混淆的 `z(a)`，9.21 是明文 **`show(AvatarShowParam)`**（`setAvatarShowParam` 是 protected，钩不到）；
+     * 参数类：7.4 `com.bilibili.lib.avatar.a`，9.21 **`com.bilibili.lib.avatar.AvatarShowParam`**；
+     * 挂件图字段：两代都是 **`c`**（`getPendantImgUrl()` 返回的就是它）；
+     * 挂件动图开关：`i`（`getAutoPlayPendantAnimation()`）。
      */
     private fun installAvatarView(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(AVATAR_VIEW, false, cl) }.getOrNull()
@@ -1090,8 +1090,8 @@ internal object PendantFeature {
      * ```
      *
      * 两条分支都要覆盖：
-     * - 分层分支：`ps22.d.d.O` 是 `gdb`，直接改它的挂件图层资源；
-     * - 老参数分支：`setPendantImgUrl` 钩子已在 [installPendantUrlSetter] 里处理。
+     * 分层分支：`ps22.d.d.O` 是 `gdb`，直接改它的挂件图层资源；
+     * 老参数分支：`setPendantImgUrl` 钩子已在 [installPendantUrlSetter] 里处理。
      *
      * 只处理**自己的评论**（`ps22` 里有 mid）；判断不出来就放行，不糊到别人头像上。
      */
@@ -1385,7 +1385,7 @@ internal object PendantFeature {
     }
 
     /**
-     * **挂件叠画入口**（2026-12-07 定案，替代走不通的「改图层模型」）。
+     * **挂件叠画入口**（2026-12-07 结论，替代走不通的「改图层模型」）。
      *
      * 钩 `LayerAvatarView#onDraw(Canvas)`，拦截器里先 `chain.proceed()` 让宿主按图层模型
      * 画完头像，再把我们的挂件位图按挂件图层（或整视图）等比缩放、居中叠画在最上层。
@@ -1414,7 +1414,7 @@ internal object PendantFeature {
                 .intercept { chain ->
                     val view = chain.thisObject!! as? android.view.View
                     // ★★★ 2026-12-07 **严重 bug 修复**：叠画原来对所有头像生效 ——
-                    //   动态流/评论区的**别人**头像也被画上了我的挂件（用户实测）。
+                    //   动态流/评论区的**别人**头像也被画上了我的挂件。
                     //   `LayerAvatarView#avatar`（`gdb`）的 `a` 字段就是 mid，
                     //   只有等于当前登录用户才处理；别人的头像原样放行、绝不干预。
                     val mine = view != null && isMyAvatar(view)
@@ -1604,7 +1604,7 @@ internal object PendantFeature {
     /**
      * 等这个挂件位图的视图集合。
      *
-     * ★★ 2026-12-07 用户：「动态、评论的挂件还是原来的」——**根因**：
+     * **根因**：
      *   动态流里头像视图是**回收复用**的，`onDraw` 只在那一次绑定后被调几次；
      *   位图下载完（几百毫秒）时，发起请求的那个 View 实例早就被回收/换绑了，
      *   `view.post { invalidate() }` 落在一个不再绘制的实例上 ⇒ 永远画不出来。
@@ -1626,7 +1626,7 @@ internal object PendantFeature {
     /** 叠画调用计数（诊断用：确认 `onDraw` 钩子在动态/评论页也被调到）。 */
     private val drawProbe = AtomicInteger(0)
 
-    // ---- 挂件状态缓存（按配置代次失效；避免每帧读 3 个 SharedPreferences 键）----
+    // 挂件状态缓存（按配置代次失效；避免每帧读 3 个 SharedPreferences 键）----
     @Volatile private var stateGen: Long = Long.MIN_VALUE
     /** LSPosed 模式下 generation 不可靠（配置写入不经过 Prefs.write），用 1 秒 TTL 兜底。 */
     @Volatile private var stateCachedAt: Long = 0L
@@ -1662,7 +1662,7 @@ internal object PendantFeature {
      * 图层对象分布在三处：`layers`（ArrayList&lt;a&gt;，groups 的扁平化）、
      * `groups`（ArrayList&lt;rdb&gt;，每个 rdb 有 `f75305c` = List&lt;a&gt;）、
      * `fallbackGroup`（单个 rdb）。这里把三处都扫到，逐个找标签含 `PENDENT_LAYER`
-     * 的 `a`，置其 `f21545c = false`。
+     * `a`，置其 `f21545c = false`。
      */
     /**
      * 每个 LayerAvatarView 只做一次反射搜索，结果缓存在这里。

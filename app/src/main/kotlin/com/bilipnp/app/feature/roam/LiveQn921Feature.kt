@@ -8,7 +8,7 @@ import com.bilipnp.app.core.hook.IHookBridge
  * 「默认原画」（直播）—— 9.21 装钩层。
  *
  * 9.21 的 `getRoomPlayInfo` 走 `com.bilibili.live.livebase.api.a#c(...)`（suspend），
- * 参数表里有一个 `Integer`（qn）。上游在请求侧把 `qn` 抬到 `10000`（原画），
+ * 参数表里有一个 `Integer`（qn）。在请求侧把 `qn` 抬到 `10000`（原画），
  * 这里在 `proceed` 前替换该参数；开关关闭时原样放行。
  *
  * 与 [LiveRoomQnFeature] 的分工：那个是 7.4/9.20 的 moss okhttp 钩面（9.21 MISSED），

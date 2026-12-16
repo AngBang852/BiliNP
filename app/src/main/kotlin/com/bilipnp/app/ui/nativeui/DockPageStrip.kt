@@ -43,7 +43,7 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
 
     /**
      * 缩放专用的 Paint（只开 FILTER，不开 ANTI_ALIAS）—— 与 `Bitmap.createScaledBitmap(…, true)`
-     * 的采样方式一致，避免复用画布后出现边缘差异。
+     * 采样方式一致，避免复用画布后出现边缘差异。
      */
     private val scalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
@@ -66,7 +66,7 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
     /** 上一次 `project()` 的主线程耗时（ms），用于自适应节流。 */
     private var lastCost = 0L
     // ★ 2026-12-15：原来这里还有 `!paused` —— 手指按住时即使排了队也不投影，
-    //   滑动全程折射画面停在上一次（用户：「到位了才变化」）。现在 paused 只在
+    // 滑动全程折射画面停在上一次。现在 paused 只在
     //   request() 里降频，不再阻止 project()。
     private val update = Runnable { queued=false; if(!closed) project() }
     private val settled = Runnable { request() }
@@ -98,14 +98,13 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         //   在手指落在底栏上时才会被调用。用户在内容区滑动时 paused 一直是 false，
         //   帧回调从未启动；滑动靠 translationX 平移，不触发 scroll/layout 监听
         //   ⇒ 只有 source()/render() 那一刻投影一次，之后整个滑动都不变，松手才变
-        //   （用户原话：「就折射变一次后面不论怎么滑都不变只有松开才变」）。
         //   现在改成：只要有 source，就每帧看它的 translationX/scrollX/scrollY，
         //   变了才 request()（自己比较，不靠 paused）。
         choreographer.removeFrameCallback(ticker)
         lastFingerprint = Long.MIN_VALUE
         choreographer.postFrameCallback(ticker)
         // ★★ 2026-12-15：切页/切 tab 不再等 120ms。原来推迟是为了让切换动画先跑完，
-        //   代价是折射画面要 120ms 后才换成新页 —— 用户反馈「没有实时显示后面的画面」。
+        // 代价是折射画面要 120ms 后才换成新页 —— 。
         //   现在投影本身已减负（复用位图），先按 16ms（下一帧）刷新。
         last=SystemClock.uptimeMillis()+16L
         queued=true;dock.postDelayed(update,16L)
@@ -126,7 +125,7 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
     };observer=null}
     // ★★ 2026-12-15 第三轮：`SwipePagerFrame` 滑动用的是 **translationX**（属性动画），
     //   不会触发 `ViewTreeObserver.OnScrollChangedListener` —— 所以按住滑动期间
-    //   `request()` 根本没人调，投影停在上一次（用户：「还是没有跟着手指走」）。
+    // `request()` 根本没人调，投影停在上一次。
     //   这里在 paused（手指按住）期间挂 Choreographer 帧回调，每帧 request()
     //   （request 自己有 queued + 间隔节流，不会真的每帧投影）。
     private val choreographer = android.view.Choreographer.getInstance()
@@ -193,14 +192,13 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         //   `paintView` 最多走 2048 个节点、还要建 Bitmap + 模糊。
         //   固定 60ms 间隔时，一次投影 >16ms 就会连续掉帧。
         //   改成**按实测耗时自适应**：投影越贵，间隔越长（滚动时优先保帧率）。
-        // ★★ 2026-12-15：用户反馈「折射没有实时显示后面的画面，有延迟」——
         //   原来的 60/140/260ms 档位太保守。降到 16/48/120ms（投影本身已复用位图减负）。
         val interval = when {
             lastCost > 16L -> 120L
             lastCost > 8L -> 48L
             else -> 16L
         }
-        // ★★ 2026-12-15 第二轮：用户问「左右滑动时底栏折射为什么没变化，到位才变」——
+        // ★★ 2026-12-15 第二轮：修复左右滑动时底栏折射不跟随的问题——
         //   根因是手指按下期间 `paused=true` 让 request() 直接 return（滑动全程不投影）。
         //   现在 paused 只把刷新降频到 ≥50ms 一档，不再完全停 —— 滑到哪折射就跟到哪。
         val eff = if (paused) maxOf(interval, 33L) else interval
@@ -336,7 +334,7 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
     private companion object {
         const val MAX_VISITS=2048
         val localSymbols=setOf(
-            FeatureOverview::class.java.name+"\$Symbol", WeKitSettingsRows::class.java.name+"\$Symbol",
+            FeatureOverview::class.java.name+"\$Symbol", SettingsRows::class.java.name+"\$Symbol",
             UiRenderer::class.java.name+"\$ChevronView", UiRenderer::class.java.name+"\$DotView")
     }
 }

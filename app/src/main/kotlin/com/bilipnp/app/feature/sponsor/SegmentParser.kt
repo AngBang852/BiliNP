@@ -7,7 +7,6 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /**
- * 片段的行为类型（上游 `src/types.ts` 的 `ActionType`）。
  *
  * ★ 2026-10-31 补：此前 `parseOne` 只认 `"skip"`，其余三种**整条丢弃** ——
  * 结果是「服务端标了这段要静音，我们照常外放广告」。现在保留下来，
@@ -17,7 +16,6 @@ enum class ActionType(val wire: String) {
     /** 跳过（seek 到 endMs）。 */
     SKIP("skip"),
 
-    /** **静音**（画面不动，只把音量压到 0，出片段恢复）。上游默认开 `muteSegments`。 */
     MUTE("mute"),
 
     /** 整片标签（整段视频都是某分类）——不 seek，只在 UI 上标注。 */
@@ -183,7 +181,7 @@ object SegmentParser {
 
             // 过期判定：提交时的总长与当前总长差太多 ⇒ 片段不再可信。
             //
-            // ★★ 2026-11-01 修（用户：「网页有片段、手机上没标记」，实例 BV1rCxe6wEN9）：
+            // ★★ 2026-11-01 修，实例 BV1rCxe6wEN9）：
             //   原来用**固定 ±2 秒**（官方文档口径）。但手机播放器报的
             //   `PlayViewReply.videoInfo.timelength` 与网页端并不总是逐毫秒一致
             //   （片头/片尾统计口径、分 P 时长取整都会差几秒），

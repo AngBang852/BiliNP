@@ -6,7 +6,7 @@
 #   A. 独立模块包 out/bilipnp-zygisk.zip —— 内含 module.apk 条目
 #   B. **APK 双格式** out/bilipnp-zygisk.apk（改名 .zip 刷入）——
 #      APK 自己就是模块包，模块运行时用的 APK 直接从 $ZIPFILE 复制，
-#      不再额外打一份 module.apk（省 24MB，与 WeKit 的做法一致）。
+#      不再额外打一份 module.apk（省 24MB）。
 #
 # 为什么列一份白名单而不是整包解压：
 #   SKIPUNZIP=1 ⇒ 每个需要的条目都得显式 unzip，漏一个模块就是残的。

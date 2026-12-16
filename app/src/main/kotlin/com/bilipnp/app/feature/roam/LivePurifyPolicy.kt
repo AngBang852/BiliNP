@@ -5,14 +5,14 @@ import com.bilipnp.app.core.config.Prefs
 /**
  * 「净化直播间浮窗」的勾选集合（2026-10-31）。
  *
- * 用户：「净化直播间浮窗有子页选项不应有开关」——上游 `purify_live_popups` 本来就是
+ *  `purify_live_popups` 本来就是
  * **多选集合**（follow / wish / banner / giftStar / plusOne / reserve / gift / task / shoppingCard），
  * 本模块之前为了省事合成过一个 Bool（`roam.purify_live_popups`）。现在改回真正的多选。
  *
  * ## 只保留 7.4.0 上真有落点的 5 项
  *
  * 见 `JsonHookFeature.purifyLivePopups`：只有这 5 个字段在 7.4.0 的 `BiliLiveRoomInfo` 里存在。
- * 上游另外 4 项（plusOne / reserve / gift / task / shoppingCard）在本版本 dex 里没有对应字段，
+ * 另外 4 项（plusOne / reserve / gift / task / shoppingCard）在本版本 dex 里没有对应字段，
  * **不放进菜单**（放进去就是空勾选框）。
  */
 internal object LivePurifyPolicy {

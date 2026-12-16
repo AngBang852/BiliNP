@@ -26,7 +26,6 @@ internal object SpaceJsonFeature {
      * 只要「忽略拉黑」**或**「本地空间头图」**或**「长按自由复制」任一需要，
      * 就要装钩。
      *
-     * ★ 2026-11-13 用户：「空间头图应用不生效」。
      *   原来 `on = ignoreBlacklistOn()` —— 用户没开那个拉黑开关时，`rewrite` 根本不会被执行，
      *   `SpaceCoverOverride` 写得再对也永远没机会换图。
      *
@@ -40,7 +39,7 @@ internal object SpaceJsonFeature {
             //   （关掉头图但只想改名称编号时，钩子也必须装上）。
             com.bilipnp.app.core.config.Prefs.bool(SpaceCoverImageHook.K_NAME_OFF) ||
             com.bilipnp.app.core.config.Prefs.bool(SpaceCoverImageHook.K_NAME_CUSTOM) ||
-            // ★ 2026-12-07：头像挂件在空间页也要生效（用户：「空间页、动态、评论区
+            // ★ 2026-12-07：头像挂件在空间页也要生效（「空间页、动态、评论区
             //   都还是原来的」），这条通道必须为它挂上。
             PendantFeature.enabled()
 

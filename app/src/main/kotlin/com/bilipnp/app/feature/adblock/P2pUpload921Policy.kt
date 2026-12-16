@@ -2,7 +2,7 @@ package com.bilipnp.app.feature.adblock
 
 internal object P2pUpload921Policy {
     // The independent VOD download key and LIVE download+upload key are deliberately excluded.
-    // The upstream ff_live_room_player_close_p2p closes the IJK LIVE P2P route itself.
+    // ff_live_room_player_close_p2p closes the IJK LIVE P2P route itself.
     private const val IJK_UPLOAD = "ijkplayer.p2p_upload"
     private const val IJK_HOT_PUSH = "ijkplayer.p2p_hot_push"
 

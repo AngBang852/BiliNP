@@ -9,9 +9,8 @@ import org.junit.Test
 /**
  * [FestivalThemePolicy] 的 JVM 单测。
  *
- * 语义来自漫游X 整合包的逆向取证：`disable_comm_skin` 打开时删掉
- * `data.common_equip`（公共装扮 = 节日主题）。所以这里钉的是
- * 「删对字段、别动别的字段、别把整个 data 弄坏」。
+ * `disable_comm_skin` 打开时删掉 `data.common_equip`（公共装扮 = 节日主题）。
+ * 这里钉的是「删对字段、别动别的字段、别把整个 data 弄坏」。
  */
 class FestivalThemePolicyTest {
 

@@ -16,9 +16,9 @@ import com.bilipnp.app.core.util.dialogThemeOf
 /**
  * 主题相关的动作层（2026-11-08 汇总）：
  *
- * - [prompt]        从 bilibili-skin 仓库挑一个官方装扮
- * - [promptLibrary] 我的主题：切换 / 删除（**应用只在这里做**）
- * - [promptGarb]    按 item_id / 装扮链接抓取（免登录接口）
+ * [prompt]        从 bilibili-skin 仓库挑一个官方装扮
+ * [promptLibrary] 我的主题：切换 / 删除（**应用只在这里做**）
+ * [promptGarb]    按 item_id / 装扮链接抓取（免登录接口）
  *
  * 导入（粘贴/选文件）只负责入库，不再在菜单上回显数据。
  */

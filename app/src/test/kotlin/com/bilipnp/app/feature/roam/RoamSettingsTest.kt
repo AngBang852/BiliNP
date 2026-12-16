@@ -91,7 +91,6 @@ class RoamSettingsTest {
 
     @Test
     fun `registry never contains the forbidden red-line switches`() {
-        // 法律红线（上游 Cease & Desist 的四类行为）：键不得出现
         val forbidden = listOf("region", "proxy", "cdn", "unlock", "auth", "limit")
         for (t in RoamSettings.REGISTRY) {
             for (f in forbidden) {

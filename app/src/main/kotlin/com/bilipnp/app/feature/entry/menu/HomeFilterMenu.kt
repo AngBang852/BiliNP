@@ -9,20 +9,12 @@ import com.bilipnp.app.feature.roam.HomeRecommendTypeAction
 import com.bilipnp.app.feature.roam.HomeRecommendTypePolicy
 
 /**
- * 「过滤推荐内容」页 —— 上游 `biliroaming_setting_filter_home.xml` 的位置，**本页直接铺全部控件**。
+ * 「过滤推荐内容」页，**本页直接铺全部控件**。
  *
- * ★ 2026-10-19 用户定案（三次修正后的最终形状）：
- *
- * > 按关键词过滤里面只需要有标题、UP主、分区、频道。再加按时长过滤、按播放量过滤、按评论数过滤，
- * > 都加开关，文字下面就是输入框上限和下限，比如 1-500，其他的选项就不需要了
- * > …输入框不是在标题下面啊，还要点击进子页才有。还有这5个过滤项目没有开关，
- * > 不需要>号不需要子页。
- *
- * ⇒ 不再有「按关键词过滤 / 按时长过滤 / 按播放量过滤 / 按评论数过滤」四个中间页：
  * 本页 8 行，一行一个控件，**没有箭头、没有子页**：
  * ```
  * 按类型过滤（16 项多选弹窗）
- * 标题关键词 / UP 主名关键词 / 屏蔽分区 / 屏蔽频道   ← 列表编辑弹窗（项目既有形态）
+ * 标题关键词 / UP 主名关键词 / 屏蔽分区 / 屏蔽频道   ← 列表编辑弹窗
  * 按时长过滤     [开关] + 标题下方并排「下限 ～ 上限」
  * 按播放量过滤   [开关] + 同上
  * 按评论数过滤   [开关] + 同上
@@ -47,7 +39,7 @@ internal object HomeFilterMenu {
     }
 
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
-        // ① 按类型过滤：**一行入口，点开才是勾选项**（2026-10-28 用户两轮：
+        // ① 按类型过滤：**一行入口，点开才是勾选项**（
         //    「不要开关勾选上就生效」→「点开才是勾选项」）
         MenuKit.add(
             screen,
@@ -59,7 +51,7 @@ internal object HomeFilterMenu {
             ) { HomeRecommendTypeAction.prompt(ctx) { msg -> MenuKit.toast(ctx, msg) } },
         )
 
-        // ② 按关键词过滤：**保留 > 与子页**（用户 2026-10-19 明确要求）
+        // ② 按关键词过滤：**保留 > 与子页**（-19 明确要求）
         MenuKit.add(
             screen,
             MenuKit.nav(

@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 列表排序（2026-11-11 用户：「收藏集卡面和本地装扮库要加排序方式」）。
+ * 列表排序。
  */
 class CatalogSortTest {
 

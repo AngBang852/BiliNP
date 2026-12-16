@@ -10,34 +10,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 菜单项「屏蔽番剧页面广告」（上游 `Settings.BlockBangumiPageAds`，键 `block_bangumi_page_ads`）的纯逻辑。
+ * 菜单项「屏蔽番剧页面广告」（键 `block_bangumi_page_ads`）的纯逻辑。
  *
- * 上游实现**只有 okhttp 一处**：`上游参考源码\integrations\app\src\main\java\
- * app\revanced\bilibili\patches\okhttp\hooks\BangumiMaterial.kt`（35 行）：
+ * 规则：只在 okhttp 侧处理 `/pgc/activity/deliver/material/receive` 路径：
  * ```
- * shouldHook = BlockBangumiPageAds() &&
- *     (url.contains("/pgc/activity/deliver/material/receive") ||
- *      url.contains("/pgc/activity/deliver/material/receive-activity")) && status.isOk
+ * 条件 = 开关开 && 路径命中 && status.isOk
  * hook: code == 0 时 data := {"container": []}，若原响应里有 data.watch_count_down_cfg 则一并保留
  * ```
- *
- * ★ 两条要点：
+ * 两条要点：
  * 1. `"/pgc/activity/deliver/material/receive-activity".contains("…/material/receive")` 为真
- *    ⇒ **一条 `contains` 即可覆盖上游 OR 的两个分支**，不必逐个列。
- * 2. `code != 0` 时上游原样返回 ⇒ 本对象返回 null（调用方下发原响应）。
+ *    ⇒ **一条 `contains` 即可覆盖两个分支**，不必逐个列。
+ * 2. `code != 0` 时原样返回 ⇒ 本对象返回 null（调用方下发原响应）。
  *
- * 判定方式**刻意偏离**上游：上游用 `url.contains(片段)`，本模块用 `encodedPath.contains(片段)`
- * ——这是**路径级**子串（上游是**整条 URL 含 query** 子串）。上游那句 OR 里的两个片段都只出现在
- * 路径上，所以收窄到路径既等价、又不会被 query 里恰好出现的同名字符串误伤。
+ * 判定使用 `encodedPath.contains(片段)` —— **路径级**子串，而不是整条 URL 含 query 的子串；
+ * 两个片段都只出现在路径上，收窄到路径既等价、又不会被 query 中同名字符串误伤。
  *
  * 本对象只做纯计算与 JSON 改写，便于单测（见 `BangumiAdsPageTest`）。
  */
 internal object BangumiAdsPage {
 
-    /** 上游两条 OR 片段的公共前缀（`receive-activity` 包含它）。 */
     internal const val PATH_FRAGMENT = "/pgc/activity/deliver/material/receive"
 
-    /** 需要保留的倒计时配置字段（上游逐字）。 */
     internal const val WATCH_COUNT_DOWN_CFG = "watch_count_down_cfg"
 
     internal fun isTarget(path: String?): Boolean =
@@ -46,7 +39,6 @@ internal object BangumiAdsPage {
     /**
      * 命中且 `code == 0` 则**重建**响应体；不需要动则返回 null。
      *
-     * 输出与上游逐字对齐：`{"code":0,"message":"success","data":{"container":[…保留的 cfg…]}}`。
      */
     internal fun rewriteBody(body: String?): String? = runCatching {
         val json = JSONObject(body ?: return null)

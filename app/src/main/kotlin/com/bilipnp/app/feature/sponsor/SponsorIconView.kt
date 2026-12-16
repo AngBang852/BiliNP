@@ -13,22 +13,19 @@ import android.view.View
  *
  * ## 为什么不用 VectorDrawable
  *
- * 上游的图标是 `viewBox="4 4 80 80"` 的 SVG（带 viewBox 偏移）。转成 VectorDrawable 后
- * 真机实测**完全不渲染**（用户：「有了不过是透明的」——按钮在、能点、但看不见）。
+ * 真机实测**完全不渲染**（——按钮在、能点、但看不见）。
  * 排查成本高于收益，于是改成**代码绘制**：形状仍在，但完全由 [Canvas] 画，
  * 不依赖 aapt 的矢量解析、不依赖 `<group translate>` 的语义。
  *
  * ## 形状
  *
- * 外壳统一是「盾牌」（与上游 PlayerButton 系列一致），内部按角色换符号：
  * - [ROLE_START] 播放三角
  * - [ROLE_STOP] 实心方块
  * - [ROLE_UPLOAD] 上箭头
  * - [ROLE_DELETE] 垃圾桶
  * - [ROLE_CANCEL] 叉号
- * - [ROLE_INFO] 感叹号圆点（上游 info 是圆圈里一个 i）
  *
- * 全部**白色描边 + 白色填充**，与宿主控制栏其它图标一致（用户：「其他所有图标都是白色」）。
+ * 全部**白色描边 + 白色填充**，与宿主控制栏其它图标一致。
  */
 internal class SponsorIconView(
     context: Context,

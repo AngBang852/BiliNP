@@ -11,7 +11,6 @@ import org.junit.Test
 /**
  * 「视频详情页 okhttp JSON 面」两项的纯逻辑单测（批次16）。
  *
- * 上游落点：`patches/okhttp/hooks/ViewLikeTriple.kt`（屏蔽关注UP主引导）、
  * `patches/okhttp/BangumiSeasonHook.kt:92`（隐藏活动标签，路径判定同族见 `patches/okhttp/hooks/Season.kt:10-11`）。
  *
  * 宿主锚点（dxq.py，2026-10-17，18 个 classes*.dex）：
@@ -29,7 +28,6 @@ class VideoJsonPolicyTest {
         assertEquals("data", VideoJsonPolicy.FIELD_DATA)
         assertEquals("prompt", VideoJsonPolicy.FIELD_PROMPT)
         assertEquals("activity_tab", VideoJsonPolicy.FIELD_ACTIVITY_TAB)
-        // 版本说明必须点名两个上游路径（宿主事实不许静默漂移）
         val note = VideoJsonPolicy.versionNote()
         assertTrue(note, note.contains(VideoJsonPolicy.PATH_LIKE_TRIPLE))
         assertTrue(note, note.contains(VideoJsonPolicy.PATH_SEASON))
@@ -40,7 +38,6 @@ class VideoJsonPolicyTest {
         assertTrue(VideoJsonPolicy.isLikeTriple("/x/v2/view/like/triple"))
         assertTrue(VideoJsonPolicy.isLikeTriple("/x/v2/view/like/triple?platform=android"))
         assertFalse(VideoJsonPolicy.isLikeTriple("/x/v2/view/like"))
-        // 子串语义：更长的同前缀路径也算命中（上游同样是整条 contains）
         assertTrue(VideoJsonPolicy.isLikeTriple("/x/v2/view/like/triple/extra-deep"))
         assertFalse(VideoJsonPolicy.isLikeTriple("/x/v2/view/like_triple"))
         assertFalse(VideoJsonPolicy.isLikeTriple(null))
@@ -67,7 +64,6 @@ class VideoJsonPolicyTest {
         assertNull(VideoJsonPolicy.rewriteLikeTriple("""{"data":[]}"""))
         // 没有 prompt 键：不需要改
         assertNull(VideoJsonPolicy.rewriteLikeTriple("""{"data":{"triple":1}}"""))
-        // 上游可能下发 prompt=false，此时重建对宿主无意义
         assertNull(VideoJsonPolicy.rewriteLikeTriple("""{"data":{"prompt":false}}"""))
     }
 

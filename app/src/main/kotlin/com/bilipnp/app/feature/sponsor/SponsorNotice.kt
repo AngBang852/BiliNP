@@ -12,7 +12,6 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 空降通知桥（上游 `InteractivePlayerNotice`/`SkipController.showToast` 紧凑移植）。
  *
  * 两级降级：
  * 1. 宿主播放器原生 PlayerToast（`tv.danmaku.biliplayerv2.widget.toast.PlayerToast`），
@@ -20,7 +19,6 @@ import java.util.concurrent.atomic.AtomicReference
  *    支持「跳过」动作按钮，用于 MANUAL_SKIP 的手动提示；
  * 2. 系统 Toast（永远可用，无动作按钮）——两种信息提示（已跳过/发现片段）与降级路径。
  *
- * PlayerToast 构造契约（上游 createActionToast 逐项）：
  * Bundle 构造器 → setLevel(2)/setQueueType(48)/setToastType(18)/setLocation(32)/
  * setDuration(ms clamp 1s..100s)/setCreateTime(now)/setExtraString(extra_title/
  * extra_action_text)/setExtraBoolean(extra_need_close=true)/setClickListener(Proxy)。
@@ -30,7 +28,6 @@ internal object SponsorNotice {
     private const val TOAST_CLASS = "tv.danmaku.biliplayerv2.widget.toast.PlayerToast"
     private const val IMPL_CLASS = "tv.danmaku.biliplayerimpl.toast.ToastService"
 
-    /** 上游哨兵：PlayerToast 按挂钟计时，100s 关闭原生自动过期，由控制器在离开片段时主动 dismiss。 */
     internal const val PERSISTENT_NOTICE_DURATION_MS = 100_000L
     internal const val MIN_DURATION_MS = 1_000L
     internal const val MAX_DURATION_MS = 100_000L
@@ -78,7 +75,6 @@ internal object SponsorNotice {
 
     /**
      * 带动作按钮的原生提示；原生桥不可用时返回 false（调用方降级为 [toast]）。
-     * 上游语义：showAction(message, actionText, durationMs, onAction, onDismiss)。
      */
     fun showAction(
         message: String,
@@ -87,7 +83,7 @@ internal object SponsorNotice {
         onAction: () -> Unit,
         onDismiss: () -> Unit,
     ): Boolean {
-        // ★ 2026-11-01 诊断（用户：「没看到跳过按钮」）：逐段记录失败原因，
+        // ★ 2026-11-01 诊断：逐段记录失败原因，
         //   否则 `return false` 是静默的，完全看不出卡在哪一步。
         val service = serviceRef.get()?.get()
         if (service == null) {

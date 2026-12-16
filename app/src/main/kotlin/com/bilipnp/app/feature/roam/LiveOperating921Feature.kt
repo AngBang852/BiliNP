@@ -5,12 +5,12 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 直播间「运营位」按**位置**净化（2026-12-02 用户澄清：右上角小卡片/右下角大卡片可能显示别的活动）。
+ * 直播间「运营位」按**位置**净化。
  *
  * 9.21 的运营位由 `LiveRoomOperationContainer#j(Tag, List)` 接收每个槽位的内容：
- * - `CARD_TAG`：右下角大卡片；
- * - `PENDANT_TAG`：右上角小挂件/小卡片；
- * - `NORMAL_TAG`：普通横幅（红包等常在这里）。
+ * `CARD_TAG`：右下角大卡片；
+ * `PENDANT_TAG`：右上角小挂件/小卡片；
+ * `NORMAL_TAG`：普通横幅（红包等常在这里）。
  *
  * 用户勾选对应 token 时，直接把该 Tag 的列表换成空表 —— 不依赖具体活动名，
  * 因此「星座王 / 星耀赛 / 红包 / 礼物星球」换成别的活动也照样清掉。

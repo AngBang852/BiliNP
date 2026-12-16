@@ -14,13 +14,12 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "com.bilipnp.app"
-        // ★ minSdk 27 而非 24：参考模块里要求最高的是 27（另两个 26 / 24，参考实现 24）。
+        // ★ minSdk 27：按所用库与 ABI 要求取最高下限。
         //   取最高值是诚实的下限 —— 写 24 会让 API 26 设备装上但 compat 功能不可用。
         minSdk = 27
         targetSdk = 35
         versionCode = 11
         versionName = "1.4"
-        // ★ 2026-10-29 用户：「模块端没显示构建时间」。
         //   运行期靠 PackageManager / ClassLoader 找模块 APK，在宿主进程里都不可靠
         //   （模块装在另一个 Android 用户下；dexElements 是注入后的形态）。
         //   构建时间本来就是**构建期已知的事实**，没有理由在运行期去猜 → 编译期写死，
@@ -36,8 +35,7 @@ android {
         //     x86/libdexkit.so         414728
         //     x86_64/libdexkit.so      402640
         //
-        //   ⚠️ 绝对不能照抄参考工程的 app/build.gradle.kts:17 的
-        //      abiFilters += listOf("arm64-v8a")
+        //   ⚠️ 不要把 abiFilters 限成只留 "arm64-v8a"
         //   —— 那会让 APK 只带 arm64-v8a 的 libdexkit.so，而宿主是 32 位进程，
         //      原生加载器找不到匹配 ABI ⇒ 所有 DexKit 解析器失败 ⇒
         //      空降助手与漫游功能全部静默失效，而宿主表现完全正常，
@@ -62,7 +60,7 @@ android {
         // 运行期资源只有 assets/fonts/LXGWWenKai-Subset.ttf（3.5MB）。
     }
     // 签名密钥出库：从 local.properties 读取，keystore 缺失时产出 unsigned APK
-    //（不因路径失效直接报错）。使用独立的 bilipnp.* 前缀，不复用参考工程的密钥。
+    //（不因路径失效直接报错）。使用独立的 bilipnp.* 前缀，密钥文件单独管理。
     val signingProps = Properties().apply {
         val f = rootProject.file("local.properties")
         // UTF-8 Reader：storeFile 路径可能含中文，Properties.load(InputStream)
@@ -112,19 +110,19 @@ android {
 }
 
 dependencies {
-    // libxposed Modern API 102。三个 jar 从参考实现 libs/ 复制（离线环境无法从
+    // libxposed Modern API 102。三个 jar 已放在 app/libs/（离线环境无法从
     // Maven Central 取 io.github.libxposed:api:102.0.0）。
     //   api       → compileOnly（由 LSPosed 运行时注入）
     //   interface → 随 APK 打包
     //   service   → 随 APK 打包，XposedProvider 走反射，必须 keep
-    // ★★ 2026-12-15 单包双模式（对齐蓝本 WeKit 的 app/build.gradle.kts）：
+    // ★★ 2026-12-15 单包双模式依赖约定：
     //     compileOnly(libs.legacyxposed.api)
     //     compileOnly(libs.libxposed.api)
     //     implementation(libs.libxposed.service)
     //   api / interface 必须 compileOnly —— 打进 APK 会被 LSPosed 直接拒绝：
     //     "The Xposed API classes are compiled into the module's APK / Cannot load module"
     //   service 保留 implementation：它是模块设置页（SettingsActivity）用的，不是 api 包，
-    //   不会触发那条检查（WeKit 同样 implementation）。
+    //   不会触发那条检查。
     //   业务代码已改走自研 IHookBridge（core/hook/IHookBridge.kt）：
     //     LSPosed 实现 = LsposedHookBridge（引用框架，只在 Module 入口实例化）
     //     Zygisk  实现 = ZygiskHookBridge（零框架类型引用，ArtHookBridge/LSPlant 支撑）
@@ -142,7 +140,7 @@ dependencies {
 
     // 免 root 打包（第三注入方案）：
     //   · ARSCLib —— 读写二进制 AndroidManifest.xml（插入补丁入口 provider，只改 manifest 不碰宿主 dex）；
-    //   · apksig-only —— Android SDK 官方签名库，打包产物 v1+v2+v3 重签名（来自 SBPlus 已验证版本）。
+    //   · apksig-only —— Android SDK 官方签名库，打包产物 v1+v2+v3 重签名。
     implementation("io.github.reandroid:ARSCLib:1.4.0")
     implementation(files("libs/apksig-only.jar"))
 
@@ -152,12 +150,11 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
 
-    // ★ 2026-11-07 用户：「播放器的 UI 及操作都做得不行，不行用开源的播放器」。
     //   WebView + hls.js 这套自绘播放器在 UI/手势/全屏/层级上反复出问题，
     //   改用 Media3 (ExoPlayer)：HLS 纯 Java 实现 + 系统 MediaCodec 硬解。
     //   注意：宿主 7.4.0 自身也可能带 ExoPlayer 类，这里靠模块 ClassLoader 隔离。
     //
-    // ★ 2026-11-08 播放器收口（用户：「现在有几个播放器啊，没用的该删就删」）：
+    // ★ 2026-11-08 播放器收口：
     //   - `UnlockExoPlayer.kt`（独立 Dialog + PlayerView 控制栏）已删 → 不再需要 `media3-ui`；
     //   - `UnlockPlayerActivity.kt`（GSY）已删 → 不再需要 GSYVideoPlayer。
     //   保留的 media3-exoplayer / -hls 只服务 `UnlockOverlay.playWithExo()`

@@ -5,7 +5,7 @@ package com.bilipnp.app.feature.roam
  *
  * 用于「只替换自己」的判定：空间头图、评论背景、评论挂件都靠它区分自己 / 别人。
  *
- * ## 2026-12-08 关键修复（用户：「评论背景还是原来的，替换没有生效」）
+ * ## 2026-12-08 关键修复
  *
  * 真机日志：
  * ```
@@ -22,7 +22,7 @@ package com.bilipnp.app.feature.roam
  * mVar.s.set(BiliAccounts.get(this.a).mid() == kVar.e);
  * ```
  * 即 `com.bilibili.lib.accounts.BiliAccounts#get(Context)` → `mid(): long`
- * —— 直接读本地 access token，不需要账号服务初始化，稳定可用。
+ * 直接读本地 access token，不需要账号服务初始化，稳定可用。
  * 旧的 `BiliAccountInfo` 路径保留作兜底。
  */
 internal object SelfMid {

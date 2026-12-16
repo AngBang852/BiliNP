@@ -9,18 +9,18 @@ import java.lang.reflect.Method
 /**
  * 「把宿主某个零参 boolean getter 恒置为固定值」的**表驱动**装钩层。
  *
- * 漫游X 里有一整类补丁是同一形状：在 protobuf 生成的 `getXxx()Z` 的 `return` 前插两条指令，
+ *  里有一整类补丁是同一形状：在 protobuf 生成的 `getXxx()Z` 的 `return` 前插两条指令，
  * 把返回值换成常量（`HideFollowButtonPatch` / `TeenagerModePatch` / 若干 `CustomizeXxx` 开关）。
  * 那是**编译期改 const**；LSPosed 模块改不了 const-string，但**后置覆盖 getter 返回值语义等价**
- * —— 调用方拿到的都是同一个布尔，而 getter 本身是纯读字段的叶子方法，覆盖它不会破坏别的逻辑。
+ * 调用方拿到的都是同一个布尔，而 getter 本身是纯读字段的叶子方法，覆盖它不会破坏别的逻辑。
  *
  * 因此把这类开关收进一张表：新增一项功能只需在 [GATES] 里加一行。
  *
  * ⚠️ 口径：
- * - 只在对应 `Prefs` 开关**打开**时才解析与装钩；关闭时如实登记 `resolved=false/armed=false`，
+ * 只在对应 `Prefs` 开关**打开**时才解析与装钩；关闭时如实登记 `resolved=false/armed=false`，
  *   不假装已装（评审 2.2 的教训）。
- * - 解析失败（宿主升级换了类名/方法名）**不抛异常**，只把真实原因写进 `HookRegistry`。
- * - 用后置改写（`chain.proceed()` 之后覆盖），不阻止原实现执行 —— 宿主自己的埋点、
+ * 解析失败（宿主升级换了类名/方法名）**不抛异常**，只把真实原因写进 `HookRegistry`。
+ * 用后置改写（`chain.proceed()` 之后覆盖），不阻止原实现执行 —— 宿主自己的埋点、
  *   懒初始化都照常发生。
  */
 internal object ProtoGateFeature {
@@ -50,7 +50,7 @@ internal object ProtoGateFeature {
     /**
      * 全部规则。
      *
-     * 「隐藏关注按钮」（`roam.hide_follow_button`）对应漫游X `HideFollowButtonPatch` 的三处锚点；
+     * 「隐藏关注按钮」（`roam.hide_follow_button`）对应 `HideFollowButtonPatch` 的三处锚点；
      * 三个宿主类已在本地 7.4.0 dex 中核验在位：
      * `ReplyControl` → classes13.dex、`ModuleAuthor` / `ModuleAuthorForward` → classes11.dex。
      */

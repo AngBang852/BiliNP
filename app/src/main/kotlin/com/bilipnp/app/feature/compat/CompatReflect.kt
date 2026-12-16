@@ -4,7 +4,6 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 
 /**
- * 上游 移植共用反射工具。
  *
  * 宿主 7.4.0 目标全部是混淆短名（b/c/d2/l2/D2/…），方法与字段一律沿继承链
  * 按名字匹配；参数个数必须一致，参数类型做装箱/可赋值宽容匹配。
@@ -26,7 +25,6 @@ internal object CompatReflect {
         return null
     }
 
-    /** 沿继承链收集同名全部方法（含各重载；上游 hookAllMethods 等价物）。 */
     fun findMethodsByName(clazz: Class<*>, name: String): List<Method> {
         val out = ArrayList<Method>(2)
         var c: Class<*>? = clazz

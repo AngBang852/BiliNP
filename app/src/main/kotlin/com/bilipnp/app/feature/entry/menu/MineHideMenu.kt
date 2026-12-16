@@ -8,7 +8,7 @@ import com.bilipnp.app.feature.adblock.JsonHookFeature
 internal object MineHideMenu {
 
     /**
-     * 「我的」页的真实展示顺序（2026-11-28 用户定案：「勾选项按实际我的页顺序排序」）。
+     * 「我的」页的真实展示顺序。
      *
      * 渲染序 = 页面上从上到下、每个分区里从左到右（宫格 4 列一行行排）。分两层写：
      * 1. [PAGE_ORDER]：分区/单行大块从上到下；
@@ -26,7 +26,7 @@ internal object MineHideMenu {
 
     /**
      * 宫格分区内部：从左到右逐行（4 列宫格的阅读顺序）。
-     * 顺序实测自真机清单（2026-11-28 用户校正：设置后面是我的预约、下载管理）。
+     * 顺序实测自真机清单。
      */
     private val GRID_ORDER = listOf(
         // 创作中心（moduleType=4 宫格）
@@ -44,7 +44,7 @@ internal object MineHideMenu {
         "联系客服",
     )
 
-    /** 禁用条目：只显示、不可勾（2026-11-28 用户定案）。 */
+    /** 禁用条目：只显示、不可勾（2026-11-28 ）。 */
     private val LOCKED = setOf(JsonHookFeature.PROTECTED_MINE_TITLES.first(), JsonHookFeature.PROTECTED_MINE_TITLES.last())
 
     private fun rank(label: String): Pair<Int, Int> {
@@ -76,7 +76,7 @@ internal object MineHideMenu {
                 disabled = LOCKED,
             ),
         )
-        // ★ 2026-11-28 用户定案：「全部取消隐藏」这一行去掉 —— 取消勾选再保存即可清空，
+        // 这一行去掉 —— 取消勾选再保存即可清空，
         //   专门的清空行反而让「误全选保护」类逻辑有了借口，也多占一行。
     }
 }

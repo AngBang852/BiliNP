@@ -21,8 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [DecodePolicy] 的 JVM 单测 —— 语义对齐上游 `DecoderPolicyTest.java`
- * （20 个用例逐一移植，判定面即行为基线）。
+ * （20 个用例逐一覆盖，判定面即行为基线）。
  */
 class DecodePolicyTest {
 

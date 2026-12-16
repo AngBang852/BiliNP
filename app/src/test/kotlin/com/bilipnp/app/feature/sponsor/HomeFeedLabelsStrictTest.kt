@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「标题 → bvid」严格反查的单测（2026-11-05，用户：「还是乱标的」）。
+ * 「标题 → bvid」严格反查的单测（2026-11-05，。
  *
  * 这组测试锁的就是**乱标的防线**：
  * 1. 完全相同才算命中；

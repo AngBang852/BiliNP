@@ -12,22 +12,22 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /**
- * 「图片长按保存」（批次7 E 区第 6 项，上游键 `save_comment_image` / 清单行 247）。
+ * 「图片长按保存」（批次7 E 区第 6 项，键 `save_comment_image` / 清单行 247）。
  *
- * ## 上游语义（逐行核对哔哩漫游源码）
+ * ## 实现语义
  * `F2.java` 构造读资源 id 名 `image_view`；`b()` 在开关开时钩 `V0.a()` 的
  * `onViewCreated(View, Bundle)`（after）；`Q0.java` case 1 从 `getArguments()` 取
  * `Bundle.getParcelable("image_item")` 反射拿图片 URL，再由 `hl.java` case0 给 WebView
  * 注入 `addJavascriptInterface(il.c, "hooker")` 与 `onPageFinished`（`Fe(20)`）。
- * ⇒ 上游做的是「H5 图片预览页长按 → 存相册」。
+ * ⇒ 做的是「H5 图片预览页长按 → 存相册」。
  *
  * ## 7.4.0 等价重建（本文件的核心决策）
- * 上游两个指纹在 7.4.0 都不成立（`image_view` 的 byte 命中其实是深链串
+ * 两个指纹在 7.4.0 都不成立（`image_view` 的 byte 命中其实是深链串
  * `bilibili://image_viewer/media_viewer`，假阳性；评论/笔记图片预览已改走宿主**原生**查看器）。
  * 因此改钩宿主原生查看器，并且**复用宿主自己的保存实现**，不自己写 MediaStore：
  *
- * - site32：`com.bilibili.lib.imageviewer.fragment.ImageFragment#onViewCreated(View, Bundle)`
- *   （7.4.0 smali 3676 行；与上游「钩 onViewCreated」同一姿势）。
+ * site32：`com.bilibili.lib.imageviewer.fragment.ImageFragment#onViewCreated(View, Bundle)`
+ *   （7.4.0 smali 3676 行；与「钩 onViewCreated」同一姿势）。
  *   proceed 之后：读 `ImageFragment.b`（`PinchImageView`）→ 若该视图的私有字段
  *   `k:View.OnLongClickListener` **为空**（7.4.0 通用查看器长按目前确实是空操作，
  *   smali3 的 imageviewer 包内 0 个 `setOnLongClickListener` 调用点），才装上我们的
@@ -35,18 +35,18 @@ import java.util.WeakHashMap
  *   `...following.lightBrowser.painting.ImageViewerFragment` 与
  *   `...followinglist.page.browser.painting.ImageViewerFragment` 自己占着长按弹宿主图片菜单
  *   —— `painting.helper.a` 的 `qr_code`/`save_image`/`image_edit`，我们不抢）。
- * - 点击时保存路径优先级：`ImageFragment.Os()`（protected，2592 行；含
+ * 点击时保存路径优先级：`ImageFragment.Os()`（protected，2592 行；含
  *   `PermissionsChecker.grantPermission(…, STORAGE_PERMISSIONS, 0x10, …)` 与失败 toast）
  *   → 失败降级 `ImageExtentionKt.A0(Context, String)`（45 行起 = `saveImage`：
  *   ProgressDialog + `BiliImageLoader` 下载 + MediaStore 落盘 + toast）。
  *   两条都不可用 → 返回 false（不消费事件，把决定权还给宿主）。
  *
  * ## 诚实边界
- * - H5/uimodule 查看器（`com.bilibili.lib.fasthybrid.uimodule.imageviewer.*`）未覆盖：
+ * H5/uimodule 查看器（`com.bilibili.lib.fasthybrid.uimodule.imageviewer.*`）未覆盖：
  *   它的 `PinchImageView` 同样有 `k` 字段但宿主未接线，且无法稳定拿到 `ImageItem`。
- * - 只治理通用查看器；**不改变**任何宿主既有长按菜单行为（[ImageSavePolicy.route] 的
+ * 只治理通用查看器；**不改变**任何宿主既有长按菜单行为（[ImageSavePolicy.route] 的
  *   `hostLongPressOwned` 一票否决）。
- * - 未做真机 logcat 验证（与批次7 其余项同一状态）。
+ * 未做真机 logcat 验证（与批次7 其余项同一状态）。
  */
 internal object ImageSaveFeature {
 
@@ -66,7 +66,7 @@ internal object ImageSaveFeature {
      */
     private val armedViews = WeakHashMap<View, SaveLongClickListener>()
 
-    // ------------------------------------------------------------------ 安装
+    // 安装
 
     fun install(xp: IHookBridge, cl: ClassLoader) {
         if (!RoamFeature.enabled() || !saveImageOn()) {
@@ -128,7 +128,7 @@ internal object ImageSaveFeature {
     private fun register(resolved: Boolean, armed: Boolean, reason: String) =
         HookRegistry.register(F, SITE, SIG, resolved, armed, reason)
 
-    // ------------------------------------------------------------------ 装监听器
+    // 装监听器
 
     /** 找到当前图片视图并（仅在宿主未占用长按时）装上我们的长按。 */
     private fun arm(fragment: Any?, root: View?) {
@@ -197,7 +197,7 @@ internal object ImageSaveFeature {
         return null
     }
 
-    // ------------------------------------------------------------------ 点击 → 保存
+    // 点击 → 保存
 
     private class SaveLongClickListener(private val fragmentRef: WeakReference<Any>) :
         View.OnLongClickListener {

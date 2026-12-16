@@ -5,10 +5,10 @@ import android.content.res.Configuration
 import android.graphics.Color
 
 /**
- * 上游 的设计 token，逐值照搬。
+ * 设计 token：色板、字号、圆角、底栏与弹簧常量。
  *
- * 来源：`_upstream/xmark-tools/index.html` 的 `:root`（31–48 行）。它整套色板就是 **iOS 系统色**，
- * 一个自定义色都没有 —— 品牌感完全由玻璃材质承担，不靠配色。本项目照抄这个决定。
+ * 整套色板使用 **iOS 系统色**，
+ * 没有自定义色 —— 品牌感由玻璃材质承担，不靠配色。
  *
  * ```
  * --tx:  #1c1c1e   主文字（近黑）
@@ -19,10 +19,10 @@ import android.graphics.Color
  * --er:  #ff3b30   危险（iOS systemRed）
  * ```
  *
- * 尺寸同样照搬：圆角 10/16、字号 11/14/17、底栏高 64、药丸 30% 白、
+ * 尺寸：圆角 10/16、字号 11/14/17、底栏高 64、药丸 30% 白、
  * 弹簧 `cubic-bezier(0.34, 1.52, 0.64, 1)`（12% 过冲）。
  */
-internal object XmarkTheme {
+internal object UiTokens {
     // ---- 色板（iOS 系统色，亮色模式） ----
     const val TX = 0xFF1C1C1E.toInt()
     const val TX2 = 0xFF3A3A3C.toInt()
@@ -48,25 +48,25 @@ internal object XmarkTheme {
     const val FS_MD = 17f
     const val FS_TITLE = 27f
 
-    /** 页面左右留白与卡片内距（Xmark `.container` 是 `padding: 0 16px`，卡片 `padding:16px`）。 */
+    /** 页面左右留白与卡片内距。 */
     const val PAD_PAGE = 16
     const val PAD_CARD = 16
     const val GAP_CARD = 16
 
-    /** 底栏胶囊（Xmark `.floating-dock`：`padding:8px 12px`，内容高 48，总高约 64）。 */
+    /** 底栏胶囊（padding 8px 12px，内容高 48，总高约 64）。 */
     const val DOCK_HEIGHT = 64
     const val DOCK_BOTTOM = 20
 
-    // ---- 玻璃材质常数（照抄 Xmark 四个组件的白膜） ----
-    /** `.card` / `.st-main` / `.st-mini` 的 `background: rgba(255,255,255,.03)`。 */
+    // ---- 玻璃材质常数（白膜） ----
+    /** 卡片白膜：`rgba(255,255,255,.03)`。 */
     const val FILM_CARD = 0.03f
-    /** `.floating-dock` 的 `background: rgba(255,255,255,.04)`。 */
+    /** 底栏白膜：`rgba(255,255,255,.04)`。 */
     const val FILM_DOCK = 0.04f
-    /** `#dockPill` 的 `background: rgba(255,255,255,.30)`。 */
+    /** 药丸白膜：`rgba(255,255,255,.30)`。 */
     const val FILM_PILL = 0.30f
     const val SATURATE = 1.6f
 
-    // ---- 弹簧（Xmark 两条 cubic-bezier） ----
+    // ---- 弹簧 ----
     /**
      * `--spring: cubic-bezier(0.34,1.52,0.64,1)`，过冲 12% —— 卡片入场用。
      *
@@ -98,19 +98,19 @@ internal object XmarkTheme {
             Configuration.UI_MODE_NIGHT_YES)
 
     /**
-     * Xmark 的字体降级链：
+     * 字体降级链：
      * `'ZhiYuan', 'OPPO Sans', 'MiSans', 'HarmonyOS Sans', 'PingFang SC', -apple-system, …`
      *
-     * 前四级都是**国产 ROM 的系统字体**（智源 / OPPO / 小米 / 鸿蒙）—— 那个页面明确知道自己跑在
-     * 什么机器上。Android 上 `Typeface.create(name)` 对不存在的字体族会静默回落到默认字体，
-     * 所以照抄这条链等价于「有就优先、没有就下一级」。
+     * 前四级是常见的国产 ROM 系统字体（智源 / OPPO / 小米 / 鸿蒙）。
+     * Android 上 `Typeface.create(name)` 对不存在的字体族会静默回落到默认字体，
+     * 因此按链依次尝试，取第一个可用字体。
      */
     private val FONT_CHAIN = listOf(
         "ZhiYuan", "OPPO Sans", "MiSans", "HarmonyOS Sans",
         "PingFang SC", "Source Han Sans", "Noto Sans CJK SC", "sans-serif",
     )
 
-    /** 粗体（Xmark `font-weight:700` 的标题）：链上第一级能用的 medium/bold 变体。 */
+    /** 粗体标题：链上第一级可用的 medium/bold 变体。 */
     fun titleTypeface(): android.graphics.Typeface {
         for (name in FONT_CHAIN) {
             val face = runCatching { android.graphics.Typeface.create(name, android.graphics.Typeface.BOLD) }
@@ -139,7 +139,7 @@ internal object XmarkTheme {
     /**
      * 强调色列表：11 个预设 + 第 12 格由用户自定义（`AppearanceValues.customAccent`）。
      *
-     * 前六个是 iOS 系统色（Xmark 原版就这六个）；补齐的五个从 Tailwind 500/600 里挑，
+     * 前六个是 iOS 系统色；补齐的五个从 Tailwind 500/600 里挑，
      * 挑选标准是 **CIEDE2000 最小色差不低于 18**（见 tools/_accent_best.py 的穷举结果）。
      * 之前那版「珊瑚 / 薄荷 / 靛蓝」和已有的「樱粉 / 青碧 / 晴空」只差 11–15，
      * 在 34px 的圆点上看起来就是同一个颜色。

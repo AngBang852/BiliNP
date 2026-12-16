@@ -7,9 +7,9 @@ import com.bilipnp.app.core.hook.IHookBridge
 import kotlin.math.roundToInt
 
 /**
- * 自定义主题色 —— **按上游 上游 的真实做法重做**（2026-11-05）。
+ * 自定义主题色 —— **按  的真实做法重做**（2026-11-05）。
  *
- * ## 上游到底怎么做（`_upstream/brx_src/` 原文，不是猜的）
+ * ## 实现语义
  *
  * 1. `integrations/.../patches/CustomThemePatch.kt` 往宿主注入**两套假主题**：
  *    `CUSTOM_THEME_ID1 = 114514` / `CUSTOM_THEME_ID2 = 1919810`（名字 `custom1` / `custom2`），
@@ -33,8 +33,8 @@ import kotlin.math.roundToInt
  * ## 本模块的等价实现（不注入假主题，只改颜色）
  *
  * 宿主真实主题走 `tv.danmaku.bili.ui.theme.a` 的取色器（`d`/`e`/`f`/`g`，实测签名 `(I)I`）。
- * 我们把它们的返回值替换成按上游 `generateColorArray` 算出的 4 个颜色 —— **同一套派生公式**，
- * 效果等价于上游「选中自选颜色」那条路径，但不需要往宿主表里塞假 id（LSPosed 改不了静态表初始化）。
+ * 我们把它们的返回值替换成按 `generateColorArray` 算出的 4 个颜色 —— **同一套派生公式**，
+ * 效果等价于「选中自选颜色」那条路径，但不需要往宿主表里塞假 id（LSPosed 改不了静态表初始化）。
  *
  * 颜色来源：`roam.custom_theme`（`#RRGGBB` / `#AARRGGBB`）。
  */
@@ -43,7 +43,7 @@ internal object ThemeColorFeature {
     private const val F = HookRegistry.FEATURE_ROAM
     internal const val SITE = 44
 
-    /** 是否改写取色器：上游 `custom_theme` 一个开关。 */
+    /** 是否改写取色器： `custom_theme` 一个开关。 */
     internal fun themeColorOn(): Boolean = Prefs.bool(Prefs.K_ROAM_CUSTOM_THEME_ENABLED)
 
     /** 「少女粉」在 host 取色表里的槽位 id（实测 d#2 → #FFFF6699）。 */
@@ -60,7 +60,7 @@ internal object ThemeColorFeature {
     internal fun colorRaw(): String = Prefs.string(Prefs.K_ROAM_CUSTOM_THEME)
 
     /**
-     * 宿主自己的主色（2026-11-09 用户：「设置颜色官方有自己的页面」）。
+     * 宿主自己的主色。
      *
      * 颜色由 **B站 官方主题页** 设置，模块不提供色盘：
      * 钩 `tv.danmaku.bili.ui.theme.a#a(Context)I`（全局主色 getter）时把返回值缓存到这里，
@@ -77,7 +77,7 @@ internal object ThemeColorFeature {
     /**
      * 当前要用的 4 个色槽（2026-11-09）。
      *
-     * 用户确认两件事：**模块只要一个开关**、**官方主题颜色页里没有「自定义颜色」**。
+     * 两件事：**模块只要一个开关**、**官方主题颜色页里没有「自定义颜色」**。
      * 所以「自定义主题色」的真实语义是：**把当前装扮（Garb）自己的颜色拿去当全站主题色** ——
      * 装扮本来只影响我的页/侧栏这些地方，开了这个开关后顶栏、按钮等也跟着用装扮的配色。
      *
@@ -119,7 +119,7 @@ internal object ThemeColorFeature {
     internal fun effectiveColor(): Int? = userColor()
 
     /**
-     * 2026-11-09 结论：**7.4.0 的官方主题页没有自定义颜色入口**（用户实测确认），
+     * 2026-11-09 结论：**7.4.0 的官方主题页没有自定义颜色入口**，
      * 宿主也没有「用户自选主色」这项设置 —— 所以「自定义主题色」在本版本里没有可驱动的来源。
      *
      * 保留开关与取色器钩子（一旦宿主将来放开自定义色就能直接生效），
@@ -128,7 +128,7 @@ internal object ThemeColorFeature {
     internal const val NOTE_NO_HOST_PICKER = "宿主 7.4.0 无自定义颜色入口"
 
     /**
-     * **上游 `generateColorArray(primary)` 的原样移植**（`CustomThemePatch.kt:169-186`）：
+     * `generateColorArray(primary)` 的实现：
      * ```
      * colors[0] = primary
      * colors[1] = HSV 亮度 -20%
@@ -189,7 +189,7 @@ internal object ThemeColorFeature {
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-    /** 取色器名 → 4 色槽位（上游 `ThemeColorPatch` 里 d/e/f/g 对应 GarbThemeColors 的 4 个字段）。 */
+    /** 取色器名 → 4 色槽位（ `ThemeColorPatch` 里 d/e/f/g 对应 GarbThemeColors 的 4 个字段）。 */
     internal fun slotOf(name: String): Int = when (name) {
         "d" -> 0
         "e" -> 1
@@ -238,7 +238,7 @@ internal object ThemeColorFeature {
             return
         }
 
-        // ★ 2026-11-09 用户方案：**只把「少女粉」这一项做成可改的**。
+        // ★ **只把「少女粉」这一项做成可改的**。
         //   实测该页 `theme.a#d(int)` 的取值表：
         //     1 → #FF2D2D2D 主题黑   2 → #FFFF6699 少女粉   3 → #FFF44336 高能红
         //     4 → #FFFFC107 咸蛋黄   5 → #FF8BC34A 早苗绿   6 → #FF2196F3 宝石蓝
@@ -302,7 +302,7 @@ internal object ThemeColorFeature {
                         // ★ 2026-11-09：这里**只记录、不改写**。
                         //   之前为了让颜色立刻生效改成「返回自定义色」，副作用是
                         //   主题颜色页里每一行的色块都跟着变成同一个颜色
-                        //   （用户反馈：改颜色，上面的颜色跟着变）。
+                        //   （改颜色，上面的颜色跟着变）。
                         //   现在颜色只走 Garb 字段（GarbColorOverride），并且主题颜色页不接管 Garb。
                         out
                     }

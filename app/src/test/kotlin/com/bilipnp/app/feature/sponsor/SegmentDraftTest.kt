@@ -11,7 +11,6 @@ import org.junit.Test
 /**
  * 播放器底部 4 按钮的提交状态机单测（2026-11-01）。
  *
- * 对齐上游 `PlayerButtonGroupComponent.tsx` 的 5 个 show 表达式与
  * `startOrEndTimingNewSegment` 的标记语义。
  */
 class SegmentDraftTest {
@@ -70,7 +69,6 @@ class SegmentDraftTest {
         assertTrue(SegmentDraft.hasPending())
     }
 
-    // ---- 4 个按钮的显隐（与上游 show 表达式一一对应） -------------------------
 
     @Test
     fun `upload shows only when a complete draft exists`() {

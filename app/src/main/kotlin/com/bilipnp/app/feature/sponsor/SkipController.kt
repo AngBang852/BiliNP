@@ -28,8 +28,6 @@ sealed interface SkipDecision {
  * - 短于 [minSegmentMs] 的片段忽略，避免"跳了个寂寞"；
  * - 同一片段只跳一次 —— seek 可能被宿主拒绝或位置回弹，
  *   没有这个闸门会变成"反复 seek"的死循环；
- * - 位置落在片段**中间**时是否跳过可配置（上游为独立开关）；
- * - 片段起点 2 秒窗口（上游 SEGMENT_START_WINDOW_MS）内也视为命中；
  * - MANUAL_SKIP 片段在 [manualCandidate] 中暴露，由调用方弹「跳过」动作提示。
  */
 class SkipController(
@@ -44,7 +42,6 @@ class SkipController(
     private val consumed = HashSet<String>()
     private var currentKey: String = ""
 
-    /** 上游 PlayerUiInjector/SkipController 需要的回读状态：时长与最近位置。 */
     @Volatile
     var durationMs: Long = 0L
         private set
@@ -136,7 +133,6 @@ class SkipController(
             val inside = positionMs >= s.startMs && positionMs < s.endMs
             if (!inside) continue
 
-            // 上游 shouldAutoSkip 语义：起点 2s 窗口内或连续播放进入才跳；
             // 深处中途进入（用户 seek 落入）遵循 skipWhenEnteringMiddle 开关。
             val deepInside = positionMs > s.startMs + SkipGate.SEGMENT_START_WINDOW_MS
             if (deepInside && !skipWhenEnteringMiddle) {
@@ -173,7 +169,6 @@ class SkipController(
      * 免得每个 tick 都调一次播放器 setVolume（那是高频路径）。
      *
      * `AUTO_SKIP` 分类才自动静音；`MANUAL_SKIP` 的静音片与手动跳过同样需要用户点一下
-     * （这里简化为「只在 AUTO_SKIP 时自动静音」，与上游 `muteSegments` 默认行为一致）。
      */
     private fun decideMute(positionMs: Long): SkipDecision {
         if (muteEnabled != null && !muteEnabled!!.invoke()) return SkipDecision.None
@@ -191,7 +186,6 @@ class SkipController(
 
     /**
      * MANUAL_SKIP 提示候选：当前位置命中的第一个手动片段（起点 2s 窗口内或
-     * 连续播放进入；深处 seek 落入不提示，上游 shouldPresentManualNotice 同语义）。
      * 调用方负责同一片段的展示去重与离开后的 dismiss。
      */
     fun manualCandidate(positionMs: Long, nowMs: Long = System.currentTimeMillis(), includeSeekInside: Boolean = false): SkipSegment? {

@@ -12,7 +12,6 @@ import org.junit.Test
  * 它有两个「手一抖就全空」的坑 ——
  *
  * 1. Kotlin 把**非空** `Boolean` 形参/返回值编译成基本类型 `Z`，只有 `Boolean?` 才是装箱
- *    `Ljava/lang/Boolean;`。上游指纹要的是装箱，写成非空就一个都不命中（而且是静默不命中）；
  * 2. 判定放宽到「名字 + 参数个数」会命中 `get(String,String)String` 这类字符串取值器，
  *    把布尔定值塞进字符串读取点 —— 那是会崩宿主逻辑的方向。
  *

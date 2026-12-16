@@ -8,39 +8,39 @@ import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 「导出视频」（批次7 E 区第 7 项，上游键 `export_video` / 清单行 248）。
+ * 「导出视频」（批次7 E 区第 7 项，键 `export_video` / 清单行 248）。
  *
- * ## 上游语义（逐行核对哔哩漫游源码）
- * 上游这一项**没有配置键**：`Mg.java` L822 `findPreference("export_video")` 只是挂了个
+ * ## 实现语义
+ * 这一项**没有配置键**：`Mg.java` L822 `findPreference("export_video")` 只是挂了个
  * 点击监听；点下去 `F5.java` default 分支把勾选集合塞进静态字段
  * （`Xj.c = ((Xj) this.b).b`）再 `startActivityForResult(Intent.createChooser(
  * ACTION_OPEN_DOCUMENT_TREE, "导出视频"), 4)`；结果在自己的 `Mg.onActivityResult` case 4 里
  * 取出来，按一级目录名在 SAF 目标树里建同名文件夹并递归拷贝。
  *
  * ⇒ 它**完全是设置页自己的能力**（列本机已下载视频 → 勾选 → 选目标目录 → 拷贝），
- * 宿主源码一行都不用改；上游唯一需要"挂钩"的地方就是**收 SAF 结果**——
- * 上游写在它自己的 `PreferenceFragment#onActivityResult` 里。
+ * 宿主源码一行都不用改；唯一需要"挂钩"的地方就是**收 SAF 结果**——
+ * 写在它自己的 `PreferenceFragment#onActivityResult` 里。
  *
  * ## 本模块的等价重建（唯一一处装钩）
- * 我们没有上游那段 Fragment 源码，收结果只能钩框架：
+ * 我们没有那段 Fragment 源码，收结果只能钩框架：
  * `android.app.Activity#onActivityResult(int, int, Intent)`（site33），
  * after 语义（先 `proceed()` 再判断）。判据与动作全在
  * [VideoExportPolicy.ownsRequest] / [VideoExportAction.handleResult]：
  *
- * - 请求码必须是 [VideoExportPolicy.PICK_REQUEST]（偏离 2：**不复用上游的 4**，
+ * 请求码必须是 [VideoExportPolicy.PICK_REQUEST]（偏离 2：**不复用的 4**，
  *   4 是宿主自己常用短码，撞上就会在别人的回调里干活）；
- * - **并且**必须存在"本次勾选"（[VideoExportAction] 里的待处理集合非空）——
+ * **并且**必须存在"本次勾选"（[VideoExportAction] 里的待处理集合非空）——
  *   只有用户点过设置页那一行才会有值。两条同时满足才消费这次回调。
  *
  * ⇒ 装上即无行为变化（BLOCKER-3）：不点设置页那一行，这个钩子在宿主里什么都不做。
  *
  * ## 诚实边界
- * - 只覆盖**从 Activity 发起**且经 `Activity#onActivityResult` 回结果的 SAF 流程
+ * 只覆盖**从 Activity 发起**且经 `Activity#onActivityResult` 回结果的 SAF 流程
  *   （Fragment 的 `onActivityResult` 最终也会汇到 Activity 的这一处，故一并覆盖）；
- * - 宿主若用 `ActivityResultLauncher`/`registerForActivityResult` 走
+ * 宿主若用 `ActivityResultLauncher`/`registerForActivityResult` 走
  *   `androidx.activity.ComponentActivity#onActivityResult` 的新通路，本钩子仍然命中的是
  *   最终汇合点 `Activity#onActivityResult`（7.4.0 的 `ComponentActivity` 仍调用它）；
- * - 未做真机 logcat 验证（与批次7 其余项同一状态）。
+ * 未做真机 logcat 验证（与批次7 其余项同一状态）。
  */
 internal object VideoExportFeature {
 
@@ -59,14 +59,14 @@ internal object VideoExportFeature {
     /** 钩子是否真的挂上了；[VideoExportAction] 在开始流程前用它做前置检查（避免走完流程却收不到结果）。 */
     fun isArmed(): Boolean = armed.get()
 
-    // ------------------------------------------------------------------ 安装
+    // 安装
 
     fun install(xp: IHookBridge, @Suppress("UNUSED_PARAMETER") cl: ClassLoader) {
         if (!RoamFeature.enabled()) {
             register(
                 // F14 语义统一：开关关闭 = 锚点**已知**（resolved=true）但未武装（armed=false）。
                 resolved = true, armed = false,
-                reason = "roam master/feature off (gate); export_video has no upstream key, hook is inert until the menu row is used",
+                reason = "roam master/feature off (gate); export_video has no config key, hook is inert until the menu row is used",
             )
             return
         }
@@ -120,7 +120,7 @@ internal object VideoExportFeature {
     private fun register(resolved: Boolean, armed: Boolean, reason: String) =
         HookRegistry.register(F, SITE, SIG, resolved, armed, reason)
 
-    // ------------------------------------------------------------------ 结果分发
+    // 结果分发
 
     /**
      * `onActivityResult(int requestCode, int resultCode, Intent data)` 的三个实参。

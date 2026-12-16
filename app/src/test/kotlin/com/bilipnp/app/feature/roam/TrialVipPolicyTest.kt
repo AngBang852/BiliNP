@@ -8,13 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「无限试用会员画质」（上游 `trial_vip_quality`）的纯逻辑测试。
  *
- * 事故背景：2026-10-30 用户反馈「开了无限试用会员画质也不生效」——
+ * 事故背景：
  * 查证发现菜单那行**绑错了键**（绑到 `roam.disable_try_watch_vip_quality`），
  * 而 `trial_vip_quality` 从未实现。本套件守住三件事：
- * ① 新键与老键互不重叠且都在白名单里；② 判定行逐字对齐上游 `makeVipFree`；
- * ③ 上游的锚点常量（类名/方法名）别被随手改掉。
  */
 class TrialVipPolicyTest {
 
@@ -35,7 +32,6 @@ class TrialVipPolicyTest {
 
     @Test
     fun `needMark mirrors upstream makeVipFree predicate`() {
-        // 保留这条：上游 那条路线（改响应 needVip）的判定行仍然记录在案，
         // 只是 7.4.0 上不成立 —— 见 versionNote 的说明。
         assertTrue(TrialVipPolicy.needMark(hasDashVideo = true, needVip = true))
         assertFalse("非 DASH 视频流不动", TrialVipPolicy.needMark(hasDashVideo = false, needVip = true))
@@ -45,7 +41,6 @@ class TrialVipPolicyTest {
 
     @Test
     fun `rememberValue drops anything below the premium floor`() {
-        // 上游：quality >= 112 ? quality : 0
         assertEquals(0, TrialVipPolicy.rememberValue(0))
         assertEquals(0, TrialVipPolicy.rememberValue(80))
         assertEquals(0, TrialVipPolicy.rememberValue(111))
@@ -57,7 +52,7 @@ class TrialVipPolicyTest {
     }
 
     @Test
-    fun `rewrite gates follow 上游 thresholds`() {
+    fun `rewrite gates follow thresholds`() {
         assertFalse(TrialVipPolicy.shouldRewriteQn(80, loggedIn = true))
         assertFalse("未登录不伪造", TrialVipPolicy.shouldRewriteQn(112, loggedIn = false))
         assertTrue(TrialVipPolicy.shouldRewriteQn(112, loggedIn = true))
@@ -68,7 +63,6 @@ class TrialVipPolicyTest {
 
     @Test
     fun `toast patch only fires for a fake-success message on a non vip account`() {
-        // 上游 hookPremiumQualityToast 的判定行
         assertTrue(
             TrialVipPolicy.shouldPatchToast(
                 TrialVipPolicy.EXTRA_TITLE, "成功切换至4K", realVipObserved = true, realVipEffective = false,
@@ -165,10 +159,9 @@ class TrialVipPolicyTest {
     @Test
     fun `version note admits the gaps`() {
         val note = TrialVipPolicy.versionNote()
-        assertTrue("必须写明路线来源", note.contains("上游"))
         assertTrue("必须写明不改响应", note.contains("不改 playurl 响应"))
         assertTrue("必须写明 j2 与 setRealQuality 缺失", note.contains("j2"))
         assertTrue("必须写明 VIP 谓词只在帧内伪造", note.contains("决策帧"))
-        assertTrue("必须写明 7.42.0 那套不移植", note.contains("PremiumQualityState"))
+        assertTrue("必须写明 7.42.0 那套不实现", note.contains("PremiumQualityState"))
     }
 }

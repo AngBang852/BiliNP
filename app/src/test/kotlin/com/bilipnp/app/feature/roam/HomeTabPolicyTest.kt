@@ -9,11 +9,10 @@ import org.junit.Test
 /**
  * 「需要隐藏的顶部标签」纯逻辑测试。
  *
- * 锁的是**上游那套固定 7 项的映射关系**：`customize_home_tab` 的
- * `biliroaming_home_tab_values` = `live/promo/hottopic/bangumi/movie/korea/other_tabs`，
- * 运行期在 `JSONPatch.customizeHomeTab` 里按 `tab.uri` 精确等值分到某一类再删。
+ * 固定 7 项取值：`live/promo/hottopic/bangumi/movie/korea/other_tabs`，
+ * 运行期按 `tab.uri` 精确等值分类后移除。
  *
- * 这里刻意**不**测「用户敲了什么文本」（那一版自由文本已被用户 m03237 否掉），
+ * 这里刻意**不**测「用户敲了什么文本」（那一版自由文本已被否掉），
  * 只测 7 项映射、解析/序列化的稳定性，以及「全勾时拒绝」由装钩层（[HomeTabAction]）负责这一点。
  */
 class HomeTabPolicyTest {
@@ -30,7 +29,7 @@ class HomeTabPolicyTest {
 
     @Test
     fun `seven entries align with upstream arrays`() {
-        // arrays.xml 的 7 项 + 2026-10-20 用户要求追加的「新征程」（按名字匹配，无固定 uri）
+    // arrays.xml 的 7 项 + 2026-10-20 追加的「新征程」（按名字匹配，无固定 uri）
         assertEquals(
             listOf("直播", "推荐", "热门", "番剧", "影视", "韩综", "新征程", "其它"),
             HomeTabPolicy.LABELS.map { it.toString() },
@@ -49,7 +48,7 @@ class HomeTabPolicyTest {
 
     @Test
     fun `uri maps to the upstream key one by one`() {
-        // 逐字照抄 JSONPatch.customizeHomeTab 的 switch 分支
+        // 按 switch 分支逐项分类。
         assertEquals("live", HomeTabPolicy.keyOf("bilibili://live/home"))
         assertEquals("promo", HomeTabPolicy.keyOf("bilibili://pegasus/promo"))
         assertEquals("hottopic", HomeTabPolicy.keyOf("bilibili://pegasus/hottopic"))
@@ -69,7 +68,6 @@ class HomeTabPolicyTest {
         assertEquals("other_tabs", HomeTabPolicy.keyOf(""))
         assertEquals("other_tabs", HomeTabPolicy.keyOf("   "))
         assertEquals("other_tabs", HomeTabPolicy.keyOf("bilibili://unknown/tab"))
-        // 带 query 的 pgc/home 不会被当成 bangumi（上游是精确等值，本模块不改成 startsWith）
         assertEquals("other_tabs", HomeTabPolicy.keyOf("bilibili://pgc/home?from=1"))
     }
 
@@ -113,7 +111,6 @@ class HomeTabPolicyTest {
         assertTrue(HomeTabPolicy.shouldHide("bilibili://pgc/cinema-tab", hidden))
         assertTrue(HomeTabPolicy.shouldHide("bilibili://following/home_activity_tab/95636", hidden))
         assertFalse(HomeTabPolicy.shouldHide("bilibili://live/home", hidden))
-        // 空配置 = 一个都不隐藏（上游默认）
         assertFalse(HomeTabPolicy.shouldHide("bilibili://live/home", emptySet()))
         // 未知 uri 归到 other_tabs，只有勾了「其它」才隐藏
         assertFalse(HomeTabPolicy.shouldHide("bilibili://whatever", hidden))

@@ -21,7 +21,7 @@ import org.junit.Test
  * 现行约定：**集合类键一律存换行分隔的 String**——
  * [Prefs.putTokenSet] 编码（`joinToString("\n")`）、[Prefs.parseTokens] 解码。
  * 与 `roam.mine.hide` / `roam.hide_bottom_items` / `TextListAction` / `BottomBarPolicy`
- * 的既有口径一致。本测试把这条约定钉住，防止有人再往 DEFAULTS 里塞集合。
+ * 既有口径一致。本测试把这条约定钉住，防止有人再往 DEFAULTS 里塞集合。
  */
 class PrefsTokenSetTest {
 

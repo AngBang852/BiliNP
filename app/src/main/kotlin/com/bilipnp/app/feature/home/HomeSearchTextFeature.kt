@@ -7,7 +7,6 @@ import com.bilipnp.app.core.hook.IHookBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 菜单项「移除搜索框内文字」（键 `home.rm_search_text`，无上游对应项，2026-11-06 用户提出）。
  *
  * ## hook 点取证（dexsql MCP 打开 `_scratch/phone-bili-base-20261026.apk`，dataset-8 只读 SQL）
  *
@@ -29,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 证实触碰字段 `n` 的只有 `Js/du/el/fg/ct`，均无文本写入）。字段 `n` 全 dex 也只有
  * `BaseMainFrameFragment` 一处持有。⇒ **`du` 就是唯一的文本写入口**。
  *
- * ## ★ 首屏失效根因（2026-11-06 用户反馈「首次进首页文字还在，进一次搜索页再退出才变空」）
+ * ## ★ 首屏失效根因
  *
  * 不是「首屏不走 du」（上节已证伪），而是**装钩竞态**：本 feature 原先在
  * `registerFeatures` 里装，而那里要等 `DexWarmUp.awaitReady`（真机日志实测 +0.4~3.2s，

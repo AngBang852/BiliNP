@@ -9,15 +9,12 @@ import org.junit.Test
 /**
  * 「推荐封面比例」的纯逻辑单测。
  *
- * 上游 = `biliroaming\Pd.java:200-201`（读设置转 float）+ `Pd.java:275-281`
- * （`setFloatField(config, "smallCoverWhRatio", f)`，0 表示不写）。
- * 选项数组 = `jadx-biliroaming\resources\res\values\arrays.xml:183-192`。
+ * 设置项读字符串转 float，写入 `smallCoverWhRatio`；0 表示不写。选项数组含 16 档。
  */
 class CoverRatioPolicyTest {
 
     @Test
     fun `upstream options are mirrored verbatim`() {
-        // 上游 entries/entryValues 逐条对齐（顺序也一致），末尾多一档宿主兜底值 1.6
         assertEquals(
             listOf("0", "1.777778", "1.333333", "1.6"),
             CoverRatioPolicy.OPTIONS.map { it.value },

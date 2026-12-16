@@ -11,7 +11,7 @@ import org.junit.Test
  */
 class RoamUiBeautifyTest {
 
-    // ---- dim 联动（漫游 Sj 同义） ----------------------------------------------
+    // ---- dim 联动 ----------------------------------------------
 
     @Test
     fun dimAmount_matchesUpstream() {

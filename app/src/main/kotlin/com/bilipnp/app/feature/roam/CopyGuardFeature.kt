@@ -28,17 +28,17 @@ import java.lang.ref.WeakReference
  * （`setTextIsSelectable(true)`，用户想复制哪段就选哪段）。
  * 开关关：零动作，宿主行为原样。
  *
- * ## 上游语义（逐条核对哔哩漫游源码）
- * - `comment_copy`（去除长按复制）＝ 静默吞掉，减少误触；
- * - `comment_copy_enhance`（长按自由复制）＝ 吞掉后弹自由复制框；
- * - `copy_comment`（评论自由复制）＝ 复制后弹框。
+ * ## 实现语义
+ * `comment_copy`（去除长按复制）＝ 静默吞掉，减少误触；
+ * `comment_copy_enhance`（长按自由复制）＝ 吞掉后弹自由复制框；
+ * `copy_comment`（评论自由复制）＝ 复制后弹框。
  * 用户把前两项合并成「长按自由复制」：只保留「吞掉 + 弹框」，不再提供静默拦截形态。
  *
  * ## 7.4.0 现实与等价重建（本文件的核心决策）
- * | 上游锚 | 7.4.0 状况 | 本模块锚 |
+ * | 锚 | 7.4.0 状况 | 本模块锚 |
  * |---|---|---|
  * | `CommentMoreMenuItemHolder#y3` | **不存在**：18 个 dex 全量字节扫描 `CommentMoreMenuItemHolder`/`comment3` 均 0 命中 | 改钩剪贴板汇聚点 |
- * | 7 组槽位类 + `onLongClick` | 槽位表是上游自己的版本映射，7.4.0 类名/方法名对不上 | 改钩剪贴板汇聚点 |
+ * | 7 组槽位类 + `onLongClick` | 槽位表是自己的版本映射，7.4.0 类名/方法名对不上 | 改钩剪贴板汇聚点 |
  * | `dy_card_text` 等 5 个资源 id | 7.4.0 dex 无此串（资源名在 `resources.arsc`，且这些 id 名未命中） | 不需要：正文从 `ClipData` 直接取 |
  *
  * 于是本模块用**两个框架级公开 API** 覆盖同一条语义链：
@@ -51,12 +51,12 @@ import java.lang.ref.WeakReference
  *    栈上没有 View，拿不到 Context 弹框，需要一个"当前 Activity"宿主。
  *
  * ## 诚实的边界（不粉饰）
- * - site28 只钩 `TextView` 自己声明的实现：**子类 override 拦不到**。7.4.0 的评论/动态
+ * site28 只钩 `TextView` 自己声明的实现：**子类 override 拦不到**。7.4.0 的评论/动态
  *   长按多走 App 自己的菜单（不经过平台选择菜单），所以真正生效的是 site27；
  *   site28 是"平台选择路径"的精确补网，命中即最准（能拿到选中区间）。
- * - site27 依赖调用栈分类（[CopyGuardPolicy.classify]），分类表来自 7.4.0 指令级剪贴板
+ * site27 依赖调用栈分类（[CopyGuardPolicy.classify]），分类表来自 7.4.0 指令级剪贴板
  *   写入点实测；**表中没有的来源一律放行**（宁可少管，不可误伤）。
- * - 无 Activity 可弹框时**只拦截不弹框**（并记日志），不伪造一个看不见的 UI。
+ * 无 Activity 可弹框时**只拦截不弹框**（并记日志），不伪造一个看不见的 UI。
  *
  * 开关语义、判定表与"链接类文本永不拦截"的纪律见 [CopyGuardPolicy]。
  */
@@ -71,12 +71,12 @@ internal object CopyGuardFeature {
 
     /**
      * site143/144（2026-11-07 t3）：**长按入口层**——此前只有剪贴板汇聚点（复制发生后治理），
-     * 菜单仍会弹；上游 `comment_copy` 的真实语义是「长按直接吞掉 / 弹自由复制框」，
+     * 菜单仍会弹； `comment_copy` 的真实语义是「长按直接吞掉 / 弹自由复制框」，
      * 需要 hook 在**动作方法/长按监听**上。dex 证据（dataset-1 = 7.4.0 base.apk）：
-     * - 简介：`tv.danmaku.bili.ui.video.section.info.m#Q2(Z,String)V`（method_idx 13843，
-     *   类内唯一）= 上游 `DescCopyFingerprint` 同形（"clipboard"+"text" → ClipData.newPlainText
+     * 简介：`tv.danmaku.bili.ui.video.section.info.m#Q2(Z,String)V`（method_idx 13843，
+     *   类内唯一）=  `DescCopyFingerprint` 同形（"clipboard"+"text" → ClipData.newPlainText
      *   → setPrimaryClip + toast），Z=isBv、String=desc 正文；
-     * - 评论：`com.bilibili.app.comm.comment2.phoenix.view.i#onLongClick(View)Z`（method_idx
+     * 评论：`com.bilibili.app.comm.comment2.phoenix.view.i#onLongClick(View)Z`（method_idx
      *   6543，CommentCopyNewFingerprint 的 identity 类型 `CommentMessageWidget` 在 7.4.0 在位；
      *   链路 onLongClick → Widget.a3 → d3 → command）。
      */
@@ -98,7 +98,7 @@ internal object CopyGuardFeature {
     /**
      * 复制成功的 Toast 抑制（2026-12-04）。
      *
-     * 用户要「开启自由复制时屏蔽原有的长按复制」：剪贴板写入已经被 site27 吞掉，
+     * 开启自由复制时屏蔽原有的长按复制：剪贴板写入已经被 site27 吞掉，
      * 但宿主**不看返回值**，照样弹自己的「已复制 / 复制成功」Toast —— 用户看到的
      * 就是「复制提示还在，但粘贴出来是旧内容」，自相矛盾。
      *
@@ -250,7 +250,7 @@ internal object CopyGuardFeature {
     /** 吞掉复制后多久内的「复制」类 Toast 视为伴生提示。 */
     private const val TOAST_SUPPRESS_WINDOW_MS = 2_500L
 
-    // ------------------------------------------------------------------ 开关读取
+    // 开关读取
 
     /** 单开关：长按自由复制（默认关，BLOCKER-3：装上即无行为变化）。 */
     private fun enabled(): Boolean = Prefs.bool(Prefs.K_ROAM_COMMENT_COPY_ENHANCE)
@@ -263,7 +263,7 @@ internal object CopyGuardFeature {
      */
     internal fun enabledForSpace(): Boolean = enabled()
 
-    // ------------------------------------------------------------------ 安装
+    // 安装
 
     fun install(xp: IHookBridge, cl: ClassLoader) {
         // 框架锚点不需要宿主 ClassLoader（三个目标类都在 bootclasspath 上，
@@ -296,7 +296,7 @@ internal object CopyGuardFeature {
         HookRegistry.register(F, SITE_ACTIVITY, SIG_ACTIVITY, resolved, armed, reason)
     }
 
-    // ------------------------------------------------------------------ site29
+    // site29
 
     /**
      * 当前 Activity 跟踪。**只为弹框宿主存在**，不参与任何判定。
@@ -332,7 +332,7 @@ internal object CopyGuardFeature {
         )
     }
 
-    // ------------------------------------------------------------------ site27
+    // site27
 
     private fun installClipboardHook(xp: IHookBridge) {
         val method = runCatching {
@@ -400,7 +400,7 @@ internal object CopyGuardFeature {
         )
     }
 
-    // ------------------------------------------------------------------ site28
+    // site28
 
     private fun installTextMenuHook(xp: IHookBridge) {
         val method = runCatching {
@@ -465,12 +465,12 @@ internal object CopyGuardFeature {
         )
     }
 
-    // ------------------------------------------------------------------ site143/144（t3）
+    // site143/144（t3）
 
     /**
      * 视频简介复制动作（dex 13843）：宿主简介区「复制」菜单项的处理器，
      * 方法体 = `ClipData.newPlainText("text", desc)` → `setPrimaryClip` + toast。
-     * 上游 `DescCopyFingerprint` 的运行期等价（方法头插桩 → before 判定）：
+     *  `DescCopyFingerprint` 的运行期等价（方法头插桩 → before 判定）：
      * 开关开 → **不 proceed**（复制不发生、toast 也不弹）+ 弹「自由复制内容」框
      * （正文 = 参数 desc）；开关关 → 原样放行。
      */
@@ -522,7 +522,7 @@ internal object CopyGuardFeature {
      *
      * ## 2026-12-04 行为修正
      * 原实现「返回 true 吞掉长按 + 立刻弹框」，导致官方菜单永远不出现。
-     * 用户要的是「长按 → 官方菜单 → 点复制 → 弹自由复制框」，所以改成只记账 + 放行。
+     * 交互为「长按 → 官方菜单 → 点复制 → 弹自由复制框」，所以改成只记账 + 放行。
      */
     private fun installCommentLongClickHook(xp: IHookBridge, cl: ClassLoader) {
         val cls = runCatching { Class.forName(CLS_COMMENT_LONG, false, cl) }.getOrNull()
@@ -542,7 +542,7 @@ internal object CopyGuardFeature {
                 .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_COMMENT_LONG, SIG_COMMENT_LONG))
                 .intercept { chain ->
-                    // 只记账：官方长按菜单照常弹出（用户要「菜单里的复制 → 弹自由复制框」）。
+                    // 只记账：官方长按菜单照常弹出（菜单里的复制 → 弹自由复制框）。
                     if (enabled()) markLongPress()
                     chain.proceed()
                 }
@@ -565,8 +565,8 @@ internal object CopyGuardFeature {
      * （dex 实测：`xiv implements View.OnLongClickListener`，`onLongClick(View)Z`）。
      * 与 7.4.0 的 `i` 一样，混淆名只对当前版本成立；MISS 时如实登记，不静默。
      *
-     * ## 2026-12-04 行为修正（用户要的交互）
-     * 原实现「返回 true 吞掉长按 + 立刻弹自由复制框」。用户明确要的是：
+     * ## 交互
+     * 原实现「返回 true 吞掉长按 + 立刻弹自由复制框」。目标行为是：
      * **长按评论 → B站官方菜单（含「复制」）→ 点「复制」→ 弹自由复制框**。
      * 所以这里改成「只记账、不吞事件」：`markLongPress()` 之后 `proceed()`，
      * 官方菜单照常弹出；用户点菜单里的「复制」时，剪贴板钩子（site27）凭账本
@@ -596,7 +596,7 @@ internal object CopyGuardFeature {
                 .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_COMMENT_LONG_921, sig))
                 .intercept { chain ->
-                    // 只记账：让官方长按菜单照常弹出（用户要的交互）。
+                    // 只记账：让官方长按菜单照常弹出。
                     if (enabled()) {
                         markLongPress()
                         Logger.d("roam", "copy_guard comment long-click 9.21 -> ledger marked (host menu kept)")
@@ -634,7 +634,7 @@ internal object CopyGuardFeature {
                     .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SITE_COMMENT3_LONG_PRESS, "$sig#$clsName"))
                     .intercept { chain ->
-                        // 只记账：官方长按菜单照常弹出（用户要「菜单里的复制 → 弹自由复制框」）。
+                        // 只记账：官方长按菜单照常弹出（菜单里的复制 → 弹自由复制框）。
                         if (enabled()) markLongPress()
                         chain.proceed()
                     }
@@ -648,14 +648,14 @@ internal object CopyGuardFeature {
     }
 
     /**
-     * 通用 TextView 长按入口（2026-12-03 用户：评论/简介/标题/动态都没用）。
+     * 通用 TextView 长按入口（2026-12-03 评论/简介/标题/动态都没用）。
      *
      * 9.21 的简介、标题、动态正文最终都落在 `TextView` 上；hook 框架
      * `View#performLongClick()Z`，不依赖各页面的混淆类名。
      *
-     * ## 2026-12-04 行为修正（用户要的交互，与 site145/148 一致）
+     * ## 要的交互，与 site145/148 一致）
      * 原实现「返回 true 吞掉长按 + 立刻弹框」，结果宿主菜单永远不出现 ——
-     * 用户要的是「长按 → 官方菜单 → 点复制 → 弹自由复制框」。改成：
+     * 交互为「长按 → 官方菜单 → 点复制 → 弹自由复制框」。改成：
      * 1. `markLongPress()` 记账（供剪贴板钩子认出长按派生的复制）；
      * 2. `proceed()` 让宿主照常弹菜单；
      * 3. 宿主**没有**弹菜单时（动态信息流/详情页那种长按即复制的情形），
@@ -668,7 +668,7 @@ internal object CopyGuardFeature {
      * 是否位于首页信息流（`PegasusTintRecyclerView`）。
      *
      * 首页卡片的标题 / UP 名也是 `TextView`，长按会误触发「自由复制」框；
-     * 用户 2026-12-11 明确「首页不应该弹」。评论、简介、动态正文都不在这个容器里，不受影响。
+     * 11 明确「首页不应该弹」。评论、简介、动态正文都不在这个容器里，不受影响。
      */
     private fun isHomeFeed(view: View): Boolean {
         var node: View? = view
@@ -696,7 +696,7 @@ internal object CopyGuardFeature {
                     if (!enabled() || freeCopyDialog?.isShowing == true) return@intercept chain.proceed()
                     val view = chain.thisObject as? TextView ?: return@intercept chain.proceed()
                     if (view is android.widget.EditText) return@intercept chain.proceed()
-                    // 2026-12-11 用户：「首页不应该弹」——首页卡片标题/UP 名也是 TextView，
+                    // 首页卡片标题/UP 名也是 TextView，
                     // 长按会误触发自由复制框；首页信息流一律放行给宿主（卡片菜单自己处理）。
                     if (isHomeFeed(view)) return@intercept chain.proceed()
                     if (isSelfContext(view.context)) return@intercept chain.proceed()
@@ -814,7 +814,7 @@ internal object CopyGuardFeature {
                             Logger.d("roam", "copy_guard long-press ledger held=${held}ms timeout=${lpTimeoutMs}ms")
                             if (freeCopyDialog?.isShowing == true) return@intercept r
                             // 尽力弹框：宿主菜单若已弹出，就把「复制」按钮留给宿主菜单，
-                            // 用户点它时由剪贴板钩子接管（这正是用户要的评论交互）。
+                            // 用户点它时由剪贴板钩子接管。
                             scheduleFallbackDialog(
                                 act,
                                 ev.rawX.toInt(),
@@ -855,7 +855,7 @@ internal object CopyGuardFeature {
                 return@postDelayed
             }
             val tv = act.window?.decorView?.let { findTextViewAt(it, x, y) }
-            // 2026-12-11 用户：「首页不应该弹」——首页信息流里的文本一律放行。
+            // 首页信息流里的文本一律放行。
             if (tv != null && isHomeFeed(tv)) {
                 Logger.d("roam", "copy_guard fallback skipped: home feed")
                 return@postDelayed
@@ -897,7 +897,7 @@ internal object CopyGuardFeature {
     private const val FALLBACK_DIALOG_DELAY_MS = 320L
 
     /**
-     * 纯 Compose 空间页的兜底文本（2026-12-04 用户：「用户空间的昵称、简介也加上自由复制」）。
+     * 纯 Compose 空间页的兜底文本。
      *
      * 9.21 空间页 `LocalAuthorSpaceActivity` 实测：View 树无 TextView、
      * `decorView` 无障碍子树为空、`AndroidComposeView` 的语义节点也取不到
@@ -915,10 +915,10 @@ internal object CopyGuardFeature {
         return SpaceIdentity.text()
     }
 
-    // ------------------------------------------------------------------ site149
+    // site149
 
     /**
-     * 复制类 Toast 抑制（2026-12-04，用户：「还有原来官方的复制提示」）。
+     * 复制类 Toast 抑制（2026-12-04，。
      *
      * ## 为什么必须单独做
      * site27 已经 `return null` 吞掉了剪贴板写入，但宿主**不看返回值**，紧接着照样
@@ -926,8 +926,8 @@ internal object CopyGuardFeature {
      * 提示与实际行为矛盾，比没有功能更糟。
      *
      * ## 拦哪几个出口（9.21 实证）
-     * - `android.widget.Toast#show()` —— 平台 Toast（`Toast.getText()` 取文案）；
-     * - `com.bilibili.droid.toast.BToastV3#show(Context, String, int, int)` ——
+     * `android.widget.Toast#show()` —— 平台 Toast（`Toast.getText()` 取文案）；
+     * `com.bilibili.droid.toast.BToastV3#show(Context, String, int, int)` ——
      *   B站自绘 Toast 的实际出口（`ToastHelper.showToast*` 全部汇聚到这里，
      *   `classes10` 指令级：`ToastHelper#showToast(Context,String,int,int)` →
      *   `BToastV3#show`）；文案是第 2 个参数，直接可读。
@@ -939,7 +939,7 @@ internal object CopyGuardFeature {
     private fun installToastSuppressHook(xp: IHookBridge, cl: ClassLoader) {
         var armed = 0
 
-        // ---- 1) 平台 Toast ----
+        // 1) 平台 Toast ----
         val platform = runCatching {
             android.widget.Toast::class.java.getDeclaredMethod("show")
         }.getOrNull()
@@ -962,7 +962,7 @@ internal object CopyGuardFeature {
             if (ok) armed++
         }
 
-        // ---- 2) B站自绘 Toast（ToastHelper 的唯一出口）----
+        // 2) B站自绘 Toast（ToastHelper 的唯一出口）----
         // 必须用**宿主 ClassLoader** 解析：`CopyGuardFeature::class.java.classLoader`
         // 是模块自己的 Loader，看不到宿主的 `com.bilibili.droid.toast.BToastV3`
         // （2026-12-04 真机首测只 ARM 了 1 个入口，就是踩了这个坑）。
@@ -1181,7 +1181,7 @@ internal object CopyGuardFeature {
         return null
     }
 
-    // ------------------------------------------------------------------ 取值
+    // 取值
 
     /**
      * 调用栈类名（由内向外）。取不到就返回空表 → 分类为 UNKNOWN → 放行。
@@ -1220,7 +1220,7 @@ internal object CopyGuardFeature {
             ?: runCatching { clip.getItemAt(0)?.uri?.toString() }.getOrNull()
     }
 
-    /** 选中文本优先，无选区则整段文本（对齐上游 `AbstractC0550z1.E(textView, CharSequence.class)` 的取文语义）。 */
+    /** 选中文本优先，无选区则整段文本（对齐 `AbstractC0550z1.E(textView, CharSequence.class)` 的取文语义）。 */
     internal fun selectedText(view: TextView): String? = runCatching {
         val start = view.selectionStart
         val end = view.selectionEnd
@@ -1239,7 +1239,7 @@ internal object CopyGuardFeature {
         ctx?.javaClass?.name?.startsWith(CopyGuardPolicy.SELF_PACKAGE) == true
     }.getOrDefault(false)
 
-    // ------------------------------------------------------------------ 自由复制框
+    // 自由复制框
 
     /**
      * 取当前**真正在前台**的 Activity。
@@ -1330,7 +1330,7 @@ internal object CopyGuardFeature {
     }
 
     /**
-     * 自由复制框（对齐上游 `K5.d()`）：标题「自由复制内容」+ 可自由选择的正文 +
+     * 自由复制框（对齐 `K5.d()`）：标题「自由复制内容」+ 可自由选择的正文 +
      * 「复制全部」（**写剪贴板时 label = [SELF_CLIP_LABEL] → 钩子读 label 直接放行**，
      * 不会自己吞掉自己；F1 修正后自噬信号改为非栈判定）。
      */
@@ -1348,7 +1348,7 @@ internal object CopyGuardFeature {
         }
         Handler(Looper.getMainLooper()).post {
             runCatching {
-                // 用户要原来的宿主深色对话框样式，保留 dialogThemeOf。
+                // 保留宿主深色对话框样式，使用 dialogThemeOf。
                 val dialog = AlertDialog.Builder(activity, dialogThemeOf(activity))
                     .setTitle(CopyGuardPolicy.DIALOG_TITLE)
                     .setMessage(text)

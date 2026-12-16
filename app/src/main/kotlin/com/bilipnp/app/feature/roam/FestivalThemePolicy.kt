@@ -6,17 +6,17 @@ import org.json.JSONObject
 /**
  * 「禁用节日主题」的**纯逻辑层**（无 Android 依赖 → 可 JVM 单测）。
  *
- * ## 语义来源：漫游X 整合包的实际实现（逆向取证）
+ * ## 实现语义
  *
  * 不是猜的。`逆向/哔哩哔哩/逆向工作区/bb_show_dec` 里（整合包 `Bili-v8.99.0-x1.27.4@bb_show`，
- * 模块基线 上游 + 自研 `kofua` 包）：
+ * 模块基线  + 自研 `kofua` 包）：
  *
- * - 设置项：`kofua/lp.smali` 第 3889 行 `const-string "disable_comm_skin"`，
+ * 设置项：`kofua/lp.smali` 第 3889 行 `const-string "disable_comm_skin"`，
  *   紧跟在 `skin`（启用自制主题）之后，类型是布尔开关 `kofua.u5`；
- * - 资源文案：`res/values/strings.xml`
- *   - `biliroaming_disable_comm_skin_title` = 「禁用节日主题」
- *   - `biliroaming_disable_comm_skin_summary` = 「启用自制主题后会默认禁用节日主题」
- * - 实现（`kofua/g4.smali` 第 3024 行起）：
+ * 资源文案：`res/values/strings.xml`
+ *   -  = 「禁用节日主题」
+ *   -  = 「启用自制主题后会默认禁用节日主题」
+ * 实现（`kofua/g4.smali` 第 3024 行起）：
  *   ```
  *   JSONObject data = json.optJSONObject("data");
  *   if (data == null) return json;
@@ -33,7 +33,7 @@ import org.json.JSONObject
  * ## 为什么不是别的
  * 本轮先查过全量 dex：`festival` / `节日` / `is_festival` 全部与主题无关
  * （创作中心、视频路由参数）；`VIP_THEME_TYPE_FOOL_DAY` 只是愚人节**昵称变装**，
- * 不是「整个主题」。漫游X 的口径就是 `common_equip`，本模块与之对齐。
+ * 不是「整个主题」。 的口径就是 `common_equip`，本模块与之对齐。
  */
 internal object FestivalThemePolicy {
 
@@ -45,7 +45,7 @@ internal object FestivalThemePolicy {
     /** 开关键（美化页「禁用节日主题」）。 */
     internal val KEY = Prefs.K_ROAM_DISABLE_FESTIVAL_THEME
 
-    /** 公共装扮字段（漫游X `disable_comm_skin` 删的就是它）。 */
+    /** 公共装扮字段。 */
     internal const val FIELD_COMMON_EQUIP = "common_equip"
 
     internal fun enabled(): Boolean = Prefs.bool(KEY)

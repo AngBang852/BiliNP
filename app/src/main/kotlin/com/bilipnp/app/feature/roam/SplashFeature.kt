@@ -43,11 +43,11 @@ internal object SplashFeature {
     fun enabled(): Boolean = RoamFeature.enabled() && anyOn()
 
     /**
-     * Logo / 启动图：**开关 + URL 二者同时满足才生效**（2026-11-05 用户：「替换启动 Logo 加开关」）。
+     * Logo / 启动图：**开关 + URL 二者同时满足才生效**。
      *
      * 之前只有 URL（非空即生效）。加开关后语义变成两道闸：
-     * - 开关关 ⇒ 即使 URL 还在也不改（保留 URL，便于以后一键开回来）；
-     * - 开关开但 URL 空 ⇒ 不生效（宿主原样）。
+     * 开关关 ⇒ 即使 URL 还在也不改（保留 URL，便于以后一键开回来）；
+     * 开关开但 URL 空 ⇒ 不生效（宿主原样）。
      */
     fun logoOn(): Boolean =
         Prefs.bool(Prefs.K_ROAM_SPLASH_LOGO_ON) &&
@@ -62,7 +62,7 @@ internal object SplashFeature {
     fun darkBackgroundOn(): Boolean = Prefs.bool(Prefs.K_ROAM_SPLASH_DARK_BG)
 
     /**
-     * 当前启动图是不是**动图**（2026-12-06 用户：「动图应用启动图后，启动时显示的是静图」）。
+     * 当前启动图是不是**动图**。
      *
      * 三个条件同时满足才算动图：
      * 1. `roam.splash_image_motion` 打开；
@@ -139,7 +139,6 @@ internal object SplashFeature {
         )
         appResources = runCatching { appContext?.resources }.getOrNull()
 
-        // ★ 2026-11-12 用户：「启动图现在启用都不显示了」——
         //   日志实证：`local image src=https://i0.h ok=false dirs=ext=[logo.img] int=[]`。
         //   旧版本把 **http URL** 直接写进这个键（分支里没有 http，返回 null，永远没图）。
         //   这里自愈：发现是 http(s) 就在后台下载到 `splash/image.img`，成功后改写成 `local`。
@@ -218,7 +217,7 @@ internal object SplashFeature {
             }
 
         var armed = 0
-        // ---- 7.4.x 锚点（9.21 仍在，但显示路径已不走它们；保留做旧宿主兜底）----
+        // 7.4.x 锚点（9.21 仍在，但显示路径已不走它们；保留做旧宿主兜底）----
         if (armStringGetter(xp, splashClass, SplashPolicy.METHOD_GET_LOGO_URL, SplashPolicy.SIG_LOGO) {
                 logoOverride()
             }
@@ -234,7 +233,7 @@ internal object SplashFeature {
         ) armed++
         if (armMode(xp, splashClass)) armed++
 
-        // ---- 9.21 锚点（2026-12-06 新增）----------------------------------------
+        // 9.21 锚点（2026-12-06 新增）----------------------------------------
         // 9.21 的显示链路是 `BrandShowInfo`，不是 `BrandSplash`：
         //   MainActivityV2#K9 → BrandSplashFragment → BaseBrandSplashFragment#onViewCreated
         //   → `f7l.b(showInfo)` 取 Bitmap、`showInfo.getLogoUrl()` 取 Logo、`getMode()` 判满屏。
@@ -510,10 +509,10 @@ internal object SplashFeature {
 
     /**
      * Logo 替换值（2026-11-08 v4 存储契约）：
-     * - `data:image/…` → 原样返回（宿主 Glide 内置 DataUrlLoader）
-     * - `file://…` → 原样返回
-     * - 旧哨兵 `local` → 在候选目录里找 logo.img，拼 file://
-     * - 其它（旧 http(s) URL）→ 照旧走策略
+     * `data:image/…` → 原样返回（宿主 Glide 内置 DataUrlLoader）
+     * `file://…` → 原样返回
+     * 旧哨兵 `local` → 在候选目录里找 logo.img，拼 file://
+     * 其它（旧 http(s) URL）→ 照旧走策略
      */
     private fun logoOverride(): String? {
         // ★ 2026-12-04：先判开关 —— 原来这里**完全不看** `roam.splash_logo_on`，
@@ -575,7 +574,6 @@ internal object SplashFeature {
     private fun localSplashBitmap(): Bitmap? {
         val stored = Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL)
         if (stored.isEmpty()) return null
-        // ★ 2026-11-12 用户：「应用后第一次重启没显示，后面再重启才显示」——
         //   自愈是**异步**的：第一次冷启动时迁移线程还在下载，开屏已经画完了。
         //   这里在取图路径上**同步兜底**：文件不在就当场下载（本方法本来就在后台线程被调用）。
         // ★ 2026-12-06：把「键里是 http URL」也纳入同步兜底 —— 旧版本「本地启动图库 →
@@ -611,7 +609,6 @@ internal object SplashFeature {
         }
         // 下载后重新读键（可能刚从 http 改写成 local）
         val now = Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL)
-        // ★ 2026-11-12 用户：「启动图怎么又不生效了，又重启一遍就不生效了」——
         //   缓存键只有 `stored`（`local` 这个哨兵永远不变），换了新图仍命中旧 Bitmap。
         //   这里把本地文件的 mtime 一起算进键里，换图必定失效。
         val cacheKey = if (now == "local") {

@@ -3,14 +3,14 @@ package com.bilipnp.app.feature.roam
 /**
  * 清单行 235「强制旧版直播间样式」的纯逻辑（site 51）。
  *
- * ## 上游口径（逐字可复刻的一项）
+ * ## 实现语义
  *
- * 上游 `C0308o0.java:113-127` 的判据就是「入参 String == `live_new_room_setting`」，
+ *  `C0308o0.java:113-127` 的判据就是「入参 String == `live_new_room_setting`」，
  * 命中后把结果 JSON 里的 `all_new_room_enable` 从 `"2"` 改成 `"0"`。
  * 7.4.0 里同形状同语义的泛型 KV getter 是
  * `Lcom/bilibili/bililive/tec/kvfactory/a;->y(Ljava/lang/String;)Ljava/lang/String;`
  * （file_id=16 = classes17.dex 有实体，18 opcodes，public；file_id=15 是接口声明）
- * —— 不需要行为等价推导，是本批 7 项里唯一能**逐字**对齐上游的一项。
+ * 不需要行为等价推导，是本批 7 项里唯一能**逐字**对齐的一项。
  *
  * 字符串池实测（dexsql dataset-2，2026-10-15）：
  * `live_new_room_setting` 在 `kvfactory/a;->{g0,i0,s}`（file 16）与
@@ -44,16 +44,16 @@ object LiveRoomLegacyPolicy {
 
     const val SUMMARY = "把直播间 KV 里的 all_new_room_enable 改成 0（只改这一个键的结果）"
 
-    /** 是不是我们要处理的键（上游判据逐字复刻）。 */
+    /** 是不是我们要处理的键（判据逐字复刻）。 */
     fun shouldHandle(key: String?): Boolean = key == KEY_LIVE_NEW_ROOM
 
     /**
      * 把 `json` 里 [JSON_KEY] 的值改成 [LEGACY_VALUE]。
      *
-     * - 返回 `null` 表示"不需要改"（键不存在 / 值已经是 0 / 结构不像 JSON / **值不是数字字面量**）——
+     * 返回 `null` 表示"不需要改"（键不存在 / 值已经是 0 / 结构不像 JSON / **值不是数字字面量**）——
      *   调用方据此原样返回宿主结果。
-     * - 值可以是字符串（`"2"`）或裸数字（`2`）两种形态，两种都能改。
-     * - **只改数字字面量**（对抗审查 E3）：原值是 `true`/`false`/`null` 时替换成裸 `0` 会类型突变，
+     * 值可以是字符串（`"2"`）或裸数字（`2`）两种形态，两种都能改。
+     * **只改数字字面量**（对抗审查 E3）：原值是 `true`/`false`/`null` 时替换成裸 `0` 会类型突变，
      *   原值是对象/数组时按「找下一个 `,`」扫描会在第一个逗号处截断、产出**语法损坏的 JSON**
      *   （宿主解析失败会导致整份直播配置读不到）。非数字一律原样返回（fail-soft）。
      */
@@ -88,7 +88,7 @@ object LiveRoomLegacyPolicy {
                 var j = i
                 while (j < json.length && json[j] != ',' && json[j] != '}' && json[j] != ']' && !json[j].isWhitespace()) j++
                 valueEnd = j
-                // 无引号且一个字符都没有（`{"k":}` / `{"k": }` / `{"k":,`）⇒ 这不是一个值，
+                // 无引号且一个字符都没有（`{"k":}` / `{"k": }` / `{"k"：`）⇒ 这不是一个值，
                 // 不猜、不补，直接原样返回（单测 `missing key or non json input needs no change` 抓到）。
                 if (valueEnd == valueStart) return null
             }

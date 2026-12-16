@@ -14,7 +14,7 @@ import org.json.JSONObject
  * 原因：宿主启动后会重新请求 `/x/resource/show/skin`，拿服务端的 `user_equip` 覆盖本地，
  * 我们写的 `garb.conf` 自然被冲掉。
  *
- * 上游（`hooks/Skin.kt`）的做法就是在 okhttp 响应里**改写这条接口**：
+ * （`hooks/Skin.kt`）的做法就是在 okhttp 响应里**改写这条接口**：
  * 把 `data.user_equip` 换成用户导入的皮肤 JSON，宿主后续所有换肤都基于它。
  * 本文件照此实现，复用模块已有的 [OkHttpJsonRewrite] 机件。
  */

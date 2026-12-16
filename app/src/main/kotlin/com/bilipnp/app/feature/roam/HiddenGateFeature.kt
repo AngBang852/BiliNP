@@ -7,12 +7,12 @@ import com.bilipnp.app.core.hook.IHookBridge
 /**
  * 「启用隐藏功能」总闸（site47）：**不装任何钩子**，只登记一条状态。
  *
- * 上游 `hidden` 是「一堆功能的 AND 条件」（见 [HiddenGatePolicy] 类注释），
+ *  `hidden` 是「一堆功能的 AND 条件」（见 [HiddenGatePolicy] 类注释），
  * 所以本模块的实现落在**各 feature 的判定处**（`AdblockFeature` 的三处、`JsonHookFeature` 的首页游戏入口、
  * `BottomBarFeature` 的抽屉反向条件），本对象只负责：
  * 1. 在漫游总开关打开时把**总闸状态**登记进 [HookRegistry]（真机验证脚本据此看到它，
  *    否则「明明开了总闸却没生效」会变成无法排查的问题）；
- * 2. 打出与实际门控一致的日志（哪几项正在被门控、哪几项上游门控但本模块没移植）。
+ * 2. 打出与实际门控一致的日志（哪几项正在被门控、哪几项门控但本模块没实现）。
  *
  * `armed=false`（没有钩子可装）是如实登记，不是失败。
  */
@@ -24,7 +24,7 @@ internal object HiddenGateFeature {
     /** 总闸是否打开（唯一读取入口，其他 feature 一律走这里）。 */
     internal fun on(): Boolean = Prefs.bool(Prefs.K_ROAM_HIDDEN)
 
-    /** 门控判定：`hidden && 该项开关`（上游写法）。 */
+    /** 门控判定：`hidden && 该项开关`（写法）。 */
     internal fun gate(switchOn: Boolean): Boolean =
         HiddenGatePolicy.isActive(on(), switchOn)
 

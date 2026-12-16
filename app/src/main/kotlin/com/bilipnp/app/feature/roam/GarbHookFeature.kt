@@ -343,7 +343,6 @@ internal object GarbHookFeature {
         // 自定义颜色注入 + 对比度兜底（顶栏/返回按钮不可见的问题由后者兜住）
         val injected = GarbColorOverride.apply(base)
         val raw = GarbColorOverride.ensureContrast(injected).let { text ->
-            // ★ 2026-12-06 用户：「应用主题后，底栏文字又不见了」——
             //   宿主的 TabHost 文字色读 `tailColor` / `tailSelectedColor`；旧版
             //   `convertToGarb` 只写了 `tailColor`，`rco2.b()` 判定主题色不完整，
             //   文字回落到默认 `Ga7`（在部分主题下不可见）。这里对**已应用**的

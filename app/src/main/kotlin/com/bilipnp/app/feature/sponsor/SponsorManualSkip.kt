@@ -26,11 +26,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object SponsorManualSkip {
 
-    /** MANUAL_SKIP 提示：进入片段弹「跳过」动作，到点自动 dismiss（上游语义）。 */
     internal fun handleManualNotice(player: Any?, pos: Long) {
         val now = android.os.SystemClock.elapsedRealtime()
 
-        // ★★★ 2026-11-02 用户：「片段结束了，跳过按钮还在」。
         //
         // 真机日志暴露了设计缺陷：
         // ```
@@ -48,7 +46,7 @@ internal object SponsorManualSkip {
             SponsorFeature.manualShownKey = null
             SponsorNotice.dismiss()
             runCatching { SponsorUi.showManualButton(false) }
-            // ★★ 2026-11-02 用户：「片段结束了，跳过按钮还在」→ 修好后变成「撤了又立刻弹回来」。
+            // 修好后变成「撤了又立刻弹回来」。
             //   真机日志：
             //   ```
             //   manual button dismissed (deadline reached)
@@ -98,8 +96,6 @@ internal object SponsorManualSkip {
                 SponsorUi.showManualButton(false)
             }
         }, (SponsorFeature.manualHideAt - now).coerceAtLeast(0L))
-        // ★ 2026-11-01 用户：「跳过时的提示按照浏览器插件来吧」。
-        //   上游文案（`_locales/zh_CN`）：
         //   - 手动跳过询问：`skip_to_category = 要跳到 {0} 吗?`，按钮 `skip = 跳过`
         //   - 自动跳过完成：`skipped_to_category = 已跳至 {0}`
         val shown = SponsorNotice.showAction(

@@ -4,10 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 「我的」页模块入口的插入位置（2026-10-21 用户：「模块入口插在设置下面后面不要在前面了」）。
+ * 「我的」页模块入口的插入位置。
  *
  * 历史：入口原本 `items.add(0, item)`（排在最前，后面又出现了频道中心），
- * 用户要求改成**排在宿主「设置」那一行后面**。
+ * 改成**排在宿主「设置」那一行后面**。
  */
 class MineEntryPositionTest {
 

@@ -36,13 +36,13 @@ internal class PatchFeatureScreen(
         statusInset,
     )
 
-    private val rows = WeKitSettingsRows(ctx)
+    private val rows = SettingsRows(ctx)
     private val targetMenu = AnchoredLogMenu(ctx)
     private val targetHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val coexistHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private var renderedCoexist: Boolean? = null
     private var renderedBusy: Boolean? = null
-    private val coexistHelp = NativeUi.text(ctx, "", XmarkTheme.FS_XS, NativeUi.Tone.MUTED)
+    private val coexistHelp = NativeUi.text(ctx, "", UiTokens.FS_XS, NativeUi.Tone.MUTED)
 
     private val infoView: TextView = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MAIN)
     private val statusView: TextView = NativeUi.text(ctx, "", 12f, NativeUi.Tone.MUTED)

@@ -11,12 +11,12 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 直播间新版浮窗的**视图层**净化（2026-12-02 用户点名四项）：
+ * 直播间新版浮窗的**视图层**净化：
  *
- * - 礼物星球：`cl_gift_star` / `rl_gift_star` / `lw_gift_star` / `ll_gift_star_task` 等；
- * - 星座王（右上角）：`ll_star_knight*` / `svga_star_knight`；
- * - 星耀赛动态卡片（右下角）：`glory_container`；
- * - 红包（左上角）：`red_packet*` / `cny_red_packet_*`。
+ * 礼物星球：`cl_gift_star` / `rl_gift_star` / `lw_gift_star` / `ll_gift_star_task` 等；
+ * 星座王（右上角）：`ll_star_knight*` / `svga_star_knight`；
+ * 星耀赛动态卡片（右下角）：`glory_container`；
+ * 红包（左上角）：`red_packet*` / `cny_red_packet_*`。
  *
  * 在 `LiveRoomActivityV3` 前台时挂 pre-draw，按 `LivePurifyPolicy` 勾选把对应 view 置 GONE。
  * 与 `LiveJson921Feature`（数据层置 null）互补：数据层不生效的 Compose/独立视图由这里兜。
@@ -45,7 +45,7 @@ internal object LiveChrome921 {
         "tv_cny_red_packet_number", "tv_cny_red_packet_timer",
     )
 
-    // 2026-12-02 用户新增：底部/侧边按钮
+    // 底部/侧边按钮
     // ⚠ 绝不能碰 `interaction_container` / `interaction_top_container` —— 那是弹幕/聊天区，
     //   上一版误加导致整个聊天被隐藏。
     private val INTERACT = listOf("ll_interaction", "rv_interaction", "iv_interaction_entry")
@@ -81,7 +81,7 @@ internal object LiveChrome921 {
     )
     // 2026-12-02 修正：`more_entrance_layout` 是**底部输入框左侧的「更多」按钮**
     // （真机 view 树：bottom_controllers_group 内，input_layout 左边），隐藏它会把
-    // 输入框左边的按钮一起干掉 —— 用户反馈的「输入框左边按钮没了」就是它。
+    // 输入框左边的按钮一起干掉 —— 的「输入框左边按钮没了」就是它。
     // 顶部「更多直播」是 Lynx 卡片里的 `rh8`，contentDescription =
     // `second-line-more-live-entry`（真机 2026-12-02 22:29 实证），按 desc 匹配。
     private val MORE = listOf("live_more", "live_more_icon", "more_entrance_layout_h", "more_entrance_h")
@@ -99,7 +99,7 @@ internal object LiveChrome921 {
     )
     private val HELP_PLAY_TEXT = listOf("帮我玩", "一起玩")
     /**
-     * 连麦（2026-12-02 用户新增）：连麦入口 / 连麦状态栏 / 连麦座位。
+     * 连麦：连麦入口 / 连麦状态栏 / 连麦座位。
      *
      * 9.21 的连麦 UI 全部在 `blink` / `multi_link` 命名空间下（资源表实证）：
      * `fr_multi_link_bottom_status_bar`、`layout_panel_bottom_multi_link_bar`、
@@ -115,7 +115,7 @@ internal object LiveChrome921 {
     )
 
     /**
-     * 排行榜（2026-12-02 用户新增）：顶部第二行的「热门榜 / 人气第 N」。
+     * 排行榜：顶部第二行的「热门榜 / 人气第 N」。
      *
      * 真机实证：这一行是 `ll_lynx_top_left_second_line` → LynxView（榜单标签由 Lynx 自绘，
      * 原生树里只有「更多直播」的 `rh8`）。所以隐藏整行容器；原生备用入口

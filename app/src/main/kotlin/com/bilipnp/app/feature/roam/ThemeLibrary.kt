@@ -6,12 +6,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 主题库（2026-11-08 用户要求）：
+ * 主题库（2026-11-08 ）：
  * 「下的主题要有个列表能够随时切换还要能删除」「还要能显示当前应用的主题」。
  *
  * 存储：`roam.theme_lib` = JSON 数组，每项 `{name, id, json, thumb}`（json 是**规范化后**的
  * `{"user_equip":{...}}`，直接可被宿主皮肤解析器吃）。
- * 当前生效的主题仍是 `roam.theme_json`（上游口径），库只是「可选清单」。
+ * 当前生效的主题仍是 `roam.theme_json`（口径），库只是「可选清单」。
  *
  * ★ 2026-12-06：新增 `thumb` 字段。用户报「从本地装扮库应用后，我的主题里出现只有编号
  *   没有缩略图的条目」——根因有两条，都在写入侧：
@@ -41,7 +41,7 @@ internal object ThemeLibrary {
      * 规范化主题 JSON（**这是「仓库主题导了没效果」的根因**）。
      *
      * 仓库里存的是装扮接口的**原始响应**：`{code,message,ttl,data:{...}}`，
-     * 而宿主皮肤解析器（上游 `Themes.applyCustomTheme`）读的是 `user_equip`。
+     * 而宿主皮肤解析器（ `Themes.applyCustomTheme`）读的是 `user_equip`。
      * 直接把响应原文塞进去，等于字段对不上 → 存了但没效果。
      *
      * 这里按三种形态归一：
@@ -148,8 +148,8 @@ internal object ThemeLibrary {
     /**
      * 是否「同一条记录」。
      *
-     * - 新条目有 id：只按 id 认（名字相同但是另一套，不能删）；
-     * - 新条目没 id（导入的裸 JSON）：只按名字认，且**不能**误伤有 id 的条目。
+     * 新条目有 id：只按 id 认（名字相同但是另一套，不能删）；
+     * 新条目没 id（导入的裸 JSON）：只按名字认，且**不能**误伤有 id 的条目。
      */
     private fun sameEntry(existing: Item, newId: Long, newName: String): Boolean =
         if (newId > 0L) existing.id == newId else existing.id <= 0L && existing.name == newName

@@ -70,7 +70,7 @@ internal class SwipePagerFrame(context: Context) : FrameLayout(context) {
 
     private fun begin(dir: Int): Boolean {
         val current = base ?: return false
-        // ★ 2026-11-29 用户「设置页向右滑动直接滑出空白」：pageProvider 返回 null
+        // pageProvider 返回 null
         //   表示这个方向没有可预览的页面（页签边界 / SETTING/LOG 这类有副作用页）。
         //   以前 null 会被替换成一张空白 sheet，手势照样滑出空白再弹回；现在直接不让
         //   这个方向开始拖拽，页面保持原位。

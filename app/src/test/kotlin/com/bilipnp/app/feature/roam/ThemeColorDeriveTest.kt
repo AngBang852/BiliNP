@@ -7,7 +7,6 @@ import org.junit.Test
 /**
  * 「自定义主题色」派生公式的单测（2026-11-05）。
  *
- * 公式来自上游 `CustomThemePatch#generateColorArray`（`_upstream/brx_src/integrations/.../patches/CustomThemePatch.kt`）：
  * ```
  * colors[0] = primary
  * colors[1] = HSV 亮度 -20%

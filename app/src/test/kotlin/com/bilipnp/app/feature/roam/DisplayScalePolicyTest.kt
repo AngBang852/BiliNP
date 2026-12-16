@@ -11,7 +11,6 @@ import org.junit.Test
 /**
  * 「调整显示大小」的纯逻辑单测（批次24）。
  *
- * 上游 `patches/DpiPatch.java#onCronSetDisplayDensity` 是编译期注入；7.4.0 没有宿主密度入口，
  * 本模块改钩框架 `Resources#getDisplayMetrics()`（见 [DisplayScalePolicy] 的 KDoc）。
  */
 @Suppress("DEPRECATION") // scaledDensity 在新 SDK 被标 deprecated，测试里仍需断言它
@@ -39,8 +38,7 @@ class DisplayScalePolicyTest {
     @Test
     fun `version note names the host facts`() {
         val note = DisplayScalePolicy.versionNote()
-        assertTrue(note, note.contains("DpiPatch"))
-        assertTrue(note, note.contains("onCronSetDisplayDensity"))
+        assertTrue(note, note.contains("无宿主密度入口"))
         assertTrue(note, note.contains("getDisplayMetrics"))
         assertTrue(note, note.contains("densityDpi"))
         assertTrue(note, note.contains("半装"))

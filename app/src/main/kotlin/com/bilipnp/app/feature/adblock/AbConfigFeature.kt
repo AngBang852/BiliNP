@@ -14,17 +14,13 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * AB 配置面的**装钩层**（纯逻辑在 [AbConfigPolicy]，键表与开关映射都在那边）。
  *
- * ## 上游怎么做的，本模块为什么不照抄
+ * ## 实现方式
  *
- * 上游 `patches/src/main/kotlin/app/revanced/patches/bilibili/misc/config/patch/ConfigPatch.kt`
- * 走的是**编译期字节码改写**：用 `ABSourceFingerprint`（`<clinit>` 里出现
- * `getMBean()Lcom/bilibili/lib/blconfig/internal/ABBean;`）+ `DDContractImplFingerprint` 找类，
- * 给 `(String,Boolean)Boolean` / `(String,String)String` 方法**克隆一份 `_Origin` 再包一层**
- * 调 integrations 的 `ConfigPatch.getAb/getConfig`。那是 ReVanced 打补丁路线（改字节码），
- * 本模块是 LSPosed 运行期模块，只能**钩**不能**改方法体** —— 对应的运行期等价物是：
- * 钩住宿主 `Contract` 实现类的 `get(String,Object)`，命中覆盖表就返回定值，否则
- * `chain.proceed()` 原样下发。与上游 `AbHook` 的语义一致（上游也是「命中表且开关开 →
- * 忽略 `origin` 返回定值；不在表里 → 返回 `origin`」）。
+ * 宿主通过 `ABSourceFingerprint` / `DDContractImplFingerprint` 定位 `ABBean` 与
+ * `DDContractImpl`，给 `(String,Boolean)Boolean` / `(String,String)String` 方法包裹一层，
+ * 命中覆盖表时返回定值，否则交回原方法。
+ * 本模块是运行期模块：钩住宿主 `Contract` 实现类的 `get(String,Object)`，命中覆盖表就返回定值，
+ * 否则 `chain.proceed()` 原样下发；不在表里时返回 `origin`。
  *
  * ## 锚点（7.4.0 实测，`_scratch/implof.py` / `_scratch/dxq.py`）
  *
@@ -48,10 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * （[SITE_WATCH_INSTANCE]），在**返回值**处补挂实现类 —— 幂等，且每次返回值都检查，
  * 因为宿主可能中途换实现类（委托链 / 用户维度切换）。
  *
- * ## 布尔定型层（上游 `isAb()` 指纹的**原样**落点）
  *
  * 上面那条 `Contract#get(String,Object)Object` 是**泛型汇聚点**，能兜住「宿主按泛型取值」的
- * 全部路径；但上游 `ConfigPatch` 真正针对的形状是 `(String,Boolean)Boolean`
  * （`isAb() = parameterTypes==[String,Boolean] && returnType==Boolean`）。
  * `dxq.py mtype '(Ljava/lang/String;Ljava/lang/Boolean;)Ljava/lang/Boolean;'` 全量扫描 7.4.0
  * 19 个 dex 得到 8 处命中，其中 **blconfig 家族的 5 处**是本钩子的靶子：
@@ -79,7 +73,6 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * ## 运行期语义（三条纪律）
  *
- * 1. **只改布尔键**：`chain.args[1]`（`defValue`）不是 `Boolean` 就一律放行。上游是无条件
  *    返回定值；本模块收窄为「只在这种键确实按布尔读取时才改」—— 同一个键若在别处被按
  *    其它类型读，返回 `Boolean` 会把 `ClassCastException` 打进宿主逻辑。宁漏勿误杀。
  * 2. **开关运行期生效**：覆盖表按 [SNAPSHOT_TTL_MS] 做短路缓存（不是装机期快照），
@@ -90,10 +83,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * ## 覆盖表覆盖范围
  *
- * 上游 `abHooks` 表逐条落地：三个菜单开关（AVIF / 旧版收藏 / P2P 上传）
  * + 复用「优选稳定CDN」开关的那半条 (`ijkplayer.p2p_download`)。
- * （2026-12-03：隐私采集 / 非官方网页警告两项已按用户要求删除，频道中心早前已下线。）
- * 上游同文件的 `configHooks`（字符串型 `getConfig`：`8760` 自动切清晰度、`5000` 初始化延迟、
+ * （2026-12-03：隐私采集 / 非官方网页警告两项已删除，频道中心早前已下线。）
  * `bv.enable_bv` 等）**不在本钩子的覆盖范围**：本模块这些设置各自有已落地的实现层
  * （如「显示AV号」走 [com.bilipnp.app.core.util.BvConverter] 链路），
  * 再叠一层字符串型 AB 覆盖只会打架。
@@ -137,7 +128,6 @@ internal object AbConfigFeature {
      *
      * 为什么**不列** `ConfigManager$UserDelegate`：它是**接口**（`getAB` 为 `0x401`
      * PUBLIC|ABSTRACT，挂不了），唯一实现类就是下面第四行的 `gripper/…/blconfig/b`。
-     * 同理不列 `gripper/laser/c`（最底层，形状是 1 参 `b(String)Boolean`，上游也没钩它）。
      */
     private val TYPED_CANDIDATE_CLASSES = listOf(
         // 9.20.0：反混淆后三个类都在 `internal` 子包下（不是 blconfig 根包）。
@@ -221,7 +211,6 @@ internal object AbConfigFeature {
      * 与总闸 [Prefs.K_MASTER] 约束：本钩子一个挂两个 feature 面（adblock 的 AVIF，
      * roam 的收藏 / P2P），不能因为「钩子装了」就绕过某一面的总开关。
      *
-     * 最后一项不是新菜单开关：上游把 `ijkplayer.p2p_download` 挂在已有的「优选稳定CDN」上
      * （见 [AbConfigPolicy.KEY_P2P_DOWNLOAD]），本模块同样复用它。
      */
     private fun switches(): AbConfigPolicy.Switches = AbConfigPolicy.Switches(
@@ -419,7 +408,6 @@ internal object AbConfigFeature {
     /**
      * 把 [impl]（或父类链上第一个**具体**的 `get(String,Object)Object`）挂上覆盖点。
      *
-     * 签名匹配精确到 `(String,Object)->Object`，对齐上游的 `isAb()` 指纹
      * （`parameterTypes == [String, Boolean] && returnType == Boolean` 的 7.4.0 运行期等价物）：
      * 只按名字 + 参数个数匹配的话，同一个类里形如 `get(String,String)String` 的
      * 字符串型取值器会被抢先命中 —— 那会把布尔定值塞进字符串读取点。
@@ -560,7 +548,6 @@ internal object AbConfigFeature {
     /**
      * [clazz] 及父类链上所有匹配 `(String,Boolean)Boolean` 的**具体、非静态**方法。
      *
-     * 形状与上游 `isAb()` 指纹逐位一致（`parameterTypes == [String, Boolean] && returnType == Boolean`，
      * 两侧都是**装箱** `Ljava/lang/Boolean;`；Kotlin 里对应 `Boolean?` 形参/返回值 ——
      * 非空 `Boolean` 会被编译成基本类型 `Z`，不在本层覆盖范围）。
      *

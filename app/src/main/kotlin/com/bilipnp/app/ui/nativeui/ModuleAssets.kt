@@ -64,7 +64,7 @@ internal object ModuleAssets {
                 } catch (e: Exception) { zip.close(); throw e }
             }
         }
-        // ★ 2026-11-12 用户：「还是页面读取失败」——重装后 APK 路径变了：
+        // 重装后 APK 路径变了：
         //   ① dexElements 里可能是**旧路径**（文件已被替换）→ ZipFile 抛 IOException；
         //   ② `createPackageContext` 在宿主里 NameNotFoundException（包可见性限制）；
         //   ③ `PackageManager.getApplicationInfo` 同样受可见性限制，也抛 NameNotFoundException。
@@ -131,7 +131,7 @@ internal object ModuleAssets {
         candidates += Source("package-context") { asset ->
             ctx.createPackageContext(PACKAGE, Context.CONTEXT_IGNORE_SECURITY).assets.open(asset)
         }
-        // ★ 2026-11-12 用户：「页面资源读取失败」——重装后 APK 路径变了，
+        // 重装后 APK 路径变了，
         //   `apkPaths()` 里有旧路径 / dexElements 还没就绪时，ZipFile 会直接抛 IOException，
         //   而 `createPackageContext` 在宿主里常常 NameNotFoundException，于是整页只剩占位。
         //   这里补最后一条：**PackageManager 拿模块 ApplicationInfo.sourceDir** 直接开 zip。
@@ -219,14 +219,14 @@ internal object ModuleAssets {
     /**
      * 找模块自己 APK 的路径（供 ZipFile 直接读 assets）。
      *
-     * ★ 2026-11-10 根因修复（用户：「有时点模块入口进不去菜单显示页面资源读取失败」）：
+     * ★ 2026-11-10 根因修复：
      * 旧实现**把空结果也缓存**了。宿主进程刚启动、dexElements 还没就绪时第一次调用会拿到
      * 空列表 → `apkPathsCache = []` 永久钉死 → 之后所有资源读取都只剩
      * `package-context` 这一级，而它要 `createPackageContext`，在宿主里经常抛
      * `NameNotFoundException`（实测日志：`asset open failed: NameNotFoundException
      * path=webui/index.html`）⇒ 整页变成「页面资源读取失败」。
      * 现在：① 空结果不缓存；② 再补一条「用模块自己的 ApplicationInfo.sourceDir」
-     * 的兜底（通过 package-context 拿，拿不到就跳过）。
+     * 兜底（通过 package-context 拿，拿不到就跳过）。
      */
     private fun apkPaths(first: ClassLoader?, ctx: Context): List<String> {
         apkPathsCache?.let { if (it.isNotEmpty()) return it }

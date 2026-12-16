@@ -3,16 +3,16 @@ package com.bilipnp.app.feature.roam
 /**
  * 复制治理的**纯逻辑层**（无 Android 依赖 → 可 JVM 单测）。
  *
- * ## 为什么这里不复刻上游的锚点
- * 上游 `comment_copy`（去除长按复制）/ `comment_copy_enhance`（长按自由复制）/
- * `copy_comment`（评论自由复制）在哔哩漫游里是 **6 组 opcode 形状指纹 + synthetic 字段**
+ * ## 为什么这里不复刻的锚点
+ *  `comment_copy`（去除长按复制）/ `comment_copy_enhance`（长按自由复制）/
+ * 评论自由复制使用 **6 组 opcode 形状指纹 + synthetic 字段**
  * （`BaseCommentCopyFingerprint` 变体），针对的是评论模块那些**无法用 DexKit 字符串锚点
- * 表达**的类。7.4.0 上该模块名也确实与上游 FQCN 不同：
+ * 表达**的类。7.4.0 上该模块名也确实与 FQCN 不同：
  * `com.bilibili.app.comment3.ui.widget.menu.CommentMoreMenuItemHolder` **18 个 dex 全量字节扫描
  * 0 命中**（`CommentMoreMenuItemHolder` / `comment3` 均不存在），7.4.0 只有 `com.bilibili.app.comment2`。
  *
  * ⇒ 本模块改用**框架级锚点 + 调用栈分类**（技术方案 §5.1.2 方法学修正：字符串池在位 ≠ 类定义在位，
- * 凡上游结构性指纹一律重建等价锚点）：
+ * 凡结构性指纹一律重建等价锚点）：
  *
  * 1. `android.content.ClipboardManager.setPrimaryClip(ClipData)` —— 所有复制的**唯一汇聚点**，
  *    Android 框架公开 API，跨版本稳定（7.4.0 全覆盖，见下 [LONG_PRESS_PREFIXES] 的来源）；
@@ -25,15 +25,15 @@ package com.bilipnp.app.feature.roam
  * 对 7.4.0 的 18 个 dex 做 `dexdump -d` 后，扫描全部 `ClipboardManager.setPrimaryClip`
  * 调用点（真实指令级，非字符串池），得到 18 处写入点，按语义分三类：
  *
- * - **文本长按 / 菜单复制（本功能治理对象）**：`EllipsizingTextView`（动态卡文本，
+ * **文本长按 / 菜单复制（本功能治理对象）**：`EllipsizingTextView`（动态卡文本，
  *   `com.bilibili.ad.adview.following.widget`）、`ChatMsgFragment`（直播间聊天）、
  *   `BangumiChatMsgFragment`（番剧聊天）、`column.web`（专栏）、`pangu.region`（分区页）、
  *   `ContributionsFragment`（音乐投稿）、`HelpFragment`（帮助页）、`video.section.info`（视频简介）、
  *   `comm.supermenu`（评论/动态长按菜单框架）；
- * - **明确放行**：播放器进度控件 5 个（长按复制"当前进度"是**善意**行为）、
+ * **明确放行**：播放器进度控件 5 个（长按复制"当前进度"是**善意**行为）、
  *   `fasthybrid`（H5 桥）、`netdiagnose`、`cheese`（课堂）、`androidx.preference`
  *   （设置页长按复制摘要 —— 模块自己的设置页也走这条）；
- * - **通用工具 / 无法判定**：`com.bilibili.droid.ClipboardHelper`（分享面板也用它）、
+ * **通用工具 / 无法判定**：`com.bilibili.droid.ClipboardHelper`（分享面板也用它）、
  *   其余未列出的类 → [CopyOrigin.UNKNOWN] → **放行**（不猜、不误伤）。
  *
  * 处置规则见 [decide]：本模块**只吞掉"长按文本复制"这一类**，
@@ -56,8 +56,8 @@ enum class CopyOrigin {
 /**
  * 一次复制的处置结果。两个维度**互相独立**，不要合并成单一枚举：
  *
- * - [swallow]：是否**不执行**原始剪贴板写入；
- * - [showDialog]：是否弹「自由复制内容」对话框。
+ * [swallow]：是否**不执行**原始剪贴板写入；
+ * [showDialog]：是否弹「自由复制内容」对话框。
  *
  * 2026-12-03 合并为单开关后，两者总是同时为真；保留两个字段是为了诊断日志
  * 仍能区分「吞掉」与「弹框」两个动作，也方便将来扩展。
@@ -115,7 +115,7 @@ object CopyGuardPolicy {
         "tv.danmaku.bili.ui.video.section.info",
         // 通用文本 TextView 选择路径（防漏网；此时栈里通常也有 android.widget.TextView）
         "android.widget.TextView",
-        // ---- 9.21 增量（DEX 实证）----
+        // 9.21 增量（DEX 实证）----
         // ① 评论区已迁到 `kntr.common.comment` 的 Compose 卡片：
         //    `Lkntr/common/comment/card/ui/i#a` const-string「长按弹出更多操作菜单」、
         //    `Lcpu#b`「长按可直接回复这条评论」。
@@ -237,10 +237,10 @@ object CopyGuardPolicy {
     /** 长按意图时间窗（毫秒）：距最近一次长按多久内的剪贴板写入算「长按派生」。 */
     const val LONG_PRESS_WINDOW_MS = 10_000L
 
-    /** 对话框标题（对齐上游 `K5.d()`：标题「自由复制内容」）。 */
+    /** 对话框标题（对齐 `K5.d()`：标题「自由复制内容」）。 */
     const val DIALOG_TITLE = "自由复制内容"
 
-    /** 对话框按钮文案（上游 positive=「分享」/neutral=「复制全部」/negative=cancel；本模块取复制+关闭）。 */
+    /** 对话框按钮文案（ positive=「分享」/neutral=「复制全部」/negative=cancel；本模块取复制+关闭）。 */
     const val BUTTON_COPY_ALL = "复制全部"
     const val BUTTON_CLOSE = "关闭"
 

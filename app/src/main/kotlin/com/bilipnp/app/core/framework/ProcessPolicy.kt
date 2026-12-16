@@ -8,12 +8,10 @@ package com.bilipnp.app.core.framework
  * `:x5loader`、`:pushservice`、`:heap_analysis`、`:safemode`、`:wallpaper`。
  * 且带自定义 `TribeAppComponentFactory`。
  *
- * 三个来源的进程策略**互相冲突**：
- * - 上游：非主进程 `detach()`
- * - 上游：主进程或 `:web`（`:web` 只装 Eva3ArticleFix）
- * - 空降助手：仅主进程
+ * 各功能对进程范围的要求不同：去广告与画质类只需要主进程；兼容修复的
+ * 部分能力运行在 `:web`（只装 Eva3ArticleFix）；空降助手只需要主进程。
  *
- * 每个被注入进程都要付 DexKit 预热 + 装钩成本（参考实现已实测子进程注入
+ * 每个被注入进程都要付 DexKit 预热 + 装钩成本（实测子进程注入
  * 带来启动变慢 / 内存 / ANR），所以默认只做主进程。
  */
 object ProcessPolicy {
@@ -34,7 +32,7 @@ object ProcessPolicy {
      *
      * 以 libxposed 的 `ModuleLoadedParam.processName` 为准 ——
      * `applicationInfo.processName` 在子进程里会错误地返回主包名，
-     * 导致"仅主进程注入"判定失效（参考实现实测踩过）。
+     * 导致"仅主进程注入"判定失效。
      */
     fun classify(procName: String?, hostPackage: String = HOST_PACKAGE): Proc {
         val name = procName ?: return Proc.OTHER

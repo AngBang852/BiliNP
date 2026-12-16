@@ -19,7 +19,6 @@ package com.bilipnp.app.core.util
  * 真机实测暴露：首页卡片算出来的 bvid 形如 `BV1Nx4P1r7HX`，
  * 拿去做 `GET /api/videoLabels/…` 永远查不到，`https://api.bilibili.com/x/web-interface/view`
  * 直接返回 **-404** ⇒ 封面标签在首页/热门/关注全都不显示
- * （用户：「除了用户空间页其他还没看到标记」）。
  *
  * B 站现行的编号是 **51 位 aid + 11 位 base-58**（`BV1` + 9 位），
  * 字母表与位序都换过。本实现按现行算法：

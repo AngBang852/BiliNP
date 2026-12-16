@@ -10,7 +10,7 @@ import java.util.zip.ZipOutputStream
 /**
  * **整包备份**（2026-11-24）。
  *
- * 用户要求「换机也能带走装扮」。原来的 `ConfigBackup` 只导出配置项，
+ * 原来的 `ConfigBackup` 只导出配置项，
  * 本地素材文件（`files/garb-local` 下的全部文件）不在里面，换设备后 `file://` 路径全部失效。
  *
  * 这里把三样打成一个 zip：

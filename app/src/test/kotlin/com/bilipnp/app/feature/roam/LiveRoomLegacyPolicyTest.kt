@@ -9,7 +9,6 @@ import org.junit.Test
 /**
  * 清单行 235「强制旧版直播间样式」的纯逻辑测试（site 51）。
  *
- * 这一项是本批 7 项里唯一**逐字复刻上游判据**的：上游 `C0308o0.java:113-127` 就是
  * 「入参 String == live_new_room_setting → 把结果 JSON 的 all_new_room_enable 从 "2" 改成 "0"」。
  * 所以测试也按这个口径写：只改这一个键的结果、只改这一个值、其余字节一个不动。
  */

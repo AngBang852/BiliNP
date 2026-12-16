@@ -8,9 +8,9 @@ import com.bilipnp.app.core.hook.IHookBridge
  * 推荐封面比例：钩 `PegasusConfigHandleKt#d(float)`（7.4.0 classes4.dex），
  * 把宿主"应用封面宽高比"的入参换成本模块配置的值；配置为「跟随云控」时原样放行。
  *
- * 为什么钩应用处而不是上游那样写 `Config.smallCoverWhRatio` 字段：
- * - 应用处只有一个调用方（`IndexFeedFragmentV2.smali:2283`），改一个入参即可，作用面最小；
- * - 不碰 `Config` bean，避免与云控 JSON 解析（fastjson 钩面）互相干扰。
+ * 为什么钩应用处而不是那样写 `Config.smallCoverWhRatio` 字段：
+ * 应用处只有一个调用方（`IndexFeedFragmentV2.smali:2283`），改一个入参即可，作用面最小；
+ * 不碰 `Config` bean，避免与云控 JSON 解析（fastjson 钩面）互相干扰。
  *
  * 诚实边界：只覆盖首页推荐（`IndexFeedFragmentV2`）这条路径；其它页面若各自读 `Config` 字段，
  * 本钩子拦不到（本段全仓搜索未发现第二个读取点，但不能证否未来版本）。

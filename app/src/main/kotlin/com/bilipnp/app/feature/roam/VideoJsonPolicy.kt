@@ -7,32 +7,32 @@ import org.json.JSONObject
  * 批次16「视频详情页」两个 okhttp JSON 改写项的纯逻辑：
  * 「屏蔽关注UP主引导」与「隐藏活动标签」。
  *
- * 上游出处（`上游参考源码\integrations\app\src\main\java\app\revanced\bilibili\patches\`）：
- * - 屏蔽关注UP主引导 —— `okhttp\hooks\ViewLikeTriple.kt`（17 行）：
+ * 实现要点：
+ * 屏蔽关注UP主引导 —— `okhttp\hooks\ViewLikeTriple.kt`（17 行）：
  *   `shouldHook = Settings.BlockFanGuide() && url.contains("/x/v2/view/like/triple") && status.isOk`；
  *   `hook` = `response.toJSONObject().apply { optJSONObject("data")?.put("prompt", false) }.toString()`。
- * - 隐藏活动标签 —— `okhttp\BangumiSeasonHook.kt:92`：`if (Settings.BlockActivityTab()) data.remove("activity_tab")`，
+ * 隐藏活动标签 —— `okhttp\BangumiSeasonHook.kt:92`：`if (Settings.BlockActivityTab()) data.remove("activity_tab")`，
  *   而该 JSON 的路径判定同族实现在 `okhttp\hooks\Season.kt:10-11`：
  *   `url.contains("/pgc/view/v2/app/season") || url.contains("/pgc/view/v2/app/fav/season")`。
  *
  * 7.4.0 宿主实测（dxq.py，18 个 classes*.dex）：
- * - `str "/x/v2/view/like/triple"` → 1 hit（classes15.dex 族）；
- * - `str "/pgc/view/v2/app/season"` → 1 hit（classes18.dex）；
- * - 两者都在本模块既有 okhttp 汇聚点（[com.bilipnp.app.feature.compat.PlayerUniteFix.OKHTTP_INTERCEPTOR]）
- *   的可见范围内，因此用与 [com.bilipnp.app.feature.adblock.BangumiAdsPage] 相同的手法实现。
+ * `str "/x/v2/view/like/triple"` → 1 hit（classes15.dex 族）；
+ * `str "/pgc/view/v2/app/season"` → 1 hit（classes18.dex）；
+ * 两者都在本模块既有 okhttp 汇聚点（[com.bilipnp.app.feature.compat.PlayerUniteFix.OKHTTP_INTERCEPTOR]）
+ *   可见范围内，因此用与 [com.bilipnp.app.feature.adblock.BangumiAdsPage] 相同的手法实现。
  *
- * 与上游的**刻意差异**：上游用整条 URL 的 `contains`，本模块用 `encodedPath` 的 `contains`
+ * 与实现差异：用整条 URL 的 `contains`，本模块用 `encodedPath` 的 `contains`
  * （路径级子串，query 里的同名字符串不会误伤）。
  */
 internal object VideoJsonPolicy {
 
-    /** 「点赞/投币/收藏」接口路径（上游逐字）。 */
+    /** 「点赞/投币/收藏」接口路径（逐字）。 */
     internal const val PATH_LIKE_TRIPLE = "/x/v2/view/like/triple"
 
-    /** 番剧 season 接口路径（上游 `Season.kt` 逐字）。 */
+    /** 番剧 season 接口路径（ `Season.kt` 逐字）。 */
     internal const val PATH_SEASON = "/pgc/view/v2/app/season"
 
-    /** 番剧收藏 season 接口路径（上游 `Season.kt` 逐字）。 */
+    /** 番剧收藏 season 接口路径（ `Season.kt` 逐字）。 */
     internal const val PATH_SEASON_FAV = "/pgc/view/v2/app/fav/season"
 
     internal const val FIELD_DATA = "data"
@@ -54,7 +54,7 @@ internal object VideoJsonPolicy {
     /**
      * `data.prompt = false`；不需要改动（没有 `data`、本来就是 `false`、`data` 不是对象）返回 null。
      *
-     * 上游不考虑这些边界（直接 put），本模块返回 null 让调用方保留原文——语义等价，
+     * 不考虑这些边界（直接 put），本模块返回 null 让调用方保留原文——语义等价，
      * 但避免对无关响应做无谓重建。
      */
     internal fun rewriteLikeTriple(body: String?): String? = runCatching {

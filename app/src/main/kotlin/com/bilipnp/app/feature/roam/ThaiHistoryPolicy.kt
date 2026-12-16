@@ -6,16 +6,16 @@ import java.net.URLDecoder
 /**
  * 「本地保存泰区视频播放进度」的纯逻辑（批次27）。
  *
- * 上游 `patches/okhttp/hooks/HistoryReport.kt` 只做一件事：拦宿主上报进度的那条
+ *  `patches/okhttp/hooks/HistoryReport.kt` 只做一件事：拦宿主上报进度的那条
  * `POST /x/v2/history/report` 表单，`maybeThailand(sid, epId)` 判定是泰区后调
  * `utils/KtUtils.kt:303 saveVideoHistory(sid, epId, progress)` 把进度写进本地
  * `vhPrefs`（`"<sid>" -> "<lastEpId>,<epId>|<progress>,<epId>|<progress>"`）。
  *
  * 7.4.0 的现实差异（如实写进 [versionNote]）：
- * - 上游的**回填**侧全在 `patches/protobuf/BangumiPlayUrlHook.kt`（`getVideoHistory(seasonId)`
+ * **回填**侧全在 `patches/protobuf/BangumiPlayUrlHook.kt`（`getVideoHistory(seasonId)`
  *   写回 `PlayViewUniteReply`），而 7.4.0 没有 `com.bapis.bilibili.app.viewunite.*` 整族，
  *   所以回填通道不存在 ⇒ 本模块只做**记录**这一半；
- * - 泰区判定在模块里没有 `seasonAreasCache`（那是区限解锁钩子攒出来的），
+ * 泰区判定在模块里没有 `seasonAreasCache`（那是区限解锁钩子攒出来的），
  *   因此不判断区，只在开关打开、且宿主上报成功时记录 —— 记录本身无害，
  *   非泰区进度云端本来就有。
  */
@@ -65,7 +65,7 @@ internal object ThaiHistoryPolicy {
 
     fun longField(body: String?, name: String): Long? = formField(body, name)?.trim()?.toLongOrNull()
 
-    /** 进度没有意义时（0 / 负）不记 —— 上游也是先上报再存，这里只是少写脏数据。 */
+    /** 进度没有意义时（0 / 负）不记 —— 也是先上报再存，这里只是少写脏数据。 */
     fun shouldSave(progress: Long): Boolean = progress > 0
 
     /** 把 `"<epId>|<progress>,<epId>|<progress>"` 解析成有序表（同集去重，保留最后写入的）。 */
@@ -106,8 +106,7 @@ internal object ThaiHistoryPolicy {
         else -> "record only (no restore on 7.4.0)"
     }
 
-    fun versionNote(): String =
-        "上游 saveVideoHistory 写 vhPrefs、回填在 BangumiPlayUrlHook 的 PlayViewUnite 钩里；" +
+    fun versionNote(): String =
             "7.4.0 无 viewunite 整族 ⇒ 本模块只记录不回填，" +
             "记录键在 roam.th.history.<sid> 下，会随配置备份导出。"
 

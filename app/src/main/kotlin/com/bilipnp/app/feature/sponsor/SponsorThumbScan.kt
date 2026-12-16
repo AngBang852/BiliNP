@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object SponsorThumbScan {
 
     internal fun scanRecyclerChildren(rv: android.view.View, kids: Int, isSpace: Boolean) {
-        // ★ 2026-11-04 性能剖析（用户：「再想想看怎么做到速度快性能好」）：
+        // ★ 2026-11-04 性能剖析：
         //   外面用 `dumpsys gfxinfo` 量的是**整机合成**（图像解码、网络都在里面，噪声极大），
         //   要判断「我们这段代码贵不贵」，只能量自己：每 50 次扫描打一行
         //   `scan perf n / avg / max`。开销是两次 `nanoTime`，可以常驻。
@@ -122,7 +122,7 @@ internal object SponsorThumbScan {
             }
             Logger.i("sponsor", out.toString().take(600))
         }
-        // ★★★ 2026-11-04 分片扫描（用户：「再想想看怎么做到速度快性能好」）。
+        // ★★★ 2026-11-04 分片扫描。
         //
         // 自带剖析（`scan perf` / `scan slow`）给出的真机事实：
         // ```
@@ -175,12 +175,12 @@ internal object SponsorThumbScan {
                 bvid = peeked as? String
             }
             if (bvid.isNullOrEmpty()) {
-                // ★★★ 2026-11-04 修（用户：「关注页怎么不是视频都标了？」）：
+                // ★★★ 2026-11-04 修：
                 //   上一版验收模式对**所有卡**强制贴标，于是关注页的动态图文卡、UP 卡、
                 //   广告卡（没有 bvid）也被贴了角标 —— 那不是真实行为，是验收开关的副作用。
                 //   ⇒ 收窄成「**解析出 bvid 的卡**才强制贴标」：真实视频照样全贴（方便逐页验收），
                 //     非视频卡回归「不贴」。默认关（`SponsorFeature.FORCE_LABEL_ALL=false`）时本段完全不生效。
-                // ★★★ 2026-11-05（用户：「还是乱标的」）：
+                // ★★★ 2026-11-05：
                 //   这一支原来只是 `continue`，**不动已经贴在卡上的角标** ——
                 //   卡片滚进来、解析不出 bvid 时，上一轮复用留下的 overlay 就留在卡上
                 //   ⇒ 看到的角标属于**别的视频**（乱标）。
@@ -196,7 +196,7 @@ internal object SponsorThumbScan {
                 }
                 continue
             }
-            // ★★★ 2026-11-04 修（用户：「等了半天，后面的视频也没标记」）。
+            // ★★★ 2026-11-04 修。
             //   滚动重扫拿到 bvid 后**必须触发拉取**，否则这些卡永远没人查
             //   （bind 路径在空间页走 `src=defer`，拿不到 bvid，自然不会拉）。
             // 2026-12-13 诊断：这是首页**真正**的贴标入口（`scanThumbnails`/`annotateThumb` 那条路
@@ -287,9 +287,9 @@ internal object SponsorThumbScan {
         forcedCat: String? = null,
     ) {
         var cat = forcedCat ?: VideoLabelCache.cachedOnly(bvid) ?: VideoLabelCache.labelOf(bvid)
-        // ★★★ 2026-11-04 诊断开关（用户：「先测试下各个页面能不能正常贴标」）。
+        // ★★★ 2026-11-04 诊断开关。
         //
-        // ★ 2026-12-13 修正（用户：「先查询，不管查询到什么数据都贴标，你查都没查就贴标？」）：
+        // ★ 2026-12-13 修正：
         //   旧实现在 `cat == null` 时**立刻**画 `sponsor` —— 而此刻 `labelOf` 只是刚把请求
         //   排进队列，**服务器还没答复**。那等于「没查就贴」，验收不到任何东西。
         //   现在改成两步：本次只负责**发起查询**（不贴标），等它的回调触发重扫，
@@ -345,7 +345,7 @@ internal object SponsorThumbScan {
         //   **封面矩形**算的（`wantX = cover.x + 6dp`），所以：
         //   - 空间页 `cover.left=42`、标签原本就在 63 ⇒ 算出来还是 63，**一个像素不动**；
         //   - 首页/热门/搜索 都自动落进封面内。
-        // ★ 2026-11-04 逐页验收（用户：「热门页的标太靠边了，上边距和左边距要加些」）：
+        // ★ 2026-11-04 逐页验收：
         //   同一套自校正逻辑，**按页面给不同 inset** ——
         //   - 搜索页 / 空间页：6dp（用户已逐页验收过）；
         //   - 首页 / 热门：10dp（热门卡封面更宽、留白更多，6dp 贴得太靠边）。
@@ -433,7 +433,7 @@ internal object SponsorThumbScan {
      * 挂 **`RecyclerView.dispatchOnScrolled(int,int)`** 钩子（全局一次），
      * 滚动时重扫。
      *
-     * ★★★ 2026-11-03 三次修正（用户：「滑动会跑到其他卡片上」）：
+     * ★★★ 2026-11-03 三次修正：
      * 1. `RecyclerView.onLayout` 只在布局变化时触发；滚动只平移子 View、不重新布局
      *    ⇒ 滚进屏幕的新卡片没被扫过、滚出去的旧标签还挂着；
      * 2. 想用 `addOnScrollListener` + `Proxy` —— **失败**：
@@ -446,7 +446,7 @@ internal object SponsorThumbScan {
     internal fun installScrollScan(xp: IHookBridge, cl: ClassLoader): Boolean {
         if (scrollScanArmed) return true
         var armed = 0
-        // ★★★ 2026-11-03 修（用户：「后面的卡片半天还是没有标签」）：
+        // ★★★ 2026-11-03 修：
         //   真机实测 `dispatchOnScrolled` 只触发 **1 次** —— 宿主把 RecyclerView
         //   做成了子类（`FocusInterpretableRecycleView` / `InterceptHorizontalRecyclerView`），
         //   子类**重写了** `dispatchOnScrolled` ⇒ 钩基类方法收不到后续调用。
@@ -507,7 +507,7 @@ internal object SponsorThumbScan {
     )
 
     /**
-     * 滚动扫描调度 —— **尾部触发**（2026-11-04 性能，用户：「首页信息量多，快速滑动就掉帧」）。
+     * 滚动扫描调度 —— **尾部触发**（2026-11-04 性能，。
      *
      * 旧版是**头部触发**：第一个滚动事件就 `postDelayed(150ms)`，之后 150ms 到了照扫不误 ——
      * 一次两秒的快速滑动里会扫十来次，而每次扫描都可能给「刚绑定的卡」建角标
@@ -521,7 +521,7 @@ internal object SponsorThumbScan {
         scrollPendingAt = android.os.SystemClock.uptimeMillis()
         if (scrollJobScheduled) return
 
-        // ★★★ 2026-11-04 二次修正（用户：「有了标签的一滑动都没有了？」）。
+        // ★★★ 2026-11-04 二次修正。
         //
         // 上一版是**纯尾部**（滚动静默 150ms 才扫一次）⇒ 滑动过程中绑定面把标签清掉
         // （`bind CLEAR pos=… src=defer`，真机实测一次甩动 8 次），而没人补
@@ -683,7 +683,7 @@ internal object SponsorThumbScan {
     /**
      * 「没有可用缓存」的哨兵值 —— 与「缓存里记的就是空结果」区分开。
      *
-     * ★★★ 2026-11-04 性能（用户：「再优化优化封面标签的性能」）。
+     * ★★★ 2026-11-04 性能。
      *
      * 扫描面把 bvid（**包括「解析不出来」**）缓存在 `itemView` 的 tag 上，键里带代次：
      * - 命中且有值 → 直接贴标签（O(1)）；
@@ -704,7 +704,7 @@ internal object SponsorThumbScan {
         val p2 = raw.indexOf('|', p1 + 1)
         if (p2 <= 0) return CACHE_ABSENT
         if (raw.substring(0, p1).toIntOrNull() != gen) return CACHE_ABSENT
-        // ★★★ 2026-11-05（用户：「还是乱标的」）：
+        // ★★★ 2026-11-05：
         //   只按「数据代次」缓存是不够的 —— itemView 复用给**另一条视频**时，
         //   代次可能没变（数据面没更新），缓存里还是上一条的 bvid ⇒ 角标贴到别人卡上。
         //   ⇒ 缓存里再存一份**卡片内容指纹**（第一段文本的 hash），读的时候重算比对，
@@ -864,9 +864,9 @@ internal object SponsorThumbScan {
             (cardArea <= 0 || bestArea * 100 >= cardArea * COVER_MIN_RATIO_PCT)
         ) bestCover else null
 
-        // ★★★ 2026-11-05（用户：「还是乱标的」）：
+        // ★★★ 2026-11-05：
         //   这里原来用 `SponsorUtil.digBvid(obj, 0)` —— 它会把对象里**任意层级**的「看起来像 BV 号
-        //   的字符串」都当成这张卡的 bvid。首页/热门的卡数据对象里往往还挂着
+        //   字符串」都当成这张卡的 bvid。首页/热门的卡数据对象里往往还挂着
         //   关联视频、广告位、预告的 bvid ⇒ **贴到别人的分类上**（真正的乱标源）。
         //   ⇒ 只认「对象自己直接带 bvid 字段 / getBvid()」。拿不到就走标题反查。
         tagObj?.let { tagBvid = directBvidOf(it) }
@@ -877,11 +877,11 @@ internal object SponsorThumbScan {
             val title = texts.maxByOrNull { it.length }
             return CardProbe(HomeFeedLabels.spaceBvidByExactTitle(title), cover)
         }
-        // 首页 / 热门 / 搜索：**严格唯一命中**（2026-11-05，用户：「还是乱标的」）
+        // 首页 / 热门 / 搜索：**严格唯一命中**（2026-11-05，
         //
         // 旧的 `homeBvidByTitle / popularBvidByTitle / bvidByTitle` 都是
         // **前缀匹配、先到先得**：卡片上的 UP 名、系列标题、相似标题只要以某条登记标题
-        // 开头，就会拿到**别人的** bvid ⇒ 角标整片贴错（用户说的「乱标」）。
+        // 开头，就会拿到**别人的** bvid ⇒ 角标整片贴错（角标错标）。
         //
         // ⇒ 现在只认 `bvidByUniqueTitle`：归一化完全相同，或有且只有一个 ≥85% 重合的候选；
         //   再过一道 `bvidMatchesCardTexts`（拿 bvid 反查它登记的标题，要求与卡片文本吻合）。
@@ -920,7 +920,7 @@ internal object SponsorThumbScan {
     /**
      * 卡片里「最长的那段文本」= 视频标题（短的都是播放量/时长/日期）。
      *
-     * ★★★ 2026-11-03 性能（用户：「滑动还是掉帧」，空间页 A/B：开 22.51% vs 关 9.21%）。
+     * ★★★ 2026-11-03 性能，空间页 A/B：开 22.51% vs 关 9.21%）。
      *
      * 旧版在 `walk` 内部**为每个 TextView 都 `Regex(...)` 新建三个正则对象**
      * （`^[\d.:万亿美元]+$`、`^\d{4}-\d{1,2}-\d{1,2}$`）。
@@ -948,7 +948,6 @@ internal object SponsorThumbScan {
     /**
      * 需要扫封面标签的**列表页** Activity。
      *
-     * ★ 2026-11-02 用户：「首页推荐能不能生效？首页热门覆盖上，关注页覆盖上。」
      *   这三个 tab 都在 `MainActivityV2` 里（底部导航切换），
      *   所以加上它就同时覆盖 推荐 / 热门 / 关注。
      */
@@ -959,7 +958,7 @@ internal object SponsorThumbScan {
         "com.bilibili.app.authorspace.local.LocalAuthorSpaceActivity",
         // 首页：推荐 / 热门 / 关注（2026-11-02）
         SponsorFeature.HOME_ACTIVITY,
-        // 搜索页（2026-11-04 用户：「覆盖到搜索页」）
+        // 搜索页
         SponsorFeature.SEARCH_ACTIVITY,
     )
 
@@ -994,7 +993,6 @@ internal object SponsorThumbScan {
      */
     fun scanThumbnails(roots: List<android.view.View>) {
         if (!thumbScanArmed || !HomeFeedLabels.enabled()) return
-        // ★ 2026-11-02 用户：「做广告恰饭视频封面标记，现在覆盖 up 主用户空间页面」。
         //   现在同时扫**两份**顺序表：首页推荐流 + 空间页投稿列表。
         //   两者的 `itemCount` 不同，靠这个天然区分，不会互相串。
         val lists = listOfNotNull(
@@ -1009,7 +1007,7 @@ internal object SponsorThumbScan {
             val adapter = rv.adapter ?: continue
             val lm = rv.layoutManager ?: continue
             // 找一个 itemCount 对得上的表
-            // ★★ 2026-12-13 根因修复（用户：「首页推荐很长时间没看到标记」）：
+            // ★★ 2026-12-13 根因修复：
             //   原来是**精确相等** `adapter.itemCount == list.size`。但 9.21 首页的 adapter
             //   会在数据之外多挂 header / 加载中占位（实测 order()=10 而 itemCount=12），
             //   一旦不等就 `continue` —— **整张列表一个都不扫**，日志里连 `scan perf` 都没有。
@@ -1038,7 +1036,7 @@ internal object SponsorThumbScan {
     /**
      * 空间页卡片标注：**按标题在 `spaceOrder` 里查 bvid**（回退用标题自学习缓存）。
      *
-     * ★★★ 2026-11-03 回滚（用户：「用户页没恢复之前的状态，有时候标签还不显示」）。
+     * ★★★ 2026-11-03 回滚。
      *
      * 上一版我把它改成「遍历卡片所有 TextView、第一个命中即用」——
      * 那是**错的**：空间页卡片里除了标题还有 UP 名、播放量、日期等文本，

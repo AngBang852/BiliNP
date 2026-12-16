@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * 「本地图片」选择器 —— SAF（`ACTION_OPEN_DOCUMENT`）选图，结果走静态回调。
  *
- * ## 2026-11-06 重写根因（用户：「设置页的背景图片点本地图片没反应」）
+ * ## 2026-11-06 重写根因
  *
  * 旧实现有三处断点，任何一处命中都表现为「点了没反应」或「选了不生效」：
  *
@@ -128,7 +128,7 @@ internal object LocalImagePicker {
                 // init 幂等（已初始化则跳过）；确保宿主进程里冷回调也能落盘。
                 // ★ 2026-11-13：只有「换模块壁纸」这条用法的请求码才切壁纸。
                 //   空间头图（[CODE_SPACE_BG]）只是借这个选择器取一张图，
-                //   之前一起把 `UiPrefs.background` 改成 0 —— 用户反馈
+                // 之前一起把 `UiPrefs.background` 改成 0
                 //   「选本地图片设置的头图，模块菜单背景也跟着变了」。
                 if (code != CODE_SPACE_BG) {
                     runCatching {

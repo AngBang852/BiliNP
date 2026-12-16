@@ -9,20 +9,20 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 在外部浏览器打开链接（批次7 E 区第 4 项，上游键 `force_browser`）。
+ * 在外部浏览器打开链接（批次7 E 区第 4 项，键 `force_browser`）。
  *
- * ## 上游语义
+ * ## 实现语义
  * 见 [LinkOpenPolicy] 文件头（逐行核对 `Ih.java` L41 + `Q0.java` L300-312 + `C0301nf.java`）：
  * 钩 `android.app.Instrumentation#execStartActivity`，把目标是 `*MWebActivity`
  * 且 host 非 B 站域的 Intent 换成 `ACTION_VIEW`（`args[4]` 原地替换）。
  *
- * ## 本模块实现（与上游同锚点，不复刻上游的钩子库）
- * - **site30（主）**：枚举 `Instrumentation#execStartActivity` 的**全部重载**
+ * ## 本模块实现（与同锚点，不复刻的钩子库）
+ * **site30（主）**：枚举 `Instrumentation#execStartActivity` 的**全部重载**
  *   （`declaredMethods.filter { it.name == "execStartActivity" }`），逐个挂钩；
  *   Intent 参数下标**动态求**（`parameterTypes` 里 `Intent::class.java` 的位置），
  *   不硬编码 4 —— Android 各版本该方法参数个数确实不同（6 参老版 / 7 参新版），
  *   动态求下标对两者都成立；
- * - **site31（兜底）**：钩 `android.app.Activity#onCreate(Bundle)`，只对
+ * **site31（兜底）**：钩 `android.app.Activity#onCreate(Bundle)`，只对
  *   `javaClass.name` 以 `MWebActivity` 结尾的实例动作（外置 + `finish()`）。
  *   兜底**只在 site30 一个都没装上时才安装** —— 否则一次跳转会既被 site30 改写、
  *   又被 site31 处理（重复外置），这是刻意的互斥。
@@ -34,11 +34,11 @@ import com.bilipnp.app.core.hook.IHookBridge
  * `proceed(改写后的数组)` 这一有契约保证的路径（长度必须与 `args` 一致）。
  *
  * ## 诚实的边界（不粉饰）
- * - `execStartActivity` 只覆盖**从 Activity 发起**的跳转。非 Activity 上下文
+ * `execStartActivity` 只覆盖**从 Activity 发起**的跳转。非 Activity 上下文
  *   （Service/Application/Receiver）走 `ContextImpl` → `ActivityTaskManager`，不经过 Instrumentation；
  *   而 B 站的内置浏览器跳转都是页面内点击，出口在 Activity —— 这条覆盖是够的。
- * - 开关默认关（BLOCKER-3：装上即无行为变化）；关时**不装任何钩**。
- * - 站内域（`*.bilibili.com` / `*.b23.tv`）与深链（非 http/https）永不外置，
+ * 开关默认关（BLOCKER-3：装上即无行为变化）；关时**不装任何钩**。
+ * 站内域（`*.bilibili.com` / `*.b23.tv`）与深链（非 http/https）永不外置，
  *   见 [LinkOpenPolicy.decide] 的真值表。
  */
 internal object LinkOpenFeature {
@@ -52,11 +52,11 @@ internal object LinkOpenFeature {
     internal const val SIG_INSTRUMENT = "roam.force_browser(Instrumentation.execStartActivity)"
     internal const val SIG_FALLBACK = "roam.force_browser(Activity.onCreate fallback)"
 
-    // ------------------------------------------------------------------ 开关
+    // 开关
 
     internal fun linkOpenOn(): Boolean = Prefs.bool(Prefs.K_ROAM_FORCE_BROWSER)
 
-    // ------------------------------------------------------------------ 安装
+    // 安装
 
     fun install(xp: IHookBridge, @Suppress("UNUSED_PARAMETER") cl: ClassLoader) {
         // 框架锚点，不需要宿主 ClassLoader（`Instrumentation`/`Activity` 都在 bootclasspath）。
@@ -87,7 +87,7 @@ internal object LinkOpenFeature {
         HookRegistry.register(F, SITE_FALLBACK, SIG_FALLBACK, resolved, armed, reason)
     }
 
-    // ------------------------------------------------------------------ site30
+    // site30
 
     /** @return 是否至少挂上一个 `execStartActivity` 重载。 */
     private fun installInstrumentHook(xp: IHookBridge): Boolean {
@@ -109,7 +109,7 @@ internal object LinkOpenFeature {
         for (method in overloads) {
             // F11：每个重载一条登记（签名带参数个数），report() 才能如实反映「挂了几条」。
             // 此前把 id 手工拼成 "<makeId>#<intentIndex>"、最后只登记 1 条汇总，于是 HookRegistry
-            // 的唯一性断言形同虚设，日志口径（armed N/M）也和真实钩数不符。
+            // 唯一性断言形同虚设，日志口径（armed N/M）也和真实钩数不符。
             val sig = sigOf(method.parameterCount)
             val intentIndex = method.parameterTypes.indexOfFirst { it == Intent::class.java }
             if (intentIndex < 0) {
@@ -145,7 +145,7 @@ internal object LinkOpenFeature {
     /** 重载级签名（F11）：`roam.force_browser(Instrumentation.execStartActivity)/<参数个数>`。 */
     private fun sigOf(paramCount: Int): String = "$SIG_INSTRUMENT/$paramCount"
 
-    /** 单次 `execStartActivity` 调用的改写逻辑（与上游 `Q0` case11 一一对应）。 */
+    /** 单次 `execStartActivity` 调用的改写逻辑（与 `Q0` case11 一一对应）。 */
     private fun interceptStartActivity(chain: IHookBridge.Chain, intentIndex: Int): Any? {
         val intent = chain.args.getOrNull(intentIndex) as? Intent ?: return chain.proceed()
         val uri = intent.data
@@ -166,7 +166,7 @@ internal object LinkOpenFeature {
         return chain.proceed(newArgs.toTypedArray())
     }
 
-    // ------------------------------------------------------------------ site31
+    // site31
 
     /**
      * 兜底路径：内置浏览器 Activity 已经建起来了，就在 `onCreate` 之后把用户送出门再关掉自己。

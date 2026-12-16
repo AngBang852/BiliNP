@@ -17,14 +17,14 @@ import com.bilipnp.app.core.hook.IHookBridge
 /**
  * **在 B站 官方「主题颜色」页末尾补一项「自定义颜色」**（2026-11-09）。
  *
- * 三条用户要求逐条落实：
+ * 三条逐条落实：
  * 1. 「模块只需要一个开关」→ 模块菜单只有一行开关，颜色入口放在**官方那一页**；
  * 2. 「大小不一样，没有挨着」→ 用**适配器尾巴**把它变成列表最后一项（跟上面几行紧挨着），
  *    尺寸与官方行一致：25dp 方块 / 2dp 圆角 / 16sp 标题 / 左右 20dp / 行高约 55dp；
  * 3. 「点击要能勾选启用」→ 选完色后右侧出现粉色 ✓，与「单列 / 主题黑」那种勾选一致；
  *    再点一次可以取消启用（勾消失，回落到主题原色）。
  *
- * 点这一行打开的是 **HSV 色轮**（用户：「只需要色轮」）。
+ * 点这一行打开的是 **HSV 色轮**。
  */
 internal object ThemeStoreCustomColor {
 
@@ -151,7 +151,7 @@ internal object ThemeStoreCustomColor {
         }
     }
 
-    // ---- 注入 -------------------------------------------------------------
+    // 注入 -------------------------------------------------------------
 
     /**
      * 从外部（如 `ThemeStoreGuard` 的 onResume）触发一次注入。
@@ -331,7 +331,7 @@ internal object ThemeStoreCustomColor {
                     runCatching {
                         val h = if (box.height > 0) box.height else box.measuredHeight
                         if (h <= 0 || rv.height <= 0) return true
-                        // ★ 2026-11-09：一帧到位——用宿主真实行当模板，把尺寸/字号/间距照抄过来，
+                        // ★ 2026-11-09：一帧到位——用宿主真实行当模板，把尺寸/字号/间距沿用过来，
                         //   保证「看起来完全一样」，不靠我们猜 dp。
                         if (!templated) {
                             val last = lastChildOf(rv)
@@ -613,14 +613,14 @@ internal object ThemeStoreCustomColor {
     /**
      * 把「自定义颜色」变成**真正的列表项**（2026-11-09 最终方案）。
      *
-     * 用户三条要求：跟官方一样、能跟着滚动、跟其它项连成一块。
+     * 布局要求：跟官方一样、能跟着滚动、跟其它项连成一块。
      * 之前的「覆盖式跟随行」做不到滚动和连块 —— 因为宿主 RecyclerView 来自它自己的
      * ClassLoader，我们的 Adapter 类型塞不进去。
      *
      * 现在换思路：**钩宿主 adapter 自己的方法**（同一个对象、同一个类，不需要类型兼容）：
-     * - `getItemCount()` 返回 +1
-     * - `getItemViewType(pos)` 最后一项复用上一个 item 的 type（拿现成布局）
-     * - `onBindViewHolder(holder, pos)` 最后一项不原样绑定，而是把标题改成「自定义颜色」、
+     * `getItemCount()` 返回 +1
+     * `getItemViewType(pos)` 最后一项复用上一个 item 的 type（拿现成布局）
+     * `onBindViewHolder(holder, pos)` 最后一项不原样绑定，而是把标题改成「自定义颜色」、
      *   色块改成当前颜色、并挂上点击打开色轮
      *
      * 这样它就是真的 item：滚动、高度、分隔线、卡片底色全部沿用宿主自己那套。
@@ -784,7 +784,7 @@ internal object ThemeStoreCustomColor {
      * 给色块上色。
      *
      * ★ 2026-11-09：不能用 `setColorFilter` —— 宿主的色块 drawable 是共享实例，
-     *   挂一次 filter 会让**所有**行的色块一起变色（用户实测就是这个现象）。
+     *   挂一次 filter 会让**所有**行的色块一起变色。
      *   这里改成给这一张 View 换一个新背景，互不影响。
      */
     private fun paintSwatch(iv: android.widget.ImageView, color: Int, act: Activity) {
@@ -1042,7 +1042,7 @@ internal object ThemeStoreCustomColor {
             texts[i].visibility = View.GONE
         }
 
-        // 2) 按钮 / 色块：**都不要**（用户要求这行只有文字）
+        // 2) 按钮 / 色块：**都不要**（这行只有文字）
         val buttons0 = ArrayList<View>()
         collectByClass(itemView, "Button", buttons0)
         buttons0.forEach { it.visibility = View.GONE }
@@ -1141,7 +1141,7 @@ internal object ThemeStoreCustomColor {
     /**
      * 把宿主真实行的尺寸/字号/间距抄到我们的行上（2026-11-09）。
      *
-     * 用户要求「跟其它颜色选项一模一样」，靠猜 dp 永远差一点；
+     * 靠猜 dp 永远差一点；
      * 这里直接读宿主那一行的：行高、内边距、色块尺寸与左间距、标题字号与颜色。
      */
     private fun applyTemplate(box: View, template: View): Boolean {
@@ -1228,7 +1228,7 @@ internal object ThemeStoreCustomColor {
         return null
     }
 
-    // ---- 行视图（与官方主题色行同尺寸）--------------------------------------
+    // 行视图（与官方主题色行同尺寸）--------------------------------------
 
     private fun buildRow(act: Activity): View {
         val dm = act.resources.displayMetrics
@@ -1310,7 +1310,7 @@ internal object ThemeStoreCustomColor {
         return box
     }
 
-    // ---- 适配器尾巴 -------------------------------------------------------
+    // 适配器尾巴 -------------------------------------------------------
 
     /**
      * 包一层适配器，在末尾多报一个 item —— 位置天然在列表最后一项之后，

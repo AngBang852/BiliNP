@@ -59,7 +59,6 @@ internal object SplashAction {
 
     /**
      * **直接弹系统图库**，不再先弹「重选 / 恢复默认」对话框
-     * （2026-11-12 用户：「点选择本地图片按钮就不要那个对话框了直接弹本地图库选择就行了」）。
      *
      * 回调带 `ok`：**取消时不能当成"选了一张图"** —— 用户报过
      * 「我都没选直接返回了，列表里还加上本地文件启动图」。
@@ -103,7 +102,7 @@ internal object SplashAction {
     }
 
     /**
-     * 2026-11-08 用户：「怎么还能输地址啊？」——去掉手动输入 URL，
+     * 去掉手动输入 URL，
      * 点这一行**直接打开系统图片选择器**；只有已经设置过时才先问一句（重选/恢复默认）。
      */
     fun promptPicker(ctx: Context, key: String, title: String, onResult: (String) -> Unit) {

@@ -5,17 +5,17 @@ import org.json.JSONObject
 /**
  * 已下载视频的「元数据解析层」（只依赖 `org.json`，JVM 可单测）。
  *
- * 上游 `Xj.java` 的构造器把这件事做在对话框里：
+ *  `Xj.java` 的构造器把这件事做在对话框里：
  * 两级遍历下载根目录 → 读每个二级目录的 [VideoExportPolicy.ENTRY_FILE] → 解析出
  * `page_data.part`（分P名）、`ep.index_title`（番剧集名）、`title`（视频标题）等，
  * 凑成一个列表项（`Uj`）。这里只保留**展示所需**的那几个字段，解析失败就返回 null
- * （上游是 catch 住异常并打一条日志，然后跳过这一项）。
+ * （当前实现是 catch 住异常并打一条日志，然后跳过这一项）。
  *
  * `entry.json` 是宿主自己的下载元数据格式，7.4.0 仍在用（classes6/classes9.dex
  * 里都能扫到该文件名字符串与 "download directory %s is empty" 一类日志）。
  */
 internal data class ExportEntry(
-    /** 目标文件夹名（一级目录名，上游 `file4.getParentFile().getName()`）。 */
+    /** 目标文件夹名（一级目录名， `file4.getParentFile().getName()`）。 */
     val folderName: String,
 
     /** 标题（`title`，缺失时回落分P名/目录名）。 */
@@ -51,7 +51,7 @@ internal object VideoExportCatalog {
         return ExportEntry(folderName = folder, title = title, part = shownPart)
     }
 
-    /** 对话框里的列表项文案（上游是纯标题列表，这里补上序号与分P，并做长度收敛）。 */
+    /** 对话框里的列表项文案（当前实现是纯标题列表，这里补上序号与分P，并做长度收敛）。 */
     internal fun label(index: Int, entry: ExportEntry): String {
         val head = "$index. ${entry.title}"
         val withPart = entry.part?.let { "$head · $it" } ?: head

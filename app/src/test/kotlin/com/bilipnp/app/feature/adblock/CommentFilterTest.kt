@@ -92,7 +92,6 @@ class CommentFilterTest {
         assertTrue(CommentFilter.shouldDrop("@某人 代刷", kws, false, true))
     }
 
-    // ---- 带货评论（上游 ReplyListBase.needRemove(goods)，2026-10-16） ----
 
     private fun probe(
         schema: String? = null,
@@ -156,7 +155,6 @@ class CommentFilterTest {
         assertFalse(CommentFilter.shouldDrop("好物", emptySet(), false, false, goods = true, probes = emptyList()))
     }
 
-    // ---- 评论氛围反馈（上游 ReplyMainList.kt:50） ----
 
     @Test
     fun `feedback qoe only matches type 3`() {

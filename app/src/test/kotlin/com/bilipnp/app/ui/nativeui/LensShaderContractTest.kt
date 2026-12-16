@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 着色器契约：AGSL 程序与 Kotlin 参考核必须同时改。
+ * 着色器契约：AGSL 程序与 Kotlin 基准核必须同时改。
  *
  * 上一版出过的事故就是两边各写一套、然后悄悄分叉（一边向外折射、一边向里），
  * 所以把「关键常数与方向」钉成字符串断言。

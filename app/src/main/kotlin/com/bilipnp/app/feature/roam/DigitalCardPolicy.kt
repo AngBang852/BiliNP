@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * **收藏集（典藏卡）解析**（2026-11-11 用户：「典藏卡试一试看能不能挖出来」）。
+ * **收藏集（典藏卡）解析**。
  *
  * ## 挖到的接口（从 `h5/mall/digital-card` 的 `digital-card-next` 包里扒出来的）
  *
@@ -123,7 +123,7 @@ internal object DigitalCardPolicy {
     /** 活动名（`lottery/detail/v2` 的 `data.name`）。 */
     fun actNameOf(data: JSONObject?): String = data?.optString("name").orEmpty().trim()
 
-    // ---- 动图签名地址（2026-12-05 破解） ----------------------------------------
+    // 动图签名地址（2026-12-05 破解） ----------------------------------------
 
     /**
      * `lottery_home_detail` 返回的一张**带签名视频地址**的卡。

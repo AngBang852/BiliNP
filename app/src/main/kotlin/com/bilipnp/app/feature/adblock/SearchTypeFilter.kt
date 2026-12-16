@@ -1,30 +1,23 @@
 package com.bilipnp.app.feature.adblock
 
 /**
- * 搜索结果**类型维度**过滤的纯逻辑（上游 `SearchAll.filterSearchResult` 的类型部分，逐字对齐）。
+ * 搜索结果**类型维度**过滤的纯逻辑。
  *
- * 上游出处（可再读）：
- * - `上游参考源码\integrations\...\patches\protobuf\hooks\SearchAll.kt:52-81`
- * - 取值表 `上游参考\biliroaming_setting_filter_search_type.xml` +
- *   `上游参考\host_arrays.xml` 的 `biliroaming_search_type_entries` / `_values`（15 组）
- *
- * 上游原文的两条**类型展开**规则（`SearchAll.kt:53-63`）：
+ * 合法类型取值 15 组；两条**类型展开**规则：
  * ```
  * if (types.contains("bangumi")) { types.remove("bangumi"); types.add("ogv_pgc"); types.add("bgm_media"); types.add("pgc_media") }
  * if (types.contains("ad"))      { types.add("product"); types.add("special_s") }
  * ```
- * 判定方式是**子串包含**：`types.any { linkType.contains(it) }`（`SearchAll.kt:78`）。
+ * 判定方式是**子串包含**：`types.any { linkType.contains(it) }`。
  *
  * 本对象只做纯计算，不碰 Prefs / 反射，便于单测（见 `SearchTypeFilterTest`）。
  */
 internal object SearchTypeFilter {
 
     /**
-     * 15 组「中文名 → `linktype` 取值」，顺序与上游数组一致（菜单按此顺序出开关行）。
-     *
+ *
      * ★ 「话题」的取值是 `subject`、「动态」是 `twitter` —— 这两个名字与中文对不上，
-     * 但那是上游取的，**不要凭感觉改**（改了就会静默失效）。
-     */
+ */
     val TYPES: List<Pair<String, String>> = listOf(
         "热搜横幅" to "hot_banner",
         "投稿视频" to "video",
@@ -44,7 +37,6 @@ internal object SearchTypeFilter {
     )
 
     /**
-     * 应用上游的两条展开规则。
      *
      * `bangumi` 是**替换**（先移除再补三个）；`ad` 是**追加**（保留 `ad` 本身）。
      * 空集直接返回空集 —— 调用方据此判断「不干预」。

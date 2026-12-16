@@ -11,7 +11,6 @@ import org.junit.Test
 /**
  * 批次31 · [SubtitleImportPolicy] 的纯函数与锚点守护。
  *
- * 只钉不依赖宿主的部分：上游 query 约定、导入轨道命名、SRT→bcc 转换、Prefs 登记。
  * 真正的注入（`DMMoss#dmView` → `addSubtitles`）在装钩层，本模块不做真机验证。
  */
 class SubtitleImportPolicyTest {
@@ -145,8 +144,8 @@ class SubtitleImportPolicyTest {
         assertTrue(both.contains("import"))
         assertTrue(both.contains("save"))
         val note = SubtitleImportPolicy.versionNote()
-        assertTrue(note.contains("Subtitle.kt"))
-        assertTrue(note.contains("DmView.kt"))
+        assertTrue(note.contains("目录式导入"))
+        assertTrue(note.contains("SRT→bcc"))
         assertTrue(note.contains("半装"))
     }
 

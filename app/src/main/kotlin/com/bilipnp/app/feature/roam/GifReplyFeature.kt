@@ -10,10 +10,10 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 菜单项「允许非会员用户上传GIF动图」（上游 `Settings.UnlockGif`，键 `unlock_gif`）的纯逻辑。
+ * 菜单项「允许非会员用户上传GIF动图」（ `Settings.UnlockGif`，键 `unlock_gif`）的纯逻辑。
  *
- * 上游实现在 **okhttp 侧两个文件**（`上游参考源码\integrations\app\src\main\java\
- * app\revanced\bilibili\patches\okhttp\hooks\`）：
+ * 实现在 **okhttp 侧两个文件**（`源码\integrations\app\src\main\java\
+ * app\\bilibili\patches\okhttp\hooks\`）：
  * | 文件 | 判据 | 行为 |
  * |---|---|---|
  * | `VipPrivilegeInfo.kt` | `/x/vip/vip_privilege/info` **且** query 含 `privilege_key=vip_pick_up_animated_image_in_reply` | `data.allow = true`、`data.is_vip = true` |
@@ -21,10 +21,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * ★ 三条要点：
  * 1. `VipPrivilegeInfo` 的判据**同时含路径与 query 参数** ⇒ 运行期除 `encodedPath` 还必须读
- *    `encodedQuery`（本模块与上游唯一不同处：上游对整条 URL 做 `contains`）。
- * 2. `ReplyAdd` 上游还会调 `CommentChecker.checkComment(...)`，那属于**另一个**设置项
+ *    `encodedQuery`（本模块与唯一不同处：对整条 URL 做 `contains`）。
+ * 2. `ReplyAdd` 还会调 `CommentChecker.checkComment(...)`，那属于**另一个**设置项
  *    （「报告评论审查结果」`check_comment`），本对象刻意不做。
- * 3. 两个端点**都**归 `unlock_gif` 一个开关管（上游同一个 `Settings.UnlockGif()`）。
+ * 3. 两个端点**都**归 `unlock_gif` 一个开关管（同一个 `Settings.UnlockGif()`）。
  *
  * 本对象只做纯计算与 JSON 改写，便于单测（见 `GifReplyPageTest`）。
  */
@@ -36,7 +36,7 @@ internal object GifReplyPage {
 
     internal const val PRIVILEGE_KEY = "privilege_key=vip_pick_up_animated_image_in_reply"
 
-    /** 上游逐字：`content.put("picture_scale", 1.5)`。 */
+    /** 逐字：`content.put("picture_scale", 1.5)`。 */
     internal const val PICTURE_SCALE = 1.5
 
     /** 用于「路径形近但没命中」诊断的宽松片段（不含 query）。 */
@@ -60,7 +60,7 @@ internal object GifReplyPage {
     /**
      * `data.allow = true` / `data.is_vip = true`；没有 `data` 对象则返回 null（不动）。
      *
-     * 上游是「无论如何都 `.toString()` 回去」，本对象按本模块约定（返回 null = 不下发新体）
+     * 当前实现是「无论如何都 `.toString()` 回去」，本对象按本模块约定（返回 null = 不下发新体）
      * 收窄：**只有真的能改到 `data` 时才重建**，否则放行原响应。
      */
     internal fun rewriteVipPrivilege(body: String?): String? = runCatching {
@@ -74,8 +74,8 @@ internal object GifReplyPage {
     /**
      * `/x/v2/reply/add` 的 GIF 解锁字段；条件不满足返回 null（不动）。
      *
-     * 与上游逐条对齐：`success_action != 0` → 不动；`data.reply.content` 缺失 → 不动；
-     * `pictures` 缺失或为空 → **仍**写 `picture_scale`（上游就是无条件写的）。
+     * 与逐条对齐：`success_action != 0` → 不动；`data.reply.content` 缺失 → 不动；
+     * `pictures` 缺失或为空 → **仍**写 `picture_scale`（就是无条件写的）。
      */
     internal fun rewriteReplyAdd(body: String?): String? = runCatching {
         val json = JSONObject(body ?: return null)
@@ -199,7 +199,7 @@ internal object GifReplyFeature {
         val text = rawBytes?.toString(Charsets.UTF_8)
             ?: (CompatReflect.callMethod(body, "string") as? String)
             ?: return null
-        // ---- 到这里 body 已被消费，后面必须重建 -------------------------------------
+        // 到这里 body 已被消费，后面必须重建 -------------------------------------
         val newText = when (action) {
             GifReplyPage.Action.VIP_PRIVILEGE -> GifReplyPage.rewriteVipPrivilege(text)
             GifReplyPage.Action.REPLY_ADD -> GifReplyPage.rewriteReplyAdd(text)

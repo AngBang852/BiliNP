@@ -72,7 +72,6 @@ class UnlockPolicyTest {
 
     @Test
     fun `thai area uses the upstream mobi_app and build`() {
-        // 上游 C0331p1.java:947 —— 泰区分支固定 mobi_app=bstar_a / build=1080003
         assertEquals("bstar_a", UnlockPolicy.TH_MOBI_APP)
         assertEquals("1080003", UnlockPolicy.TH_BUILD)
         assertEquals("android", UnlockPolicy.DEFAULT_MOBI_APP)
@@ -80,7 +79,6 @@ class UnlockPolicyTest {
 
     @Test
     fun `search area additionally requires the hidden switch`() {
-        // 上游 R0.java:2055/2108/2684 —— 这两个键命中后还要 hidden 才真正生效
         assertTrue(UnlockPolicy.searchAreaEnabled(bangumi = true, movie = false, hidden = true))
         assertTrue(UnlockPolicy.searchAreaEnabled(bangumi = false, movie = true, hidden = true))
         assertFalse(UnlockPolicy.searchAreaEnabled(bangumi = true, movie = true, hidden = false))
@@ -151,7 +149,6 @@ class UnlockPolicyTest {
 
     @Test
     fun `area table is pinned to the upstream server keys`() {
-        // 键顺序与上游 C0264m0.java:368 一致；改这里必须同时改 Prefs 的 K_ROAM_*_SERVER 与清单
         assertEquals(listOf("hk", "th", "tw", "cn"), UnlockPolicy.AREAS)
         assertEquals(setOf("hk", "th", "tw", "cn"), UnlockPolicy.AREA_LABELS.keys)
     }
@@ -171,7 +168,6 @@ class UnlockPolicyTest {
         assertTrue(UnlockPolicy.miniPlayForced(mainFunc = true, miniPlayOn = true, "PlayConfigType.MINIPLAYER"))
         assertFalse(UnlockPolicy.miniPlayForced(mainFunc = true, miniPlayOn = true, "FULLSCREEN"))
         assertFalse(UnlockPolicy.miniPlayForced(mainFunc = true, miniPlayOn = true, null))
-        // 上游 C0161h6.java:1032 —— main_func 与 allow_mini_play 缺一不可
         assertFalse(UnlockPolicy.miniPlayForced(mainFunc = false, miniPlayOn = true, "MINIPLAYER"))
         assertFalse(UnlockPolicy.miniPlayForced(mainFunc = true, miniPlayOn = false, "MINIPLAYER"))
     }

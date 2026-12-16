@@ -1,19 +1,16 @@
 package com.bilipnp.app.feature.entry.menu
 
 /**
- * 上游（哔哩漫游X）各设置条目的**官方摘要文本**，标题 → 摘要。
+ * 各设置条目的默认摘要文本，标题 → 摘要。
  *
- * 由 `上游参考/上游-菜单全清单.txt` 机械生成（47 个 Preference XML + host_strings.xml）。
- * 空字符串 = 上游该条目**没有**摘要 —— 此时本模块也不显示小字。
- *
- * 用户 2026-10-16 定案：「入口和主菜单和漫游X要一样不需要说明小字。有说明小字的也按照漫游X来。」
- * [MenuKit.alignToUpstream] 在每页渲染完最后统一按本表覆盖，各页构建代码不用逐行抄摘要。
+ * 空字符串 = 该条目没有摘要。
+ * [MenuKit.applyEntrySummaries] 在每页渲染完后统一按本表覆盖。
  */
-internal val UPSTREAM_SUMMARY: Map<String, String> = hashMapOf(
+internal val ENTRY_SUMMARY: Map<String, String> = hashMapOf(
     "检查更新" to "",
     "反馈" to "反馈遇到的问题或请求某个功能",
-    "项目地址" to "@biliroaming_project_url",
-    "TG更新频道" to "@biliroaming_tg_url",
+    "项目地址" to "",
+    "TG更新频道" to "",
     "调试模式" to "",
     "分享日志" to "非崩溃问题需开启调试模式复现一遍日志才有效，否则反馈不予受理",
     "备份配置" to "",
@@ -112,7 +109,7 @@ internal val UPSTREAM_SUMMARY: Map<String, String> = hashMapOf(
     "屏蔽评论引导" to "屏蔽详情页及评论页的评论引导提示",
     "屏蔽评论氛围反馈" to "",
     "屏蔽评论区" to "",
-    "报告评论审查结果" to "检测评论是否正常发布并公开，带图评论结果仅供参考",
+    "报告评论审查结果" to "检测评论是否正常发布并公开，带图评论结果以实际为准",
     "允许非会员用户上传GIF动图" to "同时图片显示一视同仁，统一去掉右上角大专属图标，放大1.5倍",
     "评论过滤" to "",
     "广告" to "屏蔽视频下方推荐栏及视频播放过程中，浮窗出现的UP主推荐广告，开启后会同时屏蔽评论区顶部推广横幅",
@@ -149,7 +146,7 @@ internal val UPSTREAM_SUMMARY: Map<String, String> = hashMapOf(
     "替换启动Logo" to "替换底部启动Logo为自定义图片（不选择图片则隐藏，延迟生效）",
     "强制满屏启动图" to "去两头留中间形式满屏，无论是否自定启动图",
     "更新" to "",
-    "允许检查预构建包更新" to "允许APP检查作者官方项目提供的预构建漫游X集成包更新",
+    "允许检查预构建包更新" to "允许APP检查预构建更新",
     "净化开屏页面" to "去除启动客户端时的推广",
     "始终启用功能" to "始终替换APP图标为不带推广内容的干净图标",
     "带主题的应用图标" to "适配 Android 13 带主题的应用图标特性，需要启动器支持。",

@@ -1,7 +1,6 @@
 package com.bilipnp.app.feature.sponsor
 
 /**
- * **片段锁定分类**的纯逻辑（2026-11-01 第二批，对齐上游 `/api/lockCategories` + `/api/lockReason`）。
  *
  * ## 它是干什么的
  *

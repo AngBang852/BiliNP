@@ -17,7 +17,6 @@ import com.bilipnp.app.core.hook.IHookBridge
 import java.util.WeakHashMap
 
 /**
- * site8：试看/充电说明横幅（源自 上游 `PreviewNotice`）。
  *
  * PlayerUniteFix 兜底拿到试看流时，把服务端的试看说明写成详情页
  * 顶部横幅；充电链接只放行 bilibili 官方域，/h5/upower/pay 重写为
@@ -69,7 +68,6 @@ internal object PreviewNotice {
             HookRegistry.register(F, SITE, sig, resolved = true, armed = false, reason = "toggle off (compat.charge_entry)")
             return
         }
-        // 挂在 site9 resume 中枢上（上游独立 hookAllMethods performResume，语义等价）。
         PartFixResumeHub.register(ACTIVITY) { act ->
             synchronized(lock) { activities[act] = true }
             schedule(act)

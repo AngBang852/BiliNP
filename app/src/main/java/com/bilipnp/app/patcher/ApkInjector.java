@@ -20,7 +20,7 @@ import java.util.zip.ZipFile;
 /**
  * APK 注入核心（免 root 打包方案）—— 纯 Java，可在 PC 上跑测试。
  *
- * <p>做法（与 Morphe / ReVanced 的「运行时整包注入 APK」同一路线，细节沿用 SBPlus 已验证实现）：
+ * <p>做法：把运行时整包注入 APK，再走本模块已验证的重打包与签名流程：
  * <ol>
  *   <li>改写 manifest（见 {@link ManifestPatcher}）：插入自启动 provider；</li>
  *   <li>按<b>原条目顺序</b>逐个复制原 APK 的全部条目，替换 manifest；</li>

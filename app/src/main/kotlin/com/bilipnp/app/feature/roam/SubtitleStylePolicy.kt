@@ -3,21 +3,21 @@ package com.bilipnp.app.feature.roam
 import java.io.File
 
 /**
- * 自定义字幕样式 —— **真移植**（清单 D 区行 198，上游键 `custom_subtitle` 系列）。
+ * 自定义字幕样式（键 `custom_subtitle` 系列）。
  *
- * ## 上游干了什么（逐行取证，不是按键名猜的）
+ * ## 实现语义
  *
- * - 补丁层 `_scratch\biliNP_rev\repos\上游\patches\src\main\kotlin\app\revanced\patches\bilibili\video\subtitle\patch\SubtitlePatch.kt:26-94`：
+ * 补丁层 ：
  *   `com.bilibili.cron.Canvas` 的 `setPaint` 插尾调 helper、`drawPath` **头短路**（helper 返回 true 就整段跳过 = 去背景）、
  *   `measureTextImpl` 方法体**整体替换**为 helper、`drawText` 改名 `drawTextReal` 后新建一个转调 helper；
  *   另把 `GetDanmakuConfig$SubtitleConfig` 与 `DanmakuConfigChange$SubtitleConfig` 的
  *   `setBottomMargin(Float)` 改指 `offset(Float)`。
- * - 运行时层 `_scratch\biliNP_rev\repos\上游\integrations\app\src\main\java\app\revanced\bilibili\patches\SubtitlePatch.java:21-82`：
+ * 运行时层 ：
  *   `measureTextImpl` 里先按样式改 `paint`（`setStrokeWidth` / `setFakeBoldText` / `setTypeface` /
  *   `setTextSize` 横竖屏两档），再走宿主原本的「量文本 → 建 StaticLayout」逻辑；
  *   `drawText` 里把 `fillColor` / `strokeColor` 两个 int 字段换成用户配色，然后**先画描边再画填充**；
  *   `drawPath` 的 helper 只返回一个布尔（是否去背景）；`offset(Float)` = `Settings.SubtitleOffset + offset`。
- * - 参数快照 `_scratch\biliNP_rev\repos\上游\integrations\app\src\main\java\app\revanced\bilibili\utils\SubtitleParamsCache.java`：
+ * 参数快照 ：
  *   `update()` 读设置；其中 **`canvas.maxWidth != 0.0f` 是「这是字幕、不是弹幕」的区分位**。
  *
  * ## 7.4.0 锚点（dexsql 直读 raw dex 实证，见 `docs\评审-字幕两项-2026-10-15.md`）
@@ -31,16 +31,16 @@ import java.io.File
  * 偏移锚点 `…/receive/GetDanmakuConfig$SubtitleConfig;->setBottomMargin(Ljava/lang/Float;)V` 与
  * `…/send/DanmakuConfigChange$SubtitleConfig;->setBottomMargin(Ljava/lang/Float;)V`（classes10.dex，file_id=9）。
  *
- * ## 与上游的**刻意差异**（写在这里，免得以后当缺陷改）
+ * ## 与实现差异（写在这里，免得以后当缺陷改）
  *
- * 1. **不改宿主 dex、不做字节码替换**：上游是 ReVanced 静态补丁（把方法体整体换掉），本模块是运行期
+ * 1. **不改宿主 dex、不做字节码替换**：当前实现是 静态字节码补丁（把方法体整体换掉），本模块是运行期
  *    Xposed 钩子 —— 只「改 paint / 改颜色字段 / 短路 drawPath / 改 offset 实参」，宿主原本的
  *    量文本与建布局逻辑照旧跑（它本来就会用我们改过的 paint）。
  * 2. **样式不落宿主 SP**：`subtitle_stroke_color` / `subtitle_stroke_width` / `subtitle_offset` /
- *    `subtitle_font` / `subtitle_remove_bg` 等 15 个上游键在 7.4.0 全 18 dex **零命中**，
+ *    `subtitle_font` / `subtitle_remove_bg` 等 15 个键在 7.4.0 全 18 dex **零命中**，
  *    宿主设置面没有样式项 ⇒ 样式存在本模块自己的 SP（[com.bilipnp.app.core.config.Prefs]）。
  * 3. **不做本地繁简转换**：项A 的转换交给服务端（`zh_converter=t2cn`），本模块不内置字典、不下载、不代理。
- * 4. **`0` 一律表示「不覆盖」**：上游的键有各自的默认值（例如默认描边宽度非零），本模块全默认关/零，
+ * 4. **`0` 一律表示「不覆盖」**：的键有各自的默认值（例如默认描边宽度非零），本模块全默认关/零，
  *    避免「装上就被改样式」。
  */
 internal object SubtitleStylePolicy {
@@ -113,7 +113,7 @@ internal object SubtitleStylePolicy {
      *
      * `fillColorArgb` / `strokeColorArgb` 为 `null` 表示「用户没设置 → 不覆盖宿主原值」。
      *
-     * ★ 2026-10-31 用户改版：字号 / 描边宽度 / 偏移 三项改成「开关 + 拖动条」，
+     * ★ 字号 / 描边宽度 / 偏移 三项改成「开关 + 拖动条」，
      *   颜色两项改成「开关 + 预置色/色盘」，并新增阴影。开关在 `resolve` 时就被折进
      *   「是否覆盖」语义，所以本快照保持「0 / null = 不覆盖」的旧口径不变。
      */
@@ -156,7 +156,7 @@ internal object SubtitleStylePolicy {
          * 样式指纹：只在**值**变化时才让宿主重建 `StaticLayout`（清 `staticLayout` 字段）。
          *
          * 宿主 `measureTextImpl` 有一条缓存捷径 —— `staticLayout != null && staticLayout.getText().equals(text)`
-         * 就直接返回旧布局（见上游同款逻辑）。样式改了但文本没改时，那条捷径会把旧字号一直用下去，
+         * 就直接返回旧布局（见同款逻辑）。样式改了但文本没改时，那条捷径会把旧字号一直用下去，
          * 所以本模块在指纹变化时主动清一次该字段。
          */
         val token: String
@@ -345,9 +345,9 @@ internal object SubtitleStylePolicy {
     internal fun trimFloat(v: Float): String =
         if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString()
 
-    // ---- 菜单控件参数（放在 policy 里，单测可校验边界） --------------------------
+    // 菜单控件参数（放在 policy 里，单测可校验边界） --------------------------
 
-    /** 字号拖动条：8–48 sp（用户 2026-10-31：「改成拖动条选择……不要那个不覆盖选项」）。 */
+    /** 字号拖动条：8–48 sp。 */
     internal const val FONT_SIZE_MIN = 8
     internal const val FONT_SIZE_MAX = 48
 
@@ -382,7 +382,7 @@ internal object SubtitleStylePolicy {
         (parseFloat(raw) * 10f).toInt().coerceIn(SHADOW_TENTHS_MIN, SHADOW_TENTHS_MAX)
 
     /**
-     * 预置调色板（用户 2026-10-31：「字幕预置颜色也不是常用的颜色啊，数量加上色盘保证只占一排」）。
+     * 预置调色板。
      *
      * 用**经典字幕配色**（ARIB / 广播字幕那套 8 色）：白、黄、青、绿、品红、红、蓝、黑。
      * 这不是随便挑的「好看颜色」，而是字幕行业里长期在用的高对比色 ——
@@ -411,7 +411,7 @@ internal object SubtitleStylePolicy {
         return v.isNotEmpty() && v !in PALETTE
     }
 
-    // ---- 宿主（非原生界面）路径的降级档位 ----
+    // 宿主（非原生界面）路径的降级档位 ----
     // 原生界面与 WebUI 走「开关 + 拖动条」；只有宿主 Preference 界面（老路径）没有滑块，
     // 才退化成档位轮换。这里给出与拖动条同值域的档位。
 

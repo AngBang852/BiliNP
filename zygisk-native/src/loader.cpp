@@ -1,6 +1,6 @@
 // 哔哩NP · Zygisk 模式加载器（arm64-v8a）。
 //
-// 流水线（对齐 WeKit 的成熟实现，本仓库按 C++ 重写）：
+// 流水线：
 //   1. zygisk_module_entry 注册模块（API v5 头文件，registerModule 由框架回调）
 //   2. preAppSpecialize（zygote 权限）：
 //        · 读 nice_name / app_data_dir
@@ -315,8 +315,8 @@ public:
             g_state.process_name.compare(0, strlen(kHostPackage), kHostPackage) == 0;
         // ★ 2026-12-14 性能修复：只注入主进程与 :web。
         //   ProcessPolicy 里只有 MAIN / WEB 会装业务钩子，其余子进程（:download、
-        //   :pushservice、:widgetProvider…）装了也全部 reject，却要付完整代价
-        //   （APK 落盘 + dex 解析 + LSPlant init），用户实测「比 LSPosed 卡多了」。
+        //   pushservice、:widgetProvider…）装了也全部 reject，却要付完整代价
+        //   （APK 落盘 + dex 解析 + LSPlant init），实测比 LSPosed 卡明显。
         if (g_state.target) {
             const size_t colon = g_state.process_name.find(':');
             if (colon != std::string::npos && g_state.process_name.substr(colon + 1) != "web") {
@@ -409,7 +409,7 @@ public:
 
 // 自定义入口（不用 REGISTER_ZYGISK_MODULE 宏）：
 //   ① 先打一条日志 —— 只要这条出现，就证明 .so 已被 Zygisk 加载，问题在注册/生命周期；
-//   ② 注册版本优先 4：本机 Zygisk Next（WeKit 同环境）实测只保证到 v4，
+//   ② 注册版本优先 4：本机 Zygisk Next 实测只保证到 v4，
 //      而 Magisk master 头文件是 v5 —— 直接用宏会注册 5，被框架拒绝后**没有任何日志**。
 extern "C" [[gnu::visibility("default"), maybe_unused]]
 void zygisk_module_entry(zygisk::internal::api_table *table, JNIEnv *env) {

@@ -347,7 +347,7 @@ internal object SponsorFeedIngest {
             if (via.contains("PegasusHotFeedResponse")) HomeFeedLabels.updatePopular(cards)
             else HomeFeedLabels.update(cards)
         }
-        // ★★★ 2026-11-03（用户：「加载标签的速度跟不上滑动速度」）：
+        // ★★★ 2026-11-03：
         //   一次把**这一批**卡片的标签前缀**预先拉好**（后台线程、去重、限流），
         //   等卡片滚到屏幕时分类已在缓存里 ⇒ 立刻出标签，不再等网络。
         prefetchLabels(cards)
@@ -522,7 +522,7 @@ internal object SponsorFeedIngest {
     }
 
     /**
-     * **关注页数据面**（2026-12-13 补，用户：「关注页没贴标」）。
+     * **关注页数据面**（2026-12-13 补，。
      *
      * 9.21 的关注 tab 走 **`/x/v2/feed`**（dex 里 classes16.dex 有这个路径串），
      * 返回 `data.items[].args{ aid, bvid, title }`。

@@ -8,11 +8,11 @@ import org.json.JSONObject
  * 用户空间页的 5 个「移除入口」开关（2026-11-30）。
  *
  * 9.21 `/x/v2/space` 实测结构：
- * - `ad_container_path` = `bilibili://mall/smallshop?...`（小店入口）；
- * - `ad_source_content_v2` 是同一入口的广告内容，和入口一起移除；
- * - `space_button_list[]` 是「充电 / 大航海 / 充电问答」等按钮，字段
+ * `ad_container_path` = `bilibili://mall/smallshop?...`（小店入口）；
+ * `ad_source_content_v2` 是同一入口的广告内容，和入口一起移除；
+ * `space_button_list[]` 是「充电 / 大航海 / 充电问答」等按钮，字段
  *   `title / module_type / url`；
- * - `tab2[]` 是主页/动态/投稿/追番等分页，小店分页也从这里移除。
+ * `tab2[]` 是主页/动态/投稿/追番等分页，小店分页也从这里移除。
  *
  * 只删这些入口字段/数组项，不动卡片、头像、视频列表。
  */

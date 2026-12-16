@@ -6,7 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 批次3 UI 层纯逻辑单测：时间解析/格式化 + 分类色表（上游对齐项）。
  * 设备层（View 树遍历、Drawable 绘制、Dialog）不属于 JVM 单测范围。
  */
 class SponsorUiTest {
@@ -111,7 +110,7 @@ class SponsorUiTest {
 
     @Test
     fun `seek widget class names match the upstream list`() {
-        // ★ 2026-11-01 行为变更（用户：「视频下方显示的章节显示错位了」）：
+        // ★ 2026-11-01 行为变更：
         //   `HighEnergySeekWidget` 是播放器**下方**那条「高能进度条」（弹幕热度曲线），
         //   **不是**播放器里的 seek 条。把分类色块画到它上面，看起来就像「章节错位」。
         //   ⇒ 从 seek 名单里移除，`isSeekView` 另外还有一道 `HighEnergy` 排除。

@@ -25,12 +25,12 @@ import kotlin.math.sign
 /**
  * **底栏选中药丸 = 全界面唯一的真液态玻璃。**
  *
- * 外观与 Xmark 的 `#dockPill` 一致（30% 白胶囊 + 内高光 + 弹簧滑动），但内部不是纯色：
- * 它真的做 `circleMap` 折射 + 四角色散，公式见 [XmarkDockOptics] / [LensShader]
- * （与 WeKit 药丸的 `depthEffect + chromaticAberration = 0.5` 同源）。
+ * 外观是 30% 白胶囊 + 内高光 + 弹簧滑动，但内部不是纯色：
+ * 它真的做 `circleMap` 折射 + 四角色散，公式见 [DockOptics] / [LensShader]
+ * （`depthEffect + chromaticAberration = 0.5`）。
  *
- * **取样源是预磨砂壁纸纹理**，不是全窗口快照。这与 Xmark 的 `LensFX` 完全一致：
- * 它的 `uBg` 就是壁纸纹理，`texture2D(uBg, sampleFrag/uRes)` 逐像素位移取样。好处有三：
+ * **取样源是预磨砂壁纸纹理**，不是全窗口快照。`LensFX` 的取样方式同样是：
+ * `uBg` 就是壁纸纹理，`texture2D(uBg, sampleFrag/uRes)` 逐像素位移取样。好处有三：
  *
  * 1. 与旁边那些伪玻璃卡片看到的是**同一张图**，视觉统一；
  * 2. **零捕获成本** —— 不需要每帧 `scene.draw(canvas)` 重渲染整棵树，因此不会有
@@ -42,8 +42,8 @@ import kotlin.math.sign
  * | 条件 | 路径 |
  * | --- | --- |
  * | Android 13+ 且 AGSL 可用 | [LensShader]：GPU 逐像素折射 + 四角色散 |
- * | 更早系统 / 着色器编译失败 | [XmarkDockOptics.shade]：同公式 CPU 版，低分辨率上采样 |
- * | 折射开关关闭 | 30% 白胶囊（退化为 Xmark 的伪玻璃） |
+ * | 更早系统 / 着色器编译失败 | [DockOptics.shade]：同公式 CPU 版，低分辨率上采样 |
+ * | 折射开关关闭 | 30% 白胶囊（伪玻璃外观） |
  */
 internal class LiquidDockPillView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
     private val motion = LiquidDockMotion()
@@ -132,14 +132,14 @@ internal class LiquidDockPillView(ctx: Context) : View(ctx), Choreographer.Frame
         super.onDetachedFromWindow()
     }
 
-    /** Xmark `#dockPill` 的 30% 白 + 内高光；折射关闭时这就是全部。 */
+    /** 30% 白 + 内高光；折射关闭时这就是全部。 */
     private fun updateShaders() {
         val v = UiPrefs.values
         val dark = UiTheme.isDark(context)
         val next = "$dark:${v.glass}:${v.rimBrightness}"
         if (appearanceKey == next) return
         appearanceKey = next
-        val opacity = if (v.glass >= 80) v.glass / 100f else XmarkTheme.FILM_PILL
+        val opacity = if (v.glass >= 80) v.glass / 100f else UiTokens.FILM_PILL
         val tint = if (dark) 0xFF263B4A.toInt() else Color.WHITE
         glaze = LinearGradient(0f, -1f, 0f, 1f, intArrayOf(
             UiTheme.withAlpha(tint, (255 * (opacity + 0.11f).coerceAtMost(1f)).roundToInt()),
@@ -251,7 +251,7 @@ internal class LiquidDockPillView(ctx: Context) : View(ctx), Choreographer.Frame
      * 药丸是圆形/椭圆，所以传给 [LensShader] 的矩形取外接方形、半径取短边一半 —— 等价于
      * `sdRoundedRect` 在 `radius = min(halfW, halfH)` 时退化成圆。
      *
-     * 参考参数（WeKit 药丸按压态）：`refractionHeight = 10dp`、`refractionAmount = 14dp`、
+     * 按压态参数：`refractionHeight = 10dp`、`refractionAmount = 14dp`、
      * `depthEffect = true`、`chromaticAberration = 0.5`。
      *
      * 取样源 = 预磨砂壁纸（与卡片同一张），因此**不需要任何沿途捕获**，
@@ -334,7 +334,7 @@ internal class LiquidDockPillView(ctx: Context) : View(ctx), Choreographer.Frame
             val cutY = j * step
             for (i in 0 until outWidth) {
                 val cutX = i * step
-                out[j * outWidth + i] = XmarkDockOptics.shade(
+                out[j * outWidth + i] = DockOptics.shade(
                     pixels, bw, bh, originXInCut, originYInCut,
                     cutX - originXInCut, cutY - originYInCut,
                     w * scale, h * scale, radius * scale,

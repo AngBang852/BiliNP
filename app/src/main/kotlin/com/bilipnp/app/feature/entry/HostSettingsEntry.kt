@@ -16,7 +16,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 /**
- * 宿主内设置入口（§4.3，语义独立重写自 上游 `SettingsInjection.java`）。
+ * 宿主内设置入口（§4.3）。
  *
  * 真实形态（架构评审 A7 修正）：**劫持宿主设置子页**，不是"打开模块设置"——
  * 在根设置 Fragment 插一条原生 Preference，其 `setFragment` 指向宿主自己的
@@ -29,7 +29,7 @@ import java.lang.reflect.Modifier
  * - 两者都**自己声明**了 `onCreatePreferences(Landroid/os/Bundle;Ljava/lang/String;)V`
  *   （access 0x0001 PUBLIC），所以 `getDeclaredMethod` 不会抛。
  *
- * ★ 2026-10-13 第二轮加固（用户反馈"没有看到入口"）—— 从「一个装钩点」扩成四路：
+ * ★ 2026-10-13 第二轮加固—— 从「一个装钩点」扩成四路：
  * 0. 子页具体方法（菜单换入）
  * 1. 根 Fragment 具体方法（插入口 / 直接开菜单）
  * 2. 根 Fragment `onResume` **安全网**：`onCreatePreferences` 早于本钩安装、
@@ -38,11 +38,11 @@ import java.lang.reflect.Modifier
  *    ★ 2026-10-16 真机验收修正：基类上的 `onCreatePreferences(Bundle, String)` 是 **abstract**，
  *    LSPosed 拒挂抽象方法，故这一路改挂具体的 `onCreate(Bundle)`（详见 [findHookablePrefMethod]）。
  *
- * 纪律（对齐上游注释）：
+ * 纪律：
  * 1. **先装子页钩、成功后才暴露根入口** —— 打不开的入口比没有更糟；
  * 2. 模块自建 screen 与宿主原 screen 完全隔离，任何反射步骤失败都不碰宿主偏好；
  * 3. 配置只写**模块自己的**宿主进程内 SP（`Prefs.putLocal`），不再写宿主
- *    `bili_part_fix.xml` —— 避免架构评审 A7 指出的"两套配置权威"。
+ *    其他配置文件 —— 避免架构评审 A7 指出的"两套配置权威"。
  */
 object HostSettingsEntry {
 
@@ -57,10 +57,10 @@ object HostSettingsEntry {
      *
      * ★★ 2026-12-04 修正注释（审核 P1-57 曾按旧注释认为代码与设计冲突）。
      *
-     * 历史：2026-10-21 用户说过「把设置里的入口去掉吧，只要外面我的页的入口就行了」，
+     * 历史：说过「把设置里的入口去掉吧，只要外面我的页的入口就行了」，
      * 当时这一段注释就写下了"不再往宿主根设置屏插 bilipnp_entry 行"。
      *
-     * 现状（用户 2026-12-04 明确）：「**两个入口同时存在，我的页和设置页**」——
+     * 现状（-04 明确）：「**两个入口同时存在，我的页和设置页**」
      * 所以 [onRootScreen] 里仍然调用 [addRootEntry]，与这段旧注释并不矛盾，
      * 是注释过期了。
      *
@@ -88,7 +88,6 @@ object HostSettingsEntry {
     /**
      * ★ 2026-10-17 新增：**模块页面的 `onResume` 重挂点击**。
      *
-     * 用户真机复验（m00268）原话：「也就点重启每次都有反应，其他也就首次点能进子页，后面点无反应。」
      * 结合 01:02 版日志（`_scratch\bilipnp.log` 行 18549/18594 各一次
      * `wire: row clicks attached … clickListeners=16/15`，之后 22 行
      * `nav click: … selfNav=false` 无一次 `wire: nav self click`）可以确定：
@@ -200,7 +199,6 @@ object HostSettingsEntry {
         )
 
         // ---- site 1：根屏（只做「被点名打开」这一件事） ---------------------------
-        // ★ 2026-10-21 用户定案：「把设置里的入口去掉，只要外面我的页的入口」——
         //   这里**不再插入口行**，只在宿主设置页带着 `EXTRA_OPEN_MENU` 打开时把根屏换成模块菜单
         //   （「我的」页入口 / 模块 App 的「打开模块菜单」走的就是这条路）。
         var rootArmed = false
@@ -260,7 +258,6 @@ object HostSettingsEntry {
         )
 
         // ---- site 4：点击兜底（框架级 onPreferenceTreeClick） ----------------------
-        // 2026-10-16 用户 m01204/m01308「菜单里的项目怎么都点不进去了」。
         // 真机日志证明：挂在 nav 行上的 OnPreferenceClickListener 一次都没被调用过
         // （没有任何 `nav click:` 行），即点击没有走到 Preference.performClick()。
         // 与其猜宿主拦截在哪一层，这里直接挂框架自己的 `onPreferenceTreeClick(Preference)`
@@ -341,7 +338,7 @@ object HostSettingsEntry {
         )
 
         // ---- site 5：模块页面 onResume 重挂点击（2026-10-17 新增）------------------
-        // 见 `SITE_RESUME` 的 KDoc（用户 m00268 原话「首次点能进子页，后面点无反应」）。
+        // 见 `SITE_RESUME` 的 KDoc。
         // 宿主返回/重进时**复用同一个 Fragment 实例**：不走 site0 的 `onCreatePreferences`、
         // 也不走 site3 的 `onCreate(Bundle)`，而 `swapToMenu` 又被 `re-swap skipped` 短路
         // ⇒ 没有任何地方会去重挂点击（旧 RecyclerView 上的 child-attach 代理随旧 View 一起没了），
@@ -450,7 +447,6 @@ object HostSettingsEntry {
     /**
      * 根设置屏：**只在被点名打开时**整屏换成模块菜单；否则一个字节都不动。
      *
-     * ★ 2026-10-21 用户定案：「把设置里的入口去掉吧，只要外面我的页的入口就行了。」
      * 所以这里**不再**走 `addRootEntry()`（往宿主设置页插「哔哩NP」那条行）——
      * 模块菜单的唯一入口是「我的」页（`MineEntryFeature`）与模块 App 的「打开模块菜单」，
      * 两者都经 `MenuContract.openMenuIntent()` → `EXTRA_OPEN_MENU` → [wantOpenMenu]。
@@ -565,7 +561,7 @@ object HostSettingsEntry {
      *
      * ★ 2026-10-16：原实现只打印 PreferenceScreen 的**顶层**条目，
      * `PreferenceCategory` 的子项一行都不打 —— 上一轮真机验收就是因此漏判了
-     * 「分组内容到底渲染成什么顺序」（用户 m01075-2 反馈的正是这个问题）。
+     * 「分组内容到底渲染成什么顺序」（-2 反馈的正是这个问题）。
      */
     private fun dumpScreen(screen: Any) {
         val cl = screen.javaClass.classLoader ?: ClassLoader.getSystemClassLoader()
@@ -703,13 +699,13 @@ object HostSettingsEntry {
      */
     /**
  * 记录「这一行最后一次按下落在哪里」，供点击分发时判断「点的是开关还是行其它区域」。
- *
+     *
  * ## 演进（每版都是真机否掉后改的）
  *
  * | 版本 | 做法 | 结果 |
  * | --- | --- | --- |
  * | ① | 给行内 `CompoundButton` 挂 `OnClickListener` | 控件被 Decorator 重排 / RecyclerView 复用后监听丢失 ⇒ 失效 |
- * | ② | `itemView` 挂 `OnTouchListener`，DOWN 命中开关就返回 true 吃掉触摸 | **行的按压态/波纹没走完** ⇒ 点过之后整行变灰（用户 2026-10-22） |
+    * | ② | `itemView` 挂 `OnTouchListener`，DOWN 命中开关就返回 true 吃掉触摸 | **行的按压态/波纹没走完** ⇒ 点过之后整行变灰（-22） |
  * | ③ **当前** | `OnTouchListener` **只记录坐标、永远返回 false**；由 `OnClickListener` 决定「翻开关」还是「执行行动作」 | 宿主完整处理触摸（波纹/按压/click 都正常），状态只由开关决定 |
  *
  * 这样：
@@ -861,7 +857,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
     private fun attachChildAttachHook(rv: View) {
         runCatching {
             // ★ 2026-10-17：接口**按方法签名取**（`addOnChildAttachStateChangeListener(接口)`
-            // 的形参类型），不再硬编码名字 —— 宿主把 `Preference$OnPreferenceClickListener`
+            // 形参类型），不再硬编码名字 —— 宿主把 `Preference$OnPreferenceClickListener`
             // 改名导致整张菜单点不动那次已经证明：本宿主上这类嵌套名字不可信
             // （同类修正见 `PrefKit.listenerIface`）。名字只用于日志。
             val add = rv.javaClass.methods.firstOrNull {
@@ -1044,7 +1040,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
 
         var firstPass = true
         fun rewire() {
-            // ★ 2026-10-17 流畅度（用户 m00807「卡的不行，上下滑动都卡」）：把重挂本身计时。
+            // ★ 2026-10-17 流畅度：把重挂本身计时。
             //   滚屏时 child attach 连续触发，这个函数在主线程上一秒可能跑十几次 ——
             //   以前每行要 `getChildAdapterPosition` + `getKey` 两三次反射（每次都复制
             //   `Class.getMethods()` 的 200+ 元素数组），一次 pass 就是几百次数组复制。
@@ -1059,7 +1055,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
             if (firstPass && adapter == null) {
                 note("getAdapter", "rv=${rv.javaClass.name} childCount=${group.childCount}")
             }
-            // ★ 2026-10-20 真机崩溃根因（用户「点页面样式就崩」）：
+            // ★ 2026-10-20 真机崩溃根因：
             // ```
             // IllegalStateException: Two different ViewHolders have the same stable ID
             //   ViewHolder 1: position=2 id=0 / ViewHolder 2: position=8 id=0
@@ -1092,7 +1088,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
                 //   而且因为带着标记**永远被跳过**、再也补不上 —— 返回 / 滚动重绑后整页静默。
                 //   现在每次都重设一遍（幂等；21 行的开销可忽略），标记只用于计数与复用诊断。
                 //
-                // ★ 2026-10-17 流畅度（用户 m00807「卡的不行，页面切换、上下滑动都卡」）：
+                // ★ 2026-10-17 流畅度：
                 //   重挂的**唯一**目的就是重设 itemView 的 OnClickListener。没有换绑过的行
                 //   （tag 里存的还是上次那个 Preference）不必再走
                 //   `getChildAdapterPosition` + `getKey` + 屏幕坐标日志那一串反射 —— 直接复用 tag。
@@ -1111,7 +1107,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
                             PrefKit.fireRowAction(tagged)
                             return@setOnClickListener
                         }
-                        // 普通开关行：非开关区域什么都不做（用户：只能点开关才改变状态）。
+                        // 普通开关行：非开关区域什么都不做（只能点开关才改变状态）。
                         if (isSwitchRow(tagged)) return@setOnClickListener
                         selfNavigate(tagged, hostFragment)
                     }
@@ -1139,7 +1135,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
                 }
 
                 // 交叉校验 + **宿主权威来源**：ViewHolder 里若也能取到 Preference，以它为准。
-                // ★ 2026-10-17（用户 m00946「点关于是重启？点重启反而没反应？」）：
+                // ★ 2026-10-17：
                 //   行的渲染顺序由宿主适配器决定（分组/隐藏/排序、版本差异都可能让它与我们的
                 //   `flatten` 深度优先顺序错位一格），只靠 `flat[pos]` 一旦错位就会
                 //   **点 A 行执行 B 行的动作**。ViewHolder 里存的是宿主自己绑定的那一个
@@ -1173,7 +1169,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
                 // `adb shell input tap X Y` 精确驱动真机点击，不再靠用户手点。
                 val k = PrefKit.call(pref, "getKey") as? String
                 // ★ 2026-10-19：三行「开关 + 上下限输入框」在这里就地改造视图
-                //   （时长 / 播放量 / 评论数；用户要求输入框和开关同一行、点一下就弹输入法）。
+                // （时长 / 播放量 / 评论数；输入框和开关同一行、点一下就弹输入法）。
                 if (k != null) {
                     runCatching { RangeRowDecorator.attach(child.context, child, k) }
                         .onFailure { Logger.w("entry", "range decorate: ${it.javaClass.simpleName}") }
@@ -1189,7 +1185,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
                 }
                 child.setTag(HOST_ROW_TAG, pref)
                 child.isClickable = true
-                // ★ 2026-10-17（用户：「菜单项和实际进的页面不符，好像都是往下移了一位」）：
+                // ★ 2026-10-17：
                 //   光知道"我们以为这行是谁"没有用 —— 必须同时记录**这一行屏幕上真正渲染出来的文字**
                 //   （直接读 child 里所有 TextView 的 text），才能判定 `flat[pos]` 有没有错位。
                 //   每页只打一次（`!crossChecked`）：一屏 20 来行，开销可忽略。
@@ -1202,13 +1198,12 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
                 child.setOnClickListener {
                     // ★ 2026-10-22：先判「这次点击是不是落在开关上」（坐标在 DOWN 时记下）。
                     if (tryToggleSwitch(child, pref)) return@setOnClickListener
-                    // ★ 2026-10-20 用户：「点按类型过滤弹出菜单时开关也跟着变」——
                     //   这类行的点击**只能执行动作**（弹窗），不能进 `performClick()`（它会顺手取反开关）。
                     if (PrefKit.isRowActionOnly(k)) {
                         PrefKit.fireRowAction(pref)
                         return@setOnClickListener
                     }
-                    // 普通开关行：非开关区域什么都不做（用户：只能点开关才改变状态）。
+                    // 普通开关行：非开关区域什么都不做（只能点开关才改变状态）。
                     if (isSwitchRow(pref)) return@setOnClickListener
                     // ★ 2026-10-16 真机根因（第三段，最终）：**不能靠 `performClick()`**。
                     // 真机取证（pos=5，`bilipnp_nav_player` 那行）：
@@ -1228,7 +1223,7 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
                     // `PreferenceFragmentCompat.startPreferenceFragment`，但不经过 `onPreferenceTreeClick`）。
                     selfNavigate(pref, hostFragment)
                 }
-                // ★ 2026-10-22 用户：「加的开关点了弹窗弹出来了，开关没反应，要把两个分开，
+                // ★ 2026-10-22 「加的开关点了弹窗弹出来了，开关没反应，要把两个分开，
                 //   点开关就不要弹窗」。宿主的开关控件自己**不消费点击**（点击冒泡到 itemView），
                 //   而我们把 itemView 换成了「只弹窗」，于是点开关也弹窗、开关纹丝不动。
                 //   这里把行内 `CompoundButton` 单独接出来：自己消费点击并直接翻转 Preference。
@@ -1289,7 +1284,6 @@ private fun selfNavigate(pref: Any, host: Any? = null): Boolean {
         // 宿主 7.4.0 把 `androidx.preference.Preference` 的嵌套接口用 R8 改了名
         // （`OnPreferenceClickListener` → `Preference$d`、`OnPreferenceChangeListener` → `Preference$c`，
         // 证据 `_scratch/jadx-click/sources/androidx/preference/Preference.java:401/406/940/944`），
-        // 老代码按上游名 `Class.forName` 必然 CNFE，而所有安装点都是静默调用 ——
         // 那一轮的日志里**一个字都没有**，只能靠「点了没反应」倒推了好几天。
         // 现在每次挂完点击就把「到底有多少行真的带上了监听器」打出来，一眼可判。
         var clickL = 0

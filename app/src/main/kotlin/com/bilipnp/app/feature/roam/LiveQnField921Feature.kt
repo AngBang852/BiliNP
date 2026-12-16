@@ -8,9 +8,9 @@ import com.bilipnp.app.core.hook.IHookBridge
  * 「默认原画」的最终落点（2026-12-03）：`LiveRoomApiHandler$loadRoomPlayInfo$5` 的 `$qn` 字段。
  *
  * 真机反编译实证（`_scratch/jadx-livepanel/LoadRoomPlayInfo5.java`）：
- * - `LiveRoomApiHandler#loadRoomPlayInfo` 里 `new LiveRoomApiHandler$loadRoomPlayInfo$5(this, 0, ...)`，
+ * `LiveRoomApiHandler#loadRoomPlayInfo` 里 `new LiveRoomApiHandler$loadRoomPlayInfo$5(this, 0, ...)`，
  *   第二个参数就是 qn，**硬编码 0**；
- * - lambda 把它存进 `final /* synthetic */ int $qn`，`invokeSuspend` 里用它构造 `getRoomPlayInfo` 请求。
+ * lambda 把它存进 `final /* synthetic */ int $qn`，`invokeSuspend` 里用它构造 `getRoomPlayInfo` 请求。
  *
  * 所以在 `invokeSuspend` 入口把 `$qn` 改成 10000，请求就带原画档。
  * 字段是 Kotlin 合成 final，ART 上反射写入失败时只记日志、不影响播放。

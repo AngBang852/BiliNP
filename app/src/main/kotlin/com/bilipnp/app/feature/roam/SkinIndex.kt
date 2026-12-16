@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 离线装扮索引（2026-11-08，来自用户提供的 `skin.db`）。
+ * 离线装扮索引。
  *
  * 数据来源：B站装扮库的 SQLite 导出（4073 条，其中 3658 条可用），每条 `data` 是
  * 完整的 `{code,data}` 响应，`data.suit_items.skin[0].properties` 里含**全部颜色字段

@@ -7,19 +7,19 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 菜单项「复制UID时去掉"UID:"前缀」（漫游X `misc/other/patch/UidCopyNoPrefixPatch`）的装钩层。
+ * 菜单项「复制UID时去掉"UID:"前缀」的装钩层。
  *
- * 上游做法是**字节码级**：指纹 `UidCopyFingerprint(strings = ["UID:%s",
+ * 实现方式是**字节码级**：指纹 `UidCopyFingerprint(strings = ["UID:%s",
  * "main.space-total.uid.0.click"])`，在含 `UID:%s` 的 const-string 之后插分支，
  * 开关开启时改用 `"%s"`。LSPosed 侧改不了 const-string（宿主 dex 已编译），
  * 因此改挂在**剪贴板汇聚点**：`android.content.ClipboardManager#setPrimaryClip(ClipData)`，
  * 后置改写 —— 文本精确匹配 `UID:123456` 形态时，替换成纯数字的 ClipData 再 proceed。
  *
  * 纪律：
- * - 只在**整条**文本就是 `UID[:：]数字` 时动手（`matchEntire`），正文里出现「UID:」不动；
- * - label 原样保留，不动宿主给剪贴板写的元信息；
- * - 任何反射/取值失败 = `chain.proceed()` 原样放行，绝不吞掉一次写入；
- * - 与 [CopyGuardFeature] 的剪贴板钩**同方法不同 id**（site 90 vs site 27），
+ * 只在**整条**文本就是 `UID[：]数字` 时动手（`matchEntire`），正文里出现「UID:」不动；
+ * label 原样保留，不动宿主给剪贴板写的元信息；
+ * 任何反射/取值失败 = `chain.proceed()` 原样放行，绝不吞掉一次写入；
+ * 与 [CopyGuardFeature] 的剪贴板钩**同方法不同 id**（site 90 vs site 27），
  *   HookRegistry 不会判重；两条钩各自独立生效。
  */
 internal object UidCopyFeature {

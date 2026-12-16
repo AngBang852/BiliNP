@@ -33,17 +33,11 @@ import com.bilipnp.app.feature.entry.menu.VideoMenu
 /**
  * 宿主内「哔哩NP」模块菜单 —— **只负责分派**，各页内容见 `feature.entry.menu` 包。
  *
- * ## 结构（用户 2026-10-16 第二次定案：以 上游 的菜单为准）
+ * ## 结构
  *
- * 用户指令原话（m00605）：「完全按照哔哩漫游x的菜单结构包括菜单项目名称都按他的来，功能不能少只能多。
- * 另外空降助手哔哩漫游x是通过搜索硬长字出来的，我们直接放在解锁番剧限制下面就行，
- * 其他没有对应的项目放搜索页项目下面。」＋「没有实现的项目也放上去，后面再实现。」
+ * 一级入口与 `feature.entry.menu` 各页一一对应，路由 id 使用各页 `android:key`：
  *
- * 因此本模块的**一级入口 = 上游 根菜单的 `PreferenceScreen` 项，一页对一页**，
- * 路由 id 直接用上游 XML 的 `android:key`（见 [MenuKit] 的 `PAGE_*`），可逐条追溯
- * 到 `上游参考/上游-菜单全清单.txt`：
- *
- * | 一级入口（上游标题） | 上游 XML | 实现 |
+ * | 一级入口 | 路由 id | 实现 |
  * |---|---|---|
  * | 解锁番剧限制 | `unlock_area_limit` | [UnlockMenu] |
  * | 播放器 | `customize_player` | [PlayerMenu] |
@@ -58,26 +52,12 @@ import com.bilipnp.app.feature.entry.menu.VideoMenu
  * | 备份与恢复 | `backup_category` | [BackupMenu] |
  * | 关于 | `about` | [AboutMenu] |
  *
- * 本模块在漫游X 菜单之外保留的条目：
- * 1. 与上游某条目同主题的本模块条目（如字幕字号/颜色、弹幕屏蔽等级、线路与 UPOS 细节）
- *    —— 就地紧跟同主题的上游条目，不甩进独立页。
+ * 额外保留的条目（如字幕字号/颜色、弹幕屏蔽等级、线路与 UPOS 细节）就地紧跟同主题条目。
+ * 尚未实现的条目一律用 [MenuKit.todo] 占位：灰掉 + 摘要前缀「未实现 ·」，不做成可点开关。
+ * 「空降助手」挂在「解锁番剧限制」下面；历史路由 id `PAGE_SPONSOR = "sponsor"` 保留不变。
  *
- * 2026-12-03：「其他」页（`PAGE_OTHER`）随最后一项 `roam.skip_reward_ad`
- * （跳过激励视频广告）一起下线；功能总闸（`feat.*` / `master`）与 `compat.*` 宿主异常兜底
- * **已按用户 m01185 取消 UI 入口**（键仍在 [Prefs] 里，默认一律为开），
- * `compat.*` 四个开关分别搬到视频详情页（[VideoMenu]）与播放器页（[PlayerMenu]）。
- *
- * 上游有、本模块未实现的条目一律用 [MenuKit.todo] 占位：灰掉 + 摘要前缀「未实现 ·」，
- * **不做成可点开关** —— 那正是评审 2.2 记录过的「僵尸开关」形态（点完只写一个没人读的键）。
- *
- * 「空降助手」的位置：上游是搜索「空降」硬长出来的，本模块按用户指令挂在「解锁番剧限制」下面，
- * 见 [RootMenu.addRootNav]。历史路由 id `PAGE_SPONSOR = "sponsor"` 保留不变，
- * [FEATURE_SPONSOR] 仍指向它，旧调用点不受影响。
- *
- * 仍然遵守 2026-10-13 定案里**没有被推翻**的三条：
- * 1. 不显示版本 / 激活状态 / 宿主 / 装钩点 / 日志 —— 诊断放模块 App；
- * 2. **来源模块不能作为菜单项**（「哔哩漫游」「兼容修复」这类名字不许出现在任何一级）；
- * 3. 每个子页的分组都 ≥2 项，没有子项的功能不单独开页。
+ * 菜单不显示版本 / 激活状态 / 宿主 / 装钩点 / 日志；不出现外部项目名称；
+ * 每个子页的分组都 ≥2 项，没有子项的功能不单独开页。
  *
  * 所有写入都走 [com.bilipnp.app.core.config.Prefs.putLocal] —— 写的是**宿主进程内的**
  * SharedPreferences，它同时是冷启动权威源，所以改完即生效，无需任何回推通道。
@@ -89,14 +69,14 @@ internal object ModuleMenu {
 
     /**
      * 填充某一页。
-     *
+ *
      * @param featureId null = 模块主菜单；其余见 [MenuKit] 的 `PAGE_*` 常量。
      * @return true = 全部区块都填充成功。
-     */
+ */
     fun fill(screen: Any, ctx: Context, cl: ClassLoader, featureId: String?): Boolean {
         // ★ 2026-10-23 原生模式（[NativeScreen] 正在收集）：`screen` 是哑对象，
         //   既不是宿主 PreferenceScreen 也不是 Context —— 一切宿主侧的收尾动作
-        //   （setTitle / setOrderingAsAdded / alignToUpstream / dumpOrders）必须跳过，
+        //   （setTitle / setOrderingAsAdded / applyEntrySummaries / dumpOrders）必须跳过，
         //   否则会对哑对象做反射调用（历史上这里把 Context 当 screen 传进来，
         //   触发 `Context.setTitle` 之类的失败并拖慢主线程）。
         val native = com.bilipnp.app.ui.nativeui.NativeScreen.active()
@@ -105,7 +85,7 @@ internal object ModuleMenu {
             // ★ 每页开始前重置全局 order 计数（见 MenuKit.orderSeq：四组共用 0,1,2… 会让行互相穿插）。
             MenuKit.beginPage()
             // ★ 根屏也按「插入顺序」排序：宿主默认按 order 属性排，与宿主自带条目共用数值空间，
-            //   页面重建后顺序会变（用户反馈「上下滑动排序就会变」）。
+            // 页面重建后顺序会变。
             runCatching { MenuKit.setOrderingAsAdded(screen) }
         }
         var allOk = true
@@ -155,7 +135,7 @@ internal object ModuleMenu {
             MenuKit.PAGE_BACKUP -> block(MenuKit.PAGE_BACKUP) { BackupMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_ABOUT -> block(MenuKit.PAGE_ABOUT) { AboutMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_SPONSOR -> block(MenuKit.PAGE_SPONSOR) { SponsorMenu.fill(screen, ctx, cl) }
-            // 空降助手的四个分组子页（2026-12-13 用户：「新建…项目，把对应卡片的项目移进去」）
+            // 空降助手的四个分组子页
             MenuKit.PAGE_SPONSOR_SKIP ->
                 block(MenuKit.PAGE_SPONSOR_SKIP) { SponsorMenu.fillSkip(screen, ctx, cl) }
             MenuKit.PAGE_SPONSOR_CATS ->
@@ -169,7 +149,7 @@ internal object ModuleMenu {
                 block(MenuKit.PAGE_SPONSOR_SERVER) { SponsorServerMenu.fill(screen, ctx, cl) }
             // 「美化」页（2026-11-05：主题 + 启动图，从「杂项」迁入）
             MenuKit.PAGE_BEAUTY -> block(MenuKit.PAGE_BEAUTY) { BeautyMenu.fill(screen, ctx, cl) }
-            // 「美化 → 导入主题 / 历史主题仓库 / 本地装扮库」子页（2026-11-09 用户：点击进子页）
+            // 「美化 → 导入主题 / 历史主题仓库 / 本地装扮库」子页（2026-11-09 点击进子页）
             MenuKit.PAGE_THEME_IMPORT -> block(MenuKit.PAGE_THEME_IMPORT) {
                 BeautySubMenus.importTheme(ctx, cl).forEach { node -> MenuKit.add(screen, node) }
             }
@@ -234,7 +214,7 @@ internal object ModuleMenu {
                 )
             }
             // 2026-12-04：`PAGE_DYN_TYPES` 分派已随动态页过滤下线一起删除（见上）。
-            // 直播间「净化直播间浮窗」勾选子页（2026-10-31：上游是多选集合）
+            // 直播间「净化直播间浮窗」勾选子页（2026-10-31）
             MenuKit.PAGE_LIVE_PURIFY -> block(MenuKit.PAGE_LIVE_PURIFY) {
                 MenuKit.add(
                     screen,
@@ -349,8 +329,8 @@ internal object ModuleMenu {
             }
         }
         if (!native) {
-            // 全页渲染完后统一把摘要对齐到上游 上游（用户 m01075-1：小字按漫游X来）。
-            block("align") { MenuKit.alignToUpstream(screen) }
+            // 全页渲染完后统一应用摘要表。
+            block("align") { MenuKit.applyEntrySummaries(screen) }
             block("orders") { MenuKit.dumpOrders(screen, cl) }
         }
         return allOk

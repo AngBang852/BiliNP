@@ -7,17 +7,17 @@ import java.net.URLDecoder
  * 「报告评论审查结果」的纯判定层（批次20）。
  *
  * 判定依据改为**游客视角**（[GuestCommentChecker]）：
- * - 游客能通过 `/x/v2/reply/detail` 精确查到该 rpid ⇒ 评论通过（所有人可见）；
- * - 连续三次游客明确查不到（code 0 无 root / -404 / 12006）⇒ 评论被屏蔽；
- * - 网络错误、风控 -352/-403 等只算 RETRY，不计入任何一侧的证据，继续复查。
+ * 游客能通过 `/x/v2/reply/detail` 精确查到该 rpid ⇒ 评论通过（所有人可见）；
+ * 连续三次游客明确查不到（code 0 无 root / -404 / 12006）⇒ 评论被屏蔽；
+ * 网络错误、风控 -352/-403 等只算 RETRY，不计入任何一侧的证据，继续复查。
  *
  * 为什么不再用宿主的 `ReplyMoss.replyInfo`：9.21 上它对新评论长期返回默认实例，
  * 无法区分「索引延迟」与「被折叠」，旧实现据此秒报「可能被折叠」属于误报。
  *
  * 7.4.0/9.21 锚点（`_scratch/dxq.py` + 真机日志）：
- * - `KReplyMoss#addReply(KAddReplyReq, Continuation)` 存在；`KAddReplyResp` 构造器可观察回包；
- * - `ReplyInfoReply.getDefaultInstance()` 在 9.21 对新评论不可靠（默认实例 ≠ 被屏蔽）；
- * - 发布路径 `POST /x/v2/reply/add`（classes5/classes15 命中，旧宿主兜底）。
+ * `KReplyMoss#addReply(KAddReplyReq, Continuation)` 存在；`KAddReplyResp` 构造器可观察回包；
+ * `ReplyInfoReply.getDefaultInstance()` 在 9.21 对新评论不可靠（默认实例 ≠ 被屏蔽）；
+ * 发布路径 `POST /x/v2/reply/add`（classes5/classes15 命中，旧宿主兜底）。
  */
 internal object CommentCheckPolicy {
 

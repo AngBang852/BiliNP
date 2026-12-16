@@ -13,11 +13,11 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 搜索页「移除反馈按钮」（2026-12-02 用户新增）。
+ * 搜索页「移除反馈按钮」。
  *
  * 搜索页底部有一个「反馈」胶囊按钮（图标 + 文字），不是固定 id 的原生控件，
  * 因此按**文本 + 父容器**隐藏：pre-draw 时遍历 decorView，找到 `text == "反馈"`
- * 的 TextView，连同它的直接父容器（图标 + 文字的小胶囊）一起 GONE。
+ * TextView，连同它的直接父容器（图标 + 文字的小胶囊）一起 GONE。
  *
  * 只在 `BiliMainSearchActivity` 前台时挂监听；开关关闭时不遍历、不改任何视图。
  */

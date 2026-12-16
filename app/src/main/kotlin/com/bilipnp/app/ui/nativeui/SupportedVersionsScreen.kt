@@ -27,7 +27,7 @@ internal class SupportedVersionsScreen(
     private val page = NativeUi.page(ctx, UiTheme.DOCK_HEIGHT + 40)
     private val scroll: ScrollView = page.first
     private val column: LinearLayout = page.second
-    private val rows = WeKitSettingsRows(ctx)
+    private val rows = SettingsRows(ctx)
     private var closed = false
     private val root = FadeHeaderScaffold(
         ctx,

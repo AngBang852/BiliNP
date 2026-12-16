@@ -110,7 +110,7 @@ class ModuleCore(
 
     fun onPackageLoaded(packageName: String, appInfo: ApplicationInfo, defaultClassLoader: ClassLoader) {
         if (packageName != com.bilipnp.app.zygisk.RuntimeEnv.hostPackage) return
-        // 宿主的插件化框架会重复触发 Application.onCreate（参考实现实测 13 次），
+        // 宿主的插件化框架会重复触发 Application.onCreate（实测最多 13 次），
         // 因此初始化必须幂等。
         if (!initGuard.compareAndSet(false, true)) return
 
@@ -173,7 +173,7 @@ class ModuleCore(
                 .onFailure { Logger.w("lifecycle", "entry-only splash early failed: ${it.javaClass.simpleName}") }
             runCatching { com.bilipnp.app.feature.roam.SplashOverlayFeature.install(xp, cl) }
                 .onFailure { Logger.w("lifecycle", "entry-only splash overlay early failed: ${it.javaClass.simpleName}") }
-            // ★★ 2026-12-06 用户：「现在应用头像挂件没有生效」——**根因**：
+            // **根因**：
             //   `PendantFeature.install()` 只被 `RoamFeature.install()` 调用，而 entry-only
             //   宿主（9.21）根本不跑 RoamFeature.install ⇒ site 151 两条钩子从来没装过，
             //   写进配置的挂件 URL 没有任何代码去读。
@@ -181,14 +181,13 @@ class ModuleCore(
             //   开关在拦截器里逐次现查（此刻 Prefs 还没 init）。
             runCatching { com.bilipnp.app.feature.roam.PendantFeature.install(xp, cl) }
                 .onFailure { Logger.w("lifecycle", "entry-only pendant early failed: ${it.javaClass.simpleName}") }
-            // ★★ 2026-12-07 用户：「空间头图应用还未生效」——同挂件的根因：
+            // 同挂件的根因：
             //   9.21 的空间页是 H5（`LocalAuthorSpaceActivity` + `HiloWebView`），
             //   头图替换走 `HiloClient#shouldInterceptRequest` + `onPageFinished` 注入 JS；
             //   而这条只挂在 `RoamFeature.install()` 里，entry-only 宿主不跑它 ⇒ 从来没装过。
             //   只用 Class.forName + 反射（零 DexKit 依赖），开关在拦截器里现查。
             runCatching { com.bilipnp.app.feature.roam.SpaceHeaderWebHook.install(xp, cl) }
                 .onFailure { Logger.w("lifecycle", "entry-only space header web early failed: ${it.javaClass.simpleName}") }
-            // ★★ 2026-12-11 用户：「评论背景、点赞效果、加载动画、进度条全删除包括代码」——
             //   `CommentBgLocalHook` / `LocalGarbImageHook` / `SvgaLocalHook` / `LocalGarbAssets`
             //   已整体删除；这四项只保留「本地装扮库筛选 + 保存到本地」。
             //   评论区只剩头像挂件还需要联动，单独拆成 `CommentPendantLocalHook`。
@@ -207,7 +206,7 @@ class ModuleCore(
             //   （评论区 Compose 渲染只能按该 URL 精确替换，见 PendantFeature）。
             runCatching { com.bilipnp.app.feature.roam.SpaceJsonFeature.install(xp, cl, forceOn = true) }
                 .onFailure { Logger.w("lifecycle", "entry-only space json early failed: ${it.javaClass.simpleName}") }
-            // ★★★ 2026-12-09 **表情功能整体删除**（用户决定，代码已删）。
+            // ★★★ 2026-12-09 **表情功能整体删除**（代码已删）。
             //   实证链：9.21 私信是纯 Compose ⇒
             //     · `IMInputView` 构造器 / `setImInputViewController` 零触发；
             //     · `EditText` 构造器零记录；
@@ -234,7 +233,6 @@ class ModuleCore(
             runCatching { com.bilipnp.app.feature.roam.BottomBarFeature.installEarly(xp, cl) }
                 .onFailure { Logger.w("lifecycle", "early bottom install failed: ${it.javaClass.simpleName}") }
             // 「点击头像跳转我的页」已删除（功能下线）。
-            // ★ 2026-10-22 用户：「隐藏的项目会先显示再消失」——
             //   「我的」页三个渲染点钩子（样式 / 入口 / 过滤+净化）原来要等 `DexWarmUp.awaitReady`
             //   （实测 +3.2s）之后才装，而页面首帧可能在那之前就用**未过滤**数据渲染过，
             //   之后重绑才滤掉 ⇒ 用户看到闪一下。这三处全靠 `Class.forName` + 反射、**不依赖 DexKit**，
@@ -247,7 +245,7 @@ class ModuleCore(
                 .onFailure { Logger.w("lifecycle", "early mine_v2_purify failed: ${it.javaClass.simpleName}") }
             runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(xp, cl) }
                 .onFailure { Logger.w("lifecycle", "early mine_entry failed: ${it.javaClass.simpleName}") }
-            // ★ 2026-11-08 用户：「启动图/Logo 选本地图片没生效」——真机截图证实冷启动
+            // 真机截图证实冷启动
             //   看到的是 Android 12+ **系统 SplashScreen**（白底+图标，system_server 在
             //   App 代码前绘制），品牌启动页 Activity 不启动，`BrandSplashHelper#j` 无从触发。
             //   SplashOverlayFeature 在 MainActivityV2#onCreate 后盖自绘启动页；
@@ -259,7 +257,7 @@ class ModuleCore(
         }
 
         if (HookRegistry.FEATURE_ADBLOCK in earlyAllowed) {
-            // ★ 2026-11-06 用户：「移除搜索框内文字」首次进首页不生效 → 装晚竞态修复。
+            // 首次进首页不生效 → 装晚竞态修复。
             //   旧路径 registerFeatures 要等 DexWarmUp.awaitReady（真机实测 +0.4~3.2s），
             //   而首页搜索词的**第一轮**下发（gp → eu → du）早于它 ⇒ 首次写入落在未装钩窗口。
             //   HomeSearchTextFeature 只用 Class.forName + getDeclaredMethod、零 DexKit 依赖，
@@ -267,7 +265,7 @@ class ModuleCore(
             //   在拦截器里现查（此刻 Prefs 还没 init，判不了）。
             runCatching { HomeSearchTextFeature.installEarly(xp, cl) }
                 .onFailure { Logger.w("lifecycle", "early home_search_text failed: ${it.javaClass.simpleName}") }
-            // ★ 2026-11-06 用户：「搜索页的搜索框里开始进还有文字，重进就没文字了」→ 两个根因：
+            // 两个根因：
             //   ① 首页胶囊点进搜索页时，宿主把胶囊词模型序列化进路由参数 search_default_word
             //      （BaseMainFrameFragment#mt / HomeFragmentV2#it），BiliMainSearchActivity#o9
             //      在 stardust-search 路由上把它交给 BiliMainSearchDiscoverDataLoader#f 的
@@ -280,7 +278,6 @@ class ModuleCore(
             //   新增 site61：置空 b#f 的 extra 入参，让宿主落入已被清空的 LiveData 分支。
             runCatching { com.bilipnp.app.feature.adblock.SearchPurifyHost.installEarly(xp, cl) }
                 .onFailure { Logger.w("lifecycle", "early search_purify failed: ${it.javaClass.simpleName}") }
-            // ★ 2026-11-06 用户：「杂项里的净化开屏页面好像并没有生效，有时开屏还有广告」
             //   → 根因之一就是**装晚了**：旧路径在 registerFeatures（要等 DexWarmUp.awaitReady，
             //     真机日志实测 +0.4~3.2s），而 7.4.0 的开屏选片在 MainActivityV2/StartupFragmentV2
             //     首帧之前就跑完了（`ad/z.s → Splash$isValid`），冷启动第一次必然漏。
@@ -296,7 +293,7 @@ class ModuleCore(
     /**
      * 基础设施钩子。业务 Hook 全部在它内部、拿到 `Context` 之后才注册。
      *
-     * ★ 2026-10-13 加固（用户反馈"没有看到入口"）：从**一条**入口扩成两条。
+     * ★ 2026-10-13 加固：从**一条**入口扩成两条。
      * 主路径 `Application.onCreate` 有个隐藏前提 —— 宿主的 Application 子类必须
      * `super.onCreate()`；B站用自定义 `TribeAppComponentFactory`，这个前提不能假设。
      * 因此再加一条**框架保证一定被调用**的兜底：
@@ -365,7 +362,7 @@ class ModuleCore(
 
     /**
      * Zygisk 入口专用（2026-12-16）：ZygiskEntry 是在 `Instrumentation.callApplicationOnCreate`
-     * 的钩子里才拿到宿主 CL 并调用 onPackageLoaded 的；此时再挂的
+     * 钩子里才拿到宿主 CL 并调用 onPackageLoaded 的；此时再挂的
      * `callApplicationOnCreate` 兜底钩不会在当前这次调用里执行，而 B 站 Application.onCreate
      * 又不一定调用 super —— 两条入口钩都不触发 ⇒ onHostReady 从不执行 ⇒ 我的页入口/液态底栏
      * 等 onHostReady 才装的功能全丢（但 onPackageLoaded 早装的主题类钩还在）。
@@ -503,7 +500,7 @@ class ModuleCore(
         note("maint")
 
         // ---- 入口先行宿主（9.21.0）：只装入口，不初始化 DexKit、不装任何业务 Hook ----
-        // 用户 2026-11-28：「模块适配新版b站，优先适配入口」——入口先独立成一层，
+        // 入口先独立成一层，
         // 其余功能在后续轮次按 9.21 锚点逐个复核后再放开（HostVersion.entryOnly）。
         if (version.entryOnly) {
             val cl = hostCl
@@ -643,7 +640,7 @@ class ModuleCore(
                         .onFailure { Logger.e("hook", "space fix install failed", it) }
                     runCatching { com.bilipnp.app.feature.roam.SpaceOkRetroHook.install(xp, cl) }
                         .onFailure { Logger.e("hook", "space okretro install failed", it) }
-                    // 2026-12-12：音乐播放器探针已移除（用户决定不做；备份见
+                    // 2026-12-12：音乐播放器探针已移除（不做；备份见
                     // docs/回退/20261212-music-probe/，结论见 docs/2026-12-12_音乐播放器可行性验证.md）。
                     // ★ 2026-11-29 目标：视频详情页剩余项。
                     runCatching { AdblockFeature.install(xp, cl) }
@@ -738,7 +735,7 @@ class ModuleCore(
         // 只有宿主自己（或模块，因为跑在宿主进程里）能拉起。本机又没有 root、`uiautomator dump`
         // 一律 Killed，没人点进设置页就取不到 `wire: rect` 坐标、也就没法自己驱动点击复验。
         //
-        // 历史与用户报告（m00320「还是自动跳模块菜单」）：早期没有开关时靠
+        // 历史与）：早期没有开关时靠
         // `files/bilipnp/autoopen` 标志文件 + `adb shell touch` 触发。真机上那个文件一旦
         // touch 过就一直躺着，于是「开关明明是关的，每次启动照样自动跳」。
         // 现在标志文件**不再是触发源**，只做一次性清理。
@@ -752,7 +749,6 @@ class ModuleCore(
                     Logger.w("entry", "legacy autoopen marker delete failed: ${it.javaClass.simpleName}")
                 }
         }
-        // ★ 2026-11-05 用户：「启动哔哩哔哩时自动打开模块菜单…删掉」
         //   菜单入口删了，这条**运行时触发器一并退休** —— 否则旧配置里是 true 的机器
         //   会永远自动跳菜单、而且再没有地方能关掉它。
         //   键 `maint.auto_open_menu` 保留（备份/还原不炸），值不再被读取。
@@ -766,7 +762,7 @@ class ModuleCore(
     // ---- 工具 ----------------------------------------------------------------
 
     /**
-     * 核心锚点缺失时的提示（2026-12-13 用户定案：「装 + 提示」）。
+     * 核心锚点缺失时的提示。
      *
      * 不阻断装钩 —— 拦掉整个 feature 的代价比「部分功能失效」更大，
      * 而且用户能自己决定要不要降级宿主。只在主进程弹一次，其余进程只留日志。
@@ -798,7 +794,7 @@ class ModuleCore(
                 master = Prefs.bool(Prefs.K_MASTER),
                 enabled = RunInfo.enabledLabels(
                     adblock = Prefs.bool(Prefs.K_FEAT_ADBLOCK),
-                    // 2026-10-30 用户「删掉不需要总闸」：画质只看模块总开关，不再有单独的功能闸。
+                    // 画质只看模块总开关，不再有单独的功能闸。
                     quality = Prefs.bool(Prefs.K_MASTER),
                     sponsor = Prefs.bool(Prefs.K_FEAT_SPONSOR),
                     compat = Prefs.bool(Prefs.K_FEAT_COMPAT),
@@ -819,7 +815,7 @@ class ModuleCore(
     }.getOrDefault(-1L to "")
 
     /**
-     * 崩溃兜底：把未捕获异常写进 `crash.log`（2026-10-29 用户：日志页分成运行日志 / 崩溃日志）。
+     * 崩溃兜底：把未捕获异常写进 `crash.log`（2026-10-29 日志页分成运行日志 / 崩溃日志）。
      *
      * 纪律：
      * - **链式转交**：先写自己的文件，再把异常交回原 handler —— 绝不吞掉宿主崩溃

@@ -13,7 +13,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 我的页「设置图标」切换页面时缩放一下的修复（2026-12-02 用户反馈）。
+ * 我的页「设置图标」切换页面时缩放一下的修复（2026-12-02 ）。
  *
  * 现象：从其它底栏页切到「我的」时，右上角 `mine_day_night_setting`
  * （`MultipleThemeImageView`）会先缩小再弹回 1.0 —— 宿主自己的入场/主题切换缩放动画。

@@ -9,8 +9,8 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * 双通道日志（技术方案 §3.4）。
  *
- * 来源事故：参考实现把诊断日志写到**公共可写目录**（`/sdcard/Download/...`），
- * `evidence.txt` 涨到 **277 MB 明文**，内含昵称/文案/photoId，任何持存储权限的
+ * 安全约束：诊断日志不得写到**公共可写目录**（`/sdcard/Download/...`），
+ * 否则明文日志会持续膨胀，内含昵称/文案/photoId，任何持存储权限的
  * 应用都能读走。因此本模块从第一行代码就定死：
  *
  * - **明文通道**：仅允许"可证明非敏感"的内容 —— 类名 / 方法名 / 布尔状态 / 枚举。
@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - **大小上限 + 轮转**：防止无上限追加。
  *
  * 禁止 `Runtime.exec("logcat", "-T", "100", "-f", <path>)` 这类外部落盘
- * （BiliRoaming `XposedInit.java:47` 即此模式，属反面教材）。
+ * （这类写法会把敏感日志暴露在公共目录）。
  */
 object Logger {
 
@@ -96,7 +96,7 @@ object Logger {
     fun currentFile(): File? = logDir?.let { File(it, "bilipnp.log") }
 
     /**
-     * 崩溃日志文件（2026-10-29 用户：「日志页分成两项运行日志和崩溃日志」）。
+     * 崩溃日志文件。
      *
      * 与运行日志分开落盘：崩溃时进程可能已经半死，写同一份文件会与异步写线程抢锁，
      * 甚至只写进半行；独立文件 + 同步 append 能保证栈信息完整。
@@ -152,7 +152,7 @@ object Logger {
             // 密文通道：不落原文，只落可核对的指纹 + 长度，便于定位"哪条被降级"。
             "$tag: <redacted len=${msg.length} sha=${fingerprint(msg)}>"
         }
-        // ★ 2026-10-29 参照 WeKit 的日志页（用户：「他的日志显示就很直观」）重排行格式：
+        // ★ 2026-10-29 重排日志行格式，便于日志页按四段解析成卡片：
         //     `2026-10-29 14:30:22.123 E/BiliNP lifecycle: msg`
         //      └─ 日期 ──────┘ └时间+毫秒┘ │ └模块┘ └调用方tag┘
         //                                 └ 级别单字母 V/D/I/W/E/A
@@ -199,7 +199,7 @@ object Logger {
      * `bvid=BV1xx411c7mD`、`cid=12345`、`url=https://…/space/123456/` 都既没有
      * 15 位连续数字、也不是 32 位 hex、更不含凭据关键词，于是原文落盘。
      * 这直接推翻了 `SponsorClient` 里「只发哈希前缀、服务端无法反推看什么视频」
-     * 的设计声明 —— 请求确实只发了前缀，但**本地日志把完整 bvid 写下来了**。
+     * 设计声明 —— 请求确实只发了前缀，但**本地日志把完整 bvid 写下来了**。
      * 现在这些字段一律整条降级。
      *
      * 可见性从 private 放宽到 internal 只为让单测能钉住这条策略（`LoggerRedactionTest`）。
@@ -226,7 +226,7 @@ object Logger {
      * 事故背景：原实现是 **调用线程同步 `appendText`**，而这个日志的调用点大量在**主线程**
      * （`wire: rect` 每页 20+ 行、`wire: child attached -> rewire` 每挂一个 child 一行、
      * `listener method:` 每个开关行一行 —— 真机实测一页菜单开屏就得写 100~200 行）。
-     * 现象就是用户反馈的「反应流畅度不太行」「页面切换没有动画感」：主线程被文件 I/O
+     * 现象就是的「反应流畅度不太行」「页面切换没有动画感」：主线程被文件 I/O
      * （每行一次 `open/write/close` + 一次 `stat` 取 length）拖住，掉帧到动画都看不见。
      *
      * 现在：主线程只做 `queue.offer`（O(1)，无锁），单条后台线程攒批（最多 200 行一次写盘）。
@@ -245,7 +245,6 @@ object Logger {
     val dropped: Long get() = droppedCount.get()
 
     private fun enqueue(key: String, line: String) {
-        // ★ 2026-10-29 用户：「日志页很卡，日志是不是写的太频繁了？或者说有些日志根本就没必要写？」
         //
         // 实测（真机 2079 行）：**1132 行（54%）是同一句** `webui: pref changed from web ui`；
         // 另外「我的」页每次绑定都会刷十几行 `mine_hide section header GONE: [...]` 之类的

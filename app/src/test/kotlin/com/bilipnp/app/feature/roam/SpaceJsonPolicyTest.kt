@@ -12,7 +12,6 @@ import org.junit.Test
  * 「用户空间页 okhttp JSON 面」一项的纯逻辑单测（批次17）：
  * 「允许查看拉黑你的UP主空间」。
  *
- * 上游落点：`patches/okhttp/hooks/Space.kt` 的黑名单分支
  * （`optJSONObject("data")?.remove("hidden_attribute")`）。
  *
  * 宿主锚点（dxq.py，2026-10-17，18 个 classes*.dex）：
@@ -83,7 +82,6 @@ class SpaceJsonPolicyTest {
 
     @Test
     fun `hidden attribute removal works for object and array shapes`() {
-        // 上游不关心该字段的值形态：只要在 data 里就去掉
         val obj = SpaceJsonPolicy.rewrite("""{"data":{"hidden_attribute":{"why":"黑名单"}}}""", ignoreBlacklist = true)
         assertNotNull(obj)
         requireNotNull(obj)
@@ -94,7 +92,6 @@ class SpaceJsonPolicyTest {
         requireNotNull(arr)
         assertFalse(arr, arr.contains(SpaceJsonPolicy.FIELD_HIDDEN))
 
-        // 顶层有 hidden_attribute 而 data 里没有：不碰（上游只动 data）
         assertNull(SpaceJsonPolicy.rewrite("""{"data":{"mid":1},"hidden_attribute":1}"""))
     }
 

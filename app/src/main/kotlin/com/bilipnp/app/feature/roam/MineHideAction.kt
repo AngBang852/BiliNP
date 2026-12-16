@@ -12,9 +12,9 @@ import com.bilipnp.app.core.util.dialogThemeOf
 import com.bilipnp.app.feature.adblock.JsonHookFeature
 
 /**
- * 「我的页 → 需要隐藏的项目」的动作层（上游 `CustomizeDrawerFragment` + `CheckBoxGroupPreference`）。
+ * 「我的页 → 需要隐藏的项目」的动作层（ `CustomizeDrawerFragment` + `CheckBoxGroupPreference`）。
  *
- * ## 上游语义（`_biliNP_rev\repos\上游`，逐字）
+ * ## 实现语义
  *
  * `JSONPatch.customizeMine(AccountMine)` 每解析一次就把可配置项收集进 `drawerItems`：
  * ```
@@ -27,10 +27,10 @@ import com.bilipnp.app.feature.adblock.JsonHookFeature
  *
  * ## 本模块口径
  *
- * 值域统一走**标题**（[Prefs.K_ROAM_MINE_HIDE]，换行分隔）而不是上游的 id：
+ * 值域统一走**标题**（[Prefs.K_ROAM_MINE_HIDE]，换行分隔）而不是的 id：
  * 7.4.0 的 `MenuGroup$Item.id` 是服务端下发的数字串，跨版本/跨账号会变，标题反而稳定
  * （`applyMineHide` 就是按标题匹配的，见 `JsonHookFeature`）。
- * 候选列表来自 [JsonHookFeature.lastMineEntries] —— 与上游同一个收集点，只是改成
+ * 候选列表来自 [JsonHookFeature.lastMineEntries] —— 与同一个收集点，只是改成
  * 「打开过「我的」页之后才有候选」。
  */
 internal object MineHideAction {
@@ -48,20 +48,20 @@ internal object MineHideAction {
 
     const val MSG_SAVE_FAILED = "保存失败：该键未开放或配置过长"
 
-    /** 对话框里最多列多少条（超出的截断并提示；上游不截断，但我们的键有长度上限）。 */
+    /** 对话框里最多列多少条（超出的截断并提示；不截断，但我们的键有长度上限）。 */
     const val MAX_ROWS = 64
 
     /**
      * 候选条目 → 去重后的标题列表（保持宿主顺序）。
      *
-     * 上游把「分区 / 项目 / 按钮」三类混在一个列表里，靠前缀区分（`【标题项目】` / `按钮：`）。
-     * 这里保留同样的三类，但**列表只显示标题本身**（用户 2026-10-21：「隐藏的项目后面括号和括号里的
+     * 把「分区 / 项目 / 按钮」三类混在一个列表里，靠前缀区分（`【标题项目】` / `按钮：`）。
+     * 这里保留同样的三类，但**列表只显示标题本身**（-21：「隐藏的项目后面括号和括号里的
  * 项目、分区这些不需要显示」），kind 只用于内部去重与可逆性标记。
      */
     /**
      * 候选条目 = 当前数据快照 ∪ 已隐藏的标题。
      *
-     * ★ 2026-10-21 真机反馈（用户：「勾选后重启，需要隐藏的项目里只剩没勾选的，之前勾选的不见了，
+     * ★ 2026-10-21 真机反馈（「勾选后重启，需要隐藏的项目里只剩没勾选的，之前勾选的不见了，
      *   想取消勾选还取消不了」）：隐藏是**从数据里把条目删掉**，条目一删就不在快照里，
      *   于是对话框再也列不出来 ⇒ 永远取消不了。所以必须把「已隐藏的标题」并回来
      *   （它们不在快照里时以 kind = [KIND_HIDDEN] 标记），这样勾选态可逆。
@@ -108,7 +108,7 @@ internal object MineHideAction {
      * 弹多选对话框。
      *
      * 没有候选（用户还没打开过「我的」页）时只 toast 一句，不弹空框 —— 空框会让用户
-     * 以为功能坏了（上游在这种情况弹的是「从我的页面进入」提示）。
+     * 以为功能坏了（在这种情况弹的是「从我的页面进入」提示）。
      */
     fun prompt(ctx: Context, onResult: (String) -> Unit) {
         Handler(Looper.getMainLooper()).post {

@@ -77,7 +77,7 @@ internal class SyncProgressView(ctx: Context) : View(ctx) {
         val c = context
         barColor = when {
             progressTint != 0 -> progressTint
-            done -> XmarkTheme.ok(c)
+            done -> UiTokens.ok(c)
             paused -> AMBER
             else -> UiTheme.primary(c)
         }

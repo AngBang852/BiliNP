@@ -35,7 +35,7 @@ internal object HostLiquidDockFeature {
 
     internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (armed) return
-        // ★★ 2026-12-14 真机定案（这是本轮最贵的一课）：
+        // ★★ 2026-12-14 真机结论（这是本轮最贵的一课）：
         //   这个 feature 的钩子面**比它自己看起来大得多** ——
         //     ① `androidx.compose.foundation.BackgroundKt.background-bw27NRU$default`
         //        是 Compose 的**通用背景修饰符**，全 app 每个 Composable 背景每帧都会
@@ -84,7 +84,6 @@ internal object HostLiquidDockFeature {
                 args[1] = 0L // Compose Color.Transparent in sRGB
                 chain.proceed(args)
             }
-            // ★ 2026-12-06 用户：「主题应用后底栏冲突，把原来设置的液态底栏顶掉了」。
             //   根因：宿主有**两套** HomeBottomTabContainer ——
             //   默认 `slp0` 与主题 `h0q0`，各自行 lambda 是 `llp0` / `d0q0`。
             //   真机日志（06:06 启动）实证：钩行 lambda 的 `invoke` **一次都没触发**

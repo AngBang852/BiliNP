@@ -3,9 +3,9 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 
 /**
- * 「需要屏蔽的元素」候选表（2026-10-31：用户要求改成子页勾选）。
+ * 「需要屏蔽的元素」候选表（2026-10-31：改成子页勾选）。
  *
- * 候选取自上游 `arrays.xml` 的 `biliroaming_space_entries` / `biliroaming_space_values`
+ * 候选取自 `arrays.xml` 的  /
  * （25 项，逐字对齐，**不要凭感觉改名**：`values` 是 `BiliSpace` 的字段名，
  * `JsonHookFeature.purifySpace` 直接 `setField(space, key, null)`）。
  *
@@ -16,7 +16,7 @@ internal object SpaceHidePolicy {
 
     internal const val KEY = Prefs.K_ADBLOCK_SPACE_KEYS
 
-    /** 中文名 → `BiliSpace` 字段名（顺序 = 上游数组顺序）。 */
+    /** 中文名 → `BiliSpace` 字段名（顺序 = 数组顺序）。 */
     internal val TYPES: List<Pair<String, String>> = listOf(
         "分页：主页" to "tab.home",
         "分页：动态" to "tab.dynamic",

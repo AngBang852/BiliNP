@@ -7,11 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * [BangumiAdsPage] 的纯逻辑单测 —— 逐条对照上游 `patches/okhttp/hooks/BangumiMaterial.kt`（35 行）。
- *
- * 上游可再读：`上游参考源码\integrations\app\src\main\java\app\revanced\bilibili\patches\okhttp\hooks\BangumiMaterial.kt`
- */
+/** [BangumiAdsPage] 的纯逻辑单测。 */
 class BangumiAdsPageTest {
 
     @Test
@@ -39,7 +35,6 @@ class BangumiAdsPageTest {
 
     @Test
     fun `path fragment really covers both upstream branches`() {
-        // 上游是 (contains(A) || contains(B))，本模块只留 A —— 必须断言 B 是 A 的超串，
         // 否则将来改 PATH_FRAGMENT 会静默丢掉 receive-activity 分支。
         assertTrue("/pgc/activity/deliver/material/receive-activity".contains(BangumiAdsPage.PATH_FRAGMENT))
     }

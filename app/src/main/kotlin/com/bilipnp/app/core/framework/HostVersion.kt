@@ -3,7 +3,6 @@ package com.bilipnp.app.core.framework
 /**
  * 宿主版本闸门。
  *
- * 语义对齐 上游 的 `HostVersion.resolve(versionCode, versionName)`：
  * **versionCode 与 versionName 必须同时相等**才算支持。只比对一个会让
  * 「同 versionCode 但被改过 versionName 的重打包宿主」混进来。
  *
@@ -12,7 +11,6 @@ package com.bilipnp.app.core.framework
  *
  * ## 2026-12-13：只适配 9.21.0
  *
- * 用户定案「只适配当前版本，以前适配版本全部下线」：
  * - 7.4.0 / 9.18.0 / 9.20.0 的枚举已删除（源码见 `docs/回退/20261213-只适配9.21/`）。
  * - 旧版本宿主不再放行；`resolve` 返回 [UNSUPPORTED]，日志里能看出宿主版本号，
  *   便于排查「为什么功能没装」。

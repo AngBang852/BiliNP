@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 搜索页两个独立开关的纯逻辑（2026-12-02 用户重排）：
+ * 搜索页两个独立开关的纯逻辑：
  *
  * - 「移除bilibili热搜榜单」→ 清空 `/x/v2/search/square` 里 `type=="trending"` 区块的 `list`；
  * - 「移除搜索发现」→ 清空 `type=="recommend"` 区块的 `list`，并把

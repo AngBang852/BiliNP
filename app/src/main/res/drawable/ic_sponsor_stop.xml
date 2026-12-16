@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 空降助手：结束标记（方块）。取自上游 public/icons/PlayerStopIconSponsorBlocker.svg（GPL-3.0，仅作图标素材）。
+<!-- 空降助手：结束标记（方块）。图标素材（GPL-3.0）。
      原 viewBox 是 `4 4 80 80`（带偏移），VectorDrawable 不支持，用 group translate 补回 -4,-4。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"

@@ -85,7 +85,6 @@ internal object SplashAdPaths {
 
     // ---- 站点号（adblock 号段，接在 site47-54 之后） -------------------------
 
-    /** 路径①：沿用上游 site0（`Splash#isValid`），不重新编号。 */
     const val SITE_SPLASH_VALID = 0
 
     /** 路径②：实时开屏策略。 */

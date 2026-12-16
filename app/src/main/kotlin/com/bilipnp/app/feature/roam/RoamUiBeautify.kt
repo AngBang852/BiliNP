@@ -7,22 +7,22 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 批次5 · 界面美化（哔哩漫游 D 区首批，2026-10-14）。
+ * 批次5 · 界面美化。
  *
  * 锚点经 7.4.0 全 18 dex dump 实测（见阶段记录）：
- * - site16 关闭青少年模式弹窗：`com.bilibili.teenagersmode.ui.TeenagersModeDialogActivity`
- *   （c2 dex const-class 实测）onCreate(Bundle) after → finish()（漫游 Fe(15) 同义）。
- * - site17 全局 Dialog 背景模糊：`android.app.Dialog.onStart`（框架锚，必在位），
+ * site16 关闭青少年模式弹窗：`com.bilibili.teenagersmode.ui.TeenagersModeDialogActivity`
+ *   （c2 dex const-class 实测）onCreate(Bundle) after → finish()。
+ * site17 全局 Dialog 背景模糊：`android.app.Dialog.onStart`（框架锚，必在位），
  *   Android 12+ 时 blurBehindRadius=50 + setBackgroundBlurRadius(50) + DIM/BLUR flags
- *   + 附着态联动 dim（漫游 C0308o0(6)/Sj 同义）。
+ *   + 附着态联动 dim。
  *
- * ★ 2026-12-03 用户定案删除 site18（原生音乐通知样式）与 site19（净化分享链接 /
+ * ★ 2026-12-03 删除 site18（原生音乐通知样式）与 site19（净化分享链接 /
  *   去你大爷的小程序）：菜单行、配置键、锚点常量与全部纯逻辑一并移除，本文件只剩
  *   青少年弹窗与 Dialog 模糊两项。
  *
  * MISSED（7.4.0 无锚，如实登记）：启动图族（SplashInfo/getMode、brand_splash/
  * splash_container id 全 0 命中）、强制旧版直播间（live_new_room_setting/is_room_feed
- * 串全 0 命中）、显示AV号（上游实现类待定位）。
+ * 串全 0 命中）、显示AV号（实现类待定位）。
  *
  * 纪律：所有开关关 = 零动作 proceed；反射失败回退原行为（宁漏勿误杀）；PROTECTIVE。
  */
@@ -31,10 +31,10 @@ internal object RoamUiBeautify {
     private const val F = HookRegistry.FEATURE_ROAM
     private const val TAG = "roam"
 
-    // ---- 锚点常量（7.4.0 实测，测试守护） ------------------------------------
+    // 锚点常量（7.4.0 实测，测试守护） ------------------------------------
     internal const val TEENAGERS_DIALOG_ACTIVITY =
         "com.bilibili.teenagersmode.ui.TeenagersModeDialogActivity"
-    /** ★ 2026-11-22：真正决定弹不弹的门控类（上游 TeenagerModePatch 同源）。 */
+    /** ★ 2026-11-22：真正决定弹不弹的门控类（ TeenagerModePatch 同源）。 */
     /**
      * 弹窗门控类。
      *
@@ -58,14 +58,13 @@ internal object RoamUiBeautify {
         registerLiveFeedMissed()        // 强制旧版直播间 MISSED 登记
     }
 
-    // ---------------------------------------------------------------- site16
+    // site16
 
     private fun installTeenagersDialog(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.teenagers_dialog(teenagersmode.l.Z)"
         var armed = 0
-        // ★ 2026-11-22 用户：「杂项里的禁止青少年弹窗未生效」。
         //   真正决定弹不弹的是 `com.bilibili.teenagersmode.l.Z(Context):Boolean`
-        //   （上游 `TeenagerModePatch` 同源锚点，它靠
+        //   （ `TeenagerModePatch` 同源锚点，它靠
         //   `restrictedmode.teenagers_alert_api_config` + `teenagers_mode_show_dialog_interval`
         //   两个字符串定位，7.4.0 实测就是 `l.Z`）。
         //   原实现 hook 的是 Dialog Activity 的 onCreate 再 finish() —— 弹窗已经创建、甚至已可见，
@@ -155,9 +154,9 @@ internal object RoamUiBeautify {
         )
     }
 
-    // ---------------------------------------------------------------- site17
+    // site17
 
-    /** dim 联动：视图附着时 0.1，分离恢复 0.6（漫游 Sj 同义）。 */
+    /** dim 联动：视图附着时 0.1，分离恢复 0.6。 */
     internal fun dimAmountFor(attached: Boolean): Float = if (attached) 0.1f else 0.6f
 
     private fun installDialogBlur(xp: IHookBridge) {
@@ -198,14 +197,14 @@ internal object RoamUiBeautify {
         )
     }
 
-    // ---------------------------------------------------------------- MISSED
+    // MISSED
 
     private fun registerSplashMissed() {
         HookRegistry.register(
             F, 20, "roam.splash.custom(full/auto_dark/logo)", false, false,
             reason = "7.4.0 anchors absent: SplashInfo/getMode class, brand_splash/" +
                 "splash_container/brand_logo ids all 0-hit across 18 dex dumps; " +
-                "upstream custom_splash faces need 7.4.x-specific splash structure",
+                "custom_splash faces need 7.4.x-specific splash structure",
         )
     }
 
@@ -213,7 +212,7 @@ internal object RoamUiBeautify {
         HookRegistry.register(
             F, 21, "roam.live.revert_feed", false, false,
             reason = "7.4.0 anchors absent: 'live_new_room_setting'/'is_room_feed' " +
-                "strings 0-hit across all dumps; upstream getLocalValue face has no target",
+                "strings 0-hit across all dumps; getLocalValue face has no target",
         )
     }
 }

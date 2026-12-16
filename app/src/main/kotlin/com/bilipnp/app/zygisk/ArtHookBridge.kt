@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * ## 2026-12-14 第二轮精简（见 docs/技术-Zygisk模式交接文档.md §4）
  *
- * 用户实测「修复 8 个业务热点后仍然比 LSPosed 卡」⇒ 剩下的开销只可能在**每次
+ * 实测修复 8 个业务热点后仍然比 LSPosed 卡 ⇒ 剩下的开销只可能在**每次
  * hook 调用的固定成本**上。这一版把固定成本里能砍的都砍掉，并且把测量口径改成
  * **窗口增量**（原来的 `hits/nanos` 是进程启动以来的累计值，看不出"每秒多少钱"，
  * 一度把 `dispatchTouchEvent 315 次 / 4002ms` 读成"每次 12.7ms"，其实那是整段
@@ -294,7 +294,7 @@ object ArtHookBridge {
         internal fun lastHostThrowable(): Throwable? = lastHost
 
         private fun awaitBackup(): Method {
-            // ART 可能在 nativeHookMethod 返回之前就调用替换方法（WeKit 记录的真实竞态）。
+            // ART 可能在 nativeHookMethod 返回之前就调用替换方法（真实竞态）。
             if (!installedLatch.await(5, TimeUnit.SECONDS)) {
                 throw IllegalStateException("backup method not ready for $member")
             }

@@ -71,7 +71,6 @@ internal object SpaceHeaderWebHook {
     /**
      * 当前打开的**是不是自己的空间**。
      *
-     * 用户 2026-12-07：「替换是替换自己的，又不是替换别人的」——
      * 由 `LocalAuthorSpaceActivity#onCreate` 里的 `mid` extra 与 [SelfMid] 比对得出。
      */
     @Volatile
@@ -100,7 +99,7 @@ internal object SpaceHeaderWebHook {
         //   改挂**框架基类** —— `WebView.loadUrl` / `WebViewClient` 一定会被调到。
         installBaseWebHooks(xp, cl)
 
-        // ---- 1) 请求拦截：哨兵 URL -> 本地字节 ----
+        // 1) 请求拦截：哨兵 URL -> 本地字节 ----
         val interceptOk = runCatching {
             val m = cls.getDeclaredMethod(
                 "shouldInterceptRequest",
@@ -127,7 +126,7 @@ internal object SpaceHeaderWebHook {
             if (interceptOk) "armed on $HILO_CLIENT#shouldInterceptRequest" else "hook() failed",
         )
 
-        // ---- 2) JS 注入：页面加载后换头图 ----
+        // 2) JS 注入：页面加载后换头图 ----
         val jsOk = runCatching {
             val m = cls.getDeclaredMethod(
                 "onPageFinished",
@@ -399,7 +398,7 @@ internal object SpaceHeaderWebHook {
                     )
                     if (web != null && isSpacePage(url)) {
                         val h = android.os.Handler(android.os.Looper.getMainLooper())
-                        // ★★ 2026-12-07 用户：「关闭装扮名称编号后，进空间页皮肤按钮
+                        // ★★ 2026-12-07 「关闭装扮名称编号后，进空间页皮肤按钮
                         //   还是会先显示再才消失」——**根因**：隐藏是在页面渲染完之后
                         //   由 JS 补的，所以必然先看到一帧。
                         //   修法：`onPageStarted` 立刻注入一条**极简 CSS**（只藏那一块），
@@ -452,12 +451,12 @@ internal object SpaceHeaderWebHook {
                     val url = runCatching { req?.url?.toString() }.getOrNull()
                     logIntercept(url)
 
-                    // ---- 1) 哨兵 URL：回本地文件字节 ----
+                    // 1) 哨兵 URL：回本地文件字节 ----
                     val web = chain.getArg(0) as? WebView
                     val resp = localResponse(url, web?.context)
                     if (resp != null) return@intercept resp
 
-                    // ---- 2) 空间接口的改写由 okhttp 侧完成 ----
+                    // 2) 空间接口的改写由 okhttp 侧完成 ----
                     //   真机实证（2026-12-07）：H5 页面的 `/x/v2/space` 也走宿主 okhttp，
                     //   `SpaceJsonPolicy.rewrite` 里 `SpaceCoverOverride.applyForWeb`
                     //   已把头图 URL 换成哨兵 —— 这里不需要再代理请求
@@ -480,7 +479,6 @@ internal object SpaceHeaderWebHook {
     /**
      * **极早隐藏**「装扮名称 + 编号 + T 恤按钮」那一块。
      *
-     * 用户 2026-12-07：「关闭装扮名称编号后，进空间页皮肤按钮还是会先显示再才消失」。
      * 隐藏是 JS 在渲染后补的，必然先看到一帧。这里在 `onPageStarted` 起就反复注入
      * 一条**只做隐藏**的 CSS（不做别的），抢在首帧之前生效。
      *
@@ -506,7 +504,7 @@ internal object SpaceHeaderWebHook {
     /** 注入脚本（静/动图由 [SpaceCoverOverride.localMotionFile] 决定）。 */
     private fun inject(web: WebView) {
         // ★ 开关关掉就**撤销**注入：撤掉几何修正样式、移除动图覆盖层、
-        //   让页面回到官方渲染（用户：「我开关关了怎么还替换头图呢？」）。
+        //   让页面回到官方渲染。
         val on = com.bilipnp.app.core.config.Prefs.bool(SpaceCoverOverride.K_ON) &&
             com.bilipnp.app.core.config.Prefs.bool(SpaceCoverOverride.K_PAGE_ON)
         if (!on) {
@@ -666,8 +664,8 @@ internal object SpaceHeaderWebHook {
      * 是旧快照，`localFile()` 在那里恒为 null，表现就是「头图变空白」。
      * 所以这里**直接按固定文件名**在宿主外部目录里找（同一 uid，可读）。
      *
-     * - [SENTINEL_IMAGE] → `space/space_bg.img`（静图/动图 WebP/GIF），MIME 按魔数判；
-     * - [SENTINEL_MOTION] → `space/space_bg.motion.mp4`，`video/mp4`。
+     * [SENTINEL_IMAGE] → `space/space_bg.img`（静图/动图 WebP/GIF），MIME 按魔数判；
+     * [SENTINEL_MOTION] → `space/space_bg.motion.mp4`，`video/mp4`。
      */
     private fun localResponse(url: String?, ctx: android.content.Context?): WebResourceResponse? {
         if (url == null) return null
@@ -675,7 +673,7 @@ internal object SpaceHeaderWebHook {
         // ★★ 这里**不能**按开关拦截！
         //   开关控制的是「要不要改写 JSON」，不是「要不要响应哨兵请求」。
         //   页面/图片加载器会**缓存**上一次改写后的哨兵 URL；关掉开关后它仍会来请求，
-        //   此时若返回 null（= 走网络）就会 404 → 头图加载失败（用户 2026-12-07 实测）。
+        //   此时若返回 null（= 走网络）就会 404 → 头图加载失败（-07 实测）。
         //   所以只要收到哨兵请求就照常给字节，本地文件不在时再自然回落。
         // ★★ 不能用完整 URL 相等判断！真机实证（2026-12-07）：
         //   页面/图片加载器会做两件事 ——
@@ -719,7 +717,7 @@ internal object SpaceHeaderWebHook {
                 )
             }.getOrNull()
         }
-        // ★★ 开关关掉时**代理官方原图**（2026-12-07 用户：「关掉后头图加载失败」）：
+        // ★★ 开关关掉时**代理官方原图**：
         //   页面缓存着哨兵 URL 还会来请求，返回 null 会 404、返回本地字节又还是本地图。
         //   正确做法是拿当初被替换掉的官方 URL 去取字节返回，页面就恢复官方头图。
         val on = com.bilipnp.app.core.config.Prefs.bool(SpaceCoverOverride.K_ON) &&
@@ -782,18 +780,17 @@ internal object SpaceHeaderWebHook {
     /**
      * 注入脚本（幂等）。
      *
-     * - 抓 `XMLHttpRequest` / `fetch` 的空间接口响应，取头图 URL；
-     * - 找不到就退化为「页面顶部面积最大的 `/bfs/` 背景图」；
-     * - 静图：把命中 URL 的 `background-image` / `<img src>` 换成 [SENTINEL_IMAGE]；
-     * - 动图：在头图元素里插一个 `<video>`，`src` = [SENTINEL_MOTION]；
-     * - `MutationObserver` + 定时器持续兜底（H5 是异步渲染）。
+     * 抓 `XMLHttpRequest` / `fetch` 的空间接口响应，取头图 URL；
+     * 找不到就退化为「页面顶部面积最大的 `/bfs/` 背景图」；
+     * 静图：把命中 URL 的 `background-image` / `<img src>` 换成 [SENTINEL_IMAGE]；
+     * 动图：在头图元素里插一个 `<video>`，`src` = [SENTINEL_MOTION]；
+     * `MutationObserver` + 定时器持续兜底（H5 是异步渲染）。
      */
     private fun buildJs(motion: Boolean, nameOff: Boolean = false, pendantOn: Boolean = false): String {
         val img = SENTINEL_IMAGE
         val mov = SENTINEL_MOTION
         // ★ 2026-12-07：把「自己的 mid」传进脚本 —— 只有空间接口返回的 data.mid
         //   等于它，才认定这是自己的空间并替换。别人的空间一律不动
-        //   （用户：「替换是替换自己的，又不是替换别人的」）。
         val selfMid = SelfMid.get()
         return """
 (function(){
@@ -887,11 +884,11 @@ try{
    fixGeometry();
  }
  /**
-  * 几何修正已**整体移除**（2026-12-07 用户：
+  * 几何修正已**整体移除**（2026-12-07
   * 「把那个图片从顶部开始显示删了吧，我看官方原来也不是从顶部开始的，按官方的来」）。
   *
   * 之前这里强写 `object-position:50% 0%` 并补偿容器 `transform` 的 Y 平移，
-  * 把图片顶到窗口顶部。用户确认官方**不是**顶部对齐，所以现在完全不干预几何 ——
+  * 把图片顶到窗口顶部。官方**不是**顶部对齐，所以现在完全不干预几何 ——
   * 容器高度、`top`、`transform`、`object-position` 全部保持宿主原值。
   *
   * 只保留「清理历史注入」：老版本可能已往页面注入过 `bilinp-space-fix` 样式，
@@ -911,7 +908,7 @@ try{
   *   这里直接定位 `.header-garb__content` 里的 `<img>`，在它上面盖一层 video。
   *
   * ★ 几何按官方：`object-fit:cover` + `object-position:50% 50%`（与官方 `<img>`
-  *   完全一致），不做顶部对齐 —— 用户 2026-12-07 明确「按官方的来」。
+  *   完全一致），不做顶部对齐 —— -07 明确「按官方的来」。
   */
  function repMotion(){
    try{
@@ -926,7 +923,6 @@ try{
      var v=document.createElement('video');
      v.className='bilinp-space-motion';
      v.src=SENTM;
-     // ★ 2026-12-07 用户：「点进空间页，头图首先是显示黑色播放器画面一闪而过」——
      //   原因是 <video> 在拿到首帧之前是**黑底**，一插进去就盖住了静图。
      //   修法：① 用静图当 poster；② 先 opacity:0 隐藏，`playing` 事件后才淡入。
      v.poster=SENT;

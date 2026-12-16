@@ -20,10 +20,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ```
  *
  * `status`：
- * - `ok`：卡面接口返回了至少一张卡；
- * - `empty`：接口正常但一张卡都没有（空壳，不进可用列表）；
- * - `no_lottery`：`lottery_id=0`，点开必 -400（不进可用列表）；
- * - `unknown`：从旧库迁移、还没核验（先显示，拉取后会被改成 ok/empty）。
+ * `ok`：卡面接口返回了至少一张卡；
+ * `empty`：接口正常但一张卡都没有（空壳，不进可用列表）；
+ * `no_lottery`：`lottery_id=0`，点开必 -400（不进可用列表）；
+ * `unknown`：从旧库迁移、还没核验（先显示，拉取后会被改成 ok/empty）。
  */
 internal object DCardLibraryStore {
 
@@ -147,7 +147,7 @@ internal object DCardLibraryStore {
         return ok
     }
 
-    // ---- 卡面文件 -----------------------------------------------------------
+    // 卡面文件 -----------------------------------------------------------
 
     fun cards(ctx: Context, actId: Long): List<DigitalCardPolicy.Card> = runCatching {
         val f = cardsFile(ctx, actId)
@@ -203,7 +203,7 @@ internal object DCardLibraryStore {
         com.bilipnp.app.feature.roam.sync.SyncStore.writeAtomic(cardsFile(ctx, actId), o.toString())
     }.getOrDefault(false)
 
-    // ---- 上次同步 -----------------------------------------------------------
+    // 上次同步 -----------------------------------------------------------
 
     fun lastSyncAt(ctx: Context): Long = Prefs.long("roam.dcard.last_sync", 0L)
 
@@ -211,7 +211,7 @@ internal object DCardLibraryStore {
         Prefs.putLocal("roam.dcard.last_sync", at)
     }
 
-    // ---- 迁移 ---------------------------------------------------------------
+    // 迁移 ---------------------------------------------------------------
 
     fun migrateAsync(ctx: Context) {
         if (!migrating.compareAndSet(false, true)) return

@@ -5,10 +5,9 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 「添加专栏标签」（漫游 `Settings.AddArticleTab`）与「屏蔽活动条」（漫游 `Settings.BlockTips`）
- * 的纯逻辑单测。
+ * 「添加专栏标签」与「屏蔽活动条」
+ * 纯逻辑单测。
  *
- * `articleInsertIndex` 逐字对齐上游 `JSONPatch.customizeSpace` 里的扫描顺序：
  * 遇到 `article` 就不再补；遇到第一个 `opus` 就记下标并停止扫描；两者都没有就不补。
  */
 class SpaceTabAndTipsTest {

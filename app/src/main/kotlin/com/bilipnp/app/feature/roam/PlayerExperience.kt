@@ -8,24 +8,23 @@ import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Proxy
 
 /**
- * 批次4 · 播放体验（哔哩漫游 C0161h6 case5/11/12/15 对应项，2026-10-14）。
+ * 批次4 · 播放体验。
  *
  * 锚点全部经 7.4.0 全 18 dex 原始串扫描 + dump 级成员验证（见阶段记录）：
- * - site10 弹幕屏蔽等级：DMMoss.dmSegMobile（同步 + 异步双通道），
+ * site10 弹幕屏蔽等级：DMMoss.dmSegMobile（同步 + 异步双通道），
  *   DmSegMobileReply.getElemsList/clearElems/addAllElems + DanmakuElem.getWeight；
  *   渐变色弹幕（colorful 60001）7.4.0 协议无此字段 → 不实现（如实登记）。
- * - site11 替换竖版视频：MISSED —— 7.4.0 无
+ * site11 替换竖版视频：MISSED —— 7.4.0 无
  *   com.bapis.bilibili.app.distribution.setting.play.PlayConfig 类（17 个非主 dex
- *   dump + 主 dex 原始串三重验证），上游 PlayConfig getter 钩无锚可挂。
- * - site12 伪装非多窗口：系统 Activity.isInMultiWindowMode→false +
- *   onMultiWindowModeChanged 入参改 false（漫游 C0549z0(4)/C0308o0(17) 同义）。
- * - site13 禁长按加速：GestureService 内部类 ×3 + videopage speed c$b 的
+ *   dump + 主 dex 原始串三重验证）， PlayConfig getter 钩无锚可挂。
+ * site12 伪装非多窗口：系统 Activity.isInMultiWindowMode→false +
+ *   onMultiWindowModeChanged 入参改 false。
+ * site13 禁长按加速：GestureService 内部类 ×3 + videopage speed c$b 的
  *   onLongPress(MotionEvent) 跳过执行。
- * - site14 直播双击改暂停/恢复：LiveRoomPlayerContainerView.onDoubleTap(MotionEvent)V
- *   → getPlayerCommonBridge().isPlaying?pause:resume（漫游 C0308o0(15) 同义；
+ * site14 直播双击改暂停/恢复：LiveRoomPlayerContainerView.onDoubleTap(MotionEvent)V
+ *   → getPlayerCommonBridge().isPlaying?pause:resume；
  *   bridge 缺失回退原行为=双击点赞）。
- * - site15 禁止滑动切换直播间：LiveRoomBaseViewPager.onInterceptTouchEvent→false
- *   （漫游 C0549z0(3) 同义）。
+ * site15 禁止滑动切换直播间：LiveRoomBaseViewPager.onInterceptTouchEvent→false
  *
  * 纪律：所有开关关 = 零动作 proceed；反射失败回退原行为（宁漏勿误杀）；PROTECTIVE。
  */
@@ -33,7 +32,7 @@ internal object PlayerExperience {
 
     private const val F = HookRegistry.FEATURE_ROAM
 
-    // ---- 锚点常量（7.4.0 实测，测试守护） ------------------------------------
+    // 锚点常量（7.4.0 实测，测试守护） ------------------------------------
     internal const val DM_MOSS = "com.bapis.bilibili.community.service.dm.v1.DMMoss"
     internal const val DM_METHOD = "dmSegMobile"
     internal const val REPLY_GET_ELEMS = "getElemsList"
@@ -222,14 +221,14 @@ internal object PlayerExperience {
         Logger.i("roam", "live_no_switch921 armed=$armed")
     }
 
-    // ---------------------------------------------------------------- site10
+    // site10
 
     /** 弹幕保留判定：权重未知 = 保留（宁漏勿误杀）；否则保留 weight>=阈值。 */
     internal fun shouldKeepDanmaku(weight: Int?, threshold: Int): Boolean =
         weight == null || weight >= threshold
 
     /**
-     * site10 弹幕屏蔽等级（漫游 case5/C0248l6 同义）：同步重载 after 就地过滤；
+     * site10 弹幕屏蔽等级：同步重载 after 就地过滤；
      * 异步重载以 Proxy 包装 handler 的 onNext。`roam.danmaku.weight`<=0 = 关。
      */
     private fun installDanmakuFilter(xp: IHookBridge, cl: ClassLoader) {
@@ -340,18 +339,18 @@ internal object PlayerExperience {
         return out.toTypedArray()
     }
 
-    // ---------------------------------------------------------------- site11
+    // site11
 
     private fun registerStoryMissed() {
         HookRegistry.register(
             F, 11, "roam.story.replace(PlayConfig)", false, false,
             reason = "7.4.0 has no com.bapis.bilibili.app.distribution.setting.play.PlayConfig " +
                 "class (17 non-main dex dumps + main dex raw scan, 2026-10-14); " +
-                "upstream getLandscapeAutoStory/getShouldAutoStory hook has no anchor",
+                "getLandscapeAutoStory/getShouldAutoStory hook has no anchor",
         )
     }
 
-    // ---------------------------------------------------------------- site12
+    // site12
 
     /** 伪装非多窗口：isInMultiWindowMode→false；onMultiWindowModeChanged 入参强制 false。 */
     internal fun shouldFakeMultiWindow(reporting: Boolean, enabled: Boolean): Boolean = enabled && reporting
@@ -409,15 +408,15 @@ internal object PlayerExperience {
         )
     }
 
-    // ---------------------------------------------------------------- site13
+    // site13
     // 2026-12-04：site13「禁长按加速」（installNoLongPressSpeed）已整段删除。
     // 该功能的 `K_ROAM_PLAYER_NO_LONGPRESS` 菜单行早在 2026-10 就移除了，
     // 钩子也从未被 install() 调用过 —— 属下线功能。
 
-    // ---------------------------------------------------------------- site14
+    // site14
 
     /**
-     * 直播双击改为 暂停/恢复（漫游 C0308o0(15) 同义）：bridge 缺失或反射失败
+     * 直播双击改为 暂停/恢复：bridge 缺失或反射失败
      * 一律 proceed（保留原双击点赞）。
      */
     private fun installLiveDoublePause(xp: IHookBridge, cl: ClassLoader) {
@@ -453,7 +452,7 @@ internal object PlayerExperience {
         )
     }
 
-    // ---------------------------------------------------------------- site15
+    // site15
 
     private fun installLiveNoSwitch(xp: IHookBridge, cl: ClassLoader) {
         val sig = "roam.live.no_switch(LiveRoomBaseViewPager)"

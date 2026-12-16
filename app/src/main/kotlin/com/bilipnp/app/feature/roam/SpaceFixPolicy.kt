@@ -7,16 +7,16 @@ import org.json.JSONObject
 /**
  * 「修复UP主空间」的判据与重建层（批次22）。
  *
- * 上游 `patches/okhttp/hooks/Space.kt:41-47` + `api/BiliRoamingApi.kt:567-591 getSpace(mid)`：
+ *  `patches/okhttp/hooks/Space.kt:41-47` + ：
  * 当 `/x/v2/space` 返回 `code != 0`（常见是被风控/隐私设置挡住）时，改用**账号卡的公开接口**
  * `https://account.bilibili.com/api/member/getCardByMid?mid=$mid` 取到 `card`，
  * 再用它拼一份「最小可用」的空间 JSON 顶上（`{"code":0,"data":{…}}`）。
  *
- * 与上游的差异（如实写明）：
- * 1. 上游把重建 JSON 写成一大段字符串模板；本模块用 `org.json` 逐字段构造，字段集与上游一致；
- * 2. `description` / `sign` 里的来源标记从「该页面由哔哩漫游修复」改成「该页面由哔哩NP修复」；
+ * 实现要点：
+ * 1. 把重建 JSON 写成一大段字符串模板；本模块用 `org.json` 逐字段构造，字段集一致；
+ * 2. `description` / `sign` 里的来源标记从「该页面由哔哩NP修复」改成「该页面由哔哩NP修复」；
  * 3. 卡片接口取不到（非 0 / 缺 `card` / 缺 `level_info`）时**原样放行**宿主响应，不覆盖成空空间 ——
- *    这点与上游一致（上游同样 `?: return response`）。
+ *    取不到时走 `?: return response`。
  *
  * 该接口**不需要签名**（公开账号卡），所以本项不依赖 [AppSigner]。
  */
@@ -32,7 +32,7 @@ internal object SpaceFixPolicy {
     /** 空间接口路径（只比路径，不比整条 URL）。 */
     internal const val PATH_SPACE = "/x/v2/space"
 
-    /** 上游 `BiliRoamingApi.kt:31` 的常量，逐字照抄。 */
+    /**   的常量，逐字沿用。 */
     internal const val CARD_URL = "https://account.bilibili.com/api/member/getCardByMid"
 
     internal const val MARK = "该页面由哔哩NP修复"
@@ -41,7 +41,7 @@ internal object SpaceFixPolicy {
 
     internal fun isSpace(path: String?): Boolean = path == PATH_SPACE
 
-    /** 从 query 里取 `vmid`（上游用 `Uri.getQueryParameter("vmid")`，这里手写以便单测）。 */
+    /** 从 query 里取 `vmid`（用 `Uri.getQueryParameter("vmid")`，这里手写以便单测）。 */
     internal fun vmidOf(rawQuery: String): Long? {
         val raw = LiveRoomQnPolicy.paramOrNull(rawQuery, "vmid") ?: return null
         return raw.toLongOrNull()?.takeIf { it > 0 }
@@ -49,7 +49,7 @@ internal object SpaceFixPolicy {
 
     internal fun cardUrl(mid: Long): String = "$CARD_URL?mid=$mid"
 
-    /** 宿主响应是否「坏到需要修」——判据与上游一致：`code != 0`（含解析失败）。 */
+    /** 宿主响应是否「坏到需要修」——判据一致：`code != 0`（含解析失败）。 */
     internal fun shouldFix(responseText: String?): Boolean {
         val raw = responseText ?: return true
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return true
@@ -59,7 +59,7 @@ internal object SpaceFixPolicy {
     /**
      * 用账号卡 JSON 重建空间 JSON（整体 `{"code":0,"data":{…}}`）。
      *
-     * 字段集逐条对齐上游 `getSpace`；缺 `card` / `level_info` / `official_verify` 任一项就返回 null。
+     * 字段集逐条对齐 `getSpace`；缺 `card` / `level_info` / `official_verify` 任一项就返回 null。
      */
     internal fun rebuild(cardText: String?, mid: Long): String? {
         val raw = cardText ?: return null
@@ -170,7 +170,7 @@ internal object SpaceFixPolicy {
                     .put("item", JSONArray()),
             )
 
-        // 其余「空列表 + 计数 0」的板块，字段名与上游逐个对齐。
+        // 其余「空列表 + 计数 0」的板块，字段名与逐个对齐。
         for (name in EMPTY_SECTIONS) {
             data.put(name, JSONObject().put("count", 0).put("item", JSONArray()))
         }
@@ -222,5 +222,5 @@ internal object SpaceFixPolicy {
     internal fun versionNote(): String =
         "7.4.0: /x/v2/space 返回 code!=0 时，用公开账号卡 $CARD_URL?mid= 取 card，" +
             "拼最小可用空间 JSON（description/sign 带「$MARK」标记）；卡片接口本身不需要签名。" +
-            "半装：archive/season 等板块只给 count=0 的空列表，不搬上游的动态/投稿列表。"
+            "半装：archive/season 等板块只给 count=0 的空列表，动态/投稿列表不填充。"
 }

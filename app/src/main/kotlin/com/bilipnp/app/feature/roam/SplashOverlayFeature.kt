@@ -64,11 +64,9 @@ internal object SplashOverlayFeature {
                 .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
-                    // ★ 2026-11-08 用户：「启动先出现原来的启动图，再出现修改的」——
                     //   在 proceed **之前**把窗口背景换成我们的图：系统 SplashScreen 退场后的
                     //   第一帧就直接是我们的启动图，不会先闪宿主的白底/旧图。
                     runCatching { primeWindow(chain.thisObject) }
-                    // ★ 2026-11-08 用户：「启动先出现原来的启动图，再出现修改的启动图」
                     //   「第一屏启动还是白色」—— 那第一屏是 Android 12+ **系统 SplashScreen**
                     //   （白底 + B站图标），由 system_server 在 App 代码之前绘制，改不了它的图。
                     //   但 API 31 起给了 `SplashScreen.setOnExitAnimationListener`：
@@ -221,7 +219,6 @@ internal object SplashOverlayFeature {
         val decor = win.decorView
         decor.post {
             Thread {
-                // ★ 2026-12-06 用户：「动图应用启动图后，启动时显示的是静图」——
                 //   静图只做兜底（窗口背景 + 解码失败时的替换图），动图交给 attach 里的
                 //   TextureView + MediaPlayer 播。`motionOn()` 已经判过「标记 + 开关 + 文件
                 //   真实存在」，这里拿到的 file 一定可播；为 null 时行为与历史版本一致。
@@ -255,7 +252,7 @@ internal object SplashOverlayFeature {
         root.isClickable = true
         root.elevation = 10_000f
 
-        // ---- 背景层：静图（也是动图解码出首帧之前的兜底画面）----
+        // 背景层：静图（也是动图解码出首帧之前的兜底画面）----
         if (bmp != null) {
             val iv = ImageView(act)
             iv.setImageBitmap(bmp)
@@ -264,14 +261,13 @@ internal object SplashOverlayFeature {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
 
-        // ---- 动图层：TextureView + MediaPlayer（2026-12-06）----
+        // 动图层：TextureView + MediaPlayer（2026-12-06）----
         // 返回的是**释放动作**而不是 MediaPlayer：释放要带上「只放一次」的哨兵，
         // 而这个哨兵在 attachMotion 内部创建，外面拿不到。
         val releasePlayer: (() -> Unit)? =
             if (motion != null) attachMotion(act, root, motion, full) else null
 
         if (logo != null) {
-            // ★ 2026-11-08 用户：「logo 替换的位置不对」——
             //   B站原生开屏 logo 在**屏幕底部居中**，不是正中。改到底部（距底 ~14% 屏高）。
             val lv = ImageView(act)
             lv.setImageBitmap(logo)
@@ -280,7 +276,7 @@ internal object SplashOverlayFeature {
                 .coerceIn((72 * dm.density).toInt(), (220 * dm.density).toInt())
             val lp = FrameLayout.LayoutParams(side, side)
             lp.gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
-            // 2026-11-08 用户：「logo 位置还是太高了」→「还要低些」：
+            // →「还要低些」：
             // 距底从 14% → 6% → **2% 屏高**，贴到底部手势条上方。
             lp.bottomMargin = (dm.heightPixels * 0.02f).toInt()
             lv.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -327,7 +323,7 @@ internal object SplashOverlayFeature {
      *
      * 现在：**View 固定 `MATCH_PARENT`×`MATCH_PARENT`（布局层面不可能有空隙）**，
      * 只用 `setTransform` 控制画面在其中的比例。矩阵必须写成**相对默认变换的补偿量**
-     * ——`TextureView` 的默认变换（单位矩阵）等价 `FILL`：纹理被非等比拉伸填满 View。
+     * `TextureView` 的默认变换（单位矩阵）等价 `FILL`：纹理被非等比拉伸填满 View。
      *
      * ```text
      * sx = viewW / videoW      sy = viewH / videoH
@@ -373,7 +369,6 @@ internal object SplashOverlayFeature {
                         mp.setDataSource(file.absolutePath)
                         mp.isLooping = true
                         mp.setVolume(0f, 0f)   // 启动页不该出声
-                        // ★ 2026-12-06 用户：「上下不是黑边，是还显示着替换的静图上下两边的一点」——
                         //   根因是**改 LayoutParams 定尺寸**这条路：尺寸按 displayMetrics 算，
                         //   而覆盖层挂在 decorView 上（含状态栏/挖孔高度），两者差几个像素，
                         //   视频框就比父容器矮一截，上下露出下面的静图层。
@@ -433,7 +428,6 @@ internal object SplashOverlayFeature {
      * 但父容器是 **`decorView` 的 `MATCH_PARENT` 子节点**，它的实际高度可能比
      * `displayMetrics.heightPixels` 更大（状态栏 / 挖孔 / 导航栏参与窗口布局），
      * 于是等比框在父容器里居中时上下各差几像素 —— 露出下面的静图层。
-     * 用户原话：「上下不是黑边，是还显示着替换的静图上下两边的一点」。
      *
      * ## 现在的做法
      *

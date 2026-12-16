@@ -15,7 +15,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 
 /** Native row presentation only. No preferences are written and no host actions run here. */
-internal class WeKitSettingsRows(private val ctx: Context) {
+internal class SettingsRows(private val ctx: Context) {
     private fun px(n: Int) = NativeUi.px(ctx, n)
     private val miuix get() = UiTheme.isMiuix(ctx)
 
@@ -60,7 +60,7 @@ internal class WeKitSettingsRows(private val ctx: Context) {
             minimumHeight = px(if (mi && !showSummary) 56 else 64)
             setPaddingRelative(inset, vertical, inset, vertical)
         }
-        // ★ 2026-12-14 用户「三个条目前面加图标显示」：MIUIX 风格默认不带左侧图标，
+        // MIUIX 风格默认不带左侧图标，
         //   关于卡的链接行传 forceIcon=true 强制显示（非 MIUIX 风格本来就有）。
         if (!mi || actionIcon || forceIcon) {
             val side = px(if (mi) 20 else 24)

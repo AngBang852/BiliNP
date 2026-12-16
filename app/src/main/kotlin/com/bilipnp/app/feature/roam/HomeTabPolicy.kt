@@ -3,15 +3,15 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 
 /**
- * 「需要隐藏的顶部标签」（上游键 `customize_home_tab` / 属性 `HidedHomeTab`）。
+ * 「需要隐藏的顶部标签」（键 `customize_home_tab` / 属性 `HidedHomeTab`）。
  *
- * ## 上游语义（逐行核对 `integrations/.../patches/json/JSONPatch.java`）
+ * ## 实现语义
  *
- * - 设置项是**固定 7 项多选**，不是自由文本：
- *   `上游参考/arrays.xml` 的 `biliroaming_home_tab_entries` =
+ * 设置项是**固定 7 项多选**，不是自由文本：
+ *    =
  *   直播 / 推荐 / 热门 / 番剧 / 影视 / 韩综 / 其它；
- *   `biliroaming_home_tab_values` = `live / promo / hottopic / bangumi / movie / korea / other_tabs`。
- * - 运行期在 `customizeHomeTab`（`JSONPatch.java:466-484`）里对**顶部标签列表**做
+ *    = `live / promo / hottopic / bangumi / movie / korea / other_tabs`。
+ * 运行期在 `customizeHomeTab`（`JSONPatch.java:466-484`）里对**顶部标签列表**做
  *   `tabs.removeIf { tabSet.contains(keyOf(tab.uri)) }`，`keyOf` 逐字对应：
  *   - `bilibili://live/home` → `live`
  *   - `bilibili://pegasus/promo` → `promo`
@@ -24,16 +24,16 @@ import com.bilipnp.app.core.config.Prefs
  *
  * ## 本模块的偏离（如实写明）
  *
- * 1. 上游把这 7 项写进宿主设置页的多选；本模块没有宿主设置页可挂，改成在模块菜单里
+ * 1. 把这 7 项写进宿主设置页的多选；本模块没有宿主设置页可挂，改成在模块菜单里
  *    弹一个 7 项多选对话框（[HomeTabAction]），落键 [Prefs.K_ROAM_HIDE_TOP_TABS]
  *    （换行分隔的 value 串，与 `roam.mine.hide` 等既有列表键同口径）。
- * 2. 与之无关的旧键 [Prefs.K_ADBLOCK_HOME_TABS] 仍按 `tabId` 处理**底栏**（漫游老版的
+ * 2. 与之无关的旧键 [Prefs.K_ADBLOCK_HOME_TABS] 仍按 `tabId` 处理**底栏**（旧版的
  *    `purify_home` 语义），两键互不影响；菜单里两者标题已区分开。
- * 3. 一次都不勾 = 全部显示（上游「请勿全部选择」的约束本模块也照抄：7 项全勾时直接拒绝保存）。
+ * 3. 一次都不勾 = 全部显示（「请勿全部选择」的约束本模块也沿用：7 项全勾时直接拒绝保存）。
  */
 internal object HomeTabPolicy {
 
-    /** 上游键名，仅作审计取证。 */
+    /** 键名，仅作审计取证。 */
     internal const val UPSTREAM_KEY = "customize_home_tab"
     internal const val UPSTREAM_PROP = "HidedHomeTab"
 
@@ -46,16 +46,16 @@ internal object HomeTabPolicy {
     internal const val MSG_SAVE_FAILED = "保存失败：该键未开放或配置过长"
     internal const val MSG_DIALOG_FAILED = "打开配置框失败："
 
-    /** 上游 7 项（labels 与 values 一一对应，顺序照抄 `arrays.xml`）。 */
+    /**  7 项（labels 与 values 一一对应，顺序沿用 `arrays.xml`）。 */
     internal val LABELS: Array<CharSequence> = arrayOf("直播", "推荐", "热门", "番剧", "影视", "韩综", "新征程", "其它")
     internal val VALUES: Array<CharSequence> = arrayOf(
         "live", "promo", "hottopic", "bangumi", "movie", "korea", "新征程", "other_tabs",
     )
 
-    /** 其余标签一律归到这一类（上游 `default` 分支）。 */
+    /** 其余标签一律归到这一类（ `default` 分支）。 */
     internal const val OTHER = "other_tabs"
 
-    /** uri 精确映射表（逐字照抄上游 `switch`，顺序即优先级）。 */
+    /** uri 精确映射表（逐字沿用 `switch`，顺序即优先级）。 */
     private val URI_KEYS: List<Pair<String, String>> = listOf(
         "bilibili://live/home" to "live",
         "bilibili://pegasus/promo" to "promo",
@@ -71,9 +71,9 @@ internal object HomeTabPolicy {
     )
 
     /**
-     * uri → 上游分类值。注意 `bilibili://pgc/home?home_flow_type=2` 必须先于
-     * `bilibili://pgc/home` 判定，否则前者会被误判成 `bangumi`（本表顺序即上游 switch 顺序，
-     * 上游是精确等值比较、不存在前缀问题，这里保持精确等值，不改成 `startsWith`）。
+     * uri → 分类值。注意 `bilibili://pgc/home?home_flow_type=2` 必须先于
+     * `bilibili://pgc/home` 判定，否则前者会被误判成 `bangumi`（本表顺序即 switch 顺序，
+     * 当前实现是精确等值比较、不存在前缀问题，这里保持精确等值，不改成 `startsWith`）。
      */
     internal fun keyOf(uri: String?): String {
         val u = uri?.trim().orEmpty()
@@ -118,7 +118,7 @@ internal object HomeTabPolicy {
         return false
     }
 
-    /** 该 uri 是否在上游的精确映射表里（= 我们能确定它属于哪个分类）。 */
+    /** 该 uri 是否在的精确映射表里（= 我们能确定它属于哪个分类）。 */
     internal fun isKnown(uri: String?): Boolean {
         val u = uri?.trim().orEmpty()
         if (u.isEmpty()) return false

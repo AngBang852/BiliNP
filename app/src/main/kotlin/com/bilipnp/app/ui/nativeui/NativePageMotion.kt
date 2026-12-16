@@ -139,7 +139,7 @@ internal class NativePageMotion(val parent: FrameLayout) {
                 if (coversFromRight) veil.position(0f, left, shade) else veil.position(right, width.toFloat(), shade)
             } else {
                 val shade = when (kind) {
-                    Kind.TAB -> 0f // Real WeKit tabs slide horizontally; only tab icons have a crossfade.
+                    Kind.TAB -> 0f // Tabs slide horizontally; only tab icons have a crossfade.
                     // Subpages use a light crossfade plus a very short drift; a full-page dark veil
                     // was the main source of the heavy, interrupted back animation.
                     Kind.PUSH, Kind.POP -> 0f

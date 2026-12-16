@@ -11,7 +11,7 @@ import org.junit.Test
  *
  * 这些字符串是 2026-11-06 用 dexsql 在 `_scratch/phone-bili-base-20261026.apk` 上逐个查过的
  * （见 [SplashAdPaths] 的 KDoc 表）。写死成断言的目的：谁改了类名/方法名，测试先红，
- * 而不是等用户反馈「开屏还有广告」再回头翻 dex。
+ * 而不是等再回头翻 dex。
  */
 class SplashAdPathsTest {
 

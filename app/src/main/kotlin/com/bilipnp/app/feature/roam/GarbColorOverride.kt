@@ -17,7 +17,7 @@ import org.json.JSONObject
  * `btnBgStartColor` …），而 Garb 我们已经整份接管（五层钩子）。所以正确的做法是：
  * 在把 Garb 交给宿主之前，**按用户选的颜色重写这些字段**。
  *
- * 派生规则沿用上游 `generateColorArray`：主色 / 亮度 -20% / 亮度 +10% / 半透明。
+ * 派生规则沿用 `generateColorArray`：主色 / 亮度 -20% / 亮度 +10% / 半透明。
  */
 internal object GarbColorOverride {
 
@@ -28,14 +28,13 @@ internal object GarbColorOverride {
      *
      * 实测结论：只要往 Garb 里写颜色，宿主就把这份 Garb 当成「当前主题」应用下去，
      * 于是主题颜色页里**所有色块都变成这个颜色**，其它主题色点了也无效
-     * （用户：「其他颜色显示的颜色和自定义颜色一样了，其他颜色选了不生效了」）。
      *
      * 所以这里不再改任何颜色字段；自定义颜色的「上色」改由别的层负责。
      */
     fun apply(rawJson: String): String = rawJson
 
     /**
-     * **对比度兜底**（2026-11-09 用户：「设置顶部栏和返回按钮不可见」）。
+     * **对比度兜底**。
      *
      * 第三方主题的配色经常把「顶栏背景」和「顶栏文字/图标」设成同一个色，
      * 结果进设置页时顶部栏和返回箭头都看不见。
@@ -45,10 +44,7 @@ internal object GarbColorOverride {
      * 主题原本配色反差够大时**一个字节都不改**。
      */
     /**
-     * 恒等（2026-11-09 收回）。
-     *
-     * 用户追问「设置页顶栏原本应该是什么颜色」——说明对比度兜底把**原本正确的顶栏配色**
-     * 改坏了。结论：模块不再碰任何颜色字段，顶栏恢复主题自带配色。
+     * 恒等占位（2026-11-09）：模块不再改写颜色字段，顶栏使用主题自带配色。
      */
     fun ensureContrast(rawJson: String): String = rawJson
 
@@ -56,7 +52,7 @@ internal object GarbColorOverride {
     /** 供「我的主题」等处判断是否正在覆盖。 */
     fun active(): Boolean = ThemeColorFeature.themeColorOn() && ThemeColorFeature.effectiveColor() != null
 
-    // ---- 本地装扮库搜索词 / 仓库名字缓存（子页用）----------------------------
+    // 本地装扮库搜索词 / 仓库名字缓存（子页用）----------------------------
 
     const val K_SKINLIB_QUERY = "roam.skinlib_query"
     const val K_REPO_NAMES = "roam.repo_names"

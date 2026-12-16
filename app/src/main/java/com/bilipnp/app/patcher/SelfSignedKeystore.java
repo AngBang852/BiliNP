@@ -33,10 +33,10 @@ import java.util.TimeZone;
  *
  * <p>私钥<b>不随 APK 分发</b>：首次打包时在本机生成一对 RSA 2048 密钥 + 一张
  * 自签名 X.509 证书，存进应用私有目录（PKCS12 + 随机口令）。每台设备/每次全新安装
- * 的证书都不同，第三方无法签出「同证书更新」的包。
+ * 证书都不同，第三方无法签出「同证书更新」的包。
  *
  * <p>不引入第三方加密库：自签证书只需要一棵固定的 ASN.1 树，用 JDK 自带的
- * {@code KeyPairGenerator + Signature + CertificateFactory} 就够了（参考 SBPlus 的已验证实现）。
+ * {@code KeyPairGenerator + Signature + CertificateFactory} 就够了。
  */
 public final class SelfSignedKeystore {
 

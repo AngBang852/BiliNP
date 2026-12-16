@@ -3,47 +3,47 @@ package com.bilipnp.app.feature.roam
 /**
  * 「导出视频」判定层（纯逻辑，无 Android 依赖，JVM 可单测）。
  *
- * ## 上游语义（哔哩漫游，逐行核对）
- * 上游键 `export_video`（清单行 248「导出视频（仅默认下载位置）」）：
- * - `Mg.java` L822-825：`findPreference("export_video")` → `setOnPreferenceClickListener(this)`
- *   ——**纯动作**：上游**没有**为它存任何布尔键，点了就执行。
- * - `Xj.java`（`extends AlertDialog.Builder`）：构造时扫
+ * ## 实现语义
+ * 键 `export_video`（清单行 248「导出视频（仅默认下载位置）」）：
+ * `Mg.java` L822-825：`findPreference("export_video")` → `setOnPreferenceClickListener(this)`
+ *   ——**纯动作**：**没有**为它存任何布尔键，点了就执行。
+ * `Xj.java`（`extends AlertDialog.Builder`）：构造时扫
  *   `new File(activity.getExternalCacheDir(), "../download").listFiles()`，
  *   对**两级**目录（`<下载根>/<一级>/<二级>/entry.json`）逐个读 `entry.json`
  *   （`page_data.part` / `ep.index_title` / `title` / `avid` / `bvid`）构造列表项，
  *   `ListView` 多选；negative「取消」，positive「导出」= `F5(3, this, mg)`。
- * - `F5.java` default 分支（L67-76）：`Xj.c = ((Xj) this.b).b`（把勾选集合塞进静态字段，供
+ * `F5.java` default 分支（L67-76）：`Xj.c = ((Xj) this.b).b`（把勾选集合塞进静态字段，供
  *   结果回调读取）→ `mg.startActivityForResult(Intent.createChooser(new Intent(
  *   "android.intent.action.OPEN_DOCUMENT_TREE"), "导出视频"), 4)`；`ActivityNotFoundException`
  *   → 提示「请安装文件管理器」。
- * - `Mg.java` `onActivityResult` case 4（L716-741）：`Object r2 = Xj.c; Xj.c = E7.b;`
+ * `Mg.java` `onActivityResult` case 4（L716-741）：`Object r2 = Xj.c; Xj.c = E7.b;`
  *   （取出后**立刻复位**成空集合单例）→ `data = intent.getData()`；
  *   `if (i2 == 0 || data == null) return;`（取消就放弃）→
  *   `DocumentsContract.getTreeDocumentId(data)`（`isDocumentUri` 时改用 `getDocumentId`）→
  *   `buildDocumentUriUsingTree` → 对每个勾选项 `Tj.i(tree, file4.getParentFile().getName())`
  *   （在目标树里建**同名文件夹**；名字取二级目录的**父目录名**）→ `Tj.g(new Se(file4), 目标)`（递归拷贝）
  *   → 成功提示「导出成功」，异常提示 `e3.getMessage()`。
- * ⇒ 上游语义 = 「设置页动作：列出本机已下载的视频 → 勾选 → 选一个 SAF 目标目录 → 把每个视频
+ * ⇒ 语义 = 「设置页动作：列出本机已下载的视频 → 勾选 → 选一个 SAF 目标目录 → 把每个视频
  *    （按一级目录名分组）拷进去」。**与宿主源码无关，是设置页自己的功能**。
  *
  * ## 为什么本模块也要钩一下
- * 上游的 result 回调写在它自己的 `PreferenceFragment` 里（`Mg.onActivityResult`），
+ * result 回调写在它自己的 `PreferenceFragment` 里（`Mg.onActivityResult`），
  * 本模块没有这一段宿主源码可改，因此结果回调改由
  * [VideoExportFeature] 钩框架 `Activity#onActivityResult` 拿（site33，随 roam 功能装载即装）。
  * 这个钩子**只在用户点过设置页那一行之后才有可观察行为**：判据除了请求码
- * （[PICK_REQUEST]，上游用 4，我们用一个大得多、宿主不会用的值），还必须存在本次勾选
+ * （[PICK_REQUEST]，用 4，我们用一个大得多、宿主不会用的值），还必须存在本次勾选
  * （只有点过那一行才会有）—— 两条同时满足才消费回调，否则原样放行。
  *
  * ## 刻意偏离（有理由，且被单测锁定）
- * 1. **下载根目录多候选**：上游只认 `getExternalCacheDir()/../download`；本模块再补
+ * 1. **下载根目录多候选**：只认 `getExternalCacheDir()/../download`；本模块再补
  *    `getExternalFilesDir(null)/../download`、`.../download`、内部 `filesDir/download` 三条，
  *    取第一个"确实存在且非空"的（不同 Android 版本/机型上这几个路径解析结果并不一致）。
- * 2. **请求码不复用上游的 4**：4 是宿主自己也常用的短码，撞上就会在别人的回调里干活。
- * 3. **文件类型→MIME 映射**：SAF 建文件必须给 MIME，上游那套自研的 DocumentFile 里有自己的映射，
+ * 2. **请求码不复用的 4**：4 是宿主自己也常用的短码，撞上就会在别人的回调里干活。
+ * 3. **文件类型→MIME 映射**：SAF 建文件必须给 MIME，那套自研的 DocumentFile 里有自己的映射，
  *    本模块用 [mimeOf] 明写（不认识的一律 `application/octet-stream`，交给系统按扩展名猜）。
- * 4. **勾选为空 → 不启动选择器**：上游允许"一个都不选就点导出"，结果只是白开一次文件选择器。
- * 5. **拷贝在后台线程**：上游在 result 回调（主线程）里同步递归拷贝，大文件会把界面卡住。
- * 6. **不新增配置键**：上游这一项没有键（纯动作），本模块照旧不加 —— 那一行是**动作行**，
+ * 4. **勾选为空 → 不启动选择器**：允许"一个都不选就点导出"，结果只是白开一次文件选择器。
+ * 5. **拷贝在后台线程**：在 result 回调（主线程）里同步递归拷贝，大文件会把界面卡住。
+ * 6. **不新增配置键**：这一项没有键（纯动作），本模块照旧不加 —— 那一行是**动作行**，
  *    点了就走；唯一的装钩点在装载时就位，用户不点它就没有任何可观察行为。
  */
 internal enum class ExportStart {
@@ -70,13 +70,13 @@ internal enum class ExportResult {
 
 internal object VideoExportPolicy {
 
-    // ---------------------------------------------------------------- 上游锚点常量
+    // 锚点常量
 
-    /** 下载根目录名（上游 `../download` 的最后一段）。 */
+    /** 下载根目录名（ `../download` 的最后一段）。 */
     internal const val SOURCE_DIR = "download"
 
     /**
-     * 「上一级目录里的 `download`」（偏离 1）。上游只认 `getExternalCacheDir()` 的上一级；
+     * 「上一级目录里的 `download`」（偏离 1）。只认 `getExternalCacheDir()` 的上一级；
      * 本模块把同一个相对路径套在**两个基目录**上（外部缓存目录 / 外部私有目录），
      * 所以只需要一个常量 —— F18：此前写成 `SOURCE_RELATIVE_FROM_CACHE` 与 `SOURCE_RELATIVE_FROM_FILES`
      * 两个同值常量，是纯冗余（当时日志里的 "4 candidates" 倒是对的，候选确实有四个位置）。
@@ -86,14 +86,14 @@ internal object VideoExportPolicy {
     /** 元数据文件名（7.4.0 仍在用：classes6/classes9.dex 里都能扫到，见审计文档）。 */
     internal const val ENTRY_FILE = "entry.json"
 
-    /** 上游 chooser 标题原文（`F5.java` L71）。 */
+    /**  chooser 标题原文（`F5.java` L71）。 */
     internal const val CHOOSER_TITLE = "导出视频"
 
-    /** 上游对话框标题栏（`Xj` 的 positive 按钮文案）。 */
+    /** 对话框标题栏（`Xj` 的 positive 按钮文案）。 */
     internal const val BUTTON_EXPORT = "导出"
     internal const val BUTTON_CANCEL = "取消"
 
-    /** SAF 请求码（偏离 2：上游用 4）。 */
+    /** SAF 请求码（偏离 2：用 4）。 */
     internal const val PICK_REQUEST = 0x4E56
 
     /**
@@ -116,7 +116,7 @@ internal object VideoExportPolicy {
     /** 列表项标签上限。 */
     internal const val MAX_LABEL = 60
 
-    // ---------------------------------------------------------------- 用户可见文案
+    // 用户可见文案
 
     internal const val MSG_EXPORTING = "正在导出…"
     internal const val MSG_SUCCESS = "导出成功"
@@ -148,13 +148,13 @@ internal object VideoExportPolicy {
         else -> "${MSG_FAILED}没有任何文件写入成功（$failed 个失败）"
     }
 
-    // ---------------------------------------------------------------- 判定
+    // 判定
 
     /** 请求码是不是我们发起的（[VideoExportFeature] 的钩子唯一的判据）。 */
     internal fun ownsRequest(requestCode: Int): Boolean = requestCode == PICK_REQUEST
 
     /**
-     * 从二级目录的路径里取**父目录名**（上游 `file4.getParentFile().getName()`）。
+     * 从二级目录的路径里取**父目录名**（ `file4.getParentFile().getName()`）。
      * 路径段不足两段、或父段为空 → null（调用方回落 [FALLBACK_FOLDER]）。
      */
     internal fun parentFolderName(path: String?): String? {

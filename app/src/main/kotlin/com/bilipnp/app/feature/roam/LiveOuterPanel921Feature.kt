@@ -11,9 +11,9 @@ import com.bilipnp.app.core.hook.IHookBridge
  * `LiveOuterPanelViewV2`（真机 view 树：`live_outer_panel` → `rv_outer_panel`），
  * item 由服务端 `SettingInteractionData` 下发，每个房间不一样：
  *
- * - 王者荣耀等游戏房间 → 「帮」/「帮我玩」；
- * - 带货房间 → 购物车/商品；
- * - 互动玩法房间 → 互动指令。
+ * 王者荣耀等游戏房间 → 「帮」/「帮我玩」；
+ * 带货房间 → 购物车/商品；
+ * 互动玩法房间 → 互动指令。
  *
  * 因为 item 没有稳定 id（图标是 Fresco 图片、文案来自服务端），按 id 隐藏抓不住，
  * 所以在数据层过滤：`LiveOuterPanelViewV2#d(List<c951>)` 是面板设置 item 的唯一入口，

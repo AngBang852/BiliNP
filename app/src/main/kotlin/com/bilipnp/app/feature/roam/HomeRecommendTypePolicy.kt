@@ -1,28 +1,28 @@
 package com.bilipnp.app.feature.roam
 
 /**
- * 「按类型过滤」—— 首页推荐卡的类型清单与展开规则（对应上游 `customize_home_recommend`）。
+ * 「按类型过滤」—— 首页推荐卡的类型清单与展开规则（对应 `customize_home_recommend`）。
  *
- * ## 上游逐字取证
+ * ## 实现语义
  *
- * - 设置项：`biliroaming_setting_filter_home_by_type.xml` 的 `CheckBoxGroupPreference`
- *   （key = `customize_home_recommend`），entries/values 见 `_upstream/settings-xml/arrays.xml`：
- *   `biliroaming_home_recommend_entries` / `biliroaming_home_recommend_values`（16 项）；
- * - 展开表：`PegasusPatch.java` 的 `filterTypesMap`（逐字抄在本文件 [TOKENS]）；
- * - 判定：`getFilterTypes()` 把勾选项展开成宿主卡上的 token 列表，再用
+ * 设置项： 的 `CheckBoxGroupPreference`
+ *   （key = `customize_home_recommend`）：
+ *    / （16 项）；
+ * 展开表：`PegasusPatch.java` 的 `filterTypesMap`（逐字抄在本文件 [TOKENS]）；
+ * 判定：`getFilterTypes()` 把勾选项展开成宿主卡上的 token 列表，再用
  *   「`card_goto` / `card_type` / `goto` 任一 **contains** token」判定（见 [HomeCardFilter.shouldFilter]）。
  *
  * ## 语义（与底栏/顶部标签统一）
  *
  * **勾选 = 隐藏**，默认一个都不勾 = 不过滤。存储键 `roam.home.types`（换行分隔，
- * 存上游那 16 个 **value**，不是展开后的 token —— 这样菜单回显与上游设置一致）。
+ * 存那 16 个 **value**，不是展开后的 token —— 这样菜单回显与设置一致）。
  *
  * 兼容：老配置里若直接写了 token（例如 `live` / `article`），解析时**原样保留**参与匹配，
  * 不会因为这次改造失效。
  */
 internal object HomeRecommendTypePolicy {
 
-    /** 上游键名，仅作审计取证。 */
+    /** 键名，仅作审计取证。 */
     internal const val UPSTREAM_KEY = "customize_home_recommend"
 
     /** 本模块存储键（[HomeFilterConfig.KEY_TYPES]）。 */
@@ -30,7 +30,7 @@ internal object HomeRecommendTypePolicy {
 
     internal const val TITLE = "按类型过滤"
 
-    /** 16 项标签，顺序照抄上游 `arrays.xml`。 */
+    /** 16 项标签，顺序沿用 `arrays.xml`。 */
     internal val LABELS: Array<CharSequence> = arrayOf(
         "广告", "游戏", "会员购", "创作推广", "推广", "轮播图", "图文", "竖屏视频", "直播",
         "番剧", "电影", "电视剧", "纪录片", "综艺", "课堂", "漫画", "无权查看视频",
@@ -43,7 +43,7 @@ internal object HomeRecommendTypePolicy {
     )
 
     /**
-     * 每项的行内说明（上游 `biliroaming_home_recommend_summaries`，空项照抄为空）。
+     * 每项的行内说明。
      *
      * ★★ 2026-12-04 修（审核 P1-41，单测 `seventeen curated entries are pinned` 一直在红）：
      *   原来只有 **16** 项，并且从第 9 项（`live`）起**整体错位一位** ——
@@ -60,7 +60,7 @@ internal object HomeRecommendTypePolicy {
     )
 
     /**
-     * value → 宿主卡 token 列表（**逐字**照抄上游 `PegasusPatch.filterTypesMap`）。
+     * value → 宿主卡 token 列表（**逐字**沿用 `PegasusPatch.filterTypesMap`）。
      * `advertisement` 覆盖 `ad` / `cm` / `special_s`；`bangumi` 覆盖 `bangumi` / `special` / `pgc`；
      * `vertical` 覆盖 `vertical` / `story`；`notify` 是 `notify_tunnel`；`course` 是 `ketang`。
      */

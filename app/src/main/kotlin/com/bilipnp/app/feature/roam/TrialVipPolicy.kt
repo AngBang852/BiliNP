@@ -1,25 +1,24 @@
 package com.bilipnp.app.feature.roam
 
 /**
- * 「无限试用会员画质」的策略层 —— 对齐 **上游**（`上游`，MIT）的实现路线。
+ * 「无限试用会员画质」的策略层 —— 对齐 ****（``，MIT）的实现路线。
  *
- * ## 为什么换路线（2026-10-30 用户指正）
+ * ## 为什么换路线
  *
- * 用户：「无限试用会员画质不是这个模块的功能么？https://github.com/上游 是不是一种实现？」
  *
- * 我第一版按 上游 的 `TrialQualityPatch.makeVipFree` 做（改 playurl 响应的
+ * 我第一版按  的 `TrialQualityPatch.makeVipFree` 做（改 playurl 响应的
  * `needVip`/`vipFree`）。**这条路在 7.4.0 上不成立**，dex 实证：
  *
- * - `StreamInfo.getNeedVip()` 的读取点**不在 playurl 响应消费侧**，而在
+ * `StreamInfo.getNeedVip()` 的读取点**不在 playurl 响应消费侧**，而在
  *   `Lcom/bilibili/lib/media/resolver/resolve/implment/{a,d,f};` 与
  *   `Lcom/bilibili/cheese/playerv2/resolver/PUGVDefaultResolver;`、
  *   `Lcom/bilibili/bangumi/player/resolver/OGVResolver;` 这些 **PlayIndex 构造器**里
  *   （`PlayIndex.t:Z` 就是 needVip 的落点，见 `implment/a;->e(...)` 的 smali：`iput-boolean v4, v3, PlayIndex;->t:Z`）。
- * - 也就是说，就算把响应里的 `needVip` 改成 false，**解析器已经用自己那份 StreamInfo 建过 PlayIndex 了**
+ * 也就是说，就算把响应里的 `needVip` 改成 false，**解析器已经用自己那份 StreamInfo 建过 PlayIndex 了**
  *   （或者反过来：改响应时解析器还没跑，但解析器读的是同一个不可变 protobuf 实例，看似可行）。
- *   真正稳的着力点不是「改 protobuf 字段」，而是 上游 选的**请求侧 + 解析参数侧**。
+ *   真正稳的着力点不是「改 protobuf 字段」，而是  选的**请求侧 + 解析参数侧**。
  *
- * ## 上游 的做法（`BiliHook.java` 740 线，逐条对齐）
+ * ## 实现语义
  *
  * 1. **记住面板选档**（`hookPremiumQualitySwitch`）：
  *    `PlayerQualityService#q2(I,String)` 与 `#j2(I,String)` 的 `before` 钩子里
@@ -33,20 +32,20 @@ package com.bilipnp.app.feature.roam
  *      `IResolveParams.setRealQuality(desired)`；
  *    - `tv.danmaku.video.resolver.c#f(JJJIIII…String…)` 13 参重载，`setArg(2, desired)`。
  * 4. **VIP 谓词全局伪造**（`hookVip`）：`VipUserInfo/VipExtraUserInfo#isEffectiveVip` 直接 `setResult(true)`。
- *    ⚠ 本模块**不照搬**这一条 —— 见下方「刻意偏离」。
+ *    ⚠ 本模块**不沿用**这一条 —— 见下方「刻意偏离」。
  * 5. **提示文案纠正**（`hookPremiumQualityToast`）：`PlayerToast$Builder#setExtraString` 里把
  *    「成功切换至4K / 1080P 高码率」改成「服务端未返回所选会员画质，已保持当前实际画质」。
  * 6. **降级判断**（`hasPlayableDashQuality`）：从 `MediaResource` 里读 DASH 索引，
  *    判断目标档**是否真的有 URL** —— 这就是「视频没有这个画质」的检测点。
  *
- * ## 与 上游 的差异（如实）
+ * ## 与  的差异（如实）
  *
- * - **VIP 谓词只在决策帧内伪造**（本模块既有 INV-3 红线），不全局 `setResult(true)`。
- *   上游 是全局伪造：那会让宿主里所有 VIP 门控 UI 读到假 true。
- * - 上游 的 7.42.0 路线（`PremiumQualityState` 三段式事务 + `QualityDecisionScope`）
+ * **VIP 谓词只在决策帧内伪造**（本模块既有 INV-3 红线），不全局 `setResult(true)`。
+ *    是全局伪造：那会让宿主里所有 VIP 门控 UI 读到假 true。
+ * 7.42.0 路线（`PremiumQualityState` 三段式事务 + `QualityDecisionScope`）
  *   依赖 7.42.0 的类名（`bangumi.ui.page.detail.playerV2.widget.quality.l`），7.4.0 不存在，
  *   本模块不实现。
- * - `PlayerToast$Builder` 在 7.4.0 叫 `tv.danmaku.biliplayerv2.widget.toast.PlayerToast`
+ * `PlayerToast$Builder` 在 7.4.0 叫 `tv.danmaku.biliplayerv2.widget.toast.PlayerToast`
  *   （**没有** `$Builder` 内部类，dexsql 实证），所以提示改写挂在 `PlayerToast#setExtraString`。
  *
  * ## 7.4.0 锚点（dexsql 直读 18 dex）
@@ -61,7 +60,7 @@ package com.bilipnp.app.feature.roam
  * | 提示改写 | `tv.danmaku.biliplayerv2.widget.toast.PlayerToast#setExtraString(String,String)` |
  *
  * ⚠ **`j2` 在 7.4.0 不存在**（只有 `q2`），`IResolveParams` 也没有 `setRealQuality`
- * （dexsql：该类只有 `getFrom/getKey/u` 三个方法）⇒ 上游 那两条在 7.4.0 上本来就会
+ * （dexsql：该类只有 `getFrom/getKey/u` 三个方法）⇒  那两条在 7.4.0 上本来就会
  * 静默失败（它自己用 `try/catch` 吞掉）。本模块如实登记 MISSED，不假装装上了。
  */
 internal object TrialVipPolicy {
@@ -69,8 +68,7 @@ internal object TrialVipPolicy {
     /**
      * 菜单标题。
      *
-     * ★ 2026-10-30 用户：「无限试用会员画质改名为开启会员画质」。
-     *   「无限试用」原本是老清单里的措辞（`biliroaming_trial_vip_quality_title`），
+     *   「无限试用」原本是老清单里的措辞，
      *   但它实际做的是「让会员档能在客户端播」，叫「开启会员画质」更贴合，也避免与
      *   「去除免费试看会员画质提示」那项混为一谈。
      */
@@ -82,10 +80,10 @@ internal object TrialVipPolicy {
 
     internal const val KEY = "roam.trial_vip_quality"
 
-    /** 会员档下限（上游 `PREMIUM_QUALITY_MIN = 112`）。 */
+    /** 会员档下限（ `PREMIUM_QUALITY_MIN = 112`）。 */
     internal const val PREMIUM_QUALITY_MIN = 112
 
-    /** 4K 及以上要 `fourk=true`（上游 `>= 120`）。 */
+    /** 4K 及以上要 `fourk=true`（ `>= 120`）。 */
     internal const val FOURK_MIN = 120
 
     internal const val UGC_MOSS = "com.bapis.bilibili.app.playurl.v1.PlayURLMoss"
@@ -105,7 +103,7 @@ internal object TrialVipPolicy {
     internal const val METHOD_EXTRA_STRING = "setExtraString"
     internal const val EXTRA_TITLE = "extra_title"
 
-    /** 服务端没给所选档时的替代文案（上游 原文）。 */
+    /** 服务端没给所选档时的替代文案（ 原文）。 */
     internal const val TOAST_FALLBACK = "服务端未返回所选会员画质，已保持当前实际画质"
 
     internal const val SIG_REMEMBER = "roam.trial_vip(PlayerQualityService.q2)"
@@ -128,7 +126,7 @@ internal object TrialVipPolicy {
     /**
      * 这条 DASH 流是否需要被「标成免费」。
      *
-     * 这是 **上游 那条路线**（`TrialQualityPatch.makeVipFree`）的判定行，
+     * 这是 ** 那条路线**（`TrialQualityPatch.makeVipFree`）的判定行，
      * 保留为纯函数 + 单测：它在 7.4.0 上**不作为主路线**（理由见文件头），
      * 但判定语义本身没错，将来若要补响应侧改写可以直接用。
      */
@@ -137,22 +135,22 @@ internal object TrialVipPolicy {
     /**
      * 面板选到的档是否该被记住为「会员档请求」。
      *
-     * 上游：`quality >= 112 ? quality : 0` —— 低于 112 一律当「没选」，写 0。
+     * `quality >= 112 ? quality : 0` —— 低于 112 一律当「没选」，写 0。
      */
     internal fun rememberValue(quality: Int): Int = if (quality >= PREMIUM_QUALITY_MIN) quality else 0
 
-    /** 该不该改写 `qn`（上游：`desired >= 112 && 已登录`）。 */
+    /** 该不该改写 `qn`：`desired >= 112 && 已登录`）。 */
     internal fun shouldRewriteQn(desired: Int, loggedIn: Boolean): Boolean =
         desired >= PREMIUM_QUALITY_MIN && loggedIn
 
-    /** 该不该 `fourk=true`（上游：`desired >= 120 && 已登录`）。 */
+    /** 该不该 `fourk=true`：`desired >= 120 && 已登录`）。 */
     internal fun shouldSetFourk(desired: Int, loggedIn: Boolean): Boolean =
         desired >= FOURK_MIN && loggedIn
 
     /**
      * 提示文案该不该改。
      *
-     * 上游：只在「真实 VIP 观测过 且 实际不是 VIP」且文案含「成功切换至4K/1080P 高码率」时改。
+     * 只在「真实 VIP 观测过 且 实际不是 VIP」且文案含「成功切换至4K/1080P 高码率」时改。
      * 这里把文案判定收敛成纯函数（key 必须是 `extra_title`）。
      */
     internal fun shouldPatchToast(
@@ -177,7 +175,7 @@ internal object TrialVipPolicy {
 
     /** 版本差异说明（测试守护关键词）。 */
     internal fun versionNote(): String =
-        "路线对齐 上游（请求侧 setQn/setFourk + 解析器 realQuality），不改 playurl 响应；" +
+        "路线：请求侧 setQn/setFourk + 解析器 realQuality，不改 playurl 响应；" +
             "j2 与 IResolveParams.setRealQuality 在 7.4.0 不存在（如实 MISSED）；" +
-            "VIP 谓词只在决策帧内伪造，不全局 setResult(true)；不移植 7.42.0 的 PremiumQualityState。"
+            "VIP 谓词只在决策帧内伪造，不全局 setResult(true)；不实现 7.42.0 的 PremiumQualityState。"
 }

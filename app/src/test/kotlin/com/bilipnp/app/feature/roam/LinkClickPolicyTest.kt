@@ -28,7 +28,7 @@ class LinkClickPolicyTest {
 
     @Test
     fun trailingAsciiPunctuationIsExcluded() {
-        val text = "参考 https://example.com/a/b?x=1)。"
+        val text = "见 https://example.com/a/b?x=1)。"
         val ranges = LinkClickPolicy.find(text)
         assertEquals(1, ranges.size)
         assertEquals("https://example.com/a/b?x=1", slice(text, ranges[0]))

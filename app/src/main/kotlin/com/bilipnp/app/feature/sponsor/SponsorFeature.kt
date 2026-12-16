@@ -42,7 +42,6 @@ object SponsorFeature {
                 val stored = Prefs.sponsorMode(cat.key, cat.defaultMode.name)
                 CategoryMode.fromName(stored, cat.defaultMode)
             },
-            // sponsor.min_seconds（秒，上游 activeBy 过滤语义）
             minimumDuration = { Prefs.int(Prefs.K_SPONSOR_MIN_SECONDS, 1) * 1000L },
             skipWhenEnteringMiddle = Prefs.bool(Prefs.K_SPONSOR_SKIP_ON_SEEK, true),
         ).apply {
@@ -288,7 +287,6 @@ object SponsorFeature {
         }.onFailure { Logger.d("sponsor", "lockCategories: ${it.javaClass.simpleName}") }
     }
 
-    /** 上游「请求失败时提示」：仅真失败（网络/5xx/劫持）提示，404/429 属正常语义不提示；每视频一次。 */
     private fun notifyFetchFailure(key: String, reason: String) {
         if (!Prefs.bool(Prefs.K_SPONSOR_NOTIFY_ERROR)) return
         if (errorNotifiedKey == key) return
@@ -296,8 +294,7 @@ object SponsorFeature {
         SponsorNotice.toast("空降片段请求失败（$reason）")
     }
 
-    /** 上游 notify_found：发现片段提示（每视频一次，只统计 active 片段）。 */
-    // notifySegmentsFound 已删除（2026-11-01 用户：「进入视频时提示有几个片段这个提示没必要，
+    // notifySegmentsFound 已删除（2026-11-01 「进入视频时提示有几个片段这个提示没必要，
     // 只要跳过时有提示就行了」）。跳过时的提示在 tickOnce 的 Skip 分支里。
 
 
@@ -411,7 +408,7 @@ object SponsorFeature {
      * @return 挂上的个数
      */
     /**
-     * **搜索页数据面**（2026-11-04 用户：「覆盖到搜索页」）。
+     * **搜索页数据面**。
      *
      * ## 为什么搜索页必须走数据面
      *
@@ -553,7 +550,7 @@ object SponsorFeature {
     /**
      * Adapter 绑定回调（**插件思路**）：用卡数据对象取 bvid。
      *
-     * ★★★ 2026-11-03 定稿（用户：「一滑动，标签又开始乱了」）。
+     * ★★★ 2026-11-03 定稿。
      *
      * **两个致命 bug，都在「缓存」上**：
      * 1. `holderBvid` 缓存：RecyclerView 把同一个 holder 复用到**另一个视频**时，
@@ -580,7 +577,7 @@ object SponsorFeature {
         if (!fromBind && holder != null) {
             bvid = synchronized(holderBvid) { holderBvid[holder] }
         }
-        // ★★★ 2026-11-04 修（用户：「乱标的」）—— **必须清掉旧值**。
+        // ★★★ 2026-11-04 修（—— **必须清掉旧值**。
         //
         // `holder` 是 RecyclerView 复用的对象：同一个 holder 先后承载**不同视频**。
         // 之前 bind 时若解析失败（数据还没到），我**没有清空** holder 缓存
@@ -590,7 +587,7 @@ object SponsorFeature {
         // ⇒ `fromBind=true`（即「这个 holder 现在换了视频」）时**先清空**，
         //   解析成功才写回。
         if (fromBind) {
-            // ★★★ 2026-11-05（用户：「一滑动变到别的地方」）：
+            // ★★★ 2026-11-05：
             //   角标挂在封面 ImageView 的 overlay 上，而复用时封面对象常常是**同一个**
             //   ⇒ 不清掉的话它就跟到新视频的卡上去了。绑定 = 换视频 ⇒ 先摘掉。
             runCatching { ThumbnailLabel.detach(itemView) }
@@ -600,7 +597,7 @@ object SponsorFeature {
             //   ⇒ 必须在这里一起清掉，否则新视频会继承上一条的缓存（乱标的根源）。
             runCatching { itemView.setTag(SponsorThumbScan.VIEW_BVID_KEY, null) }
         }
-        // ★★★ 2026-11-04 回退（用户：「有了标签的一滑动都没有了？」）：
+        // ★★★ 2026-11-04 回退：
         //   上一版滑动中直接 return ⇒ 滑动过程中标签一片空白，用户不接受。
         //   现在绑定面照常走（缓存已在上面清空，解析结果不会串到上一条视频），
         //   掉帧改由「扫描分片 + 尾部重扫」控制。
@@ -609,7 +606,7 @@ object SponsorFeature {
             src = if (item != null) "item" else "title"
             bvid = if (item != null) bvidFromItemStrict(item) else null
             if (bvid.isNullOrEmpty()) {
-                // ★★★ 2026-11-04 定稿（用户：「乱标的」）。
+                // ★★★ 2026-11-04 定稿。
                 //
                 // 两条路都试过、都不可靠：
                 // 1. `SponsorThumbScan.mainTitleOf` 在 **bind 期间**读到的是上一条的文本
@@ -645,7 +642,7 @@ object SponsorFeature {
         //   查「第 2 页起」的数据到底挂在哪个字段上。
         // ---- 搜索页 holder 探针（2026-11-04，一次性）-------------------------
         // 搜索结果卡片**没有任何 View tag**（`CARD TAGS` 全空），所以卡数据只能挂在 holder
-        // 的字段里。这里 dump 前两个 holder 的字段，看数据对象到底是什么类、带不带 bvid/aid/uri。
+        // 字段里。这里 dump 前两个 holder 的字段，看数据对象到底是什么类、带不带 bvid/aid/uri。
         if (SEARCH_DIAG && searchHolderProbe < 2 && holder != null &&
             runCatching { SponsorThumbScan.currentActivityName() == SEARCH_ACTIVITY }.getOrDefault(false)
         ) {
@@ -679,7 +676,7 @@ object SponsorFeature {
         // ★ 取成不可变局部量：bvid 是 var 且被上面的 lambda 捕获，Kotlin 无法 smart cast。
         val resolved = bvid
         if (resolved.isNullOrEmpty()) {
-            // ★ 2026-11-04 诊断（用户：「有了标签的一滑动都没有了？」）：
+            // ★ 2026-11-04 诊断：
             //   绑定拿不到 bvid 时**会走这一支把标签清掉**。先数一下这一支到底多常发生
             //   —— 它才是「滑一下标签就没了」的头号嫌疑（清掉之后要等滚动停下才补）。
             if (bindClearProbe < 40) {
@@ -689,14 +686,14 @@ object SponsorFeature {
                     "bind CLEAR pos=$position src=$src item=${item != null} force=$fromBind",
                 )
             }
-            // ★★★ 2026-11-04（用户：「有了标签的一滑动都没有了？」）——
+            // ★★★ 2026-11-04
             //   这里原本是「清掉标签就 return」，靠 120ms 后的滚动重扫补回来，
             //   于是屏幕上出现「滑一下标签消失 → 一百多毫秒后才回来」的闪烁。
             //
             //   ⇒ 清掉旧标签（必须清，否则新视频挂着上一条的分类 = 乱标）之后，
             //     **对这一张卡**排一次布局后的即时重解析：只走一张卡、下一帧就出结果，
             //     不必等整屏重扫。
-            // ★★★ 2026-11-05 改（用户：「滑动还会不见」一直没修好）。
+            // ★★★ 2026-11-05 改（一直没修好）。
             //
             // 旧版在这里**立刻** `apply(null)` 把角标清掉 —— 而绑定事件在快速滑动时
             // 一秒几十次，清掉之后要等下一帧解析 + 下一轮重扫才补回来
@@ -721,7 +718,7 @@ object SponsorFeature {
 
         // ---- ③ 分类 ----
         //
-        // ★★★ 2026-11-03 修（用户：「后面的标签没有出来，不知道是慢还是没查」）。
+        // ★★★ 2026-11-03 修。
         //
         // 原来只在 `allowFetch=true`（即 bind 时）触发拉取。但首屏 bind 时数据面
         // 还没到 ⇒ bvid=null ⇒ 根本没触发拉取；滚动重扫 `allowFetch=false` ⇒ 也不拉。
@@ -748,7 +745,7 @@ object SponsorFeature {
     /**
      * 从空间页**适配器 → fragment → 字段 `s`（ArrayList）** 同步完整视频列表。
      *
-     * ★★★ 2026-11-04 决定性修复（用户：「等了半天，后面的视频也没标记」）。
+     * ★★★ 2026-11-04 决定性修复。
      *
      * 真机 + dexsql 实证：
      * ```
@@ -910,7 +907,7 @@ object SponsorFeature {
     /**
      * **从 okhttp 响应里采集空间页投稿列表**（翻页也能拿到）。
      *
-     * ★★★ 2026-11-04 决定性修复（用户：「等了半天，后面的视频也没标记」）。
+     * ★★★ 2026-11-04 决定性修复。
      *
      * 真机铁证：`bind-title pos=190 bvid=null` —— 这个 UP 有 **190+ 条**投稿，
      * 而 `Ps` / `Cs` 钩子只给**第一页 20 条**，第 21 条起全都没有 bvid。
@@ -1187,7 +1184,6 @@ object SponsorFeature {
     /**
      * 7.4.0 全部 `convert(Object)` 解析器（dexsql 实证，共 16 个）。
      *
-     * ★ 2026-11-02 用户：「首页推荐能不能生效？首页热门覆盖上，关注页覆盖上。」
      *   真机实测：**推荐**走 `pegasus.api.b0`，但点「热门」后 `b0` 不再触发
      *   ⇒ 热门/关注走的是别的 parser。这里把 dexsql 查到的 16 个全部挂上，
      *   谁被调用就记谁的顺序表（`parserSeen` 会打出实际命中）。
@@ -1223,7 +1219,6 @@ object SponsorFeature {
      * 所以就算锚点猜错最坏结果也只是「没有角标」，不会影响首页加载。
      */
     private fun installThumbnailLabels(xp: IHookBridge, cl: ClassLoader, currentHost: Boolean = false) {
-        // ★ 2026-11-04：读回磁盘上的分类缓存（对齐上游 `chrome.storage.local`）。
         //   没有这一层，每次进 App 都要重新拉（单次 ~1s），用户滚动比网络快
         //   ⇒ 标签回来时卡片已滚出屏幕 ⇒ 体感「后面的视频永远没标记」。
         runCatching { VideoLabelCache.install() }
@@ -1235,7 +1230,7 @@ object SponsorFeature {
         //
         // ★★ 2026-11-02 真机实证：原来只钩 `BrpcRespConverterKt.a(List)`
         //   **一次都没触发**（日志里 `thumb label data armed=true` 之后永远没有
-        //   `home feed cards=…`）。而漫游那边的日志证明了真实链路：
+        //   `home feed cards=…`）。而 roam 功能的日志证明了真实链路：
         //   ```
         //   roam: feed_convert first call: com.bilibili.okretro.GeneralResponse
         //         via com.bilibili.pegasus.api.b0
@@ -1249,7 +1244,7 @@ object SponsorFeature {
         val dataOk = newFeed || oldFeed
         Logger.i("sponsor", "thumb label data armed=$dataOk")
 
-        // ---- ①b 热门页数据面（2026-11-02，用户：「首页热门覆盖上」）------------
+        // ①b 热门页数据面（2026-11-02，------------
         //
         // 真机实测：点「热门」后 `pegasus.api.b0` **不再触发**
         // （`home texts` 里出现了 `当前热门`/`排行榜`，但 `home feed n=` 没有新增）
@@ -1259,7 +1254,7 @@ object SponsorFeature {
         val hotOk = SponsorFeedIngest.installPopularData(xp, cl)
         Logger.i("sponsor", "thumb label hot data armed=$hotOk")
 
-        // ---- ①c 关注页 / 动态流（2026-11-02，用户：「关注页覆盖上」）------------
+        // ①c 关注页 / 动态流（2026-11-02，------------
         //
         // 关注页是**动态流**（`DynamicMoss.dynAll` / `dynVideo`），卡片是
         // `DynamicItem` → `modules[].MdlDynArchive`。
@@ -1315,7 +1310,7 @@ object SponsorFeature {
             if (currentHost) Sponsor921SpaceView.install(xp, cl) else SpaceWebLabels.install(xp, cl)
         }.onFailure { Logger.d("sponsor", "space web labels install: ${it.javaClass.simpleName}") }
 
-        // ---- ①e 搜索页数据面（2026-11-04 用户：「覆盖到搜索页」）----------------
+        // ①e 搜索页数据面（----------------
         //
         // 搜索结果的卡片 View **不带任何 tag**（真机探针实证 `SEARCH TAG OBJ none`），
         // 所以空间页那条「View tag → 数据对象」的路在搜索页走不通。
@@ -1356,7 +1351,7 @@ object SponsorFeature {
         Logger.i("sponsor", "thumb label: view side uses on-demand scan (no bind hook)")
         SponsorThumbScan.thumbScanArmed = true
 
-        // ---- ③ 空间页数据面（2026-11-02，用户：「做广告恰饭视频封面标记，
+        // ③ 空间页数据面（2026-11-02，「做广告恰饭视频封面标记，
         //      现在覆盖 up 主用户空间页面」）------------------------------------
         //
         // 空间页的**优势**：`BiliSpaceVideo.getBvid()` 直接给 bvid，不需要 aid 换算
@@ -1661,7 +1656,7 @@ object SponsorFeature {
         val csOk = runCatching {
             val frag = Class.forName(SPACE_FRAGMENT, false, cl)
             var n = 0
-            // ★★★ 2026-11-03 **翻页修复**（用户：「后面的卡片半天还是没有标签」）。
+            // ★★★ 2026-11-03 **翻页修复**。
             //
             // 真机实证：`space list Ps` 只触发 **1 次**（n=20），但列表能滚到 pos=145
             // ⇒ 第 2 页起的数据**不经过 `Ps`**。
@@ -1716,7 +1711,7 @@ object SponsorFeature {
         }.getOrElse { 0 }
         Logger.i("sponsor", "thumb label space list armed=$csOk")
 
-        // ★★★ 2026-11-03 **翻页数据面**（用户：「后面的卡片半天还是没有标签」）。
+        // ★★★ 2026-11-03 **翻页数据面**。
         //
         // 真机 + dexsql 实证：
         // - 第一页走 `BiliSpaceVideoListV2`（`Ps`/`Cs`，只触发 1 次，n=20）；
@@ -1783,7 +1778,7 @@ object SponsorFeature {
         }.getOrElse { 0 }
         Logger.i("sponsor", "thumb label space page+ armed=$pageHookOk")
 
-        // ★★★ 2026-11-03 **决定性修复**（用户：「后面的卡片半天还是没有标签」）。
+        // ★★★ 2026-11-03 **决定性修复**。
         //
         // dexsql 实证 `tv.danmaku.bili.widget.section.adapter.b` 上有：
         // ```
@@ -1899,7 +1894,7 @@ object SponsorFeature {
         // ★ 2026-12-14 性能：数据回来往往正好撞上切 tab/翻页动画，
         //   把这次数据事件记为「页面切换」，让 SponsorThumbScan 的滚动扫描推迟 400ms。
         com.bilipnp.app.feature.sponsor.SponsorThumbScan.markPageSwitch()
-        // ★★★ 2026-11-04 性能（用户：「优化封面标签的性能」）。
+        // ★★★ 2026-11-04 性能。
         //
         // 旧版每个前缀块/每条分类回来都 `post` 一次全量重扫 —— 一次搜索会回 20 条分类，
         // 那就是 20 次「扫全部可见卡 × 每卡遍历子树」，全在主线程。
@@ -1911,7 +1906,7 @@ object SponsorFeature {
         playbackMain.postDelayed({
             rescanPending.set(false)
             runCatching {
-                // ★ 2026-11-04 诊断（用户：「先测试下各个页面能不能正常贴标」）：
+                // ★ 2026-11-04 诊断：
                 //   这一支有三个静默 return（无 decor / 无 Activity / 不在列表页），
                 //   之前完全不打日志 ⇒ 热门页标签不出来时无法判断是不是死在这里。
                 val decor = SponsorUi.currentDecorOrNull()
@@ -1946,7 +1941,7 @@ object SponsorFeature {
     /**
      * 重扫当前页面上的列表（数据/分类就绪后调用）。
      *
-     * ★★★ 2026-11-03 性能（用户：「滑动掉帧」，99th 121ms）。
+     * ★★★ 2026-11-03 性能，99th 121ms）。
      *
      * 旧版**遍历整个 decor 树**（几百个 View）再筛 `RecyclerView`，
      * 而且筛出来后用的是旧 `annotateThumb/annotateHomeThumb`（各含一次树遍历）
@@ -1957,7 +1952,7 @@ object SponsorFeature {
      */
     private fun rescanSpace(decor: android.view.View) {
         val rvs = ArrayList<android.view.View>(knownRecyclers())
-        // ★★ 2026-12-13 根因修复（用户：「首页推荐很长时间没看到标记」，诊断日志一条都没有）：
+        // ★★ 2026-12-13 根因修复，诊断日志一条都没有）：
         //   `seenRecyclers` 只记录**触发过我们 onLayout 钩子**的 RecyclerView。
         //   9.21 首页主列表的 RV 若是子类重写 `onLayout`，就永远进不了这个集合 ——
         //   于是 `rvs` 里只剩别的空 RV（`childCount == 0`），`rescanThisRecycler` 直接 return，
@@ -2210,7 +2205,7 @@ object SponsorFeature {
     /**
      * 列表布局完：扫可见卡片的封面标签。
      *
-     * ★★ 2026-11-03 性能重写（用户：「优化下这个标记的功能有点卡」）。
+     * ★★ 2026-11-03 性能重写。
      *
      * 旧版每次 `RecyclerView.onLayout` 都做：8 次 `getMethod` 反射查找 +
      * 逐 child 反射 + `bvidFromAdapter` 递归反射 + 诊断日志。
@@ -2234,7 +2229,7 @@ object SponsorFeature {
         val kids = runCatching { SponsorThumbScan.RvAccess.childCount(rv) }.getOrDefault(0)
         if (kids <= 0) return
 
-        // ★★★ 2026-11-03 修（用户：「一滑动就乱了，不是没有了就是跑到别的地方去了」）：
+        // ★★★ 2026-11-03 修：
         //
         // 根因：`RecyclerView.onLayout` **只在布局变化时触发**，滚动过程中
         // RecyclerView 只是把已有子 View 平移（`offsetChildrenVertical`），
@@ -2286,7 +2281,7 @@ object SponsorFeature {
     /**
      * 首页卡对象 → bvid。
      *
-     * ★★ 2026-11-03 修（用户：「除了用户空间页其他还没看到标记」）。
+     * ★★ 2026-11-03 修。
      *
      * 真机实证链：
      * 1. `args.aid` 读出来是 **0**（直播卡/banner 卡确实没 aid，视频卡也没读到）；
@@ -2450,7 +2445,6 @@ object SponsorFeature {
                             // ★★ 关键路径：`view(ViewReq, StreamObserver)` 没有返回值，
                             //   结果走 observer 的 `onNext(ViewReply)` 回调。
                             //   ⇒ 用**包装 observer** 偷看回包里的 `arc.bvid`。
-                            //   这是上游 上游 同一套做法（它是编译期注入，我们走反射代理）。
                             val original = chain.args.getOrNull(1)
                             if (original != null) {
                                 val wrapped = runCatching { wrapObserver(original) }.getOrNull()
@@ -2804,14 +2798,13 @@ object SponsorFeature {
 
         if (whitelisted()) return
 
-        // ★★ 2026-11-01 补（用户：「选择手动跳过时的按钮呢？」）：
+        // ★★ 2026-11-01 补：
         //   原来 **只有 `tick` 调 `handleManualNotice`**，而 `tick` 只在播放/暂停切换时跑一次，
         //   所以「手动跳过」分类的「跳过」按钮几乎从不出现。
-        //   现在轮询里也调 —— 进入片段就弹提示，离开自动消失（上游 `manualSkip` 同语义）。
         runCatching { SponsorManualSkip.handleManualNotice(player, pos) }
 
         // seek / 静音必须要有 player 引用 —— 没有就只跑「弹按钮」这条链，
-        // 不影响手动跳过提示（用户要的是按钮能出现）。
+        // 不影响手动跳过提示。
         val p = player ?: return
         when (val d = controller.decide(pos)) {
             is SkipDecision.Skip -> {
@@ -3405,7 +3398,6 @@ object SponsorFeature {
                     Logger.w("sponsor", "seek invoke failed, marked retryable")
                 }
             }
-            // ★ 2026-10-31：静音片段（上游 `ActionType.mute`）。
             //   不 seek，只把音量压 0；出片段恢复。找不到 volume setter 时静默跳过。
             is SkipDecision.Mute -> applyMute(player, true)
             SkipDecision.Unmute -> applyMute(player, false)
@@ -3450,8 +3442,6 @@ object SponsorFeature {
         reportView(segment)
         if (Prefs.bool(Prefs.K_SPONSOR_NOTIFY_SKIPPED)) {
             val label = SponsorCategory.of(segment.category)?.shortLabel ?: segment.category
-            // ★ 2026-11-01 用户：「跳过时的提示按照浏览器插件来吧」。
-            //   上游文案（`_locales/zh_CN/messages.json`）：
             //   - `skipped_to_category = 已跳至 {0}`（自动/手动跳过完成）
             //   - `skipped = {0} 已跳过`（无分类时）
             //   ⇒ 不再自己编「已跳过：X（约 N 秒）」。
@@ -3480,8 +3470,6 @@ object SponsorFeature {
 
 
     /**
-     * 本地统计（上游 `LocalSkipStats` 语义的宿主 SP 简化版）：count/saved_ms 饱和累加，
-     * 并按**分类**分列记一份（上游是按来源进程分列，7.4.0 侧单进程 ⇒ 改为分类维度）。
      */
     private fun recordLocalSkip(category: String, savedMs: Long) {
         if (savedMs <= 0L) return

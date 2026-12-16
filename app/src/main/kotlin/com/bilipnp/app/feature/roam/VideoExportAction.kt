@@ -19,18 +19,18 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * 「导出视频」的动作层（对齐上游 `Mg` L822 的 `export_video` 动作 + `Xj` 对话框 + `Mg.onActivityResult` case 4）。
+ * 「导出视频」的动作层（对齐 `Mg` L822 的 `export_video` 动作 + `Xj` 对话框 + `Mg.onActivityResult` case 4）。
  *
- * 流程（与上游一一对应）：
+ * 流程（与一一对应）：
  * 1. 找下载根目录（候选四条，见 [VideoExportPolicy] 偏离 1）；
- * 2. 两级扫描，读二级目录的 `entry.json` 凑列表项（上游 `Xj` 构造器）；
- * 3. 多选对话框 →「导出」（上游 `Xj` + `F5` case3）；
- * 4. `ACTION_OPEN_DOCUMENT_TREE` chooser，请求码 [VideoExportPolicy.PICK_REQUEST]（上游用 4）；
- * 5. 结果回调里把每个勾选项的二级目录内容拷进"以一级目录名命名"的目标文件夹（上游 `Mg` case 4）。
+ * 2. 两级扫描，读二级目录的 `entry.json` 凑列表项（ `Xj` 构造器）；
+ * 3. 多选对话框 →「导出」（ `Xj` + `F5` case3）；
+ * 4. `ACTION_OPEN_DOCUMENT_TREE` chooser，请求码 [VideoExportPolicy.PICK_REQUEST]（用 4）；
+ * 5. 结果回调里把每个勾选项的二级目录内容拷进"以一级目录名命名"的目标文件夹（ `Mg` case 4）。
  *
- * 与上游的差别都在 [VideoExportPolicy] 文件头记过；这里额外做两件上游没做的事：
- * **拷贝搬到后台线程**（上游在 result 回调里同步递归拷，大文件卡界面），
- * **结果回调改成钩框架 `Activity#onActivityResult`**（上游写在自己的 Fragment 里，我们没有那段源码；
+ * 差异都在 [VideoExportPolicy] 文件头记过；这里额外做两件没做的事：
+ * **拷贝搬到后台线程**（在 result 回调里同步递归拷，大文件卡界面），
+ * **结果回调改成钩框架 `Activity#onActivityResult`**（写在自己的 Fragment 里，我们没有那段源码；
  * 见 [VideoExportFeature]，只在用户点过这一行之后才装钩）。
  */
 internal object VideoExportAction {
@@ -38,7 +38,7 @@ internal object VideoExportAction {
     /** 一个可导出的下载项：元数据 + 它所在的二级目录。 */
     internal data class ExportItem(val entry: ExportEntry, val pageDir: File)
 
-    /** 本次勾选的二级目录（上游 `Xj.c` 的等价物；拿到结果后立刻清空）。 */
+    /** 本次勾选的二级目录（ `Xj.c` 的等价物；拿到结果后立刻清空）。 */
     private var pendingDirs: List<File> = emptyList()
 
     /** 勾选写入时刻（`SystemClock.elapsedRealtime()`，F5）。0 = 没有待处理勾选。 */
@@ -55,7 +55,7 @@ internal object VideoExportAction {
         Thread(r, "bilipnp-export-scan").apply { isDaemon = true }
     }
 
-    // ------------------------------------------------------------------ 入口
+    // 入口
 
     /** 设置页动作行的点击入口（在宿主进程里跑，才有权读宿主的下载目录）。 */
     fun start(ctx: Context) {
@@ -76,7 +76,7 @@ internal object VideoExportAction {
         }
     }
 
-    /** 扫描回主线程后的分派（与上游 `Xj` 的三种走向一一对应）。 */
+    /** 扫描回主线程后的分派（与 `Xj` 的三种走向一一对应）。 */
     private fun onScanned(activity: Activity, sourceFound: Boolean, items: List<ExportItem>) {
         when (VideoExportPolicy.startRoute(sourceFound, items.size)) {
             ExportStart.NO_SOURCE -> toast(activity, VideoExportPolicy.MSG_NO_SOURCE)
@@ -94,12 +94,12 @@ internal object VideoExportAction {
         }
     }
 
-    // ------------------------------------------------------------------ 结果回调（由 Activity#onActivityResult 钩子调用）
+    // 结果回调（由 Activity#onActivityResult 钩子调用）
 
     /**
      * 处理 SAF 结果。返回 true = 这个请求归我们管（哪怕什么都没做）。
      *
-     * 勾选项在**取出的同时**清空（上游 `Object r2 = Xj.c; Xj.c = E7.b;` 同一姿势），
+     * 勾选项在**取出的同时**清空（ `Object r2 = Xj.c; Xj.c = E7.b;` 同一姿势），
      * 免得同一个结果被处理两次。
      */
     fun handleResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?): Boolean {
@@ -141,10 +141,10 @@ internal object VideoExportAction {
         }
     }
 
-    // ------------------------------------------------------------------ 扫描下载目录
+    // 扫描下载目录
 
     /**
-     * 下载根目录的候选（偏离 1）。上游只认 `getExternalCacheDir()/../download`；
+     * 下载根目录的候选（偏离 1）。只认 `getExternalCacheDir()/../download`；
      * 这里按顺序试四条，取第一个**确实存在且非空**的。
      */
     private fun resolveSourceRoot(activity: Activity): File? {
@@ -168,7 +168,7 @@ internal object VideoExportAction {
         return null
     }
 
-    /** 两级扫描（上游 `Xj` 构造器同一形状）：`<根>/<一级>/<二级>/entry.json`。 */
+    /** 两级扫描（ `Xj` 构造器同一形状）：`<根>/<一级>/<二级>/entry.json`。 */
     private fun scan(root: File): List<ExportItem> {
         val out = ArrayList<ExportItem>()
         for (level1 in root.listFiles().orEmpty().sortedBy { it.name }) {
@@ -186,7 +186,7 @@ internal object VideoExportAction {
         return out
     }
 
-    // ------------------------------------------------------------------ 对话框 +选择器
+    // 对话框 +选择器
 
     private fun showPickerDialog(activity: Activity, items: List<ExportItem>) {
         main.post {
@@ -200,7 +200,7 @@ internal object VideoExportAction {
                     }
                     .setPositiveButton(VideoExportPolicy.BUTTON_EXPORT) { _, _ ->
                         if (checked.none { it }) {
-                            // 偏离 4：空勾选不启动选择器（上游会白开一次文件选择器）。
+                            // 偏离 4：空勾选不启动选择器（会白开一次文件选择器）。
                             toast(activity, VideoExportPolicy.MSG_NO_SELECTION)
                             return@setPositiveButton
                         }
@@ -225,14 +225,14 @@ internal object VideoExportAction {
         try {
             activity.startActivityForResult(intent, VideoExportPolicy.PICK_REQUEST)
         } catch (e: ActivityNotFoundException) {
-            // 上游原文：C0232kc.e(14, "请安装文件管理器")
+            // 原文：C0232kc.e(14, "请安装文件管理器")
             Logger.w("roam", "export_video no document picker: ${e.javaClass.simpleName}")
             pendingDirs = emptyList()
             toast(activity, VideoExportPolicy.MSG_NO_FILE_MANAGER)
         }
     }
 
-    // ------------------------------------------------------------------ 拷贝（后台线程）
+    // 拷贝（后台线程）
 
     private fun startCopy(activity: Activity, treeUri: Uri, dirs: List<File>) {
         val resolver = activity.contentResolver
@@ -338,7 +338,7 @@ internal object VideoExportAction {
     private fun documentsRootId(treeUri: Uri): String =
         DocumentsContract.getTreeDocumentId(treeUri)
 
-    /** 在 [parent] 下按显示名找已存在的子项（上游 `Tj.i` 的等价物：同名就复用，不建副本）。 */
+    /** 在 [parent] 下按显示名找已存在的子项（ `Tj.i` 的等价物：同名就复用，不建副本）。 */
     private fun findChild(
         resolver: ContentResolver,
         treeUri: Uri,
@@ -363,7 +363,7 @@ internal object VideoExportAction {
         }.getOrNull()
     }
 
-    // ------------------------------------------------------------------ 杂项
+    // 杂项
 
     /** 沿 `ContextWrapper` 链找 Activity（与复制治理/图片保存同一套做法）。 */
     private fun asActivity(ctx: Context?): Activity? {

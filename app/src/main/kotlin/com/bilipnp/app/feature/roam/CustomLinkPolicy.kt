@@ -3,9 +3,9 @@ package com.bilipnp.app.feature.roam
 /**
  * 「开启自定义链接」的**纯逻辑层**（无 Android 依赖 → 可 JVM 单测）。
  *
- * ## 上游语义（逐行核对哔哩漫游 `F5` case2 + `Mg` L851-853 + `D5` L22）
+ * ## 实现语义
  *
- * `biliroaming\Mg.java` L851-853 把设置页那一项挂上点击监听：
+ *  L851-853 把设置页那一项挂上点击监听：
  * ```
  * Preference preferenceFindPreference18 = findPreference("custom_link");
  * if (preferenceFindPreference18 != null) {
@@ -13,7 +13,7 @@ package com.bilipnp.app.feature.roam
  * }
  * ```
  * 点击后弹一个带 `EditText` 的输入框，确认按钮的监听器是 `new F5(2, editText, activity)`；
- * `biliroaming\F5.java` L57-66（case 2）：
+ *  L57-66（case 2）：
  * ```
  * EditText editText = (EditText) this.b;
  * if (!editText.getText().toString().startsWith("bilibili://")) {
@@ -24,27 +24,27 @@ package com.bilipnp.app.feature.roam
  * ((Mg) this.c).startActivity(new Intent("android.intent.action.VIEW",
  *         Uri.parse(Tj.q().getString("custom_link", ""))));
  * ```
- * `biliroaming\D5.java` L22：恢复默认时 `remove("custom_link")`。
+ *  L22：恢复默认时 `remove("custom_link")`。
  *
  * 全仓 grep 结论（重要，避免把它当成"运行时功能"重做）：
  * `"custom_link"` 只有 **4 处**命中 —— `Mg` L851（设置页取项）、`F5` L64-65（写入 + 立刻打开）、
  * `D5` L22（复位）。**没有任何运行期读取点**。
- * ⇒ 上游这一项的语义就是：**一个把 `bilibili://` 深链存下来并立即打开的快捷入口**，
+ * ⇒ 这一项的语义就是：**一个把 `bilibili://` 深链存下来并立即打开的快捷入口**，
  * 不是"影响宿主某处行为"的开关，所以本模块把它做成设置页的**动作行**（点一下 → 输入 → 打开），
  * 而不是装钩功能。
  *
- * ## 与上游的两处刻意偏离（各有理由，且都有单测锁定）
+ * ## 两处实现差异（各有理由，且都有单测锁定）
  *
- * 1. **scheme 大小写**：上游 `startsWith("bilibili://")` 是**大小写敏感**的，
+ * 1. **scheme 大小写**： `startsWith("bilibili://")` 是**大小写敏感**的，
  *    用户手打 `BiliBili://video/123` 会被判"格式不正确"。Android 的 Intent 解析
  *    对 scheme 按小写匹配，故本模块判定**大小写不敏感**，并把 scheme 归一为小写后
  *    再存/再发（其余部分一字不改）。
- * 2. **长度上限**：上游无长度限制，但本模块的配置通道有字符串值域上限
+ * 2. **长度上限**：无长度限制，但本模块的配置通道有字符串值域上限
  *    （[com.bilipnp.app.core.config.Prefs] 的 1000 字符）。若不在判定层拦住，
  *    就会出现"校验通过、写入被静默丢弃"的静默失败。故这里用 **同一个 1000**，
  *    并把超限变成一条**用户看得懂的**提示。
  *
- * 另外补一条上游没有的边界：`bilibili://` **只有 scheme 没有去处**时也拒绝
+ * 另外补一条没有的边界：`bilibili://` **只有 scheme 没有去处**时也拒绝
  * （`startActivity` 一个空目标只会换来一个 `ActivityNotFoundException`，不如当场说清楚）。
  */
 data class CustomLinkVerdict(
@@ -58,7 +58,7 @@ data class CustomLinkVerdict(
 
 object CustomLinkPolicy {
 
-    /** 上游判定的字面前缀（`F5.java` L60）。 */
+    /** 判定的字面前缀（`F5.java` L60）。 */
     const val SCHEME_PREFIX = "bilibili://"
 
     /**

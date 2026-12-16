@@ -6,9 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「导入自制主题配置」的单测（2026-11-05 按上游 `MiscFragment#onSkinClick` 语义重写）。
  *
- * 上游只做一条校验：`text.runCatchingOrNull { toJSONObject() } == null` → 不合法；
  * 否则原样保存。名字/id 的取值规则照 `Themes.customThemeId()`：优先 `user_equip`。
  */
 class ThemeImportPolicyTest {
@@ -67,8 +65,8 @@ class ThemeImportPolicyTest {
     }
 
     @Test
-    fun `button captions match upstream strings`() {
-        // 上游 host_strings.xml: biliroaming_skin_json_pref_title / _get / _import_from_file
+    fun `button captions match spec`() {
+        // 对话框按钮文案：
         assertEquals("导入自制主题配置", ThemeImportPolicy.DIALOG_TITLE)
         assertEquals("获取", ThemeImportPolicy.BUTTON_GET)
         assertEquals("从 json 文件导入", ThemeImportPolicy.BUTTON_FILE)

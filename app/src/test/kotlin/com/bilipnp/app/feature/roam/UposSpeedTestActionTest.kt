@@ -106,7 +106,6 @@ class UposSpeedTestActionTest {
 
     @Test
     fun `speed hint states the local-only semantics`() {
-        // ★ 2026-10-31 用户：「你这个是测的延迟应该还加上速度」——
         //   口径从「只测时延、不测带宽」扩成「时延 + 速度」。
         //   仍然保持：不代理、不发第三方接口、样本只用用户自己正在播的那条地址。
         assertTrue(UposSpeedTestAction.MSG_SPEED_HINT.contains("TCP"))

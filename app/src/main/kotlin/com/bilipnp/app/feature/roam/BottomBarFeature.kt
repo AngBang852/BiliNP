@@ -16,17 +16,17 @@ import java.io.File
 /**
  * 自定义底栏：按配置过滤首页底部导航里的项，并把当前候选交给设置页多选。
  *
- * ## 钩点选择（2026-10-19 定稿：与上游 BiliRoaming 同一条路）
+ * ## 钩点选择
  *
  * **生效面 = `com.alibaba.fastjson.JSON.parseObject` 的解析出口**（site130）。
  * 判 `result.getClass() == MainResourceManager$TabResponse` 后改
  * `tabData.bottom`（删隐藏项 + `roam.drawer` 的「我的」项），再原对象返回。
  *
  * 这条路同时覆盖：
- * - 网络首次拿到 tab 响应（宿主自己 `JSON.parseObject` 出来）；
- * - **冷启动从磁盘缓存恢复**（`a#j()` 读 `files/home_tab_v2.data` 后同样走 `parseObject`）。
+ * 网络首次拿到 tab 响应（宿主自己 `JSON.parseObject` 出来）；
+ * **冷启动从磁盘缓存恢复**（`a#j()` 读 `files/home_tab_v2.data` 后同样走 `parseObject`）。
  *
- * 上游同源取证：`jadx-biliroaming\sources\biliroaming\C0155h0.java:2407-2435` 用字符串锚点
+ * 实现要点： 用字符串锚点
  * `"toJSON error"` 定位 `JSON` 类、按 `"parseObject"` 取方法；回调在 `C0012ab.java:104-118`
  * 判 `result.getClass() == TabResponse` 后 `getObjectField("tabData") → "bottom" → removeIf`。
  *
@@ -101,15 +101,15 @@ internal object BottomBarFeature {
     private val redDotDump = java.util.concurrent.atomic.AtomicBoolean(false)
 
 
-    /** 「移动我的页面到侧边栏」原始开关（上游键 `drawer`）。 */
+    /** 「移动我的页面到侧边栏」原始开关（键 `drawer`）。 */
     internal fun drawerRaw(): Boolean = Prefs.bool(Prefs.K_ROAM_DRAWER)
 
     /**
-     * 生效值：上游 `C0012ab.java:115` 的条件是 `drawer && !hidden`，
+     * 生效值： `C0012ab.java:115` 的条件是 `drawer && !hidden`，
      * 即「启用隐藏功能」总闸打开时，抽屉项**不再**移除底栏的「我的」。
      */
     internal fun drawerOn(): Boolean {
-        // ★ 2026-10-20 用户定案：「移动我的页面到侧边栏」整项删除，**键不再被消费**。
+        // 整项删除，**键不再被消费**。
         // 7.4.0 主框架没有左侧抽屉（全包无 DrawerLayout/openDrawer，只有 bilibili://main/drawer/*
         // 这类条目地址），这个开关能做的只有「把底栏『我的』删掉」，等于把用户关在门外 —— 不做。
         // 保留 drawerRaw() 仅用于日志；老配置里若残留 true，也不会再动底栏。
@@ -295,9 +295,8 @@ internal object BottomBarFeature {
      * （`json armed=9/9`），但真机上**一次都不命中**，而宿主自己的 `CachedResourceResolver`
      * （`a#k`/`a#j` 的日志）也从未出现 —— 说明解析走的是**另一份** JSON 实现（混淆/多份 fastjson）。
      *
-     * 上游 BiliRoaming 正是为此才不写死类名：版本表用字符串锚点 **`"toJSON error"`**
+     *   正是为此才不写死类名：版本表用字符串锚点 **`"toJSON error"`**
      * 在 dex 里定位 `JSON` 类，再按 `"parseObject"` 取方法
-     * （`jadx-biliroaming\sources\biliroaming\C0155h0.java:2407-2435`）。
      * 这里照同一套：先按类名试（未混淆时就是它），再用 DexKit 锚点找真正的那个类并补钩。
      * DexKit 查询必须离开主线程（本项目纪律），所以走后台线程。
      */
@@ -324,7 +323,7 @@ internal object BottomBarFeature {
     private val anchorStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
-     * 上游同款锚点定位：`"toJSON error"` → 声明类 → 该类上的 `parseObject` 全部重载补钩。
+     * 同款锚点定位：`"toJSON error"` → 声明类 → 该类上的 `parseObject` 全部重载补钩。
      * 解析成功后记一条日志（类名可读与否都照实打，便于后续版本核对）。
      */
     private fun resolveJsonClassByAnchor(xp: IHookBridge, cl: ClassLoader, responseCls: Class<*>) {
@@ -364,7 +363,7 @@ internal object BottomBarFeature {
      * 钩 [jsonCls] 上全部「返回 Object 的 `parseObject` 重载」，出口判 `result instanceof TabResponse`
      * 后过滤。返回装上的重载数。
      */
-    /** 推荐指引配置类（上游 `JSONPatch.java:203-205` 要丢成 null 的那个）。 */
+    /** 推荐指引配置类（ `JSONPatch.java:203-205` 要丢成 null 的那个）。 */
     private const val GUIDANCE_CLASS =
         "com.bilibili.app.comm.list.widget.recommend.RecommendModeGuidanceConfig"
 
@@ -398,7 +397,7 @@ internal object BottomBarFeature {
                     .intercept { chain ->
                         val r = chain.proceed()
                         if (r != null) {
-                            // ① 屏蔽个性化推荐指引：上游 JSONPatch 的做法就是把这个类解析出的对象丢成 null。
+                            // ① 屏蔽个性化推荐指引： JSONPatch 的做法就是把这个类解析出的对象丢成 null。
                             //   2026-10-20 起只允许**这一个精确类名**，其它 JSON 一律不碰。
                             if (r.javaClass.name == GUIDANCE_CLASS &&
                                 Prefs.bool(Prefs.K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE)
@@ -606,7 +605,7 @@ internal object BottomBarFeature {
         capture(bottom)
         filterBottom(bottom)
         filterTopTabs(tabData)
-        // 「添加其他地区番剧/影视/韩综」已按用户要求删除；这里只保留隐藏游戏中心。
+        // 「添加其他地区番剧/影视/韩综」已删除；这里只保留隐藏游戏中心。
         runCatching { TabInjectFeature.purifyGameTabData(tabData) }
             .onFailure { Logger.w("roam", "purify game failed: ${it.javaClass.simpleName}") }
     }
@@ -614,7 +613,7 @@ internal object BottomBarFeature {
     /**
      * 顶部标签（`tabData.tab`）过滤 —— 与底栏**同一个口径：勾选 = 隐藏，默认全显示**。
      *
-     * 上游 `JSONPatch#customizeHomeTab` 就是 `data.tab.removeIf { keyOf(tab.uri) in set }`；
+     *  `JSONPatch#customizeHomeTab` 就是 `data.tab.removeIf { keyOf(tab.uri) in set }`；
      * 分类表见 [HomeTabPolicy.URI_KEYS]（直播/推荐/热门/番剧/影视/韩综/其它）。
      *
      * 为什么也放在这个早装的解析出口（而不是只靠 `JsonHookFeature` 的 okhttp 面）：
@@ -692,9 +691,9 @@ internal object BottomBarFeature {
         restoreDefaultsOnce()
         val hidden = BottomBarPolicy.parseHidden(hiddenRaw())
         val drawer = drawerOn()
-        // 2026-12-12 定案：替换 / 追加在 9.21 上不可用（改 uri 会丢槽位、新 tabId 不画图标），
+        // 2026-12-12 结论：替换 / 追加在 9.21 上不可用（改 uri 会丢槽位、新 tabId 不画图标），
         // 管理页已移除相关入口，这里也不再应用历史配置，避免继续破坏底栏。
-        // 2026-12-12 用户：「增加可以对底栏项目排序」。放在隐藏之前——顺序按 tabId 走，
+        // 放在隐藏之前——顺序按 tabId 走，
         // 与隐藏/保留互不影响。
         applyOrder(items)
         // ★ 2026-12-12：宿主按 `pos` 排序且**不允许重复**。删掉一项后剩下的 pos 会断号

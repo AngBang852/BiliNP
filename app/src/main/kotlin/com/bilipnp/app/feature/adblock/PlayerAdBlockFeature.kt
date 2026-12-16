@@ -7,7 +7,7 @@ import com.bilipnp.app.core.resolve.AnchorResolver
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
- * 视频详情页两个播放器广告开关（2026-11-29 用户新增）：
+ * 视频详情页两个播放器广告开关：
  * - 屏蔽播放器下方广告横幅：`ViewReply.cmUnderPlayer`（`getCmUnderPlayer/hasCmUnderPlayer`）
  * - 屏蔽暂停弹出广告：`PausedPageService` 的暂停页触发入口
  *

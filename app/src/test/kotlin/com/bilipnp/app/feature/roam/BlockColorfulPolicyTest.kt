@@ -9,7 +9,6 @@ import org.junit.Test
  * 清单行 200「过滤渐变色弹幕」的纯逻辑测试（site 52）。
  *
  * 这一项在 7.4.0 走的是**宿主自带开关**（`DanmuPlayerConfig#getPlayerDanmakuBlockcolorful`），
- * 不是上游那套已删除的彩色弹幕来源列表通路，所以测试只能覆盖「恒置的值」与「锚点常量」，
  * 「宿主是否真按这个布尔过滤」属真机验证范围。
  */
 class BlockColorfulPolicyTest {

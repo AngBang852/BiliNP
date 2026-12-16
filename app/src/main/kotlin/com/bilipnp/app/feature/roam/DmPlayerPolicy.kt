@@ -3,43 +3,43 @@ package com.bilipnp.app.feature.roam
 import com.bilipnp.app.core.config.Prefs
 
 /**
- * 批次15 · 弹幕与播放器 protobuf 面（上游 `patches/protobuf/hooks` 的 DmView / DmSegMobile /
+ * 批次15 · 弹幕与播放器 protobuf 面（ `patches/protobuf/hooks` 的 DmView / DmSegMobile /
  * PlayURLPlayConf / ViewContinuousPlay / ViewProgress，2026-10-17）。
  *
- * ### 为什么当初记成「上游只有开关没有实现点」
+ * ### 为什么当初记成「只有开关没有实现点」
  *
  * 评审第四轮 §7.3 拿 `OldDmPanel` / `TimeAirborne` / `AutoSelectAISubtitle` /
  * `RememberLosslessSetting` / `DisableAutoNextPlay` / `DisableSegmentedSection` 这些
- * **不带前缀**的属性名去全仓 grep，零命中 ⇒ 被判「做不了」。实际上游属性名带前缀、且实现点
+ * **不带前缀**的属性名去全仓 grep，零命中 ⇒ 被判「做不了」。实际属性名带前缀、且实现点
  * 都在 `patches/protobuf/hooks/` 下的 `MossHook` 子类里（`DmView.kt:58`、
  * `DmSegMobile.kt:38`、`PlayURLPlayConf.kt:22`、`ViewContinuousPlay.kt:22`、
  * `ViewProgress.kt:49`）。批次13 已推翻同类误判，这里再补六条。
  *
- * ### 与上游的差异（如实写明）
+ * ### 差异（如实写明）
  *
- * 1. **恢复旧版弹幕设置面板**：上游改的是 `DmViewReply.kv` 里的实验位
+ * 1. **恢复旧版弹幕设置面板**：改的是 `DmViewReply.kv` 里的实验位
  *    `dm_config_panel_exp=false`。7.4.0 的 `DmViewReply` **没有 kv 字段**（dxq 实测无
  *    `getKv`/`setKv`），宿主字符串表里也没有 `dm_config_panel_exp` ⇒ 本模块改为清空
  *    `DmViewReply.playerConfig.danmukuPlayerConfigPanel`（`clearDanmukuPlayerConfigPanel()`），
  *    即「不下发新版面板配置」。这是**另一种手法**，效果要真机确认。
- * 2. **记住无损设置开关状态**：上游同时有「记住」与「值」（`LosslessEnabled`）两个设置，
- *    「值」由用户在漫游设置里挑。本模块菜单里只有「记住」一项，且 7.4.0 没有可读的本地
+ * 2. **记住无损设置开关状态**：同时有「记住」与「值」（`LosslessEnabled`）两个设置，
+ *    「值」由用户在设置里挑。本模块菜单里只有「记住」一项，且 7.4.0 没有可读的本地
  *    记录点 ⇒ 钉为「开启无损」（`confValue.switchVal = true`），属**半装**。
- * 3. **自动选择AI中文字幕**：上游在 `addSubtitles()` 里连带做「AI 翻译字幕合成」与
+ * 3. **自动选择AI中文字幕**：在 `addSubtitles()` 里连带做「AI 翻译字幕合成」与
  *    「泰区字幕」两件事，本模块只搬「把 `ai-zh` 升为 `zh-Hans` + `SubtitleType.CC`」这一段，
  *    前置的字幕合成仍由宿主/其他 site 负责。
  *
  * ### 7.4.0 锚点实测（dxq.py，classes12/13.dex）
  *
- * - `DMMoss.dmView(DmViewReq)DmViewReply`、`DMMoss.dmSegMobile(DmSegMobileReq)DmSegMobileReply`
- * - `DmSegMobileReply.getElemsList()List`、`DanmakuElem.getAction()/setAction(String)/getContent()`
- * - `DmViewReply.getSubtitle()VideoSubtitle`、`VideoSubtitle.getSubtitlesList()List`、
+ * `DMMoss.dmView(DmViewReq)DmViewReply`、`DMMoss.dmSegMobile(DmSegMobileReq)DmSegMobileReply`
+ * `DmSegMobileReply.getElemsList()List`、`DanmakuElem.getAction()/setAction(String)/getContent()`
+ * `DmViewReply.getSubtitle()VideoSubtitle`、`VideoSubtitle.getSubtitlesList()List`、
  *   `SubtitleItem.getLan()/setLan(String)/setType(SubtitleType)`；`SubtitleType` 有 `CC`
- * - `PlayURLMoss.playConf(PlayConfReq)PlayConfReply`、
+ * `PlayURLMoss.playConf(PlayConfReq)PlayConfReply`、
  *   `PlayConfReply.getPlayConf()PlayAbilityConf`（**不是 PlayConf**）、
  *   `PlayAbilityConf.getLossLessConf()CloudConf`、`CloudConf.getConfValue()ConfValue`、
  *   `ConfValue.setSwitchVal(Z)`
- * - `ViewMoss.continuousPlay(ContinuousPlayReq)ContinuousPlayReply` + `clearRelates()`；
+ * `ViewMoss.continuousPlay(ContinuousPlayReq)ContinuousPlayReply` + `clearRelates()`；
  *   `ViewMoss.viewProgress(ViewProgressReq)ViewProgressReply` + `setPointPermanent(Z)`
  */
 internal object DmPlayerPolicy {
@@ -103,12 +103,12 @@ internal object DmPlayerPolicy {
         Prefs.K_ROAM_DM_NO_SEGMENTED,
     )
 
-    /** 上游 `DmSegMobile.kt:22` 的正则，逐字照搬（时:分:秒，冒号兼容全角）。 */
+    /**  `DmSegMobile.kt:22` 的正则，逐字沿用（时:分:秒，冒号兼容全角）。 */
     private val timePointRegex =
         Regex("""(?:(?<hours>\d{1,4})[:：])?(?<minutes>\d{1,2})[:：](?<seconds>\d{1,2})""")
 
     /**
-     * 上游 `DmSegMobile.kt:43-50`：已有 `airborne:` 前缀不动；命中时间点则写
+     *  `DmSegMobile.kt:43-50`：已有 `airborne:` 前缀不动；命中时间点则写
      * `airborne:<总秒数*1000>`。返回 null = 不写。
      */
     internal fun airborneAction(content: String?, currentAction: String?): String? {
@@ -121,14 +121,14 @@ internal object DmPlayerPolicy {
         return "$AIRBORNE_PREFIX${(seconds + minutes * 60 + hours * 3600) * 1000L}"
     }
 
-    /** 上游 `DmView.kt:165-171`：没有简中（zh-Hans / zh-CN）且存在 `ai-zh` 时才升级。 */
+    /**  `DmView.kt:165-171`：没有简中（zh-Hans / zh-CN）且存在 `ai-zh` 时才升级。 */
     internal fun shouldPromoteAiSubtitle(langs: List<String>): Boolean =
         langs.none { it == LAN_HANS || it == LAN_CN } && langs.any { it == LAN_AI_ZH }
 
-    /** 上游 `ViewProgress.kt:49-50`：`reply.pointPermanent = false`。null = 不动。 */
+    /**  `ViewProgress.kt:49-50`：`reply.pointPermanent = false`。null = 不动。 */
     internal fun pointPermanentValue(enabled: Boolean): Boolean? = if (enabled) false else null
 
-    /** 上游 `PlayURLPlayConf.kt:22-23`：把无损开关钉住。null = 不动。 */
+    /**  `PlayURLPlayConf.kt:22-23`：把无损开关钉住。null = 不动。 */
     internal fun losslessSwitchValue(enabled: Boolean): Boolean? = if (enabled) true else null
 
     internal fun describe(timeAirborne: Boolean, oldPanel: Boolean, aiSubtitle: Boolean,

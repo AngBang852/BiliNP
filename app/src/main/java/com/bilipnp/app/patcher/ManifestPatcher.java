@@ -26,12 +26,12 @@ import java.io.InputStream;
  * Provider 的 onCreate 早于 Application.onCreate，正是 hook 该装好的时机；且只需改
  * manifest（二进制 XML），<b>不需要改宿主任何 dex 的字节码</b>，代价与风险都最低。
  *
- * <p>要点（SBPlus 已验证过的 ARSCLib 行为）：
+ * <p>要点（ARSCLib 行为）：
  * <ul>
  *   <li>改完必须 {@code refreshFull()}，否则块链长度过期，系统解析 manifest 直接失败；</li>
  *   <li>新建的 {@code <provider>} 必须显式写 {@code android:enabled=true}
  *       （{@code ValueType.BOOLEAN + data=0xFFFFFFFF}），只调 setValueAsBoolean 可能写回 0；</li>
- *   <li>重新读取一次、二次确认 enabled，和 SBPlus 同一套两段式流程。</li>
+ *   <li>重新读取一次、二次确认 enabled，走两段式流程。</li>
  * </ul>
  */
 public final class ManifestPatcher {
