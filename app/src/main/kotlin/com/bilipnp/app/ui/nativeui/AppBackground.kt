@@ -103,6 +103,25 @@ internal class WallpaperSurface(ctx: Context, val themeOnly: Boolean = false) : 
     private val opticalOwners = WeakHashMap<View, Boolean>()
     private val visible = Rect()
     private var redrawing = false
+
+    /**
+     * ★ 2026-12-16 性能第四轮：滚动期间**不再逐帧**把所有卡片重投影。
+     *
+     * 旧实现是 `sceneScrolled → postOnAnimation(reproject)`：每个滚动帧给所有可见卡
+     * `invalidate()`，于是每张卡每帧都要重跑 `GlassDrawable.draw`（重建 4~5 个
+     * LinearGradient）和 `NativeCardOptics`（RuntimeShader 采样两次壁纸）。
+     * 一屏 6 张卡乘以 60 帧，就是模块菜单滚动的掉帧主因。
+     *
+     * 现在：滚动中卡片玻璃停在上一帧（视觉上卡内壁纸不跟手），停手
+     * [SCROLL_SETTLE_MS] 后统一重投影一次恢复实时折射。手指不停就一直省，帧率优先。
+     */
+    @Volatile private var scrolling = false
+    val isScrolling: Boolean get() = scrolling
+    private val settle = Runnable {
+        if (!scrolling) return@Runnable
+        scrolling = false
+        if (opticalOwners.isNotEmpty() && !redrawing) { redrawing = true; post(reproject) }
+    }
     private val reproject = Runnable {
         redrawing = false
         val it = opticalOwners.keys.iterator()
@@ -113,7 +132,11 @@ internal class WallpaperSurface(ctx: Context, val themeOnly: Boolean = false) : 
         }
     }
     private val sceneScrolled = ViewTreeObserver.OnScrollChangedListener {
-        if (!redrawing && opticalOwners.isNotEmpty()) { redrawing = true; postOnAnimation(reproject) }
+        if (opticalOwners.isNotEmpty()) {
+            scrolling = true
+            removeCallbacks(settle)
+            postDelayed(settle, SCROLL_SETTLE_MS)
+        }
     }
     fun trackCard(view: View) { opticalOwners[view] = true }
 
@@ -130,7 +153,8 @@ internal class WallpaperSurface(ctx: Context, val themeOnly: Boolean = false) : 
     override fun onDetachedFromWindow() {
         generation++
         if (viewTreeObserver.isAlive) viewTreeObserver.removeOnScrollChangedListener(sceneScrolled)
-        removeCallbacks(reproject); redrawing = false; opticalOwners.clear()
+        removeCallbacks(reproject); removeCallbacks(settle); redrawing = false; scrolling = false
+        opticalOwners.clear()
         pending?.let(main::removeCallbacks)
         future?.cancel(true)
         worker?.shutdownNow(); worker = null
@@ -281,6 +305,9 @@ internal class WallpaperSurface(ctx: Context, val themeOnly: Boolean = false) : 
     }
 
     companion object {
+        /** 滚动停止后多久补一次实时折射（毫秒）。太短会重新掉帧，太长折射明显滞后。 */
+        private const val SCROLL_SETTLE_MS = 96L
+
         fun find(view: View?): WallpaperSurface? {
             var v = view
             while (v != null) { if (v is WallpaperSurface) return v; v = v.parent as? View }

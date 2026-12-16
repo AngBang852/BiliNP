@@ -620,7 +620,11 @@ internal object SpaceCoverOverride {
         }
         // `data.card`（9.21 H5 空间页实测：没有 header，头图在 card/space 里）
         data.optJSONObject("card")?.let { card ->
-            for (k in listOf("face", "space", "cover", "img", "banner", "top_photo", "back")) {
+            // ★ 2026-12-16 修复：**不能动 `card.face`** —— 那是用户头像地址，不是空间头图！
+            //   真机日志：点头像看大图时头像加载器请求
+            //   `bilipnp_space_header.webp@360w_360h_1e_1c_85q.avif` → 404 → 大图页白色空白。
+            //   头图字段只有 space/cover/img/banner/top_photo/back 这些。
+            for (k in listOf("space", "cover", "img", "banner", "top_photo", "back")) {
                 val v = card.optString(k)
                 if (v.startsWith("http") && looksLikeImage(v)) {
                     card.put(k, local)

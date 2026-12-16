@@ -139,17 +139,35 @@ internal object VideoSpaceControls921 {
                 }
             }
             init { Prefs.checkedBackupStore().registerOnSharedPreferenceChangeListener(preference) }
+            // ★ 2026-12-16 性能第五轮：`renderCharge()` 挂在视频详情页的 pre-draw 上，
+            //   每帧 2 次 `getIdentifier`（字符串查表）+ 2 次整棵 decor 的 findViewById。
+            //   资源 id 只查一次、视图用弱引用缓存（detach 了才重新 find）。
+            private var chargeIdsResolved = false
+            private var chargeIds: IntArray = IntArray(0)
+            private var chargeRefs: Array<java.lang.ref.WeakReference<View>?> = emptyArray()
+
+            private fun resolveChargeIds(root: View) {
+                if (chargeIdsResolved) return
+                chargeIdsResolved = true
+                val names = arrayOf("charge_container", "bbplayer_fullscreen_edit_charge")
+                chargeIds = IntArray(names.size) { root.resources.getIdentifier(names[it], "id", "tv.danmaku.bili") }
+                chargeRefs = arrayOfNulls(names.size)
+            }
+
             private fun renderCharge() {
                 if (!hideCharge()) { restoreCharge(); return }
                 val root = decor ?: return
-                for (name in arrayOf("charge_container", "bbplayer_fullscreen_edit_charge")) {
-                    val id = root.resources.getIdentifier(name, "id", "tv.danmaku.bili")
+                resolveChargeIds(root)
+                for (i in chargeIds.indices) {
+                    val id = chargeIds[i]
                     if (id == 0) continue
-                    val view = root.findViewById<View>(id) ?: continue
+                    val cached = chargeRefs[i]?.get()?.takeIf { it.isAttachedToWindow }
+                    val view = cached ?: root.findViewById<View>(id)?.also { chargeRefs[i] = java.lang.ref.WeakReference(it) }
+                    if (view == null) continue
                     if (view.visibility == View.VISIBLE) {
                         original.putIfAbsent(view, view.visibility)
                         view.visibility = View.GONE
-                        Logger.i("adblock", "video921 charge hidden id=$name")
+                        Logger.i("adblock", "video921 charge hidden id=${i}")
                     }
                 }
             }

@@ -220,7 +220,7 @@ internal object SplashOverlayFeature {
         decor.post {
             Thread {
                 //   静图只做兜底（窗口背景 + 解码失败时的替换图），动图交给 attach 里的
-                //   TextureView + MediaPlayer 播。`motionOn()` 已经判过「标记 + 开关 + 文件
+                //   SurfaceView + MediaPlayer 播。`motionOn()` 已经判过「标记 + 开关 + 文件
                 //   真实存在」，这里拿到的 file 一定可播；为 null 时行为与历史版本一致。
                 val motion = if (imageOn && SplashFeature.motionOn()) SplashFeature.splashVideo() else null
                 val bmp = if (imageOn) SplashFeature.provideSplashBitmap() else null
@@ -253,19 +253,21 @@ internal object SplashOverlayFeature {
         root.elevation = 10_000f
 
         // 背景层：静图（也是动图解码出首帧之前的兜底画面）----
+        var stillIv: ImageView? = null
         if (bmp != null) {
             val iv = ImageView(act)
             iv.setImageBitmap(bmp)
             iv.scaleType = if (full) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
             root.addView(iv, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            stillIv = iv
         }
 
-        // 动图层：TextureView + MediaPlayer（2026-12-06）----
+        // 动图层：SurfaceView + MediaPlayer（2026-12-16 换掉 TextureView）----
         // 返回的是**释放动作**而不是 MediaPlayer：释放要带上「只放一次」的哨兵，
         // 而这个哨兵在 attachMotion 内部创建，外面拿不到。
         val releasePlayer: (() -> Unit)? =
-            if (motion != null) attachMotion(act, root, motion, full) else null
+            if (motion != null) attachMotion(act, root, motion, full, stillIv) else null
 
         if (logo != null) {
             //   B站原生开屏 logo 在**屏幕底部居中**，不是正中。改到底部（距底 ~14% 屏高）。
@@ -304,180 +306,156 @@ internal object SplashOverlayFeature {
     }
 
     /**
-     * 动图层：`TextureView` + `MediaPlayer`（2026-12-06 新增）。
+     * 动图层：`SurfaceView` + `MediaPlayer`（2026-12-16 第四版，真机录屏验证）。
      *
-     * ## 为什么不用 `VideoView`
+     * ## 为什么从 TextureView 换成 SurfaceView
      *
-     * `VideoView` 内部是 `SurfaceView`，Surface 由 **system_server** 合成，层级不在
-     * 我们的 `decorView` 里 —— 盖在启动页上时会被宿主的 content 压到后面，
-     * 表现就是「动图看不见 / 一闪而过」。`TextureView` 是普通 View，跟着父容器层级走。
+     * TextureView 的每一帧都要走**主线程**：它在 `onAttachedToWindow` 里把
+     * `SurfaceTexture` 的帧回调挂在 `mAttachInfo.mHandler`（主线程）上，收到帧再
+     * `invalidate()` 重绘。冷启动时宿主主线程被 `StartupFragmentV2`、协程、
+     * Choreographer 等塞满（真机 logcat：`Skipped 243 frames`，连续多个 130~150ms
+     * 的 `BiliNP-Stall`），视频帧就被主线程卡掉。真机录屏逐帧比对：每次主线程
+     * stall 的同一时刻视频就冻结 0.3~0.9s，时间点一一对应。
      *
-     * ## 铺法：View 永远铺满，比例交给 `setTransform`
+     * SurfaceView 的画面由 SurfaceFlinger 直接合成，不经过应用主线程；主线程再忙，
+     * 视频也按自己的节奏走。SurfaceView 默认在窗口**后面**，靠 `punchHole` 把窗口
+     * 对应区域挖空露出来 —— 所以这里把它插到 root 的 **index 0**（静图、logo 都在它
+     * 上面），静图负责在首帧出来之前盖住，收到 `MEDIA_INFO_VIDEO_RENDERING_START`
+     * 后再隐藏静图，不会闪到底下的页面。
      *
-     * 走过的两条弯路（都上过真机，留档）：
+     * ## 比例
      *
-     * | 做法 | 结果 |
-     * | --- | --- |
-     * | `setTransform(setScale(sx_all, sy_all))`（绝对缩放） | 在默认拉伸上又乘一遍 → 「放大太多」，只剩中间一小块 |
-     * | 改 View 的 `LayoutParams` 成目标等比框 | 比例对了，但 View 高度算出来可能比父容器少 1px（浮点截断），上下会露一条底色 → 「没有满屏，上下还有一点空」 |
+     * SurfaceView 不支持 `setTransform`，所以按视频比例直接算 View 的宽高（与
+     * ImageView 的 CENTER_CROP / FIT_CENTER 等价），居中放进 FrameLayout：
+     * `s = max(viewW/videoW, viewH/videoH)`（强制满屏）或 `min(...)`（默认），
+     * `dw = videoW * s`、`dh = videoH * s`，Gravity.CENTER。视频尺寸在 `onPrepared`
+     * 拿到后再建 SurfaceView，保证 surface 一创建就是正确的比例。
      *
-     * 现在：**View 固定 `MATCH_PARENT`×`MATCH_PARENT`（布局层面不可能有空隙）**，
-     * 只用 `setTransform` 控制画面在其中的比例。矩阵必须写成**相对默认变换的补偿量**
-     * `TextureView` 的默认变换（单位矩阵）等价 `FILL`：纹理被非等比拉伸填满 View。
+     * > 旧 TextureView 版还有一个位置 bug：`setTransform` 的矩阵作用在 **View 坐标**
+     * > 上，却拿 `videoW/2, videoH/2` 当缩放锚点。本机视频 1079×1618 铺 1440×3088
+     * > 时 `a=1.4299`，锚点偏差 (720-539.5)×0.4299 ≈ **77.6px** —— 录屏实测视频比
+     * > 静图右偏约 80px，正是「变一下位置才播放」。SurfaceView 按比例摆 View，
+     * > 没有这个矩阵问题，静图→视频的切换是无缝的。
      *
-     * ```text
-     * sx = viewW / videoW      sy = viewH / videoH
-     * s  = max(sx, sy)  ← CENTER_CROP（强制满屏）
-     * s  = min(sx, sy)  ← FIT_CENTER（默认）
-     * a  = s / sx              b  = s / sy        // 相对 FILL 的补偿
-     * tx = videoW * (1 - a) / 2                    // 让画面中心对齐 View 中心
-     * ty = videoH * (1 - b) / 2
-     * ```
-     *
-     * 推导：默认映射下 View 坐标 = 纹理坐标 × sx，所以想让纹理等比放大到 s，
-     * 只需把纹理再乘 `a = s / sx`，再补上中心对齐的平移。`a<1` 时纹理被「缩回」，
-     * 露出的是布局本来就填满底的区域（不会出现底色空白，因为 View 是 MATCH_PARENT）。
-     *
-     * @return 释放动作（停 + reset + release，只执行一次）；`null` = 起不来（调用方按静图处理）
+     * @param still 静图 ImageView（在 SurfaceView 上面）；首帧渲染后隐藏它
+     * @return 释放动作（只执行一次）；`null` = 起不来（调用方按静图处理）
      */
     private fun attachMotion(
         act: Activity,
         root: FrameLayout,
         file: java.io.File,
         full: Boolean,
+        still: ImageView?,
     ): (() -> Unit)? {
         return runCatching {
-            val tv = android.view.TextureView(act)
-            tv.isOpaque = false
-            // ★ 布局层永远满屏：任何比例问题都不会再表现为「上下/左右留一条边」。
-            root.addView(tv, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             val mp = android.media.MediaPlayer()
-            // 两个出口（Surface 销毁 / 覆盖层关闭）都会来释放，必须只放一次：
-            // `MediaPlayer.release()` 二次调用抛 IllegalStateException，虽然被 runCatching
-            // 吞掉，但会在日志里刷噪音，也让「是否已停」变得不可判定。
             val released = java.util.concurrent.atomic.AtomicBoolean(false)
-            tv.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(
-                    surface: android.graphics.SurfaceTexture,
-                    width: Int,
-                    height: Int,
-                ) {
-                    if (released.get()) return
-                    runCatching {
-                        mp.setSurface(android.view.Surface(surface))
-                        mp.setDataSource(file.absolutePath)
-                        mp.isLooping = true
-                        mp.setVolume(0f, 0f)   // 启动页不该出声
-                        //   根因是**改 LayoutParams 定尺寸**这条路：尺寸按 displayMetrics 算，
-                        //   而覆盖层挂在 decorView 上（含状态栏/挖孔高度），两者差几个像素，
-                        //   视频框就比父容器矮一截，上下露出下面的静图层。
-                        //   现在 View 固定 MATCH_PARENT（布局层不可能有空隙），
-                        //   比例只由 setTransform 的补偿矩阵决定。
-                        mp.setOnVideoSizeChangedListener { _, vw, vh ->
-                            runCatching { applyAspect(tv, vw, vh, full) }
-                        }
-                        mp.setOnPreparedListener { p ->
+            var surfaceView: android.view.SurfaceView? = null
+            var revealed = false
+
+            fun reveal() {
+                if (revealed) return
+                revealed = true
+                runCatching { still?.visibility = android.view.View.INVISIBLE }
+            }
+
+            fun fallbackToStill() {
+                runCatching { still?.visibility = android.view.View.VISIBLE }
+                runCatching {
+                    surfaceView?.let { sv -> (sv.parent as? android.view.ViewGroup)?.removeView(sv) }
+                }
+            }
+
+            mp.setOnErrorListener { _, what, extra ->
+                Logger.w(TAG, "splash_overlay: motion error what=$what extra=$extra")
+                fallbackToStill()
+                true
+            }
+            mp.setOnInfoListener { _, what, _ ->
+                if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) reveal()
+                false
+            }
+            mp.setOnPreparedListener { p ->
+                runCatching {
+                    val vw = p.videoWidth
+                    val vh = p.videoHeight
+                    if (vw <= 0 || vh <= 0) {
+                        Logger.w(TAG, "splash_overlay: motion bad size " + vw + "x" + vh)
+                        return@runCatching
+                    }
+                    val dm = act.resources.displayMetrics
+                    val rw = if (root.width > 0) root.width else dm.widthPixels
+                    val rh = if (root.height > 0) root.height else dm.heightPixels
+                    val sx = rw.toFloat() / vw
+                    val sy = rh.toFloat() / vh
+                    val s = if (full) maxOf(sx, sy) else minOf(sx, sy)
+                    val dw = (vw * s).toInt().coerceAtLeast(1)
+                    val dh = (vh * s).toInt().coerceAtLeast(1)
+                    val sv = android.view.SurfaceView(act)
+                    // 放在 root 最底层（index 0）：静图与 logo 都在它上面；punchHole
+                    // 挖空后视频从窗口后面透出来，首帧之前由静图盖着不闪。
+                    root.addView(sv, 0, FrameLayout.LayoutParams(dw, dh, android.view.Gravity.CENTER))
+                    surfaceView = sv
+                    sv.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+                            if (released.get()) return
                             runCatching {
-                                applyAspect(tv, p.videoWidth, p.videoHeight, full)
+                                p.setSurface(holder.surface)
+                                p.isLooping = true
+                                p.setVolume(0f, 0f)   // 启动页不该出声
                                 p.start()
                                 Logger.i(
                                     TAG,
-                                    "splash_overlay: motion playing " + p.videoWidth + "x" + p.videoHeight +
-                                        " view=" + tv.width + "x" + tv.height + " full=" + full,
+                                    "splash_overlay: motion playing " + vw + "x" + vh +
+                                        " surface=" + dw + "x" + dh + " full=" + full,
                                 )
+                                // 兜底：个别机型不发 VIDEO_RENDERING_START，0.5s 后也撤静图
+                                root.postDelayed({ if (!released.get()) reveal() }, 500L)
+                            }.onFailure {
+                                Logger.w(TAG, "splash_overlay: motion failed " + it.javaClass.simpleName)
+                                fallbackToStill()
                             }
                         }
-                        mp.setOnErrorListener { _, what, extra ->
-                            Logger.w(TAG, "splash_overlay: motion error what=$what extra=$extra")
-                            true
+
+                        override fun surfaceChanged(
+                            holder: android.view.SurfaceHolder,
+                            format: Int,
+                            width: Int,
+                            height: Int,
+                        ) = Unit
+
+                        override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
+                            runCatching { p.setSurface(null) }
                         }
-                        mp.prepareAsync()
-                        Logger.i(TAG, "splash_overlay: motion prepared " + file.name +
-                            " " + file.length() + "B full=" + full)
-                    }.onFailure {
-                        Logger.w(TAG, "splash_overlay: motion failed " + it.javaClass.simpleName)
-                    }
+                    })
+                }.onFailure {
+                    Logger.w(TAG, "splash_overlay: motion prepared failed " + it.javaClass.simpleName)
+                    fallbackToStill()
                 }
-
-                override fun onSurfaceTextureSizeChanged(
-                    surface: android.graphics.SurfaceTexture,
-                    width: Int,
-                    height: Int,
-                ) = Unit
-
-                override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
-                    releaseMotion(mp, released)
-                    return true
-                }
-
-                override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) = Unit
             }
-            // 交出去的释放动作：与 Surface 销毁走同一个哨兵，重复调用安全。
-            val closer: () -> Unit = { releaseMotion(mp, released) }
+            mp.setDataSource(file.absolutePath)
+            mp.prepareAsync()
+            Logger.i(TAG, "splash_overlay: motion prepared " + file.name + " " + file.length() + "B full=" + full)
+
+            val closer: () -> Unit = {
+                if (released.compareAndSet(false, true)) {
+                    runCatching { mp.setOnPreparedListener(null) }
+                    runCatching { mp.setOnInfoListener(null) }
+                    runCatching { mp.setOnErrorListener(null) }
+                    runCatching { mp.setSurface(null) }
+                    runCatching { if (mp.isPlaying) mp.stop() }
+                    runCatching { mp.reset() }
+                    runCatching { mp.release() }
+                    // 淡出时把 SurfaceView 撤掉、静图放回来：视频层不随窗口 alpha 淡出，
+                    // 不撤的话会「突然消失」；放回静图后 220ms 淡出是连续的。
+                    runCatching {
+                        surfaceView?.let { sv -> (sv.parent as? android.view.ViewGroup)?.removeView(sv) }
+                    }
+                    runCatching { still?.visibility = android.view.View.VISIBLE }
+                }
+            }
             closer
         }.getOrNull()
-    }
-
-    /**
-     * 按目标铺法设置画面比例（2026-12-06 第三版，真机已验证）。
-     *
-     * ## 为什么不再改 `LayoutParams`
-     *
-     * 上一版把 `TextureView` 的尺寸改成「等比框」再 `Gravity.CENTER`，比例是对的，
-     * 但父容器是 **`decorView` 的 `MATCH_PARENT` 子节点**，它的实际高度可能比
-     * `displayMetrics.heightPixels` 更大（状态栏 / 挖孔 / 导航栏参与窗口布局），
-     * 于是等比框在父容器里居中时上下各差几像素 —— 露出下面的静图层。
-     *
-     * ## 现在的做法
-     *
-     * View 恒为 `MATCH_PARENT × MATCH_PARENT`（**布局层不可能有空隙**），
-     * 比例完全交给 `setTransform` 的补偿矩阵（相对默认的 FILL）。
-     *
-     * ```text
-     * sx = viewW / videoW      sy = viewH / videoH
-     * s  = max(sx, sy)   ← 强制满屏（CENTER_CROP）
-     * s  = min(sx, sy)   ← 默认（FIT_CENTER）
-     * a  = s / sx        b  = s / sy
-     * ```
-     *
-     * 补偿矩阵以**纹理中心**为锚点（`setScale(a, b, videoW/2, videoH/2)`）：
-     * 中心永远对齐，不需要再算平移 —— 也不会出现「中心偏移」这类翻车点。
-     *
-     * `full = true` 时 `a ≥ 1`、`b ≥ 1` 必然成立，纹理总是覆盖整个 View，
-     * 因此**不可能**再露出底下的静图。
-     */
-    private fun applyAspect(
-        tv: android.view.TextureView,
-        videoW: Int,
-        videoH: Int,
-        full: Boolean,
-    ) {
-        if (videoW <= 0 || videoH <= 0) return
-        val viewW = tv.width
-        val viewH = tv.height
-        if (viewW <= 0 || viewH <= 0) {
-            // 还没布局完（onPrepared 可能早于首帧布局）：等一次 layout 再算。
-            tv.addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
-                override fun onLayoutChange(
-                    v: android.view.View?,
-                    left: Int, top: Int, right: Int, bottom: Int,
-                    oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
-                ) {
-                    tv.removeOnLayoutChangeListener(this)
-                    applyAspect(tv, videoW, videoH, full)
-                }
-            })
-            return
-        }
-        val sx = viewW.toFloat() / videoW
-        val sy = viewH.toFloat() / videoH
-        val s = if (full) maxOf(sx, sy) else minOf(sx, sy)
-        val a = s / sx
-        val b = s / sy
-        val m = android.graphics.Matrix()
-        m.setScale(a, b, videoW / 2f, videoH / 2f)
-        runCatching { tv.setTransform(m) }
     }
 
     /** 停掉并释放播放器（幂等：靠 [released] 保证只放一次，异常一律吞掉）。 */

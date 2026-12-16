@@ -44,15 +44,23 @@ internal object SearchChrome921 {
             private var hidden = 0
             private val draw = ViewTreeObserver.OnPreDrawListener { render(); true }
 
+            // ★ 2026-12-16 性能第五轮：pre-draw 每帧都会跑，walk 全树 60 次/秒纯属白烧。
+            //   隐藏是「持续压住」，300ms 兜底一次足够（宿主重建后最多 300ms 补上）。
+            private var lastRenderAt = 0L
+
             private fun render() {
                 if (!on()) return
                 val root = decor ?: return
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastRenderAt < 300L) return
+                lastRenderAt = now
                 hidden = walk(root)
             }
 
             override fun onActivityResumed(activity: Activity) {
                 if (activity.javaClass.name != SEARCH_ACTIVITY) return
                 decor = activity.window.decorView
+                lastRenderAt = 0L
                 tree = decor?.viewTreeObserver?.also { it.addOnPreDrawListener(draw) }
                 render()
                 if (hidden > 0) Logger.i("adblock", "search chrome: feedback hidden=$hidden")

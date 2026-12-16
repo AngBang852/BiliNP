@@ -1573,7 +1573,11 @@ internal object PendantFeature {
         // 动图优先：Drawable 画出来能播动效。
         val d = pendantDrawables[url]
         if (d != null) {
-            if (probe <= 3) Logger.i(TAG, "pendant: overlay draw(anim) probe=" + probe)
+            // ★ 2026-12-16 性能第四轮：非 profiling 时 probe 恒为 0，旧的 `probe <= 3`
+            //   恒真 —— 挂件动画每帧 invalidate，这里就每帧打一条日志（真机 logcat 实测
+            //   每 50ms 一条 `overlay draw(anim) probe=0`），Logger 每条还要做 6 次正则 +
+            //   时间格式化 + logd 写入，全在主线程。改成只在 profiling 的前几次打。
+            if (probe in 1..3) Logger.i(TAG, "pendant: overlay draw(anim) probe=" + probe)
             val f = fitRect(d, target)
             d.bounds = android.graphics.Rect(
                 f.left.toInt(), f.top.toInt(), f.right.toInt(), f.bottom.toInt(),
@@ -1584,7 +1588,7 @@ internal object PendantFeature {
         // 回落静帧。
         val bmp = pendantBitmaps[url]
         if (bmp != null) {
-            if (probe <= 5 || probe % 500 == 0) {
+            if (probe in 1..5 || (probe > 0 && probe % 500 == 0)) {
                 Logger.i(
                     TAG,
                     "pendant: overlay draw probe=" + probe + " view=" + w + "x" + h +
@@ -1596,7 +1600,7 @@ internal object PendantFeature {
             return
         }
         // 还没下下来：触发异步下载，本帧不画（下完会 post invalidate 重绘）。
-        if (probe <= 3) Logger.i(TAG, "pendant: overlay trigger load")
+        if (probe in 1..3) Logger.i(TAG, "pendant: overlay trigger load")
         waiters.add(view)
         triggerPendantLoad(url, view)
     }
@@ -1751,8 +1755,44 @@ internal object PendantFeature {
      * 与 `k`（已按 normalSize 缩放好的绘制矩形）。遍历找出标签含 `PENDENT_LAYER` 的那个，
      * 返回它的 `k`；找不到或矩形为空则返回 null（由调用方回落到整视图）。
      */
+    /**
+     * ★ 2026-12-16 性能第四轮：反射结果按 View 缓存，不再每帧重扫。
+     *
+     * 旧实现每次 `onDraw` 都要 `view.javaClass.declaredFields`（每次拷贝新数组）+ 遍历
+     * 每个 List 字段 + 对每个 layer 再 `declaredFields.firstOrNull{ rv01 }` + 找 Rect 字段。
+     * 挂件动画每帧 invalidate，这条反射链就每帧每头像跑一遍 —— 这是真机 `LayerAvatarView#onDraw`
+     * 热点里除绘制外的第二大开销。层结构与 Field 引用稳定（同 [layerCache] 的前提），
+     * 缓存成 `(layer 对象, Rect 字段)`，每帧只剩一次 `field.get(layer)`。
+     */
+    private val layerRectCache =
+        java.util.WeakHashMap<android.view.View, List<Pair<Any, java.lang.reflect.Field>>>()
+
     private fun pendantLayerRect(view: android.view.View): android.graphics.Rect? {
-        return runCatching {
+        var cached = synchronized(layerRectCache) { layerRectCache[view] }
+        if (cached == null) {
+            cached = scanPendantRectLayers(view)
+            synchronized(layerRectCache) { layerRectCache[view] = cached }
+        }
+        for ((layer, field) in cached) {
+            val rect = runCatching { field.get(layer) as? android.graphics.Rect }.getOrNull() ?: continue
+            if (rect.width() > 0 && rect.height() > 0) return rect
+        }
+        // 缓存的层对象失效（视图重绑后换了一批）→ 重扫一次并更新缓存。
+        val fresh = scanPendantRectLayers(view)
+        if (fresh.isNotEmpty()) synchronized(layerRectCache) { layerRectCache[view] = fresh }
+        for ((layer, field) in fresh) {
+            val rect = runCatching { field.get(layer) as? android.graphics.Rect }.getOrNull() ?: continue
+            if (rect.width() > 0 && rect.height() > 0) return rect
+        }
+        return null
+    }
+
+    /** 一次性反射搜索：找出「挂件层对象 + 它的绘制矩形 Field」。 */
+    private fun scanPendantRectLayers(
+        view: android.view.View,
+    ): List<Pair<Any, java.lang.reflect.Field>> {
+        val out = ArrayList<Pair<Any, java.lang.reflect.Field>>(2)
+        runCatching {
             // ★ 注意：`LayerAvatarView` 里 `groups`（ArrayList<rdb>）声明在 `layers`
             //   （ArrayList<a>）之前，不能只取第一个 List 字段 —— 那会拿到 `groups`，
             //   其元素 `rdb` 没有 `rv01` 字段，永远找不到挂件层。这里遍历**所有** List
@@ -1774,12 +1814,11 @@ internal object PendantFeature {
                         !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
                             it.type == android.graphics.Rect::class.java
                     }?.also { it.isAccessible = true } ?: continue
-                    val rect = rectField.get(layer) as? android.graphics.Rect ?: continue
-                    if (rect.width() > 0 && rect.height() > 0) return rect
+                    out.add(layer to rectField)
                 }
             }
-            null
-        }.getOrNull()
+        }
+        return out
     }
 
     /** 把位图**等比缩放、居中**放进目标矩形（contain），返回绘制用的目标 RectF。 */

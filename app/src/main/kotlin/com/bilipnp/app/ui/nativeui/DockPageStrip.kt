@@ -170,20 +170,20 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
                 choreographer.postFrameCallback(this)
             }
         }
-    private val frameTick: android.view.Choreographer.FrameCallback =
-        object : android.view.Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                if (paused && !closed) {
-                    request()
-                    choreographer.postFrameCallback(this)
-                }
-            }
-        }
 
+    /**
+     * ★ 2026-12-16 性能第五轮：手指按住时**不再**每帧 `request()`。
+     *
+     * 旧实现按住期间挂一个 Choreographer 回调（`frameTick`），每帧 `request()` →
+     * 每 33ms 重新 `project()` 一遍（`paintView` + 模糊，全在主线程）。
+     * 但拖底栏时**底下的页面根本没动**，投影出来还是同一张图 ——
+     * 拖一次底栏等于每 33ms 白烧一次主线程，这是液态底栏拖动掉帧的大头。
+     *
+     * 页面真的动了（滑动/切页动画）由一直挂着的 `ticker` 按位置指纹变化触发
+     * `request()`，所以这里只需要在按下瞬间刷一次，并把 `paused` 记下来用于降频。
+     */
     fun finger(down: Boolean) {
         paused = down
-        choreographer.removeFrameCallback(frameTick)
-        if (down) choreographer.postFrameCallback(frameTick)
         request()
     }
     fun request(){
@@ -194,8 +194,8 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         //   改成**按实测耗时自适应**：投影越贵，间隔越长（滚动时优先保帧率）。
         //   原来的 60/140/260ms 档位太保守。降到 16/48/120ms（投影本身已复用位图减负）。
         val interval = when {
-            lastCost > 16L -> 120L
-            lastCost > 8L -> 48L
+            lastCost > 12L -> 96L
+            lastCost > 6L -> 40L
             else -> 16L
         }
         // ★★ 2026-12-15 第二轮：修复左右滑动时底栏折射不跟随的问题——
@@ -204,7 +204,7 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         val eff = if (paused) maxOf(interval, 33L) else interval
         queued=true;dock.postDelayed(update,(last+eff-SystemClock.uptimeMillis()).coerceAtLeast(0L))
     }
-    fun close(){closed=true;choreographer.removeFrameCallback(frameTick);choreographer.removeFrameCallback(ticker);source?.get()?.removeOnAttachStateChangeListener(attachment);source=null;stopObserver()
+    fun close(){closed=true;choreographer.removeFrameCallback(ticker);source?.get()?.removeOnAttachStateChangeListener(attachment);source=null;stopObserver()
         dock.removeOnLayoutChangeListener(layout);dock.removeCallbacks(update);dock.removeCallbacks(settled);queued=false;publish(null)}
 
     private fun project() {
@@ -332,7 +332,14 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         } finally {c.restoreToCount(checkpoint)}
     }
     private companion object {
-        const val MAX_VISITS=2048
+        /**
+         * ★ 2026-12-16 性能第四轮：2048 → 900。
+         *
+         * 投影跑在主线程，`paintView` 每个节点都要 `getLocalVisibleRect` + `getLocationInWindow`
+         * 两次跨 JNI 调用；2048 个节点的上限在设置页/日志页会跑满。900 足够覆盖底栏采样区
+         * （最多 384×112 的那一小条），滚动和切页时主线程明显轻一截。
+         */
+        const val MAX_VISITS = 900
         val localSymbols=setOf(
             FeatureOverview::class.java.name+"\$Symbol", SettingsRows::class.java.name+"\$Symbol",
             UiRenderer::class.java.name+"\$ChevronView", UiRenderer::class.java.name+"\$DotView")

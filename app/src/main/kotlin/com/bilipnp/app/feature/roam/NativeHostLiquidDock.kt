@@ -57,6 +57,27 @@ internal object NativeHostLiquidDock {
     private const val STOCK_DOCK_HEIGHT_RES = 0x7f07017a // bottom_navigation_height
     private val bindings = WeakHashMap<View, WeakReference<Binding>>()
 
+    /**
+     * ★ 2026-12-16 性能第五轮：`MainActivityV2#dispatchTouchEvent` 钩子按 Activity 缓存绑定。
+     *
+     * 旧实现每个触摸事件（包括页面滚动时的每个 MOVE）都
+     * `activity.window.peekDecorView().findViewById(HOST_ID)` —— 在整棵 decor 树里
+     * 递归找 `bottom_navigation`。滚动时一秒几十次全树遍历，这是宿主界面掉帧的隐藏大头。
+     * 绑定本身在 Activity 生命周期内不变，缓存一次即可；失效（detach）时再查。
+     */
+    private var cachedActivity: WeakReference<Activity>? = null
+    private var cachedBinding: WeakReference<Binding>? = null
+
+    private fun bindingFor(activity: Activity): Binding? {
+        val cached = cachedBinding?.get()
+        if (cached != null && cachedActivity?.get() === activity && cached.isHostAttached()) return cached
+        val host = activity.window?.peekDecorView()?.findViewById<View>(HOST_ID) ?: return null
+        val found = bindings[host]?.get() ?: return null
+        cachedActivity = WeakReference(activity)
+        cachedBinding = WeakReference(found)
+        return found
+    }
+
     fun install(xp: IHookBridge, cl: ClassLoader) {
         val type = Class.forName("com.bilibili.lib.homepage.widget.TabHost", false, cl)
         val attached = type.getDeclaredMethod("onAttachedToWindow")
@@ -84,13 +105,12 @@ internal object NativeHostLiquidDock {
                 .intercept { chain ->
                     val activity = chain.thisObject as? Activity
                     if (activity == null || !main.isInstance(activity)) return@intercept chain.proceed()
-                    val host = activity.window?.peekDecorView()?.findViewById<View>(HOST_ID)
-                    val binding = bindings[host]?.get() ?: return@intercept chain.proceed()
                     val event = chain.getArg(0) as? MotionEvent ?: return@intercept chain.proceed()
                     if (NativeMenuDialog.isShowing(activity)) {
-                        binding.cancelHostGesture()
+                        cachedBinding?.get()?.cancelHostGesture()
                         return@intercept chain.proceed()
                     }
+                    val binding = bindingFor(activity) ?: return@intercept chain.proceed()
                     when (binding.gesture(event)) {
                         Gesture.START -> {
                             val cancel = MotionEvent.obtain(event)
@@ -223,6 +243,15 @@ internal object NativeHostLiquidDock {
         private var lastAt = 0L
         private var speed = 0f
         private val touchOrigin = IntArray(2)
+        /** 2026-12-16 性能第五轮：onPreDraw 的节流状态（见 [onPreDraw] 注释）。 */
+        private var lastBadgeAt = 0L
+        private var lastMallLookupAt = 0L
+        private var mallStock = 0
+        private var lastThemeAt = 0L
+        private var lastRailKey = ""
+        private var lastThemed = false
+
+        fun isHostAttached(): Boolean = host.isAttachedToWindow
 
         init {
             host.addOnAttachStateChangeListener(this)
@@ -247,13 +276,16 @@ internal object NativeHostLiquidDock {
         }
 
         override fun onPreDraw(): Boolean {
-            if (cleanBadges && host.isShown) updateBadges()
-            //   + 「更换主题后，底栏皮肤背景又出来了」
-            //   + 「关闭皮肤启用后液态底栏也没了，但液态底栏还是启用的状态」。
-            //   结论：**液态底栏与主题无关**，开关开着就必须应用。
-            //   `tab_background`（宿主主题底栏背景，本机与 `custom` 同一个 View）
-            //   只有在主题模式下才可见；可见时每帧把它的 alpha 压到 0（幂等），
-            //   不可见（默认底栏）时保持原样。主题图标缩放/预加载也只在主题模式下做。
+            // ★ 2026-12-16 性能第五轮：这里是 ViewTreeObserver 的全局预绘制回调 ——
+            //   宿主**每一帧**（滚动、视频、任何动画）都会跑。原来每帧都在做全量状态同步：
+            //   `findViewById` 遍历整棵页面树找商城 feed、每个 tab 找角标、反射读 currentItem、
+            //   主题分支每帧解析一次装扮 JSON 并 setTextColor……
+            //   现在按「状态变了才做」+ 时间片节流，稳态每帧只剩几次字段比较。
+            val now = android.os.SystemClock.uptimeMillis()
+            if (cleanBadges && host.isShown && now - lastBadgeAt >= 250L) {
+                lastBadgeAt = now
+                updateBadges()
+            }
             themed = background.isShown
             if (!glassEnabled) {
                 restore()
@@ -268,17 +300,28 @@ internal object NativeHostLiquidDock {
                 }
                 val holder = row.parent as? View
                 if (holder != null && holder.layoutParams is FrameLayout.LayoutParams && row.layoutParams is LinearLayout.LayoutParams) {
-                    val layout = railLayout ?: RailLayout(host, row, holder).also { railLayout = it }
-                    layout.apply(row.resources.displayMetrics.density, divider.height)
+                    // 尺寸/子项数没变就不用重算（原来每帧都算一遍 nativeRail）。
+                    val railKey = "${host.width}:${row.width}:${row.height}:${row.childCount}"
+                    if (railKey != lastRailKey) {
+                        lastRailKey = railKey
+                        val layout = railLayout ?: RailLayout(host, row, holder).also { railLayout = it }
+                        layout.apply(row.resources.displayMetrics.density, divider.height)
+                    }
                 }
                 updateMaterial()
-                updateMallFeedEdge()
+                updateMallFeedEdge(now)
                 quietPressFeedback()
+                val themeChanged = themed != lastThemed
+                lastThemed = themed
                 if (themed) {
-                    scaleThemeIcons()
-                    preloadThemeIcons()
-                    applyThemeTextColors()
-                } else {
+                    // 主题图标缩放 / 预加载 / 文字色：换主题或布局变了才需要，稳态 300ms 一次兜底。
+                    if (themeChanged || now - lastThemeAt >= 300L) {
+                        lastThemeAt = now
+                        scaleThemeIcons()
+                        preloadThemeIcons()
+                        applyThemeTextColors()
+                    }
+                } else if (themeChanged || iconOriginal.isNotEmpty() || textColorOriginal.isNotEmpty()) {
                     restoreThemeIcons()
                     restoreThemeTextColors()
                 }
@@ -489,24 +532,33 @@ internal object NativeHostLiquidDock {
             hiddenBadges.clear()
         }
 
-        private fun updateMallFeedEdge() {
+        private fun updateMallFeedEdge(now: Long) {
+            // ★ 2026-12-16 性能第五轮：`page.findViewById(MALL_ROOT_ID)` 会遍历整棵页面树，
+            //   原来每帧都做一遍。现在：已经盯住的 feed 每帧只做 isShown/字段比较；
+            //   没找到时 500ms 才搜一次（切到会员购 tab 最多晚 0.5s 生效，无感）。
+            val tracked = mallFeed
+            if (tracked != null) {
+                if (!tracked.isAttachedToWindow || !tracked.isShown || mallStock <= 0 ||
+                    tracked.paddingBottom != mallStock) {
+                    restoreMallFeedEdge()
+                    return
+                }
+                if (tracked.clipToPadding) tracked.clipToPadding = false
+                return
+            }
+            if (now - lastMallLookupAt < 500L) return
+            lastMallLookupAt = now
             val feed = page?.findViewById<View>(MALL_ROOT_ID)?.takeIf { it.isShown }
-                ?.findViewById<ViewGroup>(MALL_FEED_ID)?.takeIf { it.isShown }
-            if (feed !== mallFeed) restoreMallFeedEdge()
-            if (feed == null) return
+                ?.findViewById<ViewGroup>(MALL_FEED_ID)?.takeIf { it.isShown } ?: return
             // HomeFragmentV3 reserves the former opaque 48dp dock with RecyclerView padding.
             // Keep the scroll clearance for the last item, but let cards draw through it.
             val stock = feed.resources.getDimensionPixelOffset(STOCK_DOCK_HEIGHT_RES)
-            if (stock <= 0 || feed.paddingBottom != stock) {
-                restoreMallFeedEdge()
-                return
-            }
+            if (stock <= 0 || feed.paddingBottom != stock) return
             if (feed.clipToPadding) {
-                if (mallFeed == null) {
-                    mallClipToPadding = feed.clipToPadding
-                    mallFeed = feed
-                    Logger.i("roam", "bottom liquid dock mall feed: draw through stock padding=${feed.paddingBottom}px")
-                }
+                mallClipToPadding = feed.clipToPadding
+                mallFeed = feed
+                mallStock = stock
+                Logger.i("roam", "bottom liquid dock mall feed: draw through stock padding=${feed.paddingBottom}px")
                 feed.clipToPadding = false
                 sampling?.request()
             }
@@ -515,6 +567,7 @@ internal object NativeHostLiquidDock {
         private fun restoreMallFeedEdge() {
             val feed = mallFeed ?: return
             mallFeed = null
+            mallStock = 0
             if (!feed.clipToPadding) feed.clipToPadding = mallClipToPadding
         }
 

@@ -33,6 +33,12 @@ internal class FrostedBar(
     private val sheet = UiTheme.sheet(ctx)
     private var underlay: View? = null
     private var progress = 0f
+    private var lastRepaint = 0L
+    private var settleQueued = false
+    private val settleRepaint = Runnable {
+        settleQueued = false
+        if (scrollEffect) invalidate()
+    }
     private val shadePaint = Paint(Paint.DITHER_FLAG)
     private val maskPaint = Paint(Paint.DITHER_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val gpu = if (scrollEffect && Build.VERSION.SDK_INT >= 31) GpuStrip(radius) else null
@@ -52,12 +58,32 @@ internal class FrostedBar(
 
     fun setUnderlay(view: View) { if (scrollEffect) underlay = view }
 
+    /**
+     * ★ 2026-12-16 性能第四轮：滚动节流。
+     *
+     * 原来 `contentMoved && progress > 0` 每帧无条件 `invalidate()`，而 [dispatchDraw] 每次都要
+     * `saveLayer` + 把**整个 underlay（整页 ScrollView）重画一遍** + 高斯模糊。
+     * 滚动时等于每帧渲染两遍整页，模块菜单掉帧的第二个源头。
+     *
+     * 现在：滚动中最多每 [REPAINT_INTERVAL_MS] 重绘一次模糊条（≈30fps 的模糊刷新，肉眼无差），
+     * 滚动停下后再补一帧完整精度。
+     */
     fun updateScroll(value: Float, contentMoved: Boolean = false) {
         if (!scrollEffect) return
         val changed = progress != value
         progress = value
-        // Redraw even at full opacity when different content is passing behind the title.
-        if (changed || (contentMoved && progress > 0f)) invalidate()
+        if (!changed && !(contentMoved && progress > 0f)) return
+        val now = SystemClock.uptimeMillis()
+        if (contentMoved && !changed && now - lastRepaint < REPAINT_INTERVAL_MS) {
+            // 节流窗口内先跳过；排一次尾部重绘，保证滚动停下时模糊条的内容是最终位置。
+            if (!settleQueued) {
+                settleQueued = true
+                postDelayed(settleRepaint, REPAINT_INTERVAL_MS)
+            }
+            return
+        }
+        lastRepaint = now
+        invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -115,6 +141,7 @@ internal class FrostedBar(
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(settleRepaint); settleQueued = false
         if (Build.VERSION.SDK_INT >= 31) gpu?.release()
         cpu = null
         super.onDetachedFromWindow()
@@ -122,19 +149,31 @@ internal class FrostedBar(
 
     @RequiresApi(31)
     private class GpuStrip(radius: Float) {
+        /**
+         * ★ 2026-12-16 性能第四轮：改为**半分辨率**录制。
+         *
+         * 模糊成本与像素面积成正比；1/2 分辨率把 GPU 像素量降到 1/4，模糊半径同比减半，
+         * 放大回全尺寸后视觉几乎等价（本来就是磨砂模糊的过渡带）。
+         */
         private val node = RenderNode("BiliNP header backdrop").apply {
-            setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+            setRenderEffect(RenderEffect.createBlurEffect(radius * .5f, radius * .5f, Shader.TileMode.CLAMP))
         }
 
         fun draw(target: Canvas, width: Int, height: Int, record: (Canvas) -> Unit) {
-            node.setPosition(0, 0, width, height)
-            val canvas = node.beginRecording(width, height)
+            val sw = ((width + 1) shr 1).coerceAtLeast(1)
+            val sh = ((height + 1) shr 1).coerceAtLeast(1)
+            node.setPosition(0, 0, sw, sh)
+            val canvas = node.beginRecording(sw, sh)
             try {
+                canvas.scale(sw.toFloat() / width, sh.toFloat() / height)
                 record(canvas)
             } finally {
                 node.endRecording()
             }
+            val save = target.save()
+            target.scale(width.toFloat() / sw, height.toFloat() / sh)
             target.drawRenderNode(node)
+            target.restoreToCount(save)
         }
 
         fun release() { node.discardDisplayList() }
@@ -181,5 +220,10 @@ internal class FrostedBar(
                 target.drawBitmap(bitmap, null, dest, paint)
             }
         }
+    }
+
+    private companion object {
+        /** 滚动中模糊条的最小重绘间隔（≈30fps）；停手后尾部补一帧。 */
+        const val REPAINT_INTERVAL_MS = 32L
     }
 }

@@ -50,22 +50,63 @@ internal object MineChrome921 {
             private var tree: ViewTreeObserver? = null
             private val draw = ViewTreeObserver.OnPreDrawListener { render(); true }
 
+            /**
+             * ★ 2026-12-16 性能第五轮：`render()` 挂在 **MainActivityV2 的 pre-draw** 上 ——
+             *   首页/动态/我的每个 tab 的每一帧都会跑。旧实现每帧 4 次
+             *   `resources.getIdentifier(...)`（字符串查表，无缓存）+ 4 次整棵 decor 的
+             *   `findViewById`（其中 `mine_recycle` 还是全树找 RecyclerView）。
+             *   稳态每帧白烧一遍，这是 B 站界面滚动/动画掉帧的来源之一。
+             *
+             *   现在：资源 id 只查一次；三个视图用弱引用缓存（还在窗口上就直接用，
+             *   detach 了才重新 find）；RecyclerView 的 itemAnimator 只处理一次。
+             *   稳态每帧只剩 3 次 `scaleX/scaleY == 1f` 比较。
+             */
+            private var idsResolved = false
+            private var idIcon = 0
+            private var idTop = 0
+            private var idHeader = 0
+            private var idRecycle = 0
+            private var iconRef: java.lang.ref.WeakReference<View>? = null
+            private var topRef: java.lang.ref.WeakReference<View>? = null
+            private var headerRef: java.lang.ref.WeakReference<View>? = null
+            private var recycleHandled = false
+            private var lastRecycleCheck = 0L
+
+            private fun resolveIds(root: View) {
+                if (idsResolved) return
+                idsResolved = true
+                val res = root.resources
+                idIcon = res.getIdentifier(ICON_ID, "id", PKG)
+                idTop = res.getIdentifier(TOP_ID, "id", PKG)
+                idHeader = res.getIdentifier(HEADER_ID, "id", PKG)
+                idRecycle = res.getIdentifier("mine_recycle", "id", PKG)
+            }
+
+            private fun cachedOrFind(root: View, ref: java.lang.ref.WeakReference<View>?, id: Int): View? {
+                val c = ref?.get()
+                if (c != null && c.isAttachedToWindow) return c
+                return if (id != 0) root.findViewById<View>(id) else null
+            }
+
             private fun render() {
                 if (!on()) return
                 val root = decor ?: return
-                for (name in arrayOf(ICON_ID, TOP_ID, HEADER_ID)) {
-                    val id = root.resources.getIdentifier(name, "id", PKG)
-                    if (id == 0) continue
-                    val view = root.findViewById<View>(id) ?: continue
-                    reset(view)
-                }
+                resolveIds(root)
+                cachedOrFind(root, iconRef, idIcon)?.let { iconRef = java.lang.ref.WeakReference(it); reset(it) }
+                cachedOrFind(root, topRef, idTop)?.let { topRef = java.lang.ref.WeakReference(it); reset(it) }
+                cachedOrFind(root, headerRef, idHeader)?.let { headerRef = java.lang.ref.WeakReference(it); reset(it) }
                 // 我的页列表的 item 动画会在页面切换/重新绑定时缩放「设置」行的图标。
-                val rvId = root.resources.getIdentifier("mine_recycle", "id", PKG)
-                if (rvId != 0) {
-                    val rv = root.findViewById<View>(rvId) as? RecyclerView
-                    if (rv != null && rv.itemAnimator != null) {
-                        rv.itemAnimator = null
-                        Logger.i("roam", "mine recycle itemAnimator disabled")
+                // 500ms 兜底一次（列表可能被宿主重建），原来每帧全树找 RecyclerView。
+                val now = android.os.SystemClock.uptimeMillis()
+                if (!recycleHandled && idRecycle != 0 && now - lastRecycleCheck >= 500L) {
+                    lastRecycleCheck = now
+                    val rv = root.findViewById<View>(idRecycle) as? RecyclerView
+                    if (rv != null) {
+                        recycleHandled = true
+                        if (rv.itemAnimator != null) {
+                            rv.itemAnimator = null
+                            Logger.i("roam", "mine recycle itemAnimator disabled")
+                        }
                     }
                 }
             }
@@ -85,6 +126,8 @@ internal object MineChrome921 {
                 if (activity.javaClass.name != ACTIVITY) return
                 clearSharedElement(activity)
                 decor = activity.window.decorView
+                recycleHandled = false
+                lastRecycleCheck = 0L
                 tree = decor?.viewTreeObserver?.also { it.addOnPreDrawListener(draw) }
                 render()
             }

@@ -36,6 +36,14 @@ internal object GlassDrawable {
 
     fun withA(color: Int, a: Int) = (color and 0x00FFFFFF) or (a.coerceIn(0, 255) shl 24)
 
+    /** `.card::after` 六色虹彩的固定色标（原来每帧 new 两个数组）。 */
+    private val IRIDESCENT_COLORS = intArrayOf(
+        withA(0xFFFFBEBE.toInt(), 18), withA(0xFFBED2FF.toInt(), 18),
+        withA(0xFFBEFFD2.toInt(), 13), withA(0xFFFFBEFF.toInt(), 18),
+        withA(0xFFBEFFFF.toInt(), 13), withA(0xFFFFE1BE.toInt(), 18),
+    )
+    private val IRIDESCENT_STOPS = floatArrayOf(0f, .2f, .4f, .6f, .8f, 1f)
+
     internal class SurfaceDrawable(
         private val ctx: Context,
         val kind: Kind,
@@ -50,6 +58,48 @@ internal object GlassDrawable {
         private val clip = Path()
         private var opacity = 255
         private var optics: NativeCardOptics? = null
+
+        /**
+         * ★ 2026-12-16 性能第四轮：反光渐变缓存。
+         *
+         * 原来每次 `draw()` 都新建 3 个 LinearGradient（顶/左/右反光）和 1 个六色虹彩渐变，
+         * 合成前还要 new 两个数组。卡片被 `invalidate()` 时（滚动停止重投影、开关点击、
+         * 主题切换）这些全是纯浪费 —— 渐变只跟尺寸有关。现在按 bounds 缓存，尺寸变了才重建。
+         */
+        private var shaderLeft = Float.NaN
+        private var shaderTop = Float.NaN
+        private var shaderWidth = Float.NaN
+        private var shaderHeight = Float.NaN
+        private var glossTop: Shader? = null
+        private var glossLeft: Shader? = null
+        private var glossRight: Shader? = null
+        private var iridescentShader: Shader? = null
+
+        private fun ensureShaders() {
+            val w = rect.width()
+            val h = rect.height()
+            if (glossTop != null && w == shaderWidth && h == shaderHeight &&
+                rect.left == shaderLeft && rect.top == shaderTop) return
+            shaderLeft = rect.left; shaderTop = rect.top
+            shaderWidth = w; shaderHeight = h
+            glossTop = LinearGradient(0f, rect.top, 0f, rect.top + h * 0.62f,
+                intArrayOf(withA(Color.WHITE, 51), withA(Color.WHITE, 10), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.61f, 1f), Shader.TileMode.CLAMP)
+            glossLeft = LinearGradient(rect.left, 0f, rect.left + w * 0.28f, 0f,
+                intArrayOf(withA(Color.WHITE, 46), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+            glossRight = LinearGradient(rect.right, 0f, rect.right - w * 0.22f, 0f,
+                intArrayOf(withA(Color.WHITE, 31), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+            iridescentShader = if (w > 0f && h > 0f) {
+                val span = (w + h) * 2f
+                LinearGradient(
+                    rect.left - span * 0.25f, rect.bottom + span * 0.25f,
+                    rect.left + span * 0.75f, rect.bottom - span * 0.75f,
+                    IRIDESCENT_COLORS, IRIDESCENT_STOPS, Shader.TileMode.CLAMP,
+                )
+            } else null
+        }
 
         private fun radius(): Float = when (kind) {
             Kind.CARD -> min(radiusDp.coerceAtLeast(0f) * density(), min(bounds.width(), bounds.height()) / 2f)
@@ -101,18 +151,10 @@ internal object GlassDrawable {
             paint.color = Color.WHITE
             // ③ `.card::before` 三层静态反光（顶 20%→4%→透明；左 18%；右 12%）
             paint.alpha = opacity
-            paint.shader = LinearGradient(0f, rect.top, 0f, rect.top + rect.height() * 0.62f,
-                intArrayOf(withA(Color.WHITE, 51), withA(Color.WHITE, 10), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.61f, 1f), Shader.TileMode.CLAMP)
-            canvas.drawRect(rect, paint)
-            paint.shader = LinearGradient(rect.left, 0f, rect.left + rect.width() * 0.28f, 0f,
-                intArrayOf(withA(Color.WHITE, 46), Color.TRANSPARENT),
-                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-            canvas.drawRect(rect, paint)
-            paint.shader = LinearGradient(rect.right, 0f, rect.right - rect.width() * 0.22f, 0f,
-                intArrayOf(withA(Color.WHITE, 31), Color.TRANSPARENT),
-                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-            canvas.drawRect(rect, paint)
+            ensureShaders()
+            glossTop?.let { paint.shader = it; canvas.drawRect(rect, paint) }
+            glossLeft?.let { paint.shader = it; canvas.drawRect(rect, paint) }
+            glossRight?.let { paint.shader = it; canvas.drawRect(rect, paint) }
             paint.shader = null
 
             // ④ `.card::after` 六色虹彩（静态）
@@ -169,17 +211,9 @@ internal object GlassDrawable {
             val w = rect.width()
             val h = rect.height()
             if (w <= 0f || h <= 0f) return
-            val colors = intArrayOf(
-                withA(0xFFFFBEBE.toInt(), 18), withA(0xFFBED2FF.toInt(), 18),
-                withA(0xFFBEFFD2.toInt(), 13), withA(0xFFFFBEFF.toInt(), 18),
-                withA(0xFFBEFFFF.toInt(), 13), withA(0xFFFFE1BE.toInt(), 18),
-            )
-            val span = (w + h) * 2f
-            paint.shader = LinearGradient(
-                rect.left - span * 0.25f, rect.bottom + span * 0.25f,
-                rect.left + span * 0.75f, rect.bottom - span * 0.75f,
-                colors, floatArrayOf(0f, 0.2f, 0.4f, 0.6f, 0.8f, 1f), Shader.TileMode.CLAMP,
-            )
+            ensureShaders()
+            val shader = iridescentShader ?: return
+            paint.shader = shader
             paint.alpha = (0.46f * opacity).roundToInt().coerceIn(0, 255)
             canvas.drawRect(rect, paint)
             paint.shader = null

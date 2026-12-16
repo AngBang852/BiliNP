@@ -21,48 +21,69 @@ internal object StyleOptions {
     private const val PREDICTIVE_BACK = "predictive_back"
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    /**
+     * ★ 2026-12-16 性能第四轮：进程内缓存。
+     *
+     * `uiStyle()` 经 `UiTheme.isMiuix()` 被 `container/sheet/groupRadius/sectionDivider`
+     * 反复问到 —— 构建一页设置几百行就是几百次 `getSharedPreferences + getString`。
+     * 这几项只在用户自己改样式时变，写入点就在本类，改完顺手更新缓存即可。
+     */
+    @Volatile private var cacheStyle: String? = null
+    @Volatile private var cacheMotion: String? = null
+    @Volatile private var cacheDock: String? = null
+    @Volatile private var cacheBack: Boolean? = null
+
     private fun read(ctx: Context, key: String): String? = try {
         prefs(ctx).getString(key, null)
     } catch (_: ClassCastException) {
         null // A stale value of the wrong type is ignored, not deleted or rewritten on read.
     }
 
-    fun uiStyle(ctx: Context): String = when (read(ctx, UI_STYLE)) {
+    fun uiStyle(ctx: Context): String = cacheStyle ?: when (read(ctx, UI_STYLE)) {
         MIUIX -> MIUIX
         else -> MATERIAL
-    }
+    }.also { cacheStyle = it }
 
     fun setUiStyle(ctx: Context, value: String) {
         require(value == MATERIAL || value == MIUIX)
         prefs(ctx).edit().putString(UI_STYLE, value).apply()
+        cacheStyle = value
     }
 
-    fun pageMotion(ctx: Context): String = when (read(ctx, PAGE_MOTION)) {
+    fun pageMotion(ctx: Context): String = cacheMotion ?: when (read(ctx, PAGE_MOTION)) {
         MIUIX -> MIUIX
         else -> AOSP
-    }
+    }.also { cacheMotion = it }
 
-    fun dockMode(ctx: Context): String = when (read(ctx, DOCK_MODE)) {
+    fun dockMode(ctx: Context): String = cacheDock ?: when (read(ctx, DOCK_MODE)) {
         DOCKED, LEGACY_BLUR -> DOCKED // blur was the previous floating, non-refractive mode
         HIDDEN, LEGACY_PLAIN -> HIDDEN // plain was effectively the old "no effect" mode
         else -> GLASS
-    }
+    }.also { cacheDock = it }
 
     fun setPageMotion(ctx: Context, value: String) {
         require(value == AOSP || value == MIUIX)
         prefs(ctx).edit().putString(PAGE_MOTION, value).apply()
+        cacheMotion = value
     }
 
     fun setDockMode(ctx: Context, value: String) {
         require(value == GLASS || value == DOCKED || value == HIDDEN)
         prefs(ctx).edit().putString(DOCK_MODE, value).apply()
+        cacheDock = value
     }
 
-    fun predictiveBack(ctx: Context): Boolean = try {
-        prefs(ctx).getBoolean(PREDICTIVE_BACK, true)
-    } catch (_: ClassCastException) { true }
+    fun predictiveBack(ctx: Context): Boolean {
+        cacheBack?.let { return it }
+        val value = try {
+            prefs(ctx).getBoolean(PREDICTIVE_BACK, true)
+        } catch (_: ClassCastException) { true }
+        cacheBack = value
+        return value
+    }
 
     fun setPredictiveBack(ctx: Context, value: Boolean) {
         prefs(ctx).edit().putBoolean(PREDICTIVE_BACK, value).apply()
+        cacheBack = value
     }
 }
