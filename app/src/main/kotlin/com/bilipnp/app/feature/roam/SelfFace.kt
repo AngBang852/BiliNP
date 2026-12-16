@@ -34,7 +34,7 @@ internal object SelfFace {
         runCatching {
             Prefs.putLocal(K, name)
             // 2026-12-12 审核 P1-1：探针只在 debug 包写盘（发布包不落用户数据）。
-            if (com.bilipnp.app.BuildConfig.DEBUG) {
+            if (com.bilipnp.app.core.util.DebugMode.on) {
                 val d = Prefs.appContext?.getExternalFilesDir("probe")
                 if (d != null) java.io.File(d, "comment_bg.txt").appendText("self face = $name\n")
             }

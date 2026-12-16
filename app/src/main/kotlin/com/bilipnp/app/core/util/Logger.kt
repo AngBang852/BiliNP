@@ -126,6 +126,17 @@ object Logger {
 
     @Volatile
     var enabled: Boolean = true
+        private set
+
+    /**
+     * 总开关（代码级，默认 true）：关掉后连基础日志也不写。
+     *
+     * 调试设施统一由 [DebugMode.on] 控制（[d] 只在调试模式下输出），
+     * [i] / [w] / [e] 基础运行日志不受调试模式影响，照常写。
+     */
+    fun setEnabled(on: Boolean) {
+        enabled = on
+    }
 
     /**
      * 初始化落盘目录。**必须传应用私有目录**（`Context.getFilesDir()`），
@@ -136,7 +147,10 @@ object Logger {
         dir.mkdirs()
     }
 
-    fun d(tag: String, msg: String) = write(tag, msg, Log.DEBUG)
+    fun d(tag: String, msg: String) {
+        if (!DebugMode.on) return
+        write(tag, msg, Log.DEBUG)
+    }
     fun i(tag: String, msg: String) = write(tag, msg, Log.INFO)
     fun w(tag: String, msg: String) = write(tag, msg, Log.WARN)
     fun e(tag: String, msg: String, t: Throwable? = null) {
@@ -343,6 +357,10 @@ object Logger {
     private var cachedLen = -1L
 
     private fun writeBatch(text: String) {
+        // 运行日志开关关掉后，连「关闭前已入队、还没落盘」的尾巴也不写 ——
+        // 关闭语义是「立刻停」，不是「新日志停了、旧队列继续慢慢写」。
+        // 已出队的这批会在本函数返回后丢弃（不再入队，不会在重新打开后补写）。
+        if (!enabled) return
         val dir = logDir ?: return
         runCatching {
             val f = File(dir, "bilipnp.log")

@@ -12,7 +12,7 @@ internal class MenuLayoutCheck(private val surface: ViewGroup) : ViewTreeObserve
     private var prev=""
     private val rect=Rect()
     private val tick=Runnable { inspect() }
-    fun attach() { if (com.bilipnp.app.BuildConfig.DEBUG) { surface.viewTreeObserver.addOnGlobalLayoutListener(this); onGlobalLayout() } }
+    fun attach() { if (com.bilipnp.app.core.util.DebugMode.on) { surface.viewTreeObserver.addOnGlobalLayoutListener(this); onGlobalLayout() } }
     fun close() { surface.removeCallbacks(tick); if(surface.viewTreeObserver.isAlive) surface.viewTreeObserver.removeOnGlobalLayoutListener(this) }
     override fun onGlobalLayout() { surface.removeCallbacks(tick); surface.postDelayed(tick,100L) }
     private fun inspect() {

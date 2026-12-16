@@ -949,7 +949,7 @@ internal object PendantFeature {
                     //   （最多 50 次，主线程同步 I/O）。探针早已完成，关闭。
                     if (false) {
                         val n = bindProbe
-                        if (com.bilipnp.app.BuildConfig.DEBUG && n < 50) {
+                        if (com.bilipnp.app.core.util.DebugMode.on && n < 50) {
                             bindProbe = n + 1
                             runCatching {
                                 val d = Prefs.appContext?.getExternalFilesDir("probe")
@@ -984,7 +984,7 @@ internal object PendantFeature {
                         }?.also { it.isAccessible = true } ?: return@runCatching
                         val obs = urlField.get(mObj) ?: return@runCatching
                         obs.javaClass.getMethod("set", Any::class.java).invoke(obs, url)
-                        if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
+                        if (com.bilipnp.app.core.util.DebugMode.on) runCatching {
                             val d = Prefs.appContext?.getExternalFilesDir("probe")
                             if (d != null) {
                                 java.io.File(d, "bind_hit.txt").appendText("set url ok\n")
@@ -1040,7 +1040,7 @@ internal object PendantFeature {
                     .setId(HookRegistry.makeId(F, SITE, SIG_AVATAR + "#stk" + gm.name))
                     .intercept { chain ->
                         val key = "bili:" + gm.name
-                        if (stackSeen.add(key) && com.bilipnp.app.BuildConfig.DEBUG) {
+                        if (stackSeen.add(key) && com.bilipnp.app.core.util.DebugMode.on) {
                             runCatching {
                                 val d = Prefs.appContext?.getExternalFilesDir("probe")
                                 if (d != null) {
@@ -1239,7 +1239,7 @@ internal object PendantFeature {
         //   2.9ms/166 次，很大一部分就是这里。探针结论早已拿到，全部关闭。
         //   需要重新取证：把 PENDANT_PROBE 改成 true。
         if (!PENDANT_PROBE) return
-        if (!com.bilipnp.app.BuildConfig.DEBUG) return
+        if (!com.bilipnp.app.core.util.DebugMode.on) return
         runCatching {
             val dirs = ArrayList<java.io.File>()
             runCatching { Prefs.appContext?.getExternalFilesDir("probe") }

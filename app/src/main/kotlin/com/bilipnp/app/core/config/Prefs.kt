@@ -1265,15 +1265,27 @@ object Prefs {
 
     /**
      * 批次6 · E 区维护项（2026-10-14）：
-     *   语义：告诉用户模块确实加载了、当前启用了哪些功能）。默认关 —— 装上即有弹窗
-     *   违反 BLOCKER-3；用户主动打开后才提示。
      * - K_MAINT_FORCE_RESCAN：**一次性**标志。用户在菜单点「清除 hook 缓存」时置 true，
      *   下次宿主冷启动在装钩**之前**被消费（清 [com.bilipnp.app.core.framework.HookRegistry]
      *   登记表 + 复位为 false），保证「清缓存 → 重启 → 重新扫描锚点」这条语义闭环。
      *   持久化是必须的：站点解析是**每进程一次性**的，同进程内无法重扫。
+     * - K_MAINT_DEBUG：**调试模式**总闸（2026-12-16），默认关。见下方常量注释。
      */
-    const val K_MAINT_TOAST_RUN_INFO = "maint.toast_run_info"
     const val K_MAINT_FORCE_RESCAN = "maint.force_rescan"
+
+    /**
+     * 调试模式总闸（2026-12-16）。
+     *
+     * 一个开关管所有调试相关设施（见 [com.bilipnp.app.core.util.DebugMode]）：
+     * - [com.bilipnp.app.core.util.Logger.d]（DEBUG 级别详细日志）；
+     * - HookMeter 计量 + 窗口报表；ArtHookBridge 逐 hook 计时 + 周期报表；
+     * - 各功能里原本 `if (BuildConfig.DEBUG)` 的诊断探针 / 转储；
+     * - 启动时弹运行信息（原 K_MAINT_TOAST_RUN_INFO，已并入本开关，旧键删除）。
+     *
+     * **默认 false**：关掉只停调试设施，Logger.i/w/e 基础运行日志照常写。
+     * 键名 `maint.debug`（旧的 `maint.log` 不再读取）。
+     */
+    const val K_MAINT_DEBUG = "maint.debug"
 
     /**
      *
@@ -1285,7 +1297,7 @@ object Prefs {
      * 就一直躺在 external files 里，会盖过开关让「明明关着也每次弹」，故
      * `Module.onHostReady` 现在只在 [Prefs.bool] 为 true 时拉起，并顺手删除遗留标志文件。
      *
-     * 默认关：装上即弹窗属于打扰（与 [K_MAINT_TOAST_RUN_INFO] 同一取舍）。
+     * 默认关：装上即弹窗属于打扰（与调试模式开关同一取舍）。
      */
 
     val KEY_WHITELIST: Set<String> = setOf(
@@ -1373,7 +1385,7 @@ object Prefs {
         K_ROAM_SKIN,
         K_ROAM_DISABLE_FESTIVAL_THEME,
     K_ROAM_PURIFY_SPLASH,
-        K_MAINT_TOAST_RUN_INFO, K_MAINT_FORCE_RESCAN, 
+        K_MAINT_FORCE_RESCAN, K_MAINT_DEBUG, 
     )
 
     /**
@@ -1676,9 +1688,10 @@ object Prefs {
         // 图文评论修复：默认关（BLOCKER-3，出站 API 请求类功能）
         K_COMPAT_PLAYER_UNITE to false,
         K_COMPAT_CHARGE_ENTRY to false,
-        // 批次6 维护项：提示默认关（装上即有弹窗违反 BLOCKER-3）；重扫标志默认 false
-        K_MAINT_TOAST_RUN_INFO to false,
+        // 批次6 维护项：重扫标志默认 false
         K_MAINT_FORCE_RESCAN to false,
+        // 调试模式总闸：默认关 = 只写 INFO/WARN/ERROR 基础日志；调试设施需手动打开。
+        K_MAINT_DEBUG to false,
     )
     @Volatile
     private var sp: SharedPreferences? = null
@@ -1722,6 +1735,9 @@ object Prefs {
         val opened = target.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
         sp = opened
         appContext = target.applicationContext ?: target
+        // 2026-12-16：调试模式总闸 —— 必须在下面的 prefs keys 转储 / probe 文件等
+        // 原本 BuildConfig.DEBUG 的探针之前同步，探针改由 DebugMode.on 控制。
+        syncDebugSwitch()
         // ★ 2026-12-14 真机取证：打印「到底读到哪个 SP、有多少键」。
         //   之前所有「配置不生效」的判断都缺这一条，只能靠猜。
         runCatching {
@@ -1731,7 +1747,7 @@ object Prefs {
                 "config", "prefs init from=$from pkg=${target.packageName} keys=$keys " +
                     "zygisk=${com.bilipnp.app.zygisk.RuntimeEnv.active}",
             )
-            if (com.bilipnp.app.BuildConfig.DEBUG) {
+            if (com.bilipnp.app.core.util.DebugMode.on) {
                 com.bilipnp.app.core.util.Logger.i(
                     "config", "prefs keys=" + opened.all.keys.sorted().joinToString(","),
                 )
@@ -1753,8 +1769,8 @@ object Prefs {
         //   模块 App 的 bilipnp.xml 实测只有 5 个键（repo 名/私钥/card 开关），
         //   从这里导入既没用，早期版本的 clear() 还会把宿主的 50+ 个键清掉。
         // 23:00 诊断：确认到底用哪个 Context 取 SP（写文件，绕开日志脱敏）
-        // 2026-12-12 审核 P1-1：仅在 debug 包落盘，发布包不写 /sdcard。
-        if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
+        // 2026-12-12 审核 P1-1：仅在调试模式下落盘（原 BuildConfig.DEBUG），发布包不写 /sdcard。
+        if (com.bilipnp.app.core.util.DebugMode.on) runCatching {
             val pd = target.getExternalFilesDir("probe")
             if (pd != null) {
                 java.io.File(pd, "prefs.txt").appendText(
@@ -1763,7 +1779,44 @@ object Prefs {
                 )
             }
         }
+        // restoreFromBackupIfSparse 可能刚把维护键写进 SP —— 末尾再同步一次。
+        syncDebugSwitch()
     }
+
+    /**
+     * 把 [K_MAINT_DEBUG] 同步到调试模式总闸（见 [com.bilipnp.app.core.util.DebugMode]）。
+     *
+     * 一处开关，管全部调试设施：
+     * - DebugMode.on（Logger.d 和各功能里的诊断探针看它）；
+     * - HookMeter 计量 + 周期报表；
+     * - ArtHookBridge 逐 hook 计时 + 周期报表。
+     *
+     * 读写分离：写路径在每次配置变更后调用（见 [write] / [applyBatch] /
+     * [applyImportedPrefs] / [remove] / [resetAll]），init 也会补一次。
+     * 未初始化（sp == null）时保持默认 false（关）。
+     */
+    private fun syncDebugSwitch() {
+        val on = runCatching { sp?.getBoolean(K_MAINT_DEBUG, false) ?: false }.getOrDefault(false)
+        com.bilipnp.app.core.util.DebugMode.set(on)
+        runCatching { com.bilipnp.app.core.hook.HookMeter.setEnabled(on) }
+        runCatching { com.bilipnp.app.zygisk.ArtHookBridge.setProfiling(on) }
+        if (on) {
+            runCatching { com.bilipnp.app.core.hook.HookMeter.startPeriodicReport() }
+            runCatching { com.bilipnp.app.zygisk.ArtHookBridge.startPeriodicReport() }
+        }
+    }
+
+    /**
+     * 轻量读取「调试模式」开关（**不初始化 Prefs**）。
+     *
+     * 给门 3 被拒的子进程用（`:download` / `:pushservice` 等）：它们在 `Prefs.init`
+     * 之前就 return、不注册 ConfigReceiver，但调试模式总闸应同样生效。
+     * 直接读宿主 SP 的 [K_MAINT_DEBUG]，默认 false（与 [DEFAULTS] 一致）。
+     * 只读一次：子进程常驻期间开关变化不追踪，直到子进程下次启动。
+     */
+    fun readDebugModeDirect(ctx: Context): Boolean = runCatching {
+        ctx.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getBoolean(K_MAINT_DEBUG, false)
+    }.getOrDefault(false)
     /**
      * Zygisk 模式的自愈：宿主 SP 被清空过（键数 < [SPARSE_THRESHOLD]）时，
      * 从外部私有目录里的 `bilipnp-config.json` 恢复一次。
@@ -1848,7 +1901,10 @@ object Prefs {
         editor.commit()
         // ★ 2026-12-14：导入同样算一次配置变更 —— 让按 generation 缓存的读方失效，
         //   否则「Zygisk 模式下导入的开关」对已经算过一遍的功能不可见。
-        if (written > 0) bumpGeneration()
+        if (written > 0) {
+            bumpGeneration()
+            syncDebugSwitch()
+        }
         if (written == 0) {
             com.bilipnp.app.core.util.Logger.w("config", "zygisk: no key passed the whitelist")
         }
@@ -2050,6 +2106,7 @@ object Prefs {
             // ★ 2026-12-14：批量写入同样要让 generation 失效 —— 否则 GarbHookFeature
             //   / HomeFilterConfig 这类「按 generation 做零分配快路径」的缓存会读到旧值。
             bumpGeneration()
+            syncDebugSwitch()
         }
         Logger.i("config", "batch applied=$applied rejected=${rejected.size}")
         return BatchResult(applied, rejected)
@@ -2091,6 +2148,7 @@ object Prefs {
             val e = sp?.edit() ?: return false
             e.remove(key)
             e.apply()
+            if (key == K_MAINT_DEBUG) syncDebugSwitch()
             Logger.i("config", "removed key=${key}")
             true
         }.getOrDefault(false)
@@ -2107,6 +2165,7 @@ object Prefs {
         val e = runCatching { sp?.edit() }.getOrNull() ?: return 0
         for (k in targets) e.remove(k)
         runCatching { e.apply() }
+        syncDebugSwitch()
         Logger.i("config", "reset removed=${targets.size}")
         return targets.size
     }
@@ -2161,7 +2220,8 @@ object Prefs {
             Logger.w("config", "drop out-of-domain value")
             return false
         }
-        return runCatching {
+        // 日志开关先落值再写日志：关的时候最后一行「applied」不应该再冒出来。
+        val ok = runCatching {
             val e = sp?.edit() ?: return false
             when (value) {
                 is Boolean -> e.putBoolean(key, value)
@@ -2173,9 +2233,13 @@ object Prefs {
             // 写入成功：让缓存方（HomeFilterConfig 等）失效
             e.apply()
             bumpGeneration()
-            Logger.i("config", "applied key=${key}")
             true
         }.getOrDefault(false)
+        if (ok) {
+            if (key == K_MAINT_DEBUG) syncDebugSwitch()
+            Logger.i("config", "applied key=${key}")
+        }
+        return ok
     }
     internal fun withinDomain(value: Any?): Boolean = when (value) {
         null -> false

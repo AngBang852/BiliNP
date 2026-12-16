@@ -197,7 +197,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         root.post { if (!closed) { root.requestApplyInsets(); layoutWindow() } }
         root.onFrameReady = { if (!closed && tab == Tabs.Tab.SETTING) appearance?.updateStatus() }
         SponsorServerMenuRefresh.hook = refreshHook; BeautySubMenus.hook = refreshHook
-        if (com.bilipnp.app.BuildConfig.DEBUG) android.util.Log.i("BiliNP-NativeUI", "native menu palette=${UiPrefs.themeMode()} dark=${UiTheme.isDark(ctx)} scale=${UiTheme.fontScale()} uiStyle=${StyleOptions.uiStyle(ctx)}")
+        if (com.bilipnp.app.core.util.DebugMode.on) android.util.Log.i("BiliNP-NativeUI", "native menu palette=${UiPrefs.themeMode()} dark=${UiTheme.isDark(ctx)} scale=${UiTheme.fontScale()} uiStyle=${StyleOptions.uiStyle(ctx)}")
         Logger.i("entry", "native theme ready: imageBackground=false")
         render(); onThemeChanged()
         return root
@@ -213,7 +213,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     }
     private fun appearanceChanged() {
         if (closed) return
-        if (com.bilipnp.app.BuildConfig.DEBUG) android.util.Log.i("BiliNP-NativeUI", "native menu palette=${UiPrefs.themeMode()} dark=${UiTheme.isDark(ctx)} scale=${UiTheme.fontScale()} uiStyle=${StyleOptions.uiStyle(ctx)}")
+        if (com.bilipnp.app.core.util.DebugMode.on) android.util.Log.i("BiliNP-NativeUI", "native menu palette=${UiPrefs.themeMode()} dark=${UiTheme.isDark(ctx)} scale=${UiTheme.fontScale()} uiStyle=${StyleOptions.uiStyle(ctx)}")
         root.refresh(); dock.refreshAppearance(); logPage?.themeChanged()
         for (i in 0 until actions.childCount) {
             val icon=(actions.getChildAt(i) as? ViewGroup)?.getChildAt(0) ?: continue

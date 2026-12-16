@@ -5,7 +5,6 @@ import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.feature.roam.HomeFilterConfig
 import com.bilipnp.app.feature.roam.HomeRecommendTypePolicy
-import com.bilipnp.app.feature.entry.menu.AboutMenu
 import com.bilipnp.app.feature.entry.menu.BackupMenu
 import com.bilipnp.app.feature.entry.menu.BeautyMenu
 import com.bilipnp.app.feature.entry.menu.BeautySubMenus
@@ -50,7 +49,6 @@ import com.bilipnp.app.feature.entry.menu.VideoMenu
  * | 搜索页 | `search` | [SearchMenu] |
  * | 杂项 | `misc` | [MiscMenu] |
  * | 备份与恢复 | `backup_category` | [BackupMenu] |
- * | 关于 | `about` | [AboutMenu] |
  *
  * 额外保留的条目（如字幕字号/颜色、弹幕屏蔽等级、线路与 UPOS 细节）就地紧跟同主题条目。
  * 尚未实现的条目一律用 [MenuKit.todo] 占位：灰掉 + 摘要前缀「未实现 ·」，不做成可点开关。
@@ -133,7 +131,6 @@ internal object ModuleMenu {
             MenuKit.PAGE_SEARCH -> block(MenuKit.PAGE_SEARCH) { SearchMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_MISC -> block(MenuKit.PAGE_MISC) { MiscMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_BACKUP -> block(MenuKit.PAGE_BACKUP) { BackupMenu.fill(screen, ctx, cl) }
-            MenuKit.PAGE_ABOUT -> block(MenuKit.PAGE_ABOUT) { AboutMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_SPONSOR -> block(MenuKit.PAGE_SPONSOR) { SponsorMenu.fill(screen, ctx, cl) }
             // 空降助手的四个分组子页
             MenuKit.PAGE_SPONSOR_SKIP ->

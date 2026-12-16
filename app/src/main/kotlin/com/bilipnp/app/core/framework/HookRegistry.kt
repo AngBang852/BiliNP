@@ -1,6 +1,7 @@
 package com.bilipnp.app.core.framework
 
 import com.bilipnp.app.core.util.Logger
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -83,6 +84,67 @@ object HookRegistry {
         }
     }
 
+    /**
+     * 旧字符串 reason → 结构化 [ReasonKind]（2026-12-16）。
+     *
+     * 245 处 `register(...)` 里绝大多数仍走字符串重载；如果继续一律归 `RAW`，
+     * `statsByKind()` 的分布图就只有一个柱子，「类名漂了」和「签名变了」分不出来。
+     *
+     * 这是一层**过渡分类器**：新代码请直接用 [Reason] 的结构化工厂；旧代码不改，
+     * 由本函数按 reason 文本 + resolved/armed 判定。判断顺序按「强特征优先」：
+     * 异常 > 抽象 > 主动关闭 > 版本/进程门 > 锚点未命中 > 类/方法缺失 > RAW。
+     */
+    internal fun classifyLegacy(text: String, resolved: Boolean, armed: Boolean): ReasonKind {
+        if (armed) return ReasonKind.ARMED
+        val t = text.lowercase(Locale.ROOT)
+        if (t.contains("duplicate")) return ReasonKind.RAW
+        if (t.contains("abstract")) return ReasonKind.ABSTRACT
+        if (t.contains("threw") || t.contains("exception") || t.contains("failed") ||
+            t.contains("error:")
+        ) {
+            return ReasonKind.THREW
+        }
+        if (t.contains("disabled") || t.contains("switch off") ||
+            t.contains("no filter configured") || t.contains("已关闭") || t.contains("主动关闭")
+        ) {
+            return ReasonKind.DISABLED
+        }
+        if (t.contains("gate") || t.contains("blocked") || t.contains("not supported") ||
+            t.contains("unsupported") || t.contains("version") || t.contains("proc") ||
+            t.contains("总闸")
+        ) {
+            return ReasonKind.GATE
+        }
+        if (t.contains("anchor") && (t.contains("miss") || t.contains("unresolved"))) {
+            return ReasonKind.MISS
+        }
+        if (t.contains("class not found") || t.contains("no class") || t.contains("class missing")) {
+            return ReasonKind.NO_CLASS
+        }
+        // 旧注释式 reason：`7.4.0 anchors absent: ... class ... 0-hit` / `no descriptors`
+        // 说的是「这些类/描述符在宿主里不存在」，不是方法签名漂移。
+        if (t.contains("anchors absent") || t.contains("descriptor") || t.contains("not found on host") ||
+            t.contains("0-hit")
+        ) {
+            return ReasonKind.NO_CLASS
+        }
+        // 「已被新路径取代」= 主动不装，不是失败。
+        if (t.contains("superseded")) return ReasonKind.DISABLED
+        if (t.contains("not found") || t.contains("absent") || t.contains("missing") ||
+            t.contains("no such") || t.contains("unresolved") || t.contains("unavailable") ||
+            t.contains("unhooked") || t.contains("no method")
+        ) {
+            // `hasHonor() not found` / `X#y not found` / `no (JSONArray)->List method` 算方法；
+            // `viewunite package ... absent` / `class not found` 算类。
+            val methodish = t.contains("#") || t.contains("(") || t.contains("method") ||
+                t.contains("signature") || t.contains("overload") ||
+                Regex("""\b[a-z][a-z0-9_]*\s+(not found|absent|missing)""").containsMatchIn(t)
+            return if (methodish) ReasonKind.NO_METHOD else ReasonKind.NO_CLASS
+        }
+        if (!resolved) return ReasonKind.MISS
+        return ReasonKind.RAW
+    }
+
     /** 单个装钩点的登记结果。 */
     data class Entry(
         val id: String,
@@ -142,7 +204,7 @@ object HookRegistry {
         update: Boolean = false,
     ): Boolean = register(
         feature, siteIndex, targetSig, resolved, armed,
-        Reason(if (armed) ReasonKind.ARMED else ReasonKind.RAW, reason),
+        Reason(classifyLegacy(reason, resolved, armed), reason),
         update,
     )
 
@@ -244,7 +306,8 @@ object HookRegistry {
             return@buildString
         }
         for (e in list) {
-            append(if (e.armed) "ARMED  " else "MISSED ")
+            // 未装的条目带上结构化原因，一眼能看出是「类名漂了」还是「签名变了」。
+            append(if (e.armed) "ARMED  " else "MISSED[" + e.kind.name + "] ")
             append('#').append(e.site).append("  ").append(e.reason).append('\n')
         }
     }

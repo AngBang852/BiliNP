@@ -71,7 +71,11 @@ class SettingsActivity : Activity() {
                 } else {
                     update.putExtra("type", "bool").putExtra("value", value)
                 }
-                sendBroadcast(update, com.bilipnp.app.core.config.Prefs.PERM_SYNC)
+                // 2026-12-16：原来带 PERM_SYNC 作为 receiverPermission（「接收方必须持有该权限」），
+                // 而宿主 B 站进程没有这个模块私有签名权限 ⇒ 广播被系统丢弃，debug 桥从未送达。
+                // 接收器注册时已用 broadcastPermission 要求「发送方持有 PREFS_SYNC」，模块 App
+                // 自己在 manifest 里声明并 uses-permission 了它，所以这里不带 receiverPermission 即可。
+                sendBroadcast(update)
                 android.util.Log.i(
                     "BiliNP-SelfTest",
                     "setpref sent $key=" + (stringValue ?: value.toString()),

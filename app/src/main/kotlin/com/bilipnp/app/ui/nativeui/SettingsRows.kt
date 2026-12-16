@@ -221,6 +221,9 @@ internal class SettingsRows(private val ctx: Context) {
                 "link" -> { // 链接：两段相扣的链环
                     c.drawRoundRect(2.5f,8f,12f,16f,4f,4f,ink); c.drawRoundRect(12f,8f,21.5f,16f,4f,4f,ink)
                 }
+                "log" -> { // 日志：文档 + 三行文字
+                    c.drawRoundRect(5f,3f,19f,21f,2f,2f,ink); line(8,8,16,8); line(8,12,16,12); line(8,16,13,16)
+                }
                 else -> { c.drawRoundRect(4f,4f,20f,20f,3f,3f,ink); line(8,9,16,9); line(8,14,14,14) }
             }
             c.restoreToCount(save)

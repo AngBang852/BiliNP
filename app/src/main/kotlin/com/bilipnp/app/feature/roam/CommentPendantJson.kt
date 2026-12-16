@@ -56,7 +56,7 @@ internal object CommentPendantJson {
     private fun probe(name: String, text: String) {
         // 2026-12-14：探针已全部关闭（每条评论都走这里，同步文件 I/O 在主线程）。
         if (true) return
-        if (!com.bilipnp.app.BuildConfig.DEBUG) return
+        if (!com.bilipnp.app.core.util.DebugMode.on) return
         runCatching {
             val d = Prefs.appContext?.getExternalFilesDir("probe") ?: return
             java.io.File(d, name).appendText(text)
@@ -70,7 +70,7 @@ internal object CommentPendantJson {
         if (path == null) return false
         // ★ 2026-12-07：把所有经过的 path 记下来（前 60 条），
         //   确认评论接口的真实路径到底长什么样（`Logger` 会脱敏，走文件）。
-        if (com.bilipnp.app.BuildConfig.DEBUG && pathProbe < 60) {
+        if (com.bilipnp.app.core.util.DebugMode.on && pathProbe < 60) {
             pathProbe++
             probe("cpj_paths.txt", path + "\n")
         }
@@ -171,7 +171,7 @@ internal object CommentPendantJson {
                 .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#newcall"))
                 .intercept { chain ->
                     runCatching {
-                        if (com.bilipnp.app.BuildConfig.DEBUG && pathProbe < 400) {
+                        if (com.bilipnp.app.core.util.DebugMode.on && pathProbe < 400) {
                             pathProbe++
                             val req = chain.getArg(0)
                             val url = req?.javaClass?.getMethod("url")?.invoke(req)

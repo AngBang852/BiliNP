@@ -7,12 +7,6 @@ package com.bilipnp.app.feature.entry.menu
  * [MenuKit.applyEntrySummaries] 在每页渲染完后统一按本表覆盖。
  */
 internal val ENTRY_SUMMARY: Map<String, String> = hashMapOf(
-    "检查更新" to "",
-    "反馈" to "反馈遇到的问题或请求某个功能",
-    "项目地址" to "",
-    "TG更新频道" to "",
-    "调试模式" to "",
-    "分享日志" to "非崩溃问题需开启调试模式复现一遍日志才有效，否则反馈不予受理",
     "备份配置" to "",
     "恢复配置" to "",
     "PreferenceScreen" to "",
@@ -186,5 +180,4 @@ internal val ENTRY_SUMMARY: Map<String, String> = hashMapOf(
     "杂项" to "",
     "备份与恢复" to "",
     "重启" to "",
-    "关于" to "",
 )

@@ -151,14 +151,13 @@ object ZygiskEntry {
             if (app != null) runCatching { core.onHostReadyFromZygisk(app) }
                 .onFailure { Log.e(TAG, "onHostReadyFromZygisk failed", it) }
             Log.i(TAG, "Module started with host ClassLoader=$chosen hostClassesVisible=$visible candidates=${candidates.size}")
-            // 2026-12-14 性能取证：每 10 秒打一次「本窗口最热的 hook」（仅 debug 包）。
-            // 计时本身（nanoTime + 3 个 AtomicLong）在每帧钩子上是几微秒级的净开销，
-            // release 恒关；debug 包开，方便随时看增量。
-            runCatching { ArtHookBridge.setProfiling(com.bilipnp.app.BuildConfig.DEBUG) }
+            // 2026-12-14 性能取证：每 10 秒打一次「本窗口最热的 hook」。
+            // 2026-12-16：改由「调试模式」总闸控制（maint.debug），不再看 BuildConfig.DEBUG。
+            runCatching { ArtHookBridge.setProfiling(com.bilipnp.app.core.util.DebugMode.on) }
             runCatching { ArtHookBridge.startPeriodicReport() }
             // 引擎层基准：量化「每触发一次 hook 的固定成本」。
-            // 只在主进程、只在 debug 包跑一次，后台线程，不影响首帧。
-            if (com.bilipnp.app.BuildConfig.DEBUG && RuntimeEnv.processName == HOST_PACKAGE) {
+            // 只在主进程、只在调试模式跑一次，后台线程，不影响首帧。
+            if (com.bilipnp.app.core.util.DebugMode.on && RuntimeEnv.processName == HOST_PACKAGE) {
                 runCatching { DispatchBench.runOnceAsync() }
             }
         }.onFailure {

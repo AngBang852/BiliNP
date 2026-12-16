@@ -81,12 +81,8 @@ class ModuleCore(
     // ---- 生命周期 ------------------------------------------------------------
 
     fun onModuleLoaded(processName: String) {
-        // 2026-12-15：两模式统一计量（debug 包开，release 关）—— 之前只有 Zygisk 有埋点，
-        // LSPosed 一片黑，没法拿同一张表对比。
-        runCatching {
-            com.bilipnp.app.core.hook.HookMeter.setEnabled(com.bilipnp.app.BuildConfig.DEBUG)
-            com.bilipnp.app.core.hook.HookMeter.startPeriodicReport()
-        }
+        // 2026-12-16：HookMeter 改由「调试模式」总闸控制（Prefs.syncDebugSwitch 里同步），
+        // 这里不再按 BuildConfig.DEBUG 无条件开启。
         proc = ProcessPolicy.classify(processName, com.bilipnp.app.zygisk.RuntimeEnv.hostPackage)
         procKnown = true
         // 框架信息：`this` 就是 IHookBridge，直接问它，不写死常量。
@@ -444,6 +440,10 @@ class ModuleCore(
             // ★ 注意：这里**不 detach()**。子进程只记诊断，生命周期回调保持存活。
             Logger.i("gate", "proc=${proc.name} no feature allowed, diagnostics only")
             dumpStartup("reject-proc")
+            // 2026-12-16：子进程（:download / :pushservice 等）不初始化 Prefs、不注册
+            // ConfigReceiver，但「调试模式」总闸应同样生效 —— 轻量读一次宿主 SP 的
+            // maint.debug（默认 false）。只读一次：子进程常驻期间不再追踪开关变化。
+            runCatching { com.bilipnp.app.core.util.DebugMode.set(Prefs.readDebugModeDirect(ctx)) }
             return
         }
 
@@ -678,7 +678,7 @@ class ModuleCore(
                     notifyCapabilityWarnings(ctx, entryOnly = true)
                 }, "bilipnp-deferred").start()
             }
-            if (Prefs.bool(Prefs.K_MAINT_TOAST_RUN_INFO)) {
+            if (Prefs.bool(Prefs.K_MAINT_DEBUG)) {
                 toastRunInfo(ctx, code, name)
             }
             note("entry-only")

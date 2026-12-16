@@ -136,7 +136,7 @@ internal object BottomBarFeature {
             return it
         }
         val c = ctx ?: appContext ?: return emptyList()
-        if (com.bilipnp.app.BuildConfig.DEBUG && !listedFiles) {
+        if (com.bilipnp.app.core.util.DebugMode.on && !listedFiles) {
             listedFiles = true
             runCatching {
                 Logger.i("roam", "bottom filesDir=" + c.filesDir.list()?.joinToString(","))
@@ -174,7 +174,7 @@ internal object BottomBarFeature {
             return emptyList()
         }
         // DEBUG：把宿主 tab 缓存复制到外部私有目录，供真机核对 extras/角标字段。
-        if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
+        if (com.bilipnp.app.core.util.DebugMode.on) runCatching {
             val out = File(ctx.getExternalFilesDir(null), "bilipnp/tab_cache_debug.json")
             out.parentFile?.mkdirs()
             out.writeText(text)
@@ -591,7 +591,7 @@ internal object BottomBarFeature {
     /** 解析出口：先记候选（取见过的最大集合），再按配置过滤底栏与顶部标签。 */
     private fun applyResponse(response: Any) {
         // DEBUG：把宿主 TabResponse 完整序列化到外部私有目录，核对 9.21 的 extras/直播头像字段。
-        if (com.bilipnp.app.BuildConfig.DEBUG) runCatching {
+        if (com.bilipnp.app.core.util.DebugMode.on) runCatching {
             val ctx = earlyAppContext() ?: return@runCatching
             val json = Class.forName("com.alibaba.fastjson.JSON", false, response.javaClass.classLoader)
                 .getMethod("toJSONString", Any::class.java)

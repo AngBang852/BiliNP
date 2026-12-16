@@ -261,10 +261,6 @@ object SponsorFeature {
     /** 片段数据版本（给 `SponsorUi.poke` 判「要不要重绘」）。 */
     fun dataGeneration(): Int = controller.dataGeneration
 
-    /** tick 调用计数（只用于低频诊断，无反射开销）。 */
-    @Volatile
-    private var tickCount = 0
-
     /**
      * 查一次锁定分类并写缓存（2026-11-01 第二批）。
      *
@@ -295,7 +291,7 @@ object SponsorFeature {
     }
 
     // notifySegmentsFound 已删除（2026-11-01 「进入视频时提示有几个片段这个提示没必要，
-    // 只要跳过时有提示就行了」）。跳过时的提示在 tickOnce 的 Skip 分支里。
+    // 只要跳过时有提示就行了」）。跳过时的提示在 onSkipped() 里。
 
 
     /**
@@ -2603,10 +2599,6 @@ object SponsorFeature {
     @Volatile
     private var lastAid: Long = 0L
 
-    /** 上一次尝试从 Activity 抓 bvid 的时刻（节流用）。 */
-    @Volatile
-    private var lastBvidProbeAt = 0L
-
     private const val VIEW_MOSS = "com.bapis.bilibili.app.view.v1.ViewMoss"
     private const val VIEW_REQ = "com.bapis.bilibili.app.view.v1.ViewReq"
 
@@ -2743,97 +2735,6 @@ object SponsorFeature {
             Logger.i("sponsor", "async playView hooked")
         }.onFailure { Logger.w("sponsor", "async playView hook failed: ${it.javaClass.simpleName}") }
     }
-
-    private fun startTicker() {
-        if (tickerStarted.compareAndSet(false, true)) {
-            Thread({
-                var beat = 0
-                while (true) {
-                    // ★ 2026-11-02：`runCatching` 会吞掉异常，之前线程静默死掉完全看不出来
-                    //   （日志只有 `poll#1` 就没了）。现在把异常打出来。
-                    runCatching { tickOnce() }
-                        .onFailure { Logger.w("sponsor", "ticker tick: ${it.javaClass.simpleName}: ${it.message}") }
-                    beat++
-                    if (beat % 120 == 0) Logger.d("sponsor", "ticker alive beat=$beat")
-                    try {
-                        Thread.sleep(TICK_INTERVAL_MS)
-                    } catch (_: InterruptedException) {
-                        return@Thread
-                    }
-                }
-            }, "bilipnp-sponsor-ticker").apply { isDaemon = true }.start()
-            Logger.i("sponsor", "ticker started interval=${TICK_INTERVAL_MS}ms")
-        }
-    }
-
-    /** 轮询一次：读位置 + 判定 + 执行。 */
-    private fun tickOnce() {
-        if (!enabled() || lastCid <= 0L || !playbackWork) return
-        // ★ 2026-11-02：`PlayerHook.lastPlayer` 在冷启动时可能还没赋值
-        //   （`playView` 钩子尚未触发），之前直接 return ⇒ 轮询形同停摆。
-        //   现在没有 player 也继续跑 —— `handleManualNotice` 与 `decide`
-        //   只需要位置，不需要 player 引用；真要 seek 时再查。
-        val player = PlayerHook.lastPlayer
-
-        // ★ 2026-11-02：诊断必须放在读位置**之前**。
-        //   之前 `pollCount++` 在 `pos == null` 的 early-return 之后，
-        //   于是「读不到位置」时日志里连一行 poll 都没有 —— 完全看不出
-        //   轮询还在跑、只是位置读不到。现在先计数再读。
-        pollCount++
-        val pos = SponsorUi.currentPositionFromSeekBar()
-        if (pollCount % 20 == 1) {
-            // ★ 2026-11-02：日志要**短**（超 8192 会被降级成 `<redacted>`）。
-            Logger.i(
-                "sponsor",
-                "poll#$pollCount pos=${pos ?: "null"} segs=${controller.overlaySegments().size} " +
-                    "dur=${controller.durationMs}",
-            )
-        }
-        // 位置读不到时，每 20 轮 dump 一次嵌套对象的数值方法，找出真正的位置 getter
-        if (pos == null && pollCount % 20 == 1) {
-            runCatching { player?.let { dumpNestedNumbers(it) } }
-        }
-        if (pos == null) return
-        val seek = PlayerHook.seekMethod
-
-        if (whitelisted()) return
-
-        // ★★ 2026-11-01 补：
-        //   原来 **只有 `tick` 调 `handleManualNotice`**，而 `tick` 只在播放/暂停切换时跑一次，
-        //   所以「手动跳过」分类的「跳过」按钮几乎从不出现。
-        runCatching { SponsorManualSkip.handleManualNotice(player, pos) }
-
-        // seek / 静音必须要有 player 引用 —— 没有就只跑「弹按钮」这条链，
-        // 不影响手动跳过提示。
-        val p = player ?: return
-        when (val d = controller.decide(pos)) {
-            is SkipDecision.Skip -> {
-                if (seek == null) return
-                // seek 会改动 UI/播放器状态，必须回主线程
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    runCatching {
-                        SponsorUtil.invokeSeek(seek, p, d.toMs)
-                        // 提示统一由 onSkipped 发（带分类中文名 + 秒数）
-                        onSkipped(d.segment, d.toMs - pos)
-                        Logger.i("sponsor", "skip to=${d.toMs} cat=${d.segment.category}")
-                    }.onFailure {
-                        controller.markFailed(d.segment)
-                        Logger.w("sponsor", "seek invoke failed: ${it.javaClass.simpleName}")
-                    }
-                }
-            }
-            is SkipDecision.Mute -> applyMute(p, true)
-            SkipDecision.Unmute -> applyMute(p, false)
-            else -> Unit
-        }
-    }
-
-    /** 轮询是否已启动。 */
-    private val tickerStarted = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    /** 轮询次数（诊断用）。 */
-    @Volatile
-    private var pollCount = 0
 
     /** 进度文字诊断计数。 */
     @Volatile
@@ -3313,98 +3214,6 @@ object SponsorFeature {
      */
     private val PROGRESS_WIDGET_METHODS = setOf("j", "A2")
 
-
-    /**
-     * 诊断：逐个嵌套对象 dump「无参数值方法」的返回值，找真正在走的播放位置。
-     *
-     * 分多次打，每条日志都很短（避免被 `Logger.MAX_PLAIN_LEN` 降级）。
-     */
-    private fun dumpNestedNumbers(player: Any) {
-        var idx = 0
-        for (f in player.javaClass.declaredFields) {
-            if (f.type.isPrimitive) continue
-            val v = runCatching { f.isAccessible = true; f.get(player) }.getOrNull() ?: continue
-            val nums = runCatching {
-                v.javaClass.methods.filter {
-                    it.parameterCount == 0 &&
-                        (it.returnType == Long::class.javaPrimitiveType ||
-                            it.returnType == Int::class.javaPrimitiveType)
-                }.mapNotNull { m ->
-                    runCatching { "${m.name}=${m.invoke(v)}" }.getOrNull()
-                }
-            }.getOrDefault(emptyList())
-            if (nums.isEmpty()) continue
-            Logger.i(
-                "sponsor",
-                "nested#${idx++} ${f.name}:${v.javaClass.simpleName} ${nums.take(8).joinToString(",")}",
-            )
-            if (idx >= 6) return
-        }
-    }
-
-    /** 轮询间隔：500ms 足够跟上广告段起点，又不会抢 CPU。 */
-    private const val TICK_INTERVAL_MS = 500L
-
-    /** 节拍：宿主状态回调里读位置并判定是否跳 / 静音。 */
-    private fun tick(player: Any?, holder: Any? = null) {
-        if (!enabled()) return
-        if (player != null) PlayerHook.lastPlayer = player
-        // ★ 2026-11-01：tick 是「必然在 Activity 起来之后」发生的高频回调，
-        //   用它兜底推一次 UI 渲染 —— onResume 钩子装晚了会漏掉首次 resume。
-        //   `poke` 内部幂等（按钮组靠 tag 去重），高频调用没有额外开销。
-        runCatching { SponsorUi.poke(null) }
-        if (player == null) return
-        // ★ 2026-11-01：tick 也顺手抓一次真实 bvid，但**必须节流** ——
-        //   noteBvidFromActivity 会沿继承链扫字段，每 tick 跑一次等于持续抢主线程
-        //   （用户报「一直正在缓冲、没有数据流量」就是这个成因之一）。
-        //   每 2 秒最多试一次，且同一个 Activity 拿到后就再也不试。
-        if (lastBvid.isEmpty() && android.os.SystemClock.elapsedRealtime() - lastBvidProbeAt > 2_000L) {
-            lastBvidProbeAt = android.os.SystemClock.elapsedRealtime()
-            runCatching { SponsorUi.currentActivityOrNull()?.let { noteBvidFromActivity(it) } }
-        }
-        // 播放位置：**进度条 View 优先**（`r0.getCurrentPosition()` 恒为 0，读不到真位置），
-        // 读不到再退回反射方法。
-        val pos = SponsorUi.currentPositionFromSeekBar() ?: currentPosition(player)
-        // ★ 2026-11-01 轻量诊断：每 60 次 tick 打一行（纯计数，无反射），
-        //   用来区分「tick 没被调用」和「tick 被调用但位置读不到」。
-        tickCount++
-        if (tickCount % 60 == 1) {
-            Logger.i("sponsor", "tick#$tickCount pos=${pos ?: "null"} segs=${controller.overlaySegments().size} dur=${controller.durationMs}")
-        }
-        if (pos == null) return
-        // 白名单里的 UP 主整段不介入（mid 可能在 playView 之后才回填，所以这里每次都要查）
-        if (whitelisted()) return
-
-        // ★ 2026-11-01：弹幕空降优先于服务端片段 —— 它只在播放开始时命中一次，
-        //   且取走即删；服务端片段那套逻辑完全不受影响。
-        SponsorDanmaku.takeTarget()?.let { hint ->
-            val seek = PlayerHook.seekMethod
-            if (seek != null && hint.toMs > pos) {
-                runCatching { SponsorUtil.invokeSeek(seek, player, hint.toMs) }
-                if (Prefs.bool(Prefs.K_SPONSOR_NOTIFY_SKIPPED)) {
-                    SponsorNotice.toast("按弹幕空降到 ${DanmakuSkipPolicy.formatTime(hint.toMs)}")
-                }
-            }
-        }
-        when (val d = controller.decide(pos)) {
-            is SkipDecision.Skip -> {
-                val seek = PlayerHook.seekMethod
-                val ok = seek != null && runCatching { SponsorUtil.invokeSeek(seek, player, d.toMs) }.isSuccess
-                if (ok) {
-                    onSkipped(d.segment, d.toMs - pos)
-                    Logger.i("sponsor", "skip to=${d.toMs} cat=${d.segment.category}")
-                } else {
-                    controller.markFailed(d.segment)
-                    Logger.w("sponsor", "seek invoke failed, marked retryable")
-                }
-            }
-            //   不 seek，只把音量压 0；出片段恢复。找不到 volume setter 时静默跳过。
-            is SkipDecision.Mute -> applyMute(player, true)
-            SkipDecision.Unmute -> applyMute(player, false)
-            SkipDecision.None -> Unit
-        }
-        SponsorManualSkip.handleManualNotice(player, pos)
-    }
 
     /**
      * 应用/解除静音。

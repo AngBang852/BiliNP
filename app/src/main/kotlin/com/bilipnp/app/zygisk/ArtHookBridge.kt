@@ -447,14 +447,18 @@ object ArtHookBridge {
         }
     }
 
-    /** 启动周期性上报（每 10 秒一次，仅 debug 包且 profiling 打开时）。 */
+    private val reportStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 启动周期性上报（每 10 秒一次，仅调试模式且 profiling 打开时）。 */
     fun startPeriodicReport() {
-        if (!com.bilipnp.app.BuildConfig.DEBUG) return
+        if (!reportStarted.compareAndSet(false, true)) return
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         val task = object : Runnable {
             override fun run() {
                 runCatching {
-                    if (profiling) com.bilipnp.app.core.util.Logger.i("hook", reportWindow())
+                    if (profiling && com.bilipnp.app.core.util.DebugMode.on) {
+                        com.bilipnp.app.core.util.Logger.i("hook", reportWindow())
+                    }
                 }
                 handler.postDelayed(this, 10_000L)
             }

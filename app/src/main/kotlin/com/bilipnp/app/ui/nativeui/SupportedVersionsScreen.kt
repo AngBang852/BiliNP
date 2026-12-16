@@ -135,7 +135,7 @@ internal object OverlayTransition {
             .setDuration(duration(ctx))
             .setInterpolator(easing)
             .start()
-        if (com.bilipnp.app.BuildConfig.DEBUG) android.util.Log.i(
+        if (com.bilipnp.app.core.util.DebugMode.on) android.util.Log.i(
             "BiliNP-NativeUI",
             "version overlay phase=enter style=${StyleOptions.pageMotion(ctx)} duration=${duration(ctx)} travel=${travel(ctx, view)}",
         )
@@ -151,7 +151,7 @@ internal object OverlayTransition {
             .setInterpolator(easing)
             .withEndAction(onEnd)
             .start()
-        if (com.bilipnp.app.BuildConfig.DEBUG) android.util.Log.i(
+        if (com.bilipnp.app.core.util.DebugMode.on) android.util.Log.i(
             "BiliNP-NativeUI",
             "version overlay phase=exit style=${StyleOptions.pageMotion(ctx)} duration=${duration(ctx)} travel=${travel(ctx, view)}",
         )

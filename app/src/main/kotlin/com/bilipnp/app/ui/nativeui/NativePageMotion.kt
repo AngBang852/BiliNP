@@ -13,7 +13,6 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
-import com.bilipnp.app.BuildConfig
 import kotlin.math.roundToInt
 
 /**
@@ -184,7 +183,7 @@ internal class NativePageMotion(val parent: FrameLayout) {
 
     /** No text, route keys, preferences, coordinates or captured images. One entry per state, never per frame. */
     private fun log(kind: Kind, forward: Boolean, id: Int, phase: String, result: String) {
-        if (BuildConfig.DEBUG) Log.i("BiliNP-NativeUI", "native transition kind=${kind.name} direction=${if (forward) "forward" else "backward"} id=$id phase=$phase $result")
+        if (com.bilipnp.app.core.util.DebugMode.on) Log.i("BiliNP-NativeUI", "native transition kind=${kind.name} direction=${if (forward) "forward" else "backward"} id=$id phase=$phase $result")
     }
 
     private class Running(val id: Int, val kind: Kind, val forward: Boolean, val old: View, val next: View,

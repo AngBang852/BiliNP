@@ -126,7 +126,7 @@ internal object CoverSaveFeature {
     /** 弹窗出现后：读出封面地址，在 decor 上叠一颗「保存封面」按钮。 */
     private fun attach(fragment: Any?, firstArg: Any?) {
         if (fragment == null) return
-        if (com.bilipnp.app.BuildConfig.DEBUG) {
+        if (com.bilipnp.app.core.util.DebugMode.on) {
             Logger.i("roam", "cover_save attach enabled=${enabled()} arg=${firstArg?.javaClass?.simpleName}")
         }
         if (!enabled()) return
@@ -134,7 +134,7 @@ internal object CoverSaveFeature {
             fragment.javaClass.getMethod("getView").invoke(fragment) as? View
         }.getOrNull() ?: return
         val ctx = view.context ?: return
-        if (com.bilipnp.app.BuildConfig.DEBUG) {
+        if (com.bilipnp.app.core.util.DebugMode.on) {
             val chain = StringBuilder()
             var node: View? = view
             var depth = 0
@@ -168,7 +168,7 @@ internal object CoverSaveFeature {
      */
     private fun captureCover(root: View) {
         val image = largestImage(root)
-        if (com.bilipnp.app.BuildConfig.DEBUG) {
+        if (com.bilipnp.app.core.util.DebugMode.on) {
             Logger.i("roam", "cover_save capture cls=${root.javaClass.simpleName} image=${image?.javaClass?.simpleName}")
         }
         if (image == null) return
@@ -211,7 +211,7 @@ internal object CoverSaveFeature {
             }.getOrNull()
             if (value != null && value.startsWith("http", true)) return value
         }
-        if (com.bilipnp.app.BuildConfig.DEBUG) {
+        if (com.bilipnp.app.core.util.DebugMode.on) {
             val dump = names.joinToString(" ") { name ->
                 "$name=${stringField(fragment, name)?.take(40).orEmpty()}"
             }
@@ -343,7 +343,7 @@ internal object CoverSaveFeature {
             if (id == 0) continue
             val drawable = runCatching { ctx.getDrawable(id) }.getOrNull() ?: continue
             runCatching { drawable.setTint(0xFFE6E6EA.toInt()) }
-            if (com.bilipnp.app.BuildConfig.DEBUG) {
+            if (com.bilipnp.app.core.util.DebugMode.on) {
                 Logger.i("roam", "cover_save host icon=$name")
             }
             return drawable

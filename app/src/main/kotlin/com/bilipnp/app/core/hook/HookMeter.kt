@@ -112,14 +112,18 @@ object HookMeter {
         return sb.toString()
     }
 
-    /** 启动周期性上报（仅 debug 包）。 */
+    private val reportStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 启动周期性上报（仅调试模式）。 */
     fun startPeriodicReport() {
-        if (!com.bilipnp.app.BuildConfig.DEBUG) return
+        if (!reportStarted.compareAndSet(false, true)) return
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         val task = object : Runnable {
             override fun run() {
                 runCatching {
-                    if (enabled) com.bilipnp.app.core.util.Logger.i("hook", reportWindow())
+                    if (enabled && com.bilipnp.app.core.util.DebugMode.on) {
+                        com.bilipnp.app.core.util.Logger.i("hook", reportWindow())
+                    }
                 }
                 handler.postDelayed(this, 10_000L)
             }

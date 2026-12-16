@@ -21,7 +21,7 @@ import com.bilipnp.app.feature.sponsor.CategoryMode
  * - 行构建只剩 [switchRow] / [cycleRow] 两个包装；
  * - 各页各占一个文件（`RootMenu` / `UnlockMenu` / `PlayerMenu` / `HomeMenu` / `DynamicMenu` /
  *   `MineMenu` / `LiveMenu` / `VideoMenu` / `SpaceMenu` / `SearchMenu` / `MiscMenu` /
- *   `BackupMenu` / `AboutMenu` / `SponsorMenu`），`ModuleMenu.fill` 只留分派。
+ *   `BackupMenu` / `SponsorMenu`），`ModuleMenu.fill` 只留分派。
  */
 internal object MenuKit {
 
@@ -61,7 +61,6 @@ internal object MenuKit {
 
     const val PAGE_MISC = "misc"
     const val PAGE_BACKUP = "backup_category"
-    const val PAGE_ABOUT = "about"
 
     /** 空降助手子页（历史 id，保持 `"sponsor"` 不变以兼容已存在的 Fragment extras）。 */
     const val PAGE_SPONSOR = "sponsor"

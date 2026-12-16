@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.bilipnp.app.BuildConfig
+import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HOST_PACKAGE
 import com.bilipnp.app.feature.roam.SubtitleStylePolicy
 import java.util.Locale
@@ -161,6 +162,21 @@ internal class AppearanceScreen(
         action("import", "导入配置", "从备份文件恢复模块设置", onImportConfig)
         action("clear", "清空配置", "确认后将模块设置恢复为默认值", onClearConfig)
         rows.section(column, "配置", entries)
+
+        // 2026-12-16：调试模式总闸。只在宿主内模块菜单（hosted）显示 —— 独立 App 进程
+        // 不初始化宿主 Prefs，写不到宿主 SP（宿主读的是宿主自己的 bilipnp SP）。
+        // 一个开关管：DEBUG 日志 / HookMeter / ArtHookBridge 计时 / 诊断探针 / 启动运行信息。
+        if (hosted) {
+            val debug = mutableListOf<View>()
+            debug += rows.toggle(
+                "settings:debug-mode", "log", "调试模式",
+                "输出DEBUG详细日志并启用计量与诊断探针",
+                Prefs.bool(Prefs.K_MAINT_DEBUG),
+            ) { on ->
+                if (!closed) Prefs.putLocal(Prefs.K_MAINT_DEBUG, on)
+            }
+            rows.section(column, "调试", debug)
+        }
     }
 
     @Suppress("DEPRECATION")

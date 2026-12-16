@@ -6,7 +6,6 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -56,6 +55,13 @@ android {
         jniLibs {
             useLegacyPackaging = false
         }
+        // 2026-12-16：ARSCLib 自带 14 个 frameworks/android-*.apk（框架资源表，解包后 2.28 MB），
+        // 我们只用到它的 AndroidManifestBlock（读写二进制 manifest），不解析框架资源。
+        // 不排除的话这些表会被打进模块 APK（release 里占 2.28 MB），纯属死重量。
+        // 已用 tools/patch-cli/PatchCli 跑完整注入链路验证：manifest 补丁、重打包、签名都不受影响。
+        resources {
+            excludes += "frameworks/**"
+        }
         // 2026-10-29：字体源文件已移到 tools/fonts/（只用于生成子集，不参与打包）。
         // 运行期资源只有 assets/fonts/LXGWWenKai-Subset.ttf（3.5MB）。
     }
@@ -97,7 +103,8 @@ android {
     // BUILD_TIME 走 buildConfigField，必须开 buildConfig（AGP 8 默认关闭）
     buildFeatures {
         buildConfig = true
-        compose = true
+        // 2026-12-16：关闭 Compose。全项目 @Composable 0 处、setContent 0 处（那些命中都是
+    // Dialog#setContentView 与宿主类名字符串），Compose 依赖纯属死重量。
     }
     testOptions {
         // 单测里若意外碰到 android.util.Log 之类的桩方法，返回默认值而不是抛
@@ -148,44 +155,32 @@ dependencies {
     implementation("org.luckypray:dexkit:2.2.0")
 
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.appcompat:appcompat:1.7.0")
+    // 2026-12-16：appcompat 只作为 material 的传递依赖存在（全项目 0 处 import；
+    // AdblockFeature 里那个 "androidx.appcompat.app.AppCompatActivity" 是**宿主类名字符串**）。
+    // 显式声明已删，需要时由 material 带入。
 
-    //   WebView + hls.js 这套自绘播放器在 UI/手势/全屏/层级上反复出问题，
-    //   改用 Media3 (ExoPlayer)：HLS 纯 Java 实现 + 系统 MediaCodec 硬解。
-    //   注意：宿主 7.4.0 自身也可能带 ExoPlayer 类，这里靠模块 ClassLoader 隔离。
+    // ★ 2026-12-16 删除 media3（原 `UnlockOverlay.playWithExo()` 早已下线，
+    //   全项目 androidx.media3 / ExoPlayer 0 处引用；release dex 里只剩 1 个残类）。
+    //   要恢复 ExoPlayer 路线时再加回：media3-exoplayer + media3-exoplayer-hls。
     //
-    // ★ 2026-11-08 播放器收口：
-    //   - `UnlockExoPlayer.kt`（独立 Dialog + PlayerView 控制栏）已删 → 不再需要 `media3-ui`；
-    //   - `UnlockPlayerActivity.kt`（GSY）已删 → 不再需要 GSYVideoPlayer。
-    //   保留的 media3-exoplayer / -hls 只服务 `UnlockOverlay.playWithExo()`
-    //   （HEVC 线路在 WebView MSE 里必然黑屏，必须走 MediaCodec 硬解）。
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    // ★★ 2026-12-04 删除（原注释：2026-11-08 实测「删掉后**离线构建**在解析阶段失败，
-    //   因此先保留声明让离线构建可复现；等有网时再删并重新缓存」）。
-    //
-    //   现在有网了，实测删掉后 `:app:assembleDebug` 通过。这两行的真实代价：
-    //   - `gsyvideoplayer` 带进 **约 40 MB 的 .so**：
-    //       libijkffmpeg.so  arm64 11.5 MB / x86_64 15.5 MB / armeabi-v7a 10.4 MB
-    //       libijkplayer.so × 3 ≈ 1.5 MB、libijksdl.so × 3 ≈ 1.1 MB、librtmp-jni.so × 4 ≈ 0.4 MB
-    //   - 代码侧 `com.shuyu` / `media3.ui` 全库 0 命中（`ijkplayer.p2p_*` 那些是**宿主的**
-    //     配置键，走 AbConfig 覆盖，与本库无关）
-    //   删除后 APK 从 76.7 MB 降到 36.6 MB。
+    // ★★ 2026-12-04 删除 gsyvideoplayer：带进约 40 MB 的 .so，全项目 0 命中。
+    //   删除后 APK 从 76.7 MB 降到 36.6 MB（历史记录，供参考）。
     // implementation("androidx.media3:media3-ui:1.4.1")
     // implementation("io.github.carguo:gsyvideoplayer:14.0.0")
+
     // recyclerview 经实测不能移除：material:1.12.0 传递依赖
     // androidx.recyclerview:1.0.0 + androidx.viewpager2:1.0.0，
     // 移除后离线构建 checkReleaseAarMetadata 无法解析这两个传递依赖。
+    // 另有真实使用：MineChrome921.kt 直接 import RecyclerView。
     implementation("androidx.recyclerview:recyclerview:1.3.2")
-    // 跨窗模糊 / WebMessageListener 需要；androidx.webkit 提供 WebViewCompat
-    implementation("androidx.webkit:webkit:1.11.0")
+    // 2026-12-16：webkit 全项目 0 处引用（原「跨窗模糊 / WebMessageListener」注释已过期），删除。
     implementation("com.google.android.material:material:1.12.0")
 
-    // 原生菜单（无 WebView）：与本机缓存一致的 Compose 1.7.6 系列。
-    implementation("androidx.activity:activity-compose:1.8.2")
-    implementation("androidx.compose.ui:ui:1.7.6")
-    implementation("androidx.compose.foundation:foundation:1.7.6")
-    implementation("androidx.compose.material3:material3:1.3.1")
+    // ★ 2026-12-16 删除整条 Compose 依赖链（activity-compose / ui / foundation / material3）。
+    //   证据：全项目 `@Composable` 0 处、`setContent` 0 处（`dialog.setContentView` 与
+    //   宿主类名字符串不算）；原生菜单全是 View/LinearLayout 手写。
+    //   `buildFeatures.compose` 与 kotlin compose 插件也一并关闭（见上）。
+    //   要恢复时把下面四行放开并重新打开 buildFeatures.compose。
 
     // JVM 单测：纯逻辑（aid⇄bvid 换算、接口响应解析、分类状态机）不依赖 Android
     // 运行时，必须在无设备环境下可跑 —— 对应验收要求「不需真机即可判定的项要自动化」。
