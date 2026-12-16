@@ -115,6 +115,15 @@ internal class WeKitSettingsRows(private val ctx: Context) {
 
     fun info(symbol: String, title: String, summary: String): View = line(symbol, title, summary)
 
+    /** 版本/链接行：整行可点，尾部显示操作提示（如「下载」「打开」）。 */
+    fun link(key: String, symbol: String, title: String, summary: String, tail: String, open: () -> Unit): View {
+        val end = NativeUi.text(ctx, tail, if (miuix) 15f else 14f, NativeUi.Tone.ACCENT, true)
+        return line(symbol, title, summary, end, showSummary = summary.isNotEmpty(), forceIcon = true).apply {
+            tag = key
+            action(this, "android.widget.Button", "$title，$summary，$tail", open)
+        }
+    }
+
     /** 带图标的信息行（forceIcon=true 时 MIUIX 风格也显示左侧图标；summary 非空照常显示小字）。 */
     fun infoWithIcon(symbol: String, title: String, summary: String = ""): View =
         line(symbol, title, summary, showSummary = summary.isNotEmpty(), forceIcon = true)
@@ -206,6 +215,12 @@ internal class WeKitSettingsRows(private val ctx: Context) {
                     c.drawLine(6f,8.4f,6f,15.6f,ink); c.drawArc(6f,4f,17f,15f,-90f,90f,false,ink)
                 }
                 "down" -> poly(6,9,12,15,18,9)
+                "download" -> { // 下载：向下箭头 + 托盘
+                    poly(12,3,12,15); poly(7,10,12,15,17,10); line(4,18,4,21); line(4,21,20,21); line(20,18,20,21)
+                }
+                "link" -> { // 链接：两段相扣的链环
+                    c.drawRoundRect(2.5f,8f,12f,16f,4f,4f,ink); c.drawRoundRect(12f,8f,21.5f,16f,4f,4f,ink)
+                }
                 else -> { c.drawRoundRect(4f,4f,20f,20f,3f,3f,ink); line(8,9,16,9); line(8,14,14,14) }
             }
             c.restoreToCount(save)

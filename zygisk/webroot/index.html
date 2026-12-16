@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>哔哩NP · Zygisk</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 16px 40px; background: #0e0f11; color: #e8eaed;
+         font-family: -apple-system, "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", system-ui, sans-serif; }
+  h1 { margin: 0; font-size: 30px; font-weight: 800; letter-spacing: 0.5px; }
+  .sub { margin: 4px 0 18px; color: #8b9099; font-size: 13px; }
+  .banner { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 22px;
+            background: #16351f; margin-bottom: 18px; }
+  .banner.off { background: #3a1c1c; }
+  .dot { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #6ee7a0; display: flex;
+         align-items: center; justify-content: center; font-size: 20px; color: #6ee7a0; flex: none; }
+  .banner.off .dot { border-color: #f87171; color: #f87171; }
+  .b-title { font-size: 19px; font-weight: 700; }
+  .b-sub { font-size: 13px; color: #a9d8b8; margin-top: 2px; }
+  .banner.off .b-sub { color: #e5a3a3; }
+  .chip { margin-left: auto; background: #9be7b6; color: #0b2a15; font-size: 12px; font-weight: 700;
+          padding: 5px 10px; border-radius: 8px; }
+  h2 { font-size: 13px; color: #8b9099; margin: 20px 4px 8px; font-weight: 600; }
+  .card { background: #1a1c1f; border-radius: 20px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; min-height: 58px; }
+  .row + .row { border-top: 1px solid #26292d; }
+  .row .k { font-size: 15px; color: #dfe3e8; }
+  .row .v { margin-left: auto; font-size: 13px; color: #9aa1aa; text-align: right; }
+  .btn { display: block; width: 100%; border: 0; border-radius: 16px; padding: 14px; font-size: 15px;
+         font-weight: 600; margin-top: 10px; background: #2a2f36; color: #e8eaed; }
+  .btn.primary { background: #2563eb; color: #fff; }
+  .btn:active { opacity: 0.75; }
+  .link { margin-left: auto; color: #60a5fa; font-size: 14px; font-weight: 600; background: none;
+          border: 0; padding: 6px 0; }
+  .note { font-size: 12px; color: #8b9099; padding: 10px 6px 0; line-height: 1.5; }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #333;
+           color: #fff; padding: 9px 16px; border-radius: 12px; font-size: 13px; opacity: 0;
+           transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <h1>哔哩NP</h1>
+  <div class="sub">Zygisk 注入模式 · 模块设置</div>
+
+  <div id="banner" class="banner">
+    <div class="dot" id="dot">✓</div>
+    <div>
+      <div class="b-title" id="statusTitle">读取中…</div>
+      <div class="b-sub">模块版本 <span id="ver">-</span></div>
+    </div>
+    <div class="chip">Zygisk</div>
+  </div>
+
+  <h2>设备信息</h2>
+  <div class="card">
+    <div class="row"><div class="k">宿主版本</div><div class="v" id="hostVer">-</div></div>
+    <div class="row"><div class="k">模块版本</div><div class="v" id="modVer">-</div></div>
+    <div class="row"><div class="k">设备型号</div><div class="v" id="device">-</div></div>
+    <div class="row"><div class="k">安卓版本</div><div class="v" id="android">-</div></div>
+    <div class="row"><div class="k">加载环境</div><div class="v">Zygisk bilipnp-zygisk-1 · API 102</div></div>
+    <div class="row"><div class="k">系统架构</div><div class="v" id="abi">-</div></div>
+  </div>
+
+  <button class="btn primary" id="openApp">打开模块 App 设置</button>
+  <button class="btn" id="installApp">安装 / 更新模块 App</button>
+  <button class="btn" id="refreshBtn">刷新状态</button>
+
+  <h2>版本支持</h2>
+  <div class="card" id="versions"></div>
+  <div class="note">在模块 App 首页的「查看支持的版本」可看到同样的三种注入方式支持目标与下载链接；这里只做入口与状态展示，完整开关仍在模块 App 内。</div>
+
+  <h2>全版本收录站点</h2>
+  <div class="card" id="sites"></div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  var MODDIR = "/data/adb/modules/bilipnp_zygisk";
+  var APK = MODDIR + "/module.apk";
+  var PKG = "com.bilipnp.app";
+  var APKMIRROR = "https://www.apkmirror.com/apk/bilibili-inc/bilibili-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9/";
+  var APKMIRROR_9210 = "https://www.apkmirror.com/apk/bilibili-inc/bilibili-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9/bilibili-all-your-fav-videos-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9-%E5%BC%B9%E5%B9%95%E5%8A%A8%E7%94%BB%E7%9B%B4%E6%92%AD%E9%AB%98%E6%B8%85%E8%A7%86%E9%A2%91-9-21-0-release/";
+
+  function $(id) { return document.getElementById(id); }
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove("show"); }, 1800);
+  }
+  function exec(cmd) {
+    return new Promise(function (resolve) {
+      var name = "cb_" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+      window[name] = function (errno, stdout, stderr) {
+        delete window[name];
+        resolve({ errno: errno, stdout: (stdout || "").trim(), stderr: (stderr || "").trim() });
+      };
+      try {
+        if (typeof ksu === "undefined" || !ksu.exec) {
+          resolve({ errno: -1, stdout: "", stderr: "ksu bridge unavailable" });
+          return;
+        }
+        ksu.exec(cmd, "{}", name);
+      } catch (e) {
+        resolve({ errno: -1, stdout: "", stderr: String(e) });
+      }
+    });
+  }
+  function openUrl(url) {
+    exec("am start -a android.intent.action.VIEW -d '" + url.replace(/'/g, "%27") + "'");
+  }
+  function addRow(parent, k, v, link) {
+    var row = document.createElement("div"); row.className = "row";
+    var kk = document.createElement("div"); kk.className = "k"; kk.textContent = k; row.appendChild(kk);
+    if (link) {
+      var b = document.createElement("button"); b.className = "link"; b.textContent = v;
+      b.onclick = function () { openUrl(link); }; row.appendChild(b);
+    } else {
+      var vv = document.createElement("div"); vv.className = "v"; vv.textContent = v; row.appendChild(vv);
+    }
+    parent.appendChild(row);
+  }
+
+  function renderVersions() {
+    var host = $("versions");
+    var groups = [
+      ["LSPosed 注入", "模块 APK + LSPosed 框架：启用模块并勾选 B 站作用域。"],
+      ["Zygisk 注入", "刷入 Zygisk 模块 zip；与 LSPosed 二选一，不要同时启用。"],
+      ["免 root 打包", "在模块 App「功能」页选择官方 APK 打包并重签名，无需 root。"]
+    ];
+    groups.forEach(function (g) {
+      var h = document.createElement("div"); h.className = "row";
+      h.innerHTML = '<div class="k" style="font-weight:600">' + g[0] + '</div>' +
+        '<div class="v">9.21.0（64位）</div>';
+      host.appendChild(h);
+      var b = document.createElement("button"); b.className = "link";
+      b.textContent = "下载 9.21.0";
+      b.style.padding = "0 16px 12px";
+      b.onclick = function () { openUrl(APKMIRROR_9210); };
+      host.appendChild(b);
+      var n = document.createElement("div"); n.className = "note"; n.style.padding = "0 16px 12px";
+      n.textContent = g[1]; host.appendChild(n);
+    });
+  }
+
+  function renderSites() {
+    var host = $("sites");
+    [
+      ["APKMirror", APKMIRROR],
+      ["APKCombo 旧版本", "https://apkcombo.com/zh/bilibili/tv.danmaku.bili/old-versions/"],
+      ["APKPure 版本历史", "https://apkpure.com/zh/bilibili/tv.danmaku.bili/versions"],
+      ["7723 历史版本", "https://www.7723.cn/en/apps/52863/history-2367512"],
+      ["哔哩哔哩下载中心", "https://app.bilibili.com/"]
+    ].forEach(function (s) { addRow(host, s[0], "打开", s[1]); });
+  }
+
+  var STATUS = "/data/user/0/tv.danmaku.bili/files/bilipnp/status.txt";
+  var BASE_DESC = "哔哩哔哩模块的 Zygisk 注入模式";
+
+  async function refresh() {
+    var info = await exec(
+      "echo V=$(sed -n 's/^version=//p' " + MODDIR + "/module.prop 2>/dev/null); " +
+      "echo D=$([ -f " + MODDIR + "/disable ] && echo 1 || echo 0); " +
+      "echo R=$([ -f " + MODDIR + "/remove ] && echo 1 || echo 0); " +
+      "echo H=$(dumpsys package tv.danmaku.bili 2>/dev/null | sed -n 's/.*versionName=//p' | head -1); " +
+      "echo M=$(getprop ro.product.manufacturer); " +
+      "echo N=$(getprop ro.product.model); " +
+      "echo A=$(getprop ro.build.version.release); " +
+      "echo S=$(getprop ro.build.version.sdk); " +
+      "echo I=$(getprop ro.product.cpu.abi); " +
+      "echo P=$(pm path " + PKG + " 2>/dev/null | head -1); " +
+      "echo T=$(head -n 1 " + STATUS + " 2>/dev/null); " +
+      "echo PS=$(pid=$(pidof tv.danmaku.bili 2>/dev/null | awk '{print $1}'); [ -n \"$pid\" ] && stat -c %Y /proc/$pid 2>/dev/null || echo 0); " +
+      "echo SM=$(stat -c %Y " + STATUS + " 2>/dev/null || echo 0)"
+    );
+    var m = {};
+    info.stdout.split("\n").forEach(function (l) {
+      var i = l.indexOf("="); if (i > 0) m[l.slice(0, i)] = l.slice(i + 1);
+    });
+    var enabled = m.D !== "1" && m.R !== "1";
+    var tline = (m.T || "").trim();
+    var word = "", reason = "";
+    if (tline) {
+      var sp = tline.indexOf(" ");
+      word = sp < 0 ? tline : tline.slice(0, sp);
+      var rest = sp < 0 ? "" : tline.slice(sp + 1);
+      var sp2 = rest.indexOf(" ");
+      reason = sp2 < 0 ? "" : rest.slice(sp2 + 1);
+    }
+    if (enabled && m.PS && Number(m.PS) > 0 && Number(m.SM || 0) < Number(m.PS) - 3) {
+      word = "ERR"; reason = "本次启动未注入";
+    }
+    var ok = enabled && word === "OK";
+    var waiting = enabled && !word;
+    $("banner").className = "banner" + (ok ? "" : " off");
+    $("dot").textContent = ok ? "✓" : (waiting ? "…" : "✕");
+    $("statusTitle").textContent = !enabled ? "未启用" :
+      (ok ? "运行正常" : (waiting ? "等待哔哩哔哩启动" : ("运行异常：" + (reason || "注入异常"))));
+    var desc;
+    if (!enabled) desc = "❌ " + BASE_DESC + " · 模块未启用";
+    else if (ok) desc = "✅ " + BASE_DESC + " · 运行正常";
+    else if (waiting) desc = "⏳ " + BASE_DESC + " · 等待哔哩哔哩启动";
+    else desc = "❌ " + BASE_DESC + " · " + (reason || "注入异常");
+    exec("ksud module config set override.description '" + desc.replace(/'/g, "'\\''") + "'");
+    $("ver").textContent = (m.V || "1.4-zygisk").replace(/^v/, "");
+    $("modVer").textContent = m.V || "1.4-zygisk";
+    $("hostVer").textContent = m.H || "未读取";
+    $("device").textContent = ((m.M || "") + " " + (m.N || "")).trim() || "-";
+    $("android").textContent = m.A ? ("Android " + m.A + " (API " + (m.S || "?") + ")") : "-";
+    $("abi").textContent = m.I ? (m.I + (/64/.test(m.I) ? " · 64 位" : " · 32 位")) : "-";
+    $("installApp").textContent = m.P ? "重新安装 / 更新模块 App" : "安装模块 App";
+  }
+
+  $("refreshBtn").onclick = function () { refresh(); toast("已刷新"); };
+
+  $("openApp").onclick = async function () {
+    var r = await exec("am start -n " + PKG + "/.ui.LauncherAlias");
+    if (r.errno !== 0) toast("打开失败：" + (r.stderr || "未安装模块 App"));
+  };
+  $("installApp").onclick = async function () {
+    toast("正在安装模块 App…");
+    var r = await exec("pm install -r " + APK);
+    toast(r.errno === 0 ? "安装完成" : ("安装失败：" + (r.stderr || r.stdout)));
+  };
+
+  renderVersions();
+  renderSites();
+  refresh();
+})();
+</script>
+</body>
+</html>

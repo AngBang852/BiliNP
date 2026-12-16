@@ -95,8 +95,17 @@ class AssetProvider : ContentProvider() {
         val pkgs = runCatching {
             context?.packageManager?.getPackagesForUid(uid)
         }.getOrNull() ?: return false
-        // 补丁版 / 改名共存版宿主（tv.danmaku.bili*，含 tv.danmaku.bil2）都允许读取模块资源
-        return pkgs.any { it == HOST_PACKAGE || it == MODULE_PACKAGE || it.startsWith("tv.danmaku.bil") }
+        // 允许：官方包名 / 本模块 / 改名共存版。
+        // 改名共存版包名可自定义（只要 15 字符等长且合法），不能只靠 "tv.danmaku.bil" 前缀判断：
+        // 打包器给每个改名宿主注入的 provider authority 是 "com.bilipnp.app.patchinit.<宿主包名>"，
+        // 用它反查「该包是不是本打包器产出的补丁/共存宿主」。
+        val pm = context?.packageManager
+        return pkgs.any { pkg ->
+            pkg == HOST_PACKAGE || pkg == MODULE_PACKAGE || pkg.startsWith("tv.danmaku.bil") ||
+                runCatching {
+                    pm?.resolveContentProvider("com.bilipnp.app.patchinit.$pkg", 0)?.packageName == pkg
+                }.getOrDefault(false)
+        }
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {

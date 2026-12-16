@@ -61,6 +61,8 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
     private var lowBuf: Bitmap? = null
     private var visits = 0
     private var marks = 0
+    /** 本次投影是否有任何视图与底栏采样区域相交（没有就保留上一帧，别 publish 纯色）。 */
+    private var hit = false
     /** 上一次 `project()` 的主线程耗时（ms），用于自适应节流。 */
     private var lastCost = 0L
     // ★ 2026-12-15：原来这里还有 `!paused` —— 手指按住时即使排了队也不投影，
@@ -73,7 +75,9 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
     private val globalLayout = ViewTreeObserver.OnGlobalLayoutListener { request() }
     private val attachment = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) { observe(v); request() }
-        override fun onViewDetachedFromWindow(v: View) { stopObserver(); dock.removeCallbacks(update);queued=false;publish(null) }
+        // ★ 2026-12-15：切页提交时预览页会被 removeView 再重新 addView；这里立即 publish(null)
+        //   会让底栏折射闪没一帧。保留旧帧，等重新 attach 后的投影替换它。
+        override fun onViewDetachedFromWindow(v: View) { stopObserver(); dock.removeCallbacks(update); queued=false; request() }
     }
     init { dock.addOnLayoutChangeListener(layout) }
 
@@ -147,6 +151,19 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
                     v = v.parent as? android.view.View
                     n++
                 }
+                // ★ 2026-12-15：左右滑动时 source 是 SwipePagerFrame（当前页 + 预览页都是它的子视图），
+                //   移动的是子视图的 translationX，source 自身的 translation 不变。把直接子视图也纳入
+                //   指纹，滑动/回弹动画每帧才会 request() 重新投影。
+                if (p is ViewGroup) {
+                    val count = minOf(p.childCount, 8)
+                    for (i in 0 until count) {
+                        val c = p.getChildAt(i)
+                        h = h * 31 + java.lang.Float.floatToRawIntBits(c.translationX)
+                        h = h * 31 + java.lang.Float.floatToRawIntBits(c.translationY)
+                        h = h * 31 + c.width
+                        h = h * 31 + c.height
+                    }
+                }
                 if (h != lastFingerprint) {
                     lastFingerprint = h
                     request()
@@ -196,6 +213,9 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         val page=source?.get()?:return
         if(!page.isAttachedToWindow||!dock.isAttachedToWindow||page.windowToken!==dock.windowToken||page.rootView!==dock.rootView||
             page===page.rootView||contains(page,dock)||!page.isShown||dock.width<2||dock.height<2)return
+        // ★ 2026-12-15：预览页刚 addView、还没 layout 时宽高是 0；此时投影只会得到纯背景色，
+        //   底栏折射看起来「消失」了。直接跳过，保留上一帧，等布局完成后的 ticker/attach 再刷新。
+        if(page.width<2||page.height<2)return
         last=SystemClock.uptimeMillis()
         val costStart=SystemClock.uptimeMillis()
         try {
@@ -215,7 +235,9 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
             }
             val c=Canvas(sharp);c.drawColor(UiTheme.sheet(dock.context));c.scale(w.toFloat()/strip.width(),h.toFloat()/strip.height())
             c.translate(-strip.left.toFloat(),-strip.top.toFloat())
-            visits=0;marks=0;paintView(c,page,0)
+            visits=0;marks=0;hit=false;paintView(c,page,0)
+            // 采样区域里没有画到任何页面内容（页面在屏幕外/未布局）：保留上一帧，避免折射变纯色。
+            if(!hit)return
             // Real, twice-directional box low-pass on the narrow source, NOT a smooth tint over the ink.
             val tw = maxOf(2, w / 2)
             val th = maxOf(2, h / 2)
@@ -258,6 +280,7 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         v.getLocationInWindow(loc);val x=loc[0];val y=loc[1]
         val left=x+visible.left;val top=y+visible.top;val right=x+visible.right;val bottom=y+visible.bottom
         if(right<=strip.left||left>=strip.right||bottom<=strip.top||top>=strip.bottom)return
+        hit=true
         val checkpoint=c.save()
         try {
             c.clipRect(left,top,right,bottom)

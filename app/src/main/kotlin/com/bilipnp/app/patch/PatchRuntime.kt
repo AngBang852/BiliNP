@@ -76,6 +76,9 @@ object PatchRuntime {
             core.onPackageLoaded(hostPkg, appInfo, app.classLoader)
             core.onPackageReady(true)
             Log.i(TAG, "Module started (root-free patch mode) process=$proc host=$hostPkg")
+            // 共存版：后台从原补丁宿主的数据共享 provider 复制装扮/收藏集索引缓存（文件已存在则跳过）
+            runCatching { SiblingDataImporter.importAsync(app) }
+                .onFailure { Log.w(TAG, "sibling data importer failed: ${it.javaClass.simpleName}") }
             runCatching { ArtHookBridge.setProfiling(BuildConfig.DEBUG) }
             runCatching { ArtHookBridge.startPeriodicReport() }
             if (BuildConfig.DEBUG && proc == hostPkg) {

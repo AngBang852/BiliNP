@@ -48,6 +48,12 @@ powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
 同一台机器**不要同时启用**多种注入方式：用 LSPosed 时把「哔哩NP」从作用域里移除再刷 Zygisk 包；
 装了打包版 B 站就不要再把 B 站勾进 LSPosed 作用域。打包版与官方版签名不同，安装前必须先卸载官方 B 站。
 
+### 版本支持
+
+模块 App 首页与模块菜单首页的「查看支持的版本」会列出三种注入方式（LSPosed / Zygisk / 免 root 打包）
+各自支持的目标版本，每个版本行尾提供下载链接（APKMirror 对应版本页）；页面底部列出收录全版本的
+第三方站点（APKMirror / APKCombo / APKPure / 7723 历史版本）与官方下载中心。
+
 ### 免 root 打包（第三种注入方式）
 
 参考 Morphe / ReVanced 的「把运行时整包注入 APK」路线，并沿用 SBPlus 已验证的
@@ -58,7 +64,8 @@ powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
    `liblsplant.so` / `libdexkit.so` 放进 `lib/arm64-v8a/`，并在 manifest 注入启动用的
    ContentProvider（主进程 + `:web`）；
 3. 用本机随机自签证书（首次打包生成，存模块私有目录）做 v1/v2/v3 重签名，产物在
-   `Android/data/com.bilipnp.app/files/bilipnp-patch/`，功能页可一键拉起系统安装器。
+   **下载目录的模块专属目录 `Download/BiliNP/`**（Android 10+ 通过 MediaStore 写入，
+   Android 9 及以下直接写入），功能页可一键拉起系统安装器。
 
 免 root 打包模式仍然使用同一套 `IHookBridge` / `ArtHookBridge`（LSPlant），业务代码零改动。
 技术细节、验证与风险见 `docs/技术-免root打包注入.md`。

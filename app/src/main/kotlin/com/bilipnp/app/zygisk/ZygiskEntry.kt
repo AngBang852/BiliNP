@@ -111,7 +111,7 @@ object ZygiskEntry {
             val c = chain as IHookBridge.Chain
             val app = c.getArg(0) as? Application
             if (app != null) {
-                startModule(app.classLoader, runCatching { app.applicationInfo }.getOrNull())
+                startModule(app.classLoader, runCatching { app.applicationInfo }.getOrNull(), app)
             }
             c.proceed()
         }
@@ -123,7 +123,7 @@ object ZygiskEntry {
         }
     }
 
-    private fun startModule(hostClassLoader: ClassLoader, appInfo: ApplicationInfo?) {
+    private fun startModule(hostClassLoader: ClassLoader, appInfo: ApplicationInfo?, app: Application? = null) {
         if (!started.compareAndSet(false, true)) return
         runCatching {
             // 选一个「真的能看见宿主类」的 ClassLoader：拿错会让几十个 feature 全部
@@ -146,6 +146,10 @@ object ZygiskEntry {
                 chosen,
             )
             core.onPackageReady(true)
+            // 2026-12-16：此时正处在 callApplicationOnCreate 钩子内，刚挂的兜底钩不会参与本次调用，
+            // 而 B 站 Application.onCreate 不一定走 super ⇒ 直接驱动 onHostReady（CAS 幂等）。
+            if (app != null) runCatching { core.onHostReadyFromZygisk(app) }
+                .onFailure { Log.e(TAG, "onHostReadyFromZygisk failed", it) }
             Log.i(TAG, "Module started with host ClassLoader=$chosen hostClassesVisible=$visible candidates=${candidates.size}")
             // 2026-12-14 性能取证：每 10 秒打一次「本窗口最热的 hook」（仅 debug 包）。
             // 计时本身（nanoTime + 3 个 AtomicLong）在每帧钩子上是几微秒级的净开销，

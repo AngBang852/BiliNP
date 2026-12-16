@@ -1,15 +1,16 @@
 package com.bilipnp.app.patcher
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -25,19 +26,33 @@ import java.util.concurrent.atomic.AtomicReference
 object PatchController {
 
     const val REQ_PICK_APK = 0x7A11
+    const val REQ_WRITE_STORAGE = 0x7A12
 
     data class State(
         /** 下拉菜单当前选中的适配目标（决定校验与打包参数）。 */
         val target: PatchTarget = PatchTargets.DEFAULT,
+        /** 构建共存版：改名 + 注入运行时，可与官方/补丁版 tv.danmaku.bili 并存。 */
+        val coexist: Boolean = false,
+        /** 共存版目标包名：必须与 tv.danmaku.bili 等长（15 个 ASCII 字符）——目前改名是等长原地替换。 */
+        val coexistPackage: String = CoexistSupport.COEXIST_PACKAGE,
         val selectedName: String? = null,
         val info: ApkProbe.Info? = null,
         val busy: Boolean = false,
         val progress: Int = -1,
         val status: String = "选择官方哔哩哔哩 APK",
+        /** 用户可读路径：`Download/BiliNP/xxx.apk`（2026-12-15 起不再是应用私有目录）。 */
         val outputPath: String? = null,
+        /** 安装用 content Uri（MediaStore / FileProvider）。 */
+        val outputUri: String? = null,
     ) {
-        val canPatch: Boolean get() = !busy && info?.ok == true
+        val canPatch: Boolean
+            get() = !busy && info?.ok == true && (!coexist || isValidCoexistPackage(coexistPackage))
     }
+
+    /** 共存包名校验：15 个 ASCII 字符的合法 Android 包名（每段字母开头，至少两段）。 */
+    fun isValidCoexistPackage(pkg: String): Boolean =
+        pkg.length == CoexistSupport.OFFICIAL_PACKAGE.length &&
+            Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$").matches(pkg)
 
     @Volatile
     var state = State()
@@ -71,6 +86,18 @@ object PatchController {
     private fun statusFor(info: ApkProbe.Info): String =
         if (info.ok) "已通过校验：官方哔哩哔哩，可以打包"
         else "不能打包：${info.errors.joinToString("；")}"
+
+    /** 切换「构建共存版」开关（打包中不允许改）。 */
+    fun setCoexist(enabled: Boolean) {
+        if (state.busy || state.coexist == enabled) return
+        update(state.copy(coexist = enabled))
+    }
+
+    /** 自定义共存包名（15 字符等长；非法值允许留在输入框里，canPatch 会拦住开始打包）。 */
+    fun setCoexistPackage(pkg: String) {
+        if (state.busy || state.coexistPackage == pkg) return
+        update(state.copy(coexistPackage = pkg))
+    }
 
     /** 下拉菜单切换适配目标；已选过 APK 就按新目标重新校验一次。 */
     fun selectTarget(ctx: Context, target: PatchTarget) {
@@ -192,28 +219,47 @@ object PatchController {
             toast(activity, "先选择适配目标并通过校验的官方 APK")
             return
         }
+        // Android 9 及以下写公共下载目录需要存储权限（Android 10+ 走 MediaStore 不需要）。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_WRITE_STORAGE)
+            toast(activity, "授予存储权限后自动开始打包")
+            return
+        }
         val target = state.target
+        val coexist = state.coexist
+        val coexistPkg = state.coexistPackage.trim()
+        if (coexist && !isValidCoexistPackage(coexistPkg)) {
+            toast(activity, "共存包名须为 15 个字符的合法包名（如 tv.danmaku.bil2）")
+            return
+        }
         val ctx = activity.applicationContext
-        val out = File(
-            ctx.getExternalFilesDir(null) ?: ctx.filesDir,
-            "bilipnp-patch/bilibili-${target.versionName}-${target.abi}-bilipnp.apk",
-        )
-        update(state.copy(busy = true, progress = 0, status = "开始打包…", outputPath = null))
+        // 2026-12-15：先在 cache 里生成签名包，再发布到公共下载目录 Download/BiliNP/。
+        val name = "bilibili-${target.versionName}-${target.abi}-" +
+            (if (coexist) "coexist-$coexistPkg" else "bilipnp") + ".apk"
+        val tmp = File(File(ctx.cacheDir, "bilipnp-patch/out"), name)
+        update(state.copy(busy = true, progress = 0, status = "开始打包…", outputPath = null, outputUri = null))
         io.execute {
             try {
-                PatchEngine.patch(ctx, info.file, out, target) { step ->
+                PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null) { step ->
                     update(state.copy(busy = true, progress = step.percent, status = step.message))
                 }
-                val mb = String.format(java.util.Locale.US, "%.1f", out.length() / 1048576.0)
+                update(state.copy(busy = true, progress = 98, status = "保存到下载目录…"))
+                val size = tmp.length()
+                val artifact = PatchOutput.write(ctx, tmp, name)
+                runCatching { tmp.delete() }
+                val mb = String.format(java.util.Locale.US, "%.1f", size / 1048576.0)
                 update(
                     state.copy(
                         busy = false,
                         progress = 100,
                         status = "打包完成（$mb MB）",
-                        outputPath = out.absolutePath,
+                        outputPath = artifact.displayPath,
+                        outputUri = artifact.uri.toString(),
                     )
                 )
             } catch (t: Throwable) {
+                runCatching { tmp.delete() }
                 update(
                     state.copy(
                         busy = false,
@@ -225,11 +271,20 @@ object PatchController {
         }
     }
 
+    /** Android 9 及以下的存储权限回调：授权后自动继续打包。 */
+    fun handlePermissionResult(activity: Activity, requestCode: Int, grantResults: IntArray) {
+        if (requestCode != REQ_WRITE_STORAGE) return
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startPatch(activity)
+        } else {
+            toast(activity, "未授予存储权限，无法写入下载目录")
+        }
+    }
+
     /** 拉起系统安装器安装补丁版（需要「安装未知应用」权限）。 */
     fun install(activity: Activity) {
-        val path = state.outputPath ?: return
-        val file = File(path)
-        if (!file.isFile) {
+        val uri = state.outputUri?.let(Uri::parse)
+        if (uri == null) {
             toast(activity, "安装包不存在，请重新打包")
             return
         }
@@ -246,7 +301,6 @@ object PatchController {
             return
         }
         runCatching {
-            val uri = FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

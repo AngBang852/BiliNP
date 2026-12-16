@@ -25,6 +25,8 @@ class SettingsActivity : Activity() {
     private var appearance: AppearanceScreen?=null
     /** 滑动预览时提前构建的设置页；render() 时若目标还是 SETTING 就直接复用它，避免二次 close。 */
     private var previewAppearance: AppearanceScreen?=null
+    /** 「版本支持」子页覆盖层（2026-12-15）：盖在整个 Activity 上，返回键/返回按钮关闭。 */
+    private lateinit var versionsOverlay: VersionSupportOverlay
     private val bars by lazy { MenuSystemBars(window) }
     private lateinit var motion:NativePageMotion
     private var lastTab:Tabs.Tab?=null
@@ -76,7 +78,7 @@ class SettingsActivity : Activity() {
                 )
             }
         }
-        root=FrameLayout(this);body=SwipePagerFrame(this).apply {
+        root=FrameLayout(this);versionsOverlay=VersionSupportOverlay(this,root){ statusInset };body=SwipePagerFrame(this).apply {
             onSwipe = { direction ->
                 val idx = appTabs.indexOf(current)
                 val next = appTabs.getOrNull(idx + direction)
@@ -93,6 +95,12 @@ class SettingsActivity : Activity() {
                 val idx = appTabs.indexOf(current)
                 val target = appTabs.getOrNull(idx + direction)
                 if (target == null || target == current) null else buildPreviewPage(target)
+            }
+            // ★ 2026-12-15：左右滑动时投影源切到整个 pager 容器（同时包含当前页 + 预览页）。
+            //   只指向预览页时，预览页还在屏幕外，底栏采样区只剩纯背景色 → 折射「消失」。
+            onDragState = { dragging ->
+                if (dragging) dock.setBackdropSource(body)
+                else dock.setBackdropSource(motion.currentView)
             }
         };root.addView(body,FrameLayout.LayoutParams(-1,-1))
         motion=NativePageMotion(body);if(Build.VERSION.SDK_INT>=29)root.isForceDarkAllowed=false
@@ -136,25 +144,22 @@ class SettingsActivity : Activity() {
                     .also { previewAppearance = it }.build()
             }
             Tabs.Tab.HOME -> {
-                val svc = service
-                val scoped = runCatching { svc?.scope?.contains(HOST_PACKAGE) == true }.getOrDefault(false)
+                val st = homeEnv()
                 @Suppress("DEPRECATION")
                 val hostVersion = runCatching {
                     val p = packageManager.getPackageInfo(HOST_PACKAGE, 0)
                     "${p.versionName} (${p.versionCode})"
                 }.getOrNull() ?: "未安装"
-                val fw = runCatching { svc?.frameworkName }.getOrNull()
-                val env = SysInfoFields.frameworkVersion(fw, runCatching { svc?.frameworkVersion }.getOrNull()) +
-                    " · API " + SysInfoFields.frameworkApi(runCatching { svc?.apiVersion }.getOrNull())
                 OverviewScreen.build(
                     this,
                     navigate = { current = it; render() },
                     hostVersion = hostVersion,
-                    activeOverride = scoped,
-                    frameworkLabel = fw,
-                    environment = env,
+                    activeOverride = st.active,
+                    frameworkLabel = st.framework,
+                    environment = st.environment,
                     statusInset = statusInset,
                     sharedActions = false,
+                    onSupportedVersions = { openSupportedVersions() },
                 )
             }
             Tabs.Tab.FEATURE -> buildFeaturePage()
@@ -162,10 +167,8 @@ class SettingsActivity : Activity() {
         }
     }.getOrDefault(previewPlaceholder(target)).also {
     previewPage = target to it
-    // ★★ 2026-12-15：滑动预览期间就把折射源指向预览页 —— 原来只在 render() 提交后
-    //   调 dock.setBackdropSource()，所以左右滑动时底栏折射一直是旧页画面，
-    //   切页到位才变化（用户：「滑动切页到位了折射效果才变化」）。
-    dock.setBackdropSource(it)
+    // ★ 2026-12-15：预览页构建时不再把投影源切到它（它可能还在屏幕外）；
+    //   滑动开始后由 onDragState(true) 把源切到整个 body 容器。
 }
 
     /** 占位页没有独立状态面；预览产物若只是占位页（SETTING 时 previewAppearance 为空）则照旧重建。 */
@@ -208,6 +211,39 @@ class SettingsActivity : Activity() {
         if (view?.parent != null) return // 页面仍挂在树上（提交路径），render() 会接管
         pending.close()
         if (previewAppearance === pending) previewAppearance = null
+    }
+
+    /**
+     * 模块 App 首页的环境/激活状态。
+     * 模块 App 是独立进程：只认 LSPosed 服务（XposedService 作用域包含宿主即已激活，
+     * 显示 LSPosed 框架信息）；未激活时框架标签与加载环境都不显示。
+     */
+    private data class HomeEnv(val active: Boolean, val framework: String?, val environment: String)
+
+    private fun homeEnv(): HomeEnv {
+        val svc = service
+        val scoped = runCatching { svc?.scope?.contains(HOST_PACKAGE) == true }.getOrDefault(false)
+        if (!scoped) return HomeEnv(false, "", "")
+        val fw = runCatching { svc?.frameworkName }.getOrNull()
+        val env = SysInfoFields.frameworkVersion(fw, runCatching { svc?.frameworkVersion }.getOrNull()) +
+            " · API " + SysInfoFields.frameworkApi(runCatching { svc?.apiVersion }.getOrNull())
+        return HomeEnv(true, fw, env)
+    }
+
+    /** 打开「版本支持」子页：全屏覆盖在 Activity 内容之上，不切底部 tab。 */
+    private fun openSupportedVersions() {
+        if (isFinishing || isDestroyed || !::versionsOverlay.isInitialized) return
+        versionsOverlay.open()
+    }
+
+    private fun closeSupportedVersions() {
+        if (::versionsOverlay.isInitialized) versionsOverlay.close()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (::versionsOverlay.isInitialized && versionsOverlay.close()) return
+        @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     private fun render() {
@@ -255,25 +291,22 @@ class SettingsActivity : Activity() {
                 }
             }
             Tabs.Tab.HOME -> {
-                val svc = service
-                val scoped = runCatching { svc?.scope?.contains(HOST_PACKAGE) == true }.getOrDefault(false)
+                val st = homeEnv()
                 @Suppress("DEPRECATION")
                 val hostVersion = runCatching {
                     val p = packageManager.getPackageInfo(HOST_PACKAGE, 0)
                     "${p.versionName} (${p.versionCode})"
                 }.getOrNull() ?: "未安装"
-                val fw = runCatching { svc?.frameworkName }.getOrNull()
-                val env = SysInfoFields.frameworkVersion(fw, runCatching { svc?.frameworkVersion }.getOrNull()) +
-                    " · API " + SysInfoFields.frameworkApi(runCatching { svc?.apiVersion }.getOrNull())
                 OverviewScreen.build(
                     this,
                     navigate = { current = it; render() },
                     hostVersion = hostVersion,
-                    activeOverride = scoped,
-                    frameworkLabel = fw,
-                    environment = env,
+                    activeOverride = st.active,
+                    frameworkLabel = st.framework,
+                    environment = st.environment,
                     statusInset = statusInset,
                     sharedActions = false,
+                    onSupportedVersions = { openSupportedVersions() },
                 )
             }
             Tabs.Tab.FEATURE -> buildFeaturePage()
@@ -311,9 +344,19 @@ class SettingsActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        com.bilipnp.app.patcher.PatchController.handlePermissionResult(this, requestCode, grantResults)
+    }
+
     override fun onDestroy(){
         if(active?.get()===this)active=null
         patchScreen?.close(); patchScreen = null
+        if (::versionsOverlay.isInitialized) versionsOverlay.destroy()
         previewAppearance?.close(); previewAppearance=null
         appearance?.close();motion.clear();dock.close();bars.restore();root.removeAllViews();super.onDestroy()
     }

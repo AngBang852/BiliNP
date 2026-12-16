@@ -2,7 +2,12 @@ package com.bilipnp.app.ui.nativeui
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -34,6 +39,10 @@ internal class PatchFeatureScreen(
     private val rows = WeKitSettingsRows(ctx)
     private val targetMenu = AnchoredLogMenu(ctx)
     private val targetHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val coexistHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private var renderedCoexist: Boolean? = null
+    private var renderedBusy: Boolean? = null
+    private val coexistHelp = NativeUi.text(ctx, "", XmarkTheme.FS_XS, NativeUi.Tone.MUTED)
 
     private val infoView: TextView = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MAIN)
     private val statusView: TextView = NativeUi.text(ctx, "", 12f, NativeUi.Tone.MUTED)
@@ -66,10 +75,11 @@ internal class PatchFeatureScreen(
     private fun buildCards() {
         val card = NativeUi.card(ctx, "免 root 打包")
         card.addView(targetHolder)
+        card.addView(coexistHolder)
         card.addView(
             NativeUi.text(
                 ctx,
-                "把哔哩NP 运行时注入官方哔哩哔哩 APK 并重签名，产出可独立安装的包：不需要 root、LSPosed 或 Zygisk（本机的第三种注入方式）。",
+                "把哔哩NP 运行时注入官方哔哩哔哩 APK 并重签名，产出可独立安装的包。",
                 13f, NativeUi.Tone.MUTED,
             ).apply { setPadding(0, 0, 0, NativeUi.px(ctx, 10)) }
         )
@@ -92,7 +102,7 @@ internal class PatchFeatureScreen(
         outCard.addView(
             NativeUi.note(
                 ctx,
-                "输出到本应用的私有外部目录 bilipnp-patch/；点「安装补丁版」会拉起系统安装器。",
+                "输出到下载目录的 BiliNP/ 文件夹（Download/BiliNP/）；点「安装补丁版」会拉起系统安装器。",
             )
         )
         column.addView(outCard)
@@ -119,6 +129,62 @@ internal class PatchFeatureScreen(
         )
     }
 
+    private fun renderCoexistRow(enabled: Boolean) {
+        coexistHolder.removeAllViews()
+        val view = rows.toggle(
+            "patch:coexist",
+            "module",
+            "构建共存版",
+            "自定义 15 字符包名，可与官方版/补丁版同时安装",
+            enabled,
+        ) { on -> PatchController.setCoexist(on) }
+        if (PatchController.state.busy) {
+            view.isEnabled = false
+            view.alpha = 0.5f
+        }
+        coexistHolder.addView(
+            view,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        if (enabled) {
+            val input = EditText(UiTheme.controlContext(ctx)).apply {
+                hint = "共存包名"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                filters = arrayOf(InputFilter.LengthFilter(15))
+                setText(PatchController.state.coexistPackage)
+                setSelection(text.length)
+                if (PatchController.state.busy) {
+                    isEnabled = false
+                    alpha = 0.5f
+                }
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: Editable?) {
+                        PatchController.setCoexistPackage(s?.toString().orEmpty())
+                    }
+                })
+            }
+            coexistHolder.addView(
+                input,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = NativeUi.px(ctx, 8) },
+            )
+            coexistHolder.addView(
+                coexistHelp,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = NativeUi.px(ctx, 4) },
+            )
+        }
+    }
+
     private fun openTargetMenu(anchor: View) {
         if (closed || !anchor.isAttachedToWindow) return
         if (PatchController.state.busy) return
@@ -143,6 +209,19 @@ internal class PatchFeatureScreen(
         if (renderedTarget != s.target) {
             renderedTarget = s.target
             renderTargetRow(s.target)
+        }
+        if (renderedCoexist != s.coexist || renderedBusy != s.busy) {
+            renderedCoexist = s.coexist
+            renderedBusy = s.busy
+            renderCoexistRow(s.coexist)
+        }
+        if (s.coexist) {
+            val valid = PatchController.isValidCoexistPackage(s.coexistPackage)
+            coexistHelp.text = if (valid) {
+                "与官方包名等长（15 个 ASCII 字符）才能原地改名；例如 tv.danmaku.bil2"
+            } else {
+                "包名不合法：须 15 个字符、每段字母开头（当前 ${s.coexistPackage.length} 个字符）"
+            }
         }
         val info = s.info
         infoView.text = when {

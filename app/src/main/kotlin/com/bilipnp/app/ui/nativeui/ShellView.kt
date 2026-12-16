@@ -45,6 +45,8 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     private var previewLogPage: NativeLogPage? = null
     /** 滑动预览时提前构建的设置页（独立缓存面，与 appearance 同一套生命周期）。 */
     private var previewAppearance: AppearanceScreen? = null
+    /** 「版本支持」子页覆盖层（2026-12-15）：盖在整个模块菜单之上，返回键/返回按钮关闭。 */
+    private lateinit var versionsOverlay: VersionSupportOverlay
     private var statusInset = 0
     /** 「拉取数据」的全局进度条（2026-12-05）：跨页面可见，任务不活跃时自动隐藏。 */
     private var syncBar: SyncStatusBar? = null
@@ -93,6 +95,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         check(!closed && !::root.isInitialized)
         UiPrefs.init(ctx)
         root = WallpaperSurface(ctx, themeOnly = true)
+        versionsOverlay = VersionSupportOverlay(ctx, root) { statusInset }
         content = SwipePagerFrame(ctx).apply {
             onSwipe = { direction ->
                 if (tab != Tabs.Tab.FEATURE || featureStack.size == 1) {
@@ -103,6 +106,12 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
                 }
             }
             pageProvider = { direction -> previewPage(direction) }
+            // ★ 2026-12-15：左右滑动时投影源切到整个 pager 容器（同时包含当前页 + 预览页），
+            //   避免只指向屏幕外的预览页导致底栏采样区只剩纯背景色、折射消失。
+            onDragState = { dragging ->
+                if (dragging) dock.setBackdropSource(content)
+                else dock.setBackdropSource(activePage ?: content)
+            }
         }
         motion = NativePageMotion(content)
         root.addView(content, FrameLayout.LayoutParams(-1, -1))
@@ -241,9 +250,8 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             view
         }.getOrNull()?.also {
             previewBuilt = target to it
-            // ★★ 2026-12-15：滑动预览期间就把折射源指向预览页（原来只在 render() 提交后设，
-            //   所以左右滑动时底栏折射一直是旧页画面，到位才变 —— 与 SettingsActivity 同一问题）。
-            dock.setBackdropSource(it)
+            // ★ 2026-12-15：预览页构建时不再切投影源（它可能还在屏幕外）；
+            //   滑动开始后由 onDragState(true) 把源切到整个 content 容器。
         } ?: previewPlaceholder(target)
     }
 
@@ -267,7 +275,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     }
 
     private fun buildPage(target: Tabs.Tab): View = when (target) {
-        Tabs.Tab.HOME -> OverviewScreen.build(ctx, ::pick, statusInset = statusInset)
+        Tabs.Tab.HOME -> OverviewScreen.build(ctx, ::pick, statusInset = statusInset, onSupportedVersions = { openSupportedVersions() })
         Tabs.Tab.SETTING -> {
             // A cached root can be reattached after a swipe without a full measure pass. Build a
             // fresh settings page so its scroll column and header always have their children.
@@ -397,7 +405,18 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             }
         }; indexTask = visit; handler.postDelayed(visit, 140)
     }
+    /** 打开「版本支持」子页：全屏覆盖在模块菜单之上，不切底部 tab。 */
+    private fun openSupportedVersions() {
+        if (closed || !::versionsOverlay.isInitialized) return
+        versionsOverlay.open()
+    }
+
+    private fun closeSupportedVersions() {
+        if (::versionsOverlay.isInitialized) versionsOverlay.close()
+    }
+
     fun goBack(): Boolean {
+        if (!closed && ::versionsOverlay.isInitialized && versionsOverlay.close()) return true
         if (!closed && tab == Tabs.Tab.FEATURE && featureStack.size == 1 && query.isNotEmpty()) {
             query=""; render(); return true
         }
@@ -415,6 +434,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         if (::dock.isInitialized) dock.close()
         appearance?.close(); appearance = null
         logPage?.close(); logPage = null
+        if (::versionsOverlay.isInitialized) versionsOverlay.destroy()
         if (::motion.isInitialized) motion.clear(); activePage=null
         if (::content.isInitialized) content.removeAllViews()
         if (::root.isInitialized) root.removeAllViews()

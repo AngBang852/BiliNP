@@ -99,10 +99,6 @@ internal object RootMenu {
      * 不做二次确认 —— 上游没有，而且重进客户端本来就是零成本操作。
      */
     private fun reboot(ctx: Context) {
-        MenuKit.toast(ctx, "正在重启哔哩哔哩…")
-        Handler(Looper.getMainLooper()).postDelayed({
-            runCatching { Process.killProcess(Process.myPid()) }
-                .onFailure { Logger.w("entry", "reboot failed: ${it.javaClass.simpleName}") }
-        }, 700L)
+        com.bilipnp.app.ui.nativeui.HostRestart.restart(ctx, ctx as? android.app.Activity)
     }
 }

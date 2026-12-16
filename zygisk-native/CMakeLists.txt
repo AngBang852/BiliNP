@@ -60,7 +60,8 @@ add_library(bilipnp_zygisk SHARED
     src/payload.cpp
     src/elf_symbols.cpp
     src/art.cpp
-    src/selftest_jni.cpp)
+    src/selftest_jni.cpp
+    src/libcxx_shim.cpp)
 target_include_directories(bilipnp_zygisk PRIVATE
     src
     "${THIRD_PARTY}"
@@ -68,6 +69,19 @@ target_include_directories(bilipnp_zygisk PRIVATE
     "${THIRD_PARTY}/dobby/include")
 target_compile_definitions(bilipnp_zygisk PRIVATE BILINP_TAG="BiliNPZ")
 target_link_libraries(bilipnp_zygisk PRIVATE dobby_static bilipnp_xz log z dl m)
+# 2026-12-15：LSPlant master 用 NDK r29 + vendored libc++（n30 头 + libc++_static.a）构建。
+# loader 必须用同一套 libc++ 头与静态库，否则跨 DSO 传 std::function（lsplant::InitInfo 的
+# 回调）ABI 不一致：lsplant::v2::Init 内 `blr x8` 跳到垃圾地址 SIGBUS（真机 pc 0xa257c）。
+# 由 tools/build_zygisk.ps1 传入；未传时保持原来的 NDK 默认 c++_static。
+if (DEFINED BILINP_CXX_INCLUDE AND NOT "${BILINP_CXX_INCLUDE}" STREQUAL "")
+    target_include_directories(bilipnp_zygisk PRIVATE "${BILINP_CXX_INCLUDE}")
+endif()
+if (DEFINED BILINP_CXX_STATIC AND NOT "${BILINP_CXX_STATIC}" STREQUAL "")
+    target_link_libraries(bilipnp_zygisk PRIVATE
+        "${BILINP_CXX_STATIC}"
+        "${BILINP_CXXABI_STATIC}"
+        "${BILINP_CXX_UNWIND_STATIC}")
+endif()
 target_link_options(bilipnp_zygisk PRIVATE
     "-Wl,--exclude-libs,ALL" "-Wl,--no-undefined"
     # libc++_shared.so / liblsplant.so 都在模块 lib/ 目录，loader 在 zygisk/ 目录

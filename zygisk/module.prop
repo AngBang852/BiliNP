@@ -3,4 +3,4 @@ name=哔哩NP (Zygisk)
 version=1.4-zygisk
 versionCode=11
 author=bilipnp
-description=哔哩哔哩模块的 Zygisk 注入模式：不依赖 LSPosed，由 Zygisk 直接把模块加载进 tv.danmaku.bili。注入目标固定为宿主包名，开关由 Root 管理器的模块启用状态控制。
+description=哔哩哔哩模块的 Zygisk 注入模式

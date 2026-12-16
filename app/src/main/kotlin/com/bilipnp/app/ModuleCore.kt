@@ -340,8 +340,39 @@ class ModuleCore(
         if (!onCreateDone.compareAndSet(false, true)) return
         Logger.i("lifecycle", "host ready via entry hook")
         runCatching { onHostReady(ctx) }
-            .onFailure { Logger.e("lifecycle", "onHostReady failed", it) }
+            .onFailure {
+                Logger.e("lifecycle", "onHostReady failed", it)
+                writeZygiskStatus(ctx, false, "启动异常：" + it.javaClass.simpleName)
+            }
     }
+
+    /**
+     * Zygisk 运行状态心跳（2026-12-16）：写到宿主内部 files/bilipnp/status.txt，
+     * 供 Root 侧 service.sh 轮询并 `ksud module config set override.description` 更新
+     * 管理器模块页的绿勾/红叉。只在 Zygisk 模式 + 主进程写。
+     * 格式：`OK <epochSeconds> 运行正常` 或 `ERR <epochSeconds> <原因>`。
+     */
+    private fun writeZygiskStatus(ctx: Context, ok: Boolean, detail: String) {
+        if (!com.bilipnp.app.zygisk.RuntimeEnv.active) return
+        if (proc != ProcessPolicy.Proc.MAIN) return
+        runCatching {
+            val dir = File(ctx.filesDir, "bilipnp").apply { mkdirs() }
+            val ts = System.currentTimeMillis() / 1000L
+            val line = (if (ok) "OK" else "ERR") + " " + ts + " " + detail.replace('\n', ' ')
+            File(dir, "status.txt").writeText(line)
+        }
+    }
+
+    /**
+     * Zygisk 入口专用（2026-12-16）：ZygiskEntry 是在 `Instrumentation.callApplicationOnCreate`
+     * 的钩子里才拿到宿主 CL 并调用 onPackageLoaded 的；此时再挂的
+     * `callApplicationOnCreate` 兜底钩不会在当前这次调用里执行，而 B 站 Application.onCreate
+     * 又不一定调用 super —— 两条入口钩都不触发 ⇒ onHostReady 从不执行 ⇒ 我的页入口/液态底栏
+     * 等 onHostReady 才装的功能全丢（但 onPackageLoaded 早装的主题类钩还在）。
+     * 所以 ZygiskEntry 在 onPackageReady 之后直接调这里（CAS 幂等，后续 Application.onCreate
+     * 钩再触发也是 no-op）。
+     */
+    fun onHostReadyFromZygisk(ctx: Context) = onHostReadyOnce(ctx)
 
     // ---- 三道门 --------------------------------------------------------------
 
@@ -354,6 +385,7 @@ class ModuleCore(
         //   "切底栏很卡"查了四轮都靠猜（GXInfo 掉帧但 GPU 只占 3~5ms、trace p50 正常），
         //   必须先抓住**是哪一次消息分发卡住的**。探针只在超时时打栈，常态零开销。
         runCatching { com.bilipnp.app.core.util.MainThreadWatchdog.install(120L) }
+        writeZygiskStatus(ctx, false, "注入中")
         val tStart = android.os.SystemClock.elapsedRealtime()
         var tStep = tStart
         val cost = LinkedHashMap<String, Long>()
@@ -394,6 +426,7 @@ class ModuleCore(
         note("gate-version")
         if (version !in HostVersion.V1_SUPPORTED) {
             Logger.w("gate", "reject: unsupported host version")
+            writeZygiskStatus(ctx, false, "宿主版本不支持（$name）")
             dumpStartup("reject-version")
             return
         }
@@ -401,6 +434,7 @@ class ModuleCore(
         // 门 2：签名
         if (!HostSignature.verify(ctx)) {
             note("gate-sign")
+            writeZygiskStatus(ctx, false, "宿主签名校验失败")
             dumpStartup("reject-signature")
             return
         }
@@ -652,6 +686,7 @@ class ModuleCore(
             }
             note("entry-only")
             dumpStartup("entry-only")
+            writeZygiskStatus(ctx, true, "运行正常")
             return
         }
 
@@ -721,6 +756,7 @@ class ModuleCore(
         //   菜单入口删了，这条**运行时触发器一并退休** —— 否则旧配置里是 true 的机器
         //   会永远自动跳菜单、而且再没有地方能关掉它。
         //   键 `maint.auto_open_menu` 保留（备份/还原不炸），值不再被读取。
+        writeZygiskStatus(ctx, true, "运行正常")
     }
 
     /**

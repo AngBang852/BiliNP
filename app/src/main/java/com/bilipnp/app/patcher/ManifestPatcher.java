@@ -40,6 +40,10 @@ public final class ManifestPatcher {
     public static final String PROVIDER_CLASS = "com.bilipnp.app.patch.PatchInitProvider";
     /** :web 子进程的注入 provider 类名（独立子类，避免两个 provider 组件同名）。 */
     public static final String PROVIDER_CLASS_WEB = "com.bilipnp.app.patch.PatchWebInitProvider";
+    /** 数据共享 provider：把本宿主 files/bilipnp 里的公开目录数据（装扮/收藏集索引）暴露给其他补丁/共存宿主。 */
+    public static final String PROVIDER_CLASS_SHARE = "com.bilipnp.app.patch.DataShareProvider";
+    /** 原补丁宿主（未改名）的数据共享 authority；共存宿主会得到 datashare.<新包名> 后缀。 */
+    public static final String PROVIDER_AUTHORITY_SHARE = "com.bilipnp.app.datashare";
     /** 主进程 provider authority（全局唯一）。 */
     public static final String PROVIDER_AUTHORITY = "com.bilipnp.app.patchinit";
     /** :web 子进程 provider authority。 */
@@ -82,8 +86,13 @@ public final class ManifestPatcher {
         }
         // 主进程 + :web（ProcessPolicy 在 :web 只放行 compat/entry 两个 feature；
         // provider 只在其声明的进程里实例化，所以 :web 需要单独声明一条，authority 必须不同）。
-        addProvider(application, PROVIDER_CLASS, PROVIDER_AUTHORITY + suffix, null);
-        addProvider(application, PROVIDER_CLASS_WEB, PROVIDER_AUTHORITY_WEB + suffix, ":web");
+        addProvider(application, PROVIDER_CLASS, PROVIDER_AUTHORITY + suffix, null, false);
+        addProvider(application, PROVIDER_CLASS_WEB, PROVIDER_AUTHORITY_WEB + suffix, ":web", false);
+        addProvider(application, PROVIDER_CLASS_SHARE, PROVIDER_AUTHORITY_SHARE + suffix, null, true);
+        // 共存版启动时要通过 ContentResolver 读原补丁宿主的 datashare provider；
+        // Android 11+ 包可见性要求 caller manifest 声明 <queries><provider authorities="..."/></queries>，
+        // 否则报 Failed to find provider info。
+        if (!suffix.isEmpty()) addQueriesProvider(root, PROVIDER_AUTHORITY_SHARE);
 
         manifest.refreshFull();
         byte[] out = writeManifest(manifest, rawManifest.length + 8192);
@@ -109,12 +118,30 @@ public final class ManifestPatcher {
         return hasProvider(raw);
     }
 
+    /** 在 <manifest> 下加 <queries><provider android:authorities="..."/></queries>，让本包能发现该 provider。 */
+    private static void addQueriesProvider(ResXmlElement root, String authority) {
+        ResXmlElement queries = null;
+        for (ResXmlElement q : root.listElements("queries")) {
+            queries = q;
+            break;
+        }
+        if (queries == null) queries = root.newElement("queries");
+        for (ResXmlElement p : queries.listElements("provider")) {
+            ResXmlAttribute a = p.searchAttribute(NS_ANDROID, "authorities");
+            if (a != null && authority.equals(a.getValueAsString())) return;
+        }
+        ResXmlElement p = queries.newElement("provider");
+        ResXmlAttribute a = p.getOrCreateAndroidAttribute("authorities", 0x01010018);
+        a.setValueAsString(authority);
+    }
+
     private static boolean hasProvider(ResXmlElement application) {
         for (ResXmlElement p : application.listElements("provider")) {
             ResXmlAttribute name = p.searchAttribute(NS_ANDROID, "name");
             if (name != null) {
                 String cls = name.getValueAsString();
-                if (PROVIDER_CLASS.equals(cls) || PROVIDER_CLASS_WEB.equals(cls)) {
+                if (PROVIDER_CLASS.equals(cls) || PROVIDER_CLASS_WEB.equals(cls)
+                        || PROVIDER_CLASS_SHARE.equals(cls)) {
                     return true;
                 }
             }
@@ -123,7 +150,7 @@ public final class ManifestPatcher {
     }
 
     private static void addProvider(ResXmlElement application, String cls, String authority,
-                                    String process) {
+                                    String process, boolean exportedFlag) {
         ResXmlElement provider = application.newElement("provider");
 
         ResXmlAttribute name = provider.getOrCreateAndroidAttribute("name", 0x01010003);
@@ -132,8 +159,10 @@ public final class ManifestPatcher {
         ResXmlAttribute authorities = provider.getOrCreateAndroidAttribute("authorities", 0x01010018);
         authorities.setValueAsString(authority);
 
+        // 新建节点 setValueAsBoolean 会写错（0）；统一显式 BOOLEAN + data。
         ResXmlAttribute exported = provider.getOrCreateAndroidAttribute("exported", 0x01010010);
-        exported.setValueAsBoolean(false);
+        exported.setValueType(ValueType.BOOLEAN);
+        exported.setData(exportedFlag ? 0xFFFFFFFF : 0);
 
         if (process != null) {
             // android:process 的属性资源 id（aapt2 dump 宿主 manifest 实测 0x01010011）。
@@ -164,7 +193,8 @@ public final class ManifestPatcher {
                     ResXmlAttribute name = p.searchAttribute(NS_ANDROID, "name");
                     if (name == null) continue;
                     String cls = name.getValueAsString();
-                    if (!PROVIDER_CLASS.equals(cls) && !PROVIDER_CLASS_WEB.equals(cls)) continue;
+                    if (!PROVIDER_CLASS.equals(cls) && !PROVIDER_CLASS_WEB.equals(cls)
+                            && !PROVIDER_CLASS_SHARE.equals(cls)) continue;
                     ResXmlAttribute enabled = p.getOrCreateAndroidAttribute("enabled", 0x0101000e);
                     if (enabled.getData() != -1) {
                         enabled.setValueType(ValueType.BOOLEAN);

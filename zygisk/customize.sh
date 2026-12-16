@@ -14,6 +14,9 @@
 #   DT_NEEDED 找不到依赖，Zygisk 直接加载失败、日志一片空白。
 
 SKIPUNZIP=1
+# KernelSU 热安装：模块文件（module.apk / webroot）可直接替换，不必重启。
+# 新 module.apk 在下一次 B 站进程启动时被 Zygisk loader 读取。
+export MODULE_HOT_INSTALL_REQUEST=true
 
 if [ "$BOOTMODE" = true ] && [ -n "$KSU" ]; then
   ui_print "- 正在通过 KernelSU 安装"
@@ -30,7 +33,7 @@ unzip -t "$ZIPFILE" >/dev/null 2>&1 || abort "! 模块包已损坏 / Corrupt zip
 
 for entry in module.prop customize.sh uninstall.sh service.sh \
   META-INF/com/google/android/update-binary META-INF/com/google/android/updater-script \
-  zygisk/arm64-v8a.so lib/liblsplant.so
+  zygisk/arm64-v8a.so lib/liblsplant.so webroot/index.html
 do
   unzip -o "$ZIPFILE" "$entry" -d "$MODPATH" >/dev/null || abort "! 解压失败: $entry"
 done
@@ -46,6 +49,7 @@ fi
 
 set_perm_recursive "$MODPATH/zygisk" 0 0 0755 0644
 set_perm_recursive "$MODPATH/lib" 0 0 0755 0644
+set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
 set_perm "$MODPATH/module.apk" 0 0 0644
 set_perm "$MODPATH/module.prop" 0 0 0644
 set_perm "$MODPATH/customize.sh" 0 0 0755

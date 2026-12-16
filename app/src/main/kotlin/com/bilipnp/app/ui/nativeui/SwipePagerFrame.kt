@@ -20,6 +20,8 @@ import kotlin.math.abs
 internal class SwipePagerFrame(context: Context) : FrameLayout(context) {
     var onSwipe: ((Int) -> Unit)? = null
     var pageProvider: ((Int) -> View?)? = null
+    /** 拖动开始/结束（含取消与提交动画结束）。底栏据此把投影源切到整个容器（同时包含当前页与预览页）。 */
+    var onDragState: ((Boolean) -> Unit)? = null
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val minDistance = resources.displayMetrics.widthPixels * 0.10f
@@ -78,6 +80,7 @@ internal class SwipePagerFrame(context: Context) : FrameLayout(context) {
         next.translationX = if (dir > 0) width.toFloat() else -width.toFloat()
         addView(next, LayoutParams(-1, -1))
         horizontal = true
+        onDragState?.invoke(true)
         return true
     }
 
@@ -128,9 +131,11 @@ internal class SwipePagerFrame(context: Context) : FrameLayout(context) {
                         base = null; pending = null; horizontal = false; tracking = false
                         android.util.Log.i("BiliNP-NativeUI", "native pager drag commit direction=$direction")
                         onSwipe?.invoke(direction)
+                        onDragState?.invoke(false)
                     } else {
                         removeView(next); pending = null
                         current.translationX = 0f; horizontal = false; tracking = false
+                        onDragState?.invoke(false)
                     }
                 }
             })
@@ -142,8 +147,10 @@ internal class SwipePagerFrame(context: Context) : FrameLayout(context) {
         animator?.cancel(); animator = null
         pending?.let(::removeView); pending = null
         base?.translationX = 0f; base = null
+        val wasDragging = horizontal
         horizontal = false; tracking = false
         velocity?.recycle(); velocity = null
+        if (wasDragging) onDragState?.invoke(false)
     }
 
     private fun hasHorizontalControl(x: Float, y: Float): Boolean {

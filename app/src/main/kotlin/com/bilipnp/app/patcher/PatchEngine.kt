@@ -20,6 +20,8 @@ object PatchEngine {
         sourceApk: File,
         outputApk: File,
         target: PatchTarget = PatchTargets.DEFAULT,
+        /** 非空 = 构建共存版：用该 15 字符等长包名改名；null = 普通补丁版（官方包名）。 */
+        coexistPackage: String? = null,
         onStep: (Step) -> Unit,
     ): File {
         val base = ctx.applicationContext ?: ctx
@@ -38,11 +40,21 @@ object PatchEngine {
             onStep(Step("改写 AndroidManifest（注入启动入口）…", 20))
             val rawManifest = ApkInjector.readEntry(sourceApk, "AndroidManifest.xml")
                 ?: throw IllegalStateException("APK 里没有 AndroidManifest.xml")
-            val newManifest = ManifestPatcher.patchManifest(rawManifest)
+            val newManifest: ByteArray
+            val replacements: Map<String, File>
+            if (coexistPackage != null) {
+                onStep(Step("共存版：改包名（manifest / dex / 资源 / 原生库）…", 22))
+                val prep = CoexistSupport.prepare(sourceApk, workDir, coexistPackage)
+                newManifest = ManifestPatcher.patchManifest(prep.manifest, coexistPackage)
+                replacements = prep.replacements
+            } else {
+                newManifest = ManifestPatcher.patchManifest(rawManifest)
+                replacements = emptyMap()
+            }
 
             val repacked = File(workDir, "repacked.apk")
             onStep(Step("重打包（复制 ${staged.dexes.size} 个运行时 dex + 原生库）…", 30))
-            ApkInjector.inject(sourceApk, repacked, newManifest, staged.dexes, staged.libs)
+            ApkInjector.inject(sourceApk, repacked, newManifest, staged.dexes, staged.libs, replacements)
 
             onStep(Step("读取本机签名证书…", 78))
             val identity = SelfSignedKeystore.obtain(File(base.filesDir, "patcher"))

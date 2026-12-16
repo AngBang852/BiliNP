@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 免 root 打包产物目录：外部私有目录 Android/data/com.bilipnp.app/files/bilipnp-patch/ -->
+<!-- 免 root 打包产物：公共下载目录的模块专属目录 Download/BiliNP/（Android 9 及以下走 FileProvider） -->
 <paths>
     <external-files-path
         name="bilipnp_patch"
         path="bilipnp-patch/" />
+    <external-path
+        name="bilipnp_download"
+        path="Download/BiliNP/" />
 </paths>

@@ -129,8 +129,15 @@ dependencies {
     //     LSPosed 实现 = LsposedHookBridge（引用框架，只在 Module 入口实例化）
     //     Zygisk  实现 = ZygiskHookBridge（零框架类型引用，ArtHookBridge/LSPlant 支撑）
     //   Zygisk 模式下只加载 Zygisk 那半，Java 懒解析 ⇒ 不会解析框架类型。
+    // ★ 2026-12-15 修复「LSPosed 启用后模块 App 首页显示未激活/未连接」：
+    //   libxposed-service 的 XposedServiceHelper 在收到框架 binder 时要调用
+    //   `IXposedService.Stub.asInterface`，这些 AIDL 类在 interface jar 的 service 包里。
+    //   之前 interface 也是 compileOnly ⇒ 模块 APK 里没有 IXposedService$Stub ⇒
+    //   XposedProvider 收到 binder 后抛 ClassNotFoundException（logcat: XposedServiceHelper），
+    //   模块 App 永远绑不上服务。interface 只含 io.github.libxposed.service.*（不含 api 包），
+    //   打包不会触发 LSPosed 的 "Xposed API classes are compiled into the module's APK" 检查。
     compileOnly(files("libs/libxposed-api-102.0.0.jar"))
-    compileOnly(files("libs/libxposed-interface-102.0.0.jar"))
+    implementation(files("libs/libxposed-interface-102.0.0.jar"))
     implementation(files("libs/libxposed-service-102.0.0.jar"))
 
     // 免 root 打包（第三注入方案）：
