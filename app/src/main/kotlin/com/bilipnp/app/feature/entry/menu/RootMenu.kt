@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.entry.PrefKit
 
 /**
@@ -47,8 +46,6 @@ internal object RootMenu {
             it(navPage(ctx, cl, "bilipnp_nav_space", "用户空间页", MenuKit.PAGE_SPACE))
             it(navPage(ctx, cl, "bilipnp_nav_search", "搜索页", MenuKit.PAGE_SEARCH))
             it(navPage(ctx, cl, "bilipnp_nav_misc", "杂项", MenuKit.PAGE_MISC))
-            // 2026-12-17：更新检查只在模块 App 进程里跑（不在这里联网），这一行只负责把人送过去。
-            it(MenuKit.actionRow(ctx, cl, "bilipnp_nav_update", "检查更新", "") { openUpdatePage(ctx) })
         }
 
         //   「数据与关于」这一组原本只有这两条，两条都搬走后整组删除。
@@ -61,30 +58,6 @@ internal object RootMenu {
         ctx: Context, cl: ClassLoader,
         key: String, title: String, pageId: String,
     ): Any? = MenuKit.nav(ctx, cl, key, title, "", pageId)
-
-    /**
-     * 「检查更新」：拉起模块 App 的设置页（那一页才有更新内容与下载入口）。
-     *
-     * 用**显式 ComponentName**（Manifest 注释里的安全约定：宿主内不得用隐式 action 跳转，
-     * 否则任何应用声明同一 action 都能顶包）。
-     * 补丁版用户桌面没有模块 App 图标：启动失败就直接开频道下载页，不让这一行点下去毫无反应。
-     */
-    private fun openUpdatePage(ctx: Context) {
-        val app = ctx.applicationContext ?: ctx
-        val page = android.content.Intent()
-            .setClassName("com.bilipnp.app", "com.bilipnp.app.ui.SettingsActivity")
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        val opened = runCatching { app.startActivity(page); true }.getOrDefault(false)
-        Logger.i("update", "host check-update entry opened=$opened")
-        if (opened) return
-        val home = android.content.Intent(
-            android.content.Intent.ACTION_VIEW,
-            android.net.Uri.parse(com.bilipnp.app.core.update.UpdateSources.home()),
-        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { app.startActivity(home) }.onFailure {
-            MenuKit.toast(app, "未安装模块应用，请到频道查看最新版")
-        }
-    }
 
     /**
      * 「重启」：`Process.killProcess(myPid())` 把宿主进程干掉。
