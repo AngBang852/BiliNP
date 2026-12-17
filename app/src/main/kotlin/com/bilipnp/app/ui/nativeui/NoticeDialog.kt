@@ -12,15 +12,22 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 
 /**
  * 模块风格的提示弹窗（2026-12-17）：公告 / 更新弹窗统一用它。
  *
  * 不用系统 `AlertDialog`：标题栏/按钮/背景由宿主主题决定，用户切了模块的
  * 「界面风格 / 深色 / 主题色 / 字体大小」后 AlertDialog 不跟着变；这里全部取自
- * [UiTheme] + [NativeUi]（卡片圆角、底色、文字层级、按钮样式与模块菜单一致）。
+ * [UiTheme] + [NativeUi]，并区分两种菜单风格：
  *
- * 结构：透明 Dialog + 居中卡片（标题 + 可滚动正文 + 最多两个按钮）。
+ * | 风格 | 卡片 | 主按钮 |
+ * | --- | --- | --- |
+ * | Material | `container` 底 + `radiusCardDp` 圆角 + 1dp 细描边 | 描边小按钮（强调色字） |
+ * | MIUIX | `container` 底 + `groupRadius` 大圆角、无描边 | 胶囊填充（强调色 12% 底 + 强调色字） |
+ *
+ * 按钮不再占满整行：右下角一行小按钮（高 36dp、wrap 宽度），次按钮为无底文字按钮。
+ * 结构：透明 Dialog + 居中卡片（标题 + 可滚动正文 + 按钮行）。
  * 正文过长时内部滚动（最多占屏幕约 45% 高度），不会把弹窗撑出屏幕。
  */
 internal object NoticeDialog {
@@ -40,20 +47,21 @@ internal object NoticeDialog {
     ): Dialog? {
         val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx) ?: return null
         if (act.isFinishing || act.isDestroyed) return null
+        val miuix = UiTheme.isMiuix(act)
         val dialog = Dialog(act, android.R.style.Theme_Translucent_NoTitleBar)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val root = FrameLayout(act)
         val card = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(act, 20), dp(act, 18), dp(act, 20), dp(act, 16))
+            setPadding(dp(act, 20), dp(act, 18), dp(act, 20), dp(act, 14))
             background = GradientDrawable().apply {
-                cornerRadius = dp(act, 22).toFloat()
-                setColor(UiTheme.sheet(act))
-                setStroke(dp(act, 1).coerceAtLeast(1), UiTheme.withAlpha(UiTheme.textDim(act), 0x33))
+                cornerRadius = dp(act, UiTheme.groupRadius(act)).toFloat()
+                setColor(UiTheme.container(act))
+                if (!miuix) setStroke(dp(act, 1).coerceAtLeast(1), UiTheme.withAlpha(UiTheme.textDim(act), 0x33))
             }
         }
         card.addView(
-            NativeUi.text(act, title, 18f, NativeUi.Tone.MAIN, true).apply {
+            NativeUi.text(act, title, if (miuix) 17f else 18f, NativeUi.Tone.MAIN, true).apply {
                 setPadding(0, 0, 0, dp(act, 8))
             },
         )
@@ -69,31 +77,38 @@ internal object NoticeDialog {
                 scroll.requestLayout()
             }
         }
-        val buttons = NativeUi.row(act).apply { setPadding(0, dp(act, 12), 0, 0) }
+        val buttons = NativeUi.row(act).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            setPadding(0, dp(act, 12), 0, 0)
+        }
         if (!negative.isNullOrEmpty()) {
             buttons.addView(
-                NativeUi.button(act, negative, false) {
+                actionButton(act, negative, primary = false) {
                     dialog.dismiss()
                     onNegative?.invoke()
                 },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginEnd = dp(act, 8) },
             )
         }
         buttons.addView(
-            NativeUi.button(act, positive, true) {
+            actionButton(act, positive, primary = true) {
                 dialog.dismiss()
                 onPositive()
             },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (!negative.isNullOrEmpty()) marginStart = dp(act, 8)
-            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
         )
         card.addView(buttons)
         root.addView(
             card,
             FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
-                marginStart = dp(act, 20)
-                marginEnd = dp(act, 20)
+                marginStart = dp(act, 24)
+                marginEnd = dp(act, 24)
             },
         )
         dialog.setContentView(root)
@@ -106,6 +121,44 @@ internal object NoticeDialog {
         }
         runCatching { dialog.show() }.onFailure { return null }
         return dialog
+    }
+
+    /** 小按钮：高 36dp、wrap 宽度；Material 描边 / MIUIX 胶囊填充（主），次按钮无底文字。 */
+    private fun actionButton(ctx: Context, label: String, primary: Boolean, onClick: () -> Unit): TextView {
+        val miuix = UiTheme.isMiuix(ctx)
+        val accent = UiTheme.primary(ctx)
+        val btn = NativeUi.text(
+            ctx, label, 14f,
+            if (primary) NativeUi.Tone.ACCENT else NativeUi.Tone.MUTED, true,
+        ).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(ctx, 36)
+            setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
+            background = when {
+                miuix && primary -> GradientDrawable().apply {
+                    cornerRadius = dp(ctx, 18).toFloat()
+                    setColor(UiTheme.withAlpha(accent, 0x1F))
+                }
+                miuix -> GradientDrawable().apply {
+                    cornerRadius = dp(ctx, 18).toFloat()
+                    setColor(Color.TRANSPARENT)
+                }
+                primary -> GradientDrawable().apply {
+                    cornerRadius = dp(ctx, 10).toFloat()
+                    setColor(UiTheme.sheet(ctx))
+                    setStroke(dp(ctx, 1).coerceAtLeast(1), UiTheme.withAlpha(accent, 200))
+                }
+                else -> GradientDrawable().apply {
+                    cornerRadius = dp(ctx, 10).toFloat()
+                    setColor(Color.TRANSPARENT)
+                }
+            }
+            foreground = UiTheme.rowRipple(ctx)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        return btn
     }
 
     private fun dp(ctx: Context, v: Int): Int = NativeUi.px(ctx, v)
