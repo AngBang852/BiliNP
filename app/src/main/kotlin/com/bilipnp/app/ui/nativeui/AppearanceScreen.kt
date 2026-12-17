@@ -44,23 +44,20 @@ internal class AppearanceScreen(
     private var previewing = false
 
     /**
-     * 「更新」区块（2026-12-17）。
-     *
-     * 单独一个 holder：检查是异步的，结论回来时只重建这一块 —— 整页 `render()` 会重置滚动位置，
-     * 用户正看到「关于」时不该被拽回页首。
-     *
-     * 只在模块 App（`hosted == false`）显示：宿主进程里自动联网既多一次外发请求，
-     * 也会让 B 站的风控把模块的相关请求一并看得更清楚，代价不值。
+     * 更新提示（2026-12-17）：设置页**不显示更新卡片**；有新版时用弹窗提示
+     * （自动检查发现新版弹一次 / 手动点版本行检查到新版弹窗），版本行显示「当前 → 新版」。
      */
-    private val updateHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private var lastUpdate: UpdateCenter.State? = null
     private var awaitingManual = false
     private var lastVersionLine: String? = null
+    private var dialogShownCode = -1
     private val updateListener: (UpdateCenter.State) -> Unit = { s ->
         lastUpdate = s
         if (!closed) {
+            var manualDone = false
             if (awaitingManual && s.phase != UpdateCenter.Phase.CHECKING) {
                 awaitingManual = false
+                manualDone = true
                 val msg = when (s.phase) {
                     UpdateCenter.Phase.AVAILABLE -> "发现新版本 ${s.update?.versionName.orEmpty()}"
                     UpdateCenter.Phase.UPTODATE -> "已是最新"
@@ -71,13 +68,12 @@ internal class AppearanceScreen(
                     android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
+            // 弹窗先于重绘：重绘里 addListener 的立即回调会因已记录 prompted 而跳过。
+            maybeShowUpdateDialog(s, force = manualDone)
             val line = versionLineText(s)
             if (line != lastVersionLine) {
-                // 版本行文字变了（出现新版本 / 忽略后回落）：整页重绘并保持滚动位置。
                 lastVersionLine = line
                 repaint("settings:check-update")
-            } else {
-                rebuildUpdate()
             }
         }
     }
@@ -87,15 +83,65 @@ internal class AppearanceScreen(
         val base = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
         val u = s.update
         return if (u != null && com.bilipnp.app.core.update.UpdateFeed.isNewer(u.versionCode, BuildConfig.VERSION_CODE)) {
-            "$base → ${u.versionName}"
+            "$base → ${u.versionName}（有新版本）"
         } else {
             base
         }
     }
 
-    /** 应用内下载安装（模块 App 自身）的进度回调：只重建更新区。 */
-    private val installerListener: (UpdateInstaller.State) -> Unit = {
-        if (!closed) rebuildUpdate()
+    /** 应用内下载安装（模块 App 自身）：下载完成自动拉起系统安装器，失败 Toast。 */
+    private val installerListener: (UpdateInstaller.State) -> Unit = { st ->
+        if (!closed) {
+            when (st.phase) {
+                UpdateInstaller.Phase.READY -> {
+                    val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
+                    if (act != null) UpdateInstaller.install(act)
+                }
+                UpdateInstaller.Phase.FAILED -> android.widget.Toast.makeText(
+                    ctx, "更新失败：${st.message}", android.widget.Toast.LENGTH_LONG,
+                ).show()
+                else -> {}
+            }
+        }
+    }
+
+    /**
+     * 有新版时弹窗（新版本号 + 更新内容）。
+     *
+     * @param force true = 用户刚手动点「检查更新」查到的，强制弹（同一版本也可再弹）；
+     *              false = 自动检查/界面重建，按 `prompted.update.code` 去重（同一版本只弹一次）。
+     */
+    private fun maybeShowUpdateDialog(s: UpdateCenter.State, force: Boolean) {
+        val u = s.update ?: return
+        if (!s.hasUpdate) return
+        if (!force && dialogShownCode == u.versionCode) return
+        val sp = ctx.getSharedPreferences("bilipnp_update", android.content.Context.MODE_PRIVATE)
+        if (!force && sp.getInt("prompted.update.code", 0) >= u.versionCode) return
+        dialogShownCode = u.versionCode
+        sp.edit().putInt("prompted.update.code", u.versionCode).apply()
+        showUpdateDialog(u)
+    }
+
+    private fun showUpdateDialog(u: com.bilipnp.app.core.update.UpdateFeed.Update) {
+        if (closed) return
+        val body = StringBuilder()
+        body.append("当前 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        if (u.publishedAt.isNotEmpty()) body.append(" · ").append(u.publishedAt)
+        if (u.notes.isNotEmpty()) body.append("\n").append(u.notes)
+        u.changes.take(8).forEach { body.append("\n· ").append(it) }
+        if (u.changes.size > 8) body.append("\n……")
+        val builder = if (hosted) {
+            android.app.AlertDialog.Builder(ctx, com.bilipnp.app.core.util.dialogThemeOf(ctx))
+        } else {
+            android.app.AlertDialog.Builder(ctx)
+        }
+        builder.setTitle("发现新版本 ${u.versionName}")
+            .setMessage(body.toString().trim())
+            .setPositiveButton(if (hosted) "前往下载" else "下载并安装") { _, _ ->
+                if (hosted) UpdateCenter.openDownload(ctx) else UpdateInstaller.start(ctx)
+            }
+            .setNegativeButton("忽略此版本") { _, _ -> UpdateCenter.ignore(ctx) }
+            .show()
     }
 
     /** 关于卡片行：summary 非空就渲染小字；openUrl 非空整行可点（Telegram/GitHub 行不显示小字链接）。 */
@@ -256,100 +302,14 @@ internal class AppearanceScreen(
     }
 
     /**
-     * 更新区块：先把 holder 挂进页面，再填内容。
-     *
-     * `hosted`（宿主内菜单）整块不显示 —— 检查逻辑在模块 App 进程里跑，
-     * 宿主内只保留「检查更新」跳转入口（见 RootMenu），不重复做一套联网与解析。
+     * 更新监听（2026-12-17）：设置页**不显示更新卡片**，有新版用弹窗提示（见 [maybeShowUpdateDialog]）。
+     * 宿主内菜单（hosted）与模块 App 都挂：宿主进程的 UpdateCenter 有独立 SP，
+     * 手动「检查更新」在宿主进程里联网；自动检查由 NoticePopupFeature 在宿主启动时做。
      */
     private fun renderUpdateSection() {
-        // 宿主内菜单（hosted）与模块 App 都显示：宿主进程的 UpdateCenter 有独立 SP，
-        // 手动「检查更新」在宿主进程里联网；自动检查由 NoticePopupFeature 在宿主启动时做。
         lastUpdate = lastUpdate ?: UpdateCenter.current(ctx)
-        column.addView(updateHolder, LinearLayout.LayoutParams(-1, -2))
-        rebuildUpdate()
         UpdateCenter.addListener(updateListener)
         if (!hosted) UpdateInstaller.addListener(installerListener)
-    }
-
-    /**
-     * 只重建「更新」这一块（检查完成/忽略版本后由 listener 触发）。
-     *
-     * 不做整页 `render()`：那会把 ScrollView 的滚动位置重置，用户正在看「关于」时会被拽回页首。
-     */
-    private fun rebuildUpdate() {
-        if (closed) return
-        updateHolder.removeAllViews()
-        val s = lastUpdate ?: UpdateCenter.current(ctx).also { lastUpdate = it }
-        val entries = mutableListOf<View>()
-        val update = s.update
-        if (s.hasUpdate && update != null) {
-            val detail = listOfNotNull(
-                update.publishedAt.takeIf { it.isNotEmpty() },
-                "当前 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            ).joinToString(" · ")
-            entries += rows.infoWithIcon("download", "新版本 ${update.versionName}", detail)
-            // 更新内容合成**一块文本**：逐条拆行在 Material 风格下会变成一串独立小卡，
-            // 一条一个背景，看着像十几项设置；整块文本才是「一段更新日志」该有的样子。
-            val body = (listOf(update.notes) + update.changes.map { "· $it" })
-                .filter { it.isNotBlank() }
-                .joinToString("\n")
-            if (body.isNotEmpty()) {
-                entries += NativeUi.text(ctx, body, 13f, NativeUi.Tone.MUTED).apply {
-                    setPadding(NativeUi.px(ctx, 4), NativeUi.px(ctx, 6), NativeUi.px(ctx, 4), NativeUi.px(ctx, 6))
-                }
-            }
-            update.download?.sha256?.takeIf { it.isNotEmpty() }?.let {
-                // 只露前 16 位：完整摘要由下载页给出，这里够「一眼认出是不是同一个包」。
-                entries += NativeUi.note(ctx, "SHA-256 ${it.take(16)}…")
-            }
-            val buttons = NativeUi.row(ctx)
-            if (hosted) {
-                // 宿主内没有模块 App 的 FileProvider：下载交给浏览器 / 频道页。
-                buttons.addView(
-                    NativeUi.button(ctx, "前往下载", true) { UpdateCenter.openDownload(ctx) },
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-                )
-            } else {
-                val inst = UpdateInstaller.state()
-                val label = when (inst.phase) {
-                    UpdateInstaller.Phase.DOWNLOADING -> "下载中 ${inst.progress.coerceAtLeast(0)}%"
-                    UpdateInstaller.Phase.VERIFYING -> "校验中…"
-                    UpdateInstaller.Phase.READY -> "安装"
-                    UpdateInstaller.Phase.FAILED -> "重试下载"
-                    UpdateInstaller.Phase.IDLE -> "下载并安装"
-                }
-                buttons.addView(
-                    NativeUi.button(ctx, label, true) {
-                        when (inst.phase) {
-                            UpdateInstaller.Phase.READY -> {
-                                val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
-                                if (act != null) UpdateInstaller.install(act)
-                            }
-                            UpdateInstaller.Phase.DOWNLOADING, UpdateInstaller.Phase.VERIFYING -> {}
-                            else -> UpdateInstaller.start(ctx)
-                        }
-                    },
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-                )
-            }
-            buttons.addView(
-                NativeUi.button(ctx, "忽略此版本", false) {
-                    if (!hosted) UpdateInstaller.cancel()
-                    UpdateCenter.ignore(ctx)
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = NativeUi.px(ctx, 8)
-                },
-            )
-            entries += buttons
-            if (!hosted) {
-                val inst = UpdateInstaller.state()
-                if (inst.phase == UpdateInstaller.Phase.FAILED || inst.phase == UpdateInstaller.Phase.READY) {
-                    entries += NativeUi.note(ctx, inst.message)
-                }
-            }
-        }
-        if (entries.isNotEmpty()) rows.section(updateHolder, "更新", entries)
     }
 
     @Suppress("DEPRECATION")
