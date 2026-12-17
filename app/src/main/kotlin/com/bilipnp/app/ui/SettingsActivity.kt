@@ -51,7 +51,8 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun requestManualUpdateCheck() {
+    /** 手动检查更新（设置页版本行 / 功能页底部入口共用）：检查完成后强制弹窗。 */
+    fun requestManualUpdateCheck() {
         forceNextUpdateDialog = true
         com.bilipnp.app.core.update.UpdateCenter.checkNow(applicationContext)
     }
