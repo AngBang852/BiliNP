@@ -44,10 +44,6 @@ internal class PatchFeatureScreen(
     private var renderedBusy: Boolean? = null
     private val coexistHelp = NativeUi.text(ctx, "", UiTokens.FS_XS, NativeUi.Tone.MUTED)
 
-    /** 页面最下面的「版本 + 检查更新」行（与设置页版本行同款；有新版显示 → 新版（有新版本））。 */
-    private val versionHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val updateListener: (com.bilipnp.app.core.update.UpdateCenter.State) -> Unit = { renderVersionRow() }
-
     private val infoView: TextView = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MAIN)
     private val statusView: TextView = NativeUi.text(ctx, "", 12f, NativeUi.Tone.MUTED)
     private val progressView: TextView = NativeUi.text(ctx, "", 12f, NativeUi.Tone.ACCENT)
@@ -118,29 +114,6 @@ internal class PatchFeatureScreen(
         tip.addView(NativeUi.note(ctx, "④ 250MB+ 的包复制、重打包与签名要几十秒，期间别锁屏或杀掉本应用。"))
         tip.addView(NativeUi.note(ctx, "⑤ 装好后功能配置在 B 站的「设置 → 哔哩NP」里管理；不要再把 B 站加进 LSPosed 作用域。"))
         column.addView(tip)
-        column.addView(versionHolder)
-        renderVersionRow()
-    }
-
-    /** 最下面一行：版本（有新版 → 新版（有新版本））+ 右侧「检查更新」。 */
-    private fun renderVersionRow() {
-        if (closed) return
-        versionHolder.removeAllViews()
-        val s = com.bilipnp.app.core.update.UpdateCenter.current(ctx)
-        val u = s.update
-        val base = "${com.bilipnp.app.BuildConfig.VERSION_NAME} (${com.bilipnp.app.BuildConfig.VERSION_CODE})"
-        val text = if (u != null && com.bilipnp.app.core.update.UpdateFeed.isNewer(u.versionCode, com.bilipnp.app.BuildConfig.VERSION_CODE)) {
-            "$base → ${u.versionName}（有新版本）"
-        } else {
-            base
-        }
-        versionHolder.addView(
-            rows.link("feature:check-update", "module", "版本", text, "检查更新") {
-                val act = hostActivity()
-                if (act is com.bilipnp.app.ui.SettingsActivity) act.requestManualUpdateCheck()
-                else com.bilipnp.app.core.update.UpdateCenter.checkNow(ctx)
-            },
-        )
     }
 
     private fun renderTargetRow(target: PatchTarget) {
@@ -228,7 +201,6 @@ internal class PatchFeatureScreen(
 
     fun build(): FadeHeaderScaffold {
         PatchController.setListener(listener)
-        com.bilipnp.app.core.update.UpdateCenter.addListener(updateListener)
         return root
     }
 
@@ -288,7 +260,6 @@ internal class PatchFeatureScreen(
         closed = true
         targetMenu.dismiss()
         PatchController.clearListener(listener)
-        com.bilipnp.app.core.update.UpdateCenter.removeListener(updateListener)
         column.removeAllViews()
         root.removeAllViews()
     }
