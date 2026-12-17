@@ -13,6 +13,7 @@ import com.bilipnp.app.BuildConfig
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HOST_PACKAGE
 import com.bilipnp.app.core.update.UpdateCenter
+import com.bilipnp.app.core.update.UpdateInstaller
 import com.bilipnp.app.feature.roam.SubtitleStylePolicy
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -53,8 +54,47 @@ internal class AppearanceScreen(
      */
     private val updateHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private var lastUpdate: UpdateCenter.State? = null
+    private var awaitingManual = false
+    private var lastVersionLine: String? = null
     private val updateListener: (UpdateCenter.State) -> Unit = { s ->
         lastUpdate = s
+        if (!closed) {
+            if (awaitingManual && s.phase != UpdateCenter.Phase.CHECKING) {
+                awaitingManual = false
+                val msg = when (s.phase) {
+                    UpdateCenter.Phase.AVAILABLE -> "发现新版本 ${s.update?.versionName.orEmpty()}"
+                    UpdateCenter.Phase.UPTODATE -> "已是最新"
+                    UpdateCenter.Phase.FAILED -> "检查失败：${s.message.ifBlank { "更新源不可达" }}"
+                    else -> ""
+                }
+                if (msg.isNotEmpty()) {
+                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            val line = versionLineText(s)
+            if (line != lastVersionLine) {
+                // 版本行文字变了（出现新版本 / 忽略后回落）：整页重绘并保持滚动位置。
+                lastVersionLine = line
+                repaint("settings:check-update")
+            } else {
+                rebuildUpdate()
+            }
+        }
+    }
+
+    /** 版本副标题：当前版本；有新版时在版本号后面接「→ 新版」。 */
+    private fun versionLineText(s: UpdateCenter.State = UpdateCenter.current(ctx)): String {
+        val base = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        val u = s.update
+        return if (u != null && com.bilipnp.app.core.update.UpdateFeed.isNewer(u.versionCode, BuildConfig.VERSION_CODE)) {
+            "$base → ${u.versionName}"
+        } else {
+            base
+        }
+    }
+
+    /** 应用内下载安装（模块 App 自身）的进度回调：只重建更新区。 */
+    private val installerListener: (UpdateInstaller.State) -> Unit = {
         if (!closed) rebuildUpdate()
     }
 
@@ -85,6 +125,7 @@ internal class AppearanceScreen(
         if (closed) return
         closed = true
         UpdateCenter.removeListener(updateListener)
+        UpdateInstaller.removeListener(installerListener)
         popup?.dismiss(); popup = null
         if (previewing) UiPrefs.save()
         status = null; column.removeAllViews(); root.removeAllViews()
@@ -159,7 +200,21 @@ internal class AppearanceScreen(
         //   两个的小字链接不要显示，三个条目前面加图标显示」。
         //   infoWithIcon = 强制显示左侧图标 + 不渲染 summary 小字；
         //   链接行的打开目标放在 contentDescription 与 click 里。
-        about += linkRow("module", "版本", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", null)
+        // 「检查更新」与版本同一行（右侧），不再单独占一个「更新」区块。
+        // 有新版时版本行显示「当前 → 新版」（见 versionLineText）。
+        val versionLine = versionLineText()
+        lastVersionLine = versionLine
+        about += rows.link(
+            "settings:check-update", "module",
+            "版本",
+            versionLine,
+            "检查更新",
+        ) {
+            if (!closed) {
+                awaitingManual = true
+                UpdateCenter.checkNow(ctx)
+            }
+        }
         about += linkRow("telegram", "Telegram", "https://t.me/BiliNP_APP", "https://t.me/BiliNP_APP")
         about += linkRow("git", "GitHub", "https://github.com/AngBang852/BiliNP", "https://github.com/AngBang852/BiliNP")
         rows.section(column, "关于", about)
@@ -207,13 +262,13 @@ internal class AppearanceScreen(
      * 宿主内只保留「检查更新」跳转入口（见 RootMenu），不重复做一套联网与解析。
      */
     private fun renderUpdateSection() {
-        if (hosted) return
+        // 宿主内菜单（hosted）与模块 App 都显示：宿主进程的 UpdateCenter 有独立 SP，
+        // 手动「检查更新」在宿主进程里联网；自动检查由 NoticePopupFeature 在宿主启动时做。
         lastUpdate = lastUpdate ?: UpdateCenter.current(ctx)
         column.addView(updateHolder, LinearLayout.LayoutParams(-1, -2))
         rebuildUpdate()
-        // addListener 而不是 setListener：Activity 自己还挂着「新公告弹窗」监听，
-        // setListener 会把那个监听清掉。
         UpdateCenter.addListener(updateListener)
+        if (!hosted) UpdateInstaller.addListener(installerListener)
     }
 
     /**
@@ -248,33 +303,54 @@ internal class AppearanceScreen(
                 entries += NativeUi.note(ctx, "SHA-256 ${it.take(16)}…")
             }
             val buttons = NativeUi.row(ctx)
+            if (hosted) {
+                // 宿主内没有模块 App 的 FileProvider：下载交给浏览器 / 频道页。
+                buttons.addView(
+                    NativeUi.button(ctx, "前往下载", true) { UpdateCenter.openDownload(ctx) },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                )
+            } else {
+                val inst = UpdateInstaller.state()
+                val label = when (inst.phase) {
+                    UpdateInstaller.Phase.DOWNLOADING -> "下载中 ${inst.progress.coerceAtLeast(0)}%"
+                    UpdateInstaller.Phase.VERIFYING -> "校验中…"
+                    UpdateInstaller.Phase.READY -> "安装"
+                    UpdateInstaller.Phase.FAILED -> "重试下载"
+                    UpdateInstaller.Phase.IDLE -> "下载并安装"
+                }
+                buttons.addView(
+                    NativeUi.button(ctx, label, true) {
+                        when (inst.phase) {
+                            UpdateInstaller.Phase.READY -> {
+                                val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
+                                if (act != null) UpdateInstaller.install(act)
+                            }
+                            UpdateInstaller.Phase.DOWNLOADING, UpdateInstaller.Phase.VERIFYING -> {}
+                            else -> UpdateInstaller.start(ctx)
+                        }
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                )
+            }
             buttons.addView(
-                NativeUi.button(ctx, "前往下载", true) { UpdateCenter.openDownload(ctx) },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-            )
-            buttons.addView(
-                NativeUi.button(ctx, "忽略此版本", false) { UpdateCenter.ignore(ctx) },
+                NativeUi.button(ctx, "忽略此版本", false) {
+                    if (!hosted) UpdateInstaller.cancel()
+                    UpdateCenter.ignore(ctx)
+                },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginStart = NativeUi.px(ctx, 8)
                 },
             )
             entries += buttons
+            if (!hosted) {
+                val inst = UpdateInstaller.state()
+                if (inst.phase == UpdateInstaller.Phase.FAILED || inst.phase == UpdateInstaller.Phase.READY) {
+                    entries += NativeUi.note(ctx, inst.message)
+                }
+            }
         }
-        val status = when (s.phase) {
-            UpdateCenter.Phase.CHECKING -> "正在检查…"
-            UpdateCenter.Phase.AVAILABLE -> "发现新版本 ${update?.versionName.orEmpty()}"
-            UpdateCenter.Phase.UPTODATE ->
-                "已是最新" + (s.checkedAt.takeIf { it > 0L }?.let { " · 上次检查 ${clock(it)}" } ?: "")
-            UpdateCenter.Phase.FAILED -> "检查失败：${s.message.ifBlank { "更新源不可达" }} · 点此重试"
-            UpdateCenter.Phase.IDLE -> "尚未检查"
-        }
-        entries += rows.command("settings:check-update", "download", "检查更新", status) {
-            if (!closed) UpdateCenter.checkNow(ctx)
-        }
-        rows.section(updateHolder, "更新", entries)
+        if (entries.isNotEmpty()) rows.section(updateHolder, "更新", entries)
     }
-
-    private fun clock(ms: Long): String = SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(Date(ms))
 
     @Suppress("DEPRECATION")
     private fun currentHostVersion(): String? {

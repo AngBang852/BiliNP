@@ -7,4 +7,8 @@
     <external-path
         name="bilipnp_download"
         path="Download/BiliNP/" />
+    <!-- 2026-12-17：模块 App 自身更新下载的 APK（filesDir/update/），交给系统安装器时用 content:// -->
+    <files-path
+        name="bilipnp_update"
+        path="update/" />
 </paths>
