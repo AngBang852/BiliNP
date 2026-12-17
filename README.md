@@ -8,16 +8,17 @@
 | --- | --- |
 | 宿主包名 | `tv.danmaku.bili` |
 | 模块包名 | `com.bilipnp.app` |
-| 模块版本 | 1.4（`11`） |
+| 模块版本 | 随发布变化，以安装包与模块 App「设置 → 关于」显示的版本为准（源码里见 `ModuleInfo.VERSION` 与 `app/build.gradle.kts` 的 `versionCode`） |
 | 框架 | libxposed Modern API 102 |
 | SDK | minSdk 27 / targetSdk 35 / compileSdk 36 |
 | 许可 | MIT |
 
 ## 适配版本
 
-| 版本 | versionCode | 架构 |
-| --- | --- | --- |
-| 9.21.0 | 9210300 | arm64-v8a |
+宿主适配版本随宿主更新而变，这里不写死：
+
+- 模块 App 首页的「版本支持」页列出当前构建适配的全部宿主版本（versionCode、架构）；
+- 「功能」页的适配目标下拉同步列出，选中即可用于免 root 打包。
 
 ## 三种注入方式
 
@@ -25,15 +26,15 @@
 | --- | --- | --- |
 | LSPosed | 安装模块 APK → 在 LSPosed 中启用 → 勾选哔哩哔哩作用域 | 是（需 LSPosed） |
 | Zygisk | Root 管理器刷入 `out/bilipnp-zygisk.zip` → 重启 | 是 |
-| 免 root 打包 | 模块 App「功能」页 → 选择官方 9.21.0 APK → 开始打包 → 安装补丁版 | 否 |
+| 免 root 打包 | 模块 App「功能」页 → 选择受支持的官方 APK → 开始打包 → 安装补丁版 | 否 |
 
 > 同一台设备**不要同时启用多种注入方式**。使用 LSPosed 时先移除模块作用域再刷 Zygisk 包；
 > 安装打包版前需卸载官方客户端（签名不同）。
 
 ### 免 root 打包流程
 
-1. 在模块 App「功能」页选择官方哔哩哔哩 9.21.0 APK（arm64-v8a，签名校验通过后放行）。
-2. 模块将自身 `classes*.dex` 追加进目标 APK，并把 `libbilipnp_patch.so`、`liblsplant.so`、`libdexkit.so` 放入 `lib/arm64-v8a/`，同时在 manifest 中注入启动用 ContentProvider。
+1. 在模块 App「功能」页选择受支持的官方哔哩哔哩 APK（版本与架构以该页的适配目标下拉为准，签名校验通过后放行）。
+2. 模块将自身 `classes*.dex` 追加进目标 APK，并把 `libbilipnp_patch.so`、`liblsplant.so`、`libdexkit.so` 放入目标 ABI 对应的 `lib/<abi>/` 目录（以适配目标为准），同时在 manifest 中注入启动用 ContentProvider。
 3. 使用本机随机自签证书（首次生成，存于模块私有目录）完成 v1/v2/v3 重签名，产物写入下载目录的 `BiliNP/` 子目录，功能页可一键拉起系统安装器。
 
 免 root 打包模式复用同一套 `IHookBridge` / `ArtHookBridge`，业务代码保持一致。
