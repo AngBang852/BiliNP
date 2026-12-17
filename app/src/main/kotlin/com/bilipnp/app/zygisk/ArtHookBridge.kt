@@ -203,7 +203,14 @@ object ArtHookBridge {
             @Volatile var hooker: IHookBridge.Hooker,
         )
 
+        /**
+         * 同一 Member 的首次安装必须串行：hookWithHooker 会在主线程入口装钩与
+         * 后台 `bilipnp-deferred` 线程装钩之间并发调用。volatile 的 installed
+         * 只能保证可见性，不能阻止两个线程同时进入 nativeHookMethod 重复装钩。
+         */
+        @Synchronized
         fun install(): Boolean {
+            if (installed) return true
             val result = nativeHookMethod(member, this, callbackMethod)
             backup = result
             installed = result != null
@@ -218,6 +225,11 @@ object ArtHookBridge {
             ordered = registrations.sortedByDescending { it.priority }.toTypedArray()
         }
 
+        /**
+         * 回调列表的读改写同样要串行：removeAll + add 不是原子操作，并发安装
+         * 两个回调时可能互相覆盖，导致某个 feature 的 hook 静默丢失。
+         */
+        @Synchronized
         fun add(id: String?, priority: Int, mode: Int, hooker: IHookBridge.Hooker): Registration {
             // libxposed 语义：同一模块在同一 Member 上，同 id 的新 hook 原子替换旧 hook。
             if (id != null) registrations.removeAll { it.id == id }
@@ -227,10 +239,12 @@ object ArtHookBridge {
             return reg
         }
 
+        @Synchronized
         fun remove(reg: Registration) {
             if (registrations.remove(reg)) rebuildOrdered()
         }
 
+        @Synchronized
         fun replaceHooker(reg: Registration, hooker: IHookBridge.Hooker) {
             val index = registrations.indexOf(reg)
             if (index < 0) return
@@ -280,18 +294,21 @@ object ArtHookBridge {
                 //   正确语义（LSPosed）：`proceed()` 抛**原始**异常；拦截器若不管，
                 //   异常原样回到宿主调用点，我们不插嘴。
                 val cause = e.targetException ?: e
-                lastHost = cause
+                lastHost.set(cause)
                 throw cause
             } finally {
                 if (prof) backupNanos.addAndGet(System.nanoTime() - t)
             }
         }
 
-        /** 最近一次「由宿主方法抛出」的异常对象，用于在上层区分"谁的错"。 */
-        @Volatile
-        private var lastHost: Throwable? = null
+        /**
+         * 最近一次「由宿主方法抛出」的异常对象，用于在上层区分"谁的错"。
+         * 必须按线程隔离：多个线程同时调用同一个被 Hook 方法时，共享字段会被
+         * 另一个线程的异常覆盖，导致宿主异常被误判成拦截器异常而被吞掉。
+         */
+        private val lastHost = ThreadLocal<Throwable?>()
 
-        internal fun lastHostThrowable(): Throwable? = lastHost
+        internal fun lastHostThrowable(): Throwable? = lastHost.get()
 
         private fun awaitBackup(): Method {
             // ART 可能在 nativeHookMethod 返回之前就调用替换方法（真实竞态）。
@@ -392,7 +409,10 @@ object ArtHookBridge {
             } catch (t: Throwable) {
                 // 宿主方法自己抛的异常：原样透传，既不打日志也不做"保护"。
                 if (t === entry.lastHostThrowable()) throw t
-                if (reg.mode == MODE_PROTECTIVE) {
+                // DEFAULT 与 PROTECTIVE 同义（见 IHookBridge.ExceptionMode）：
+                // 直接走 ArtHookBridge.hookWithHooker(..., MODE_DEFAULT, ...) 的调用点
+                // 也必须得到保护语义，不能让异常穿透宿主。
+                if (reg.mode == MODE_PROTECTIVE || reg.mode == MODE_DEFAULT) {
                     entry.onError()
                     Log.e(TAG, "ArtHookBridge: protective hook failed on ${entry.member}", t)
                     defaultValue(entry.member)

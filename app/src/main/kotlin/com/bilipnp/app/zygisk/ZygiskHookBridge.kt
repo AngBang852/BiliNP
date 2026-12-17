@@ -41,7 +41,9 @@ class ZygiskHookBridge(
 
     private class Builder(private val executable: Executable) : IHookBridge.HookBuilder {
         private var priority: Int = 0
-        private var mode: Int = ArtHookBridge.MODE_DEFAULT
+        // 与 LSPosed 桥和 IHookBridge.ExceptionMode.DEFAULT 的契约保持一致：
+        // 默认保护模式，拦截器抛异常时吞掉并返回默认值，不让异常穿透宿主。
+        private var mode: Int = ArtHookBridge.MODE_PROTECTIVE
         private var id: String? = null
 
         override fun setPriority(priority: Int): IHookBridge.HookBuilder = apply {
@@ -51,9 +53,9 @@ class ZygiskHookBridge(
         override fun setExceptionMode(mode: IHookBridge.ExceptionMode): IHookBridge.HookBuilder =
             apply {
                 this.mode = when (mode) {
+                    IHookBridge.ExceptionMode.DEFAULT,
                     IHookBridge.ExceptionMode.PROTECTIVE -> ArtHookBridge.MODE_PROTECTIVE
                     IHookBridge.ExceptionMode.PASSTHROUGH -> ArtHookBridge.MODE_PASSTHROUGH
-                    else -> ArtHookBridge.MODE_DEFAULT
                 }
             }
 

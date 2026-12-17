@@ -58,26 +58,43 @@ object PatchOutput {
 
         if (existingId != null) {
             val uri = ContentUris.withAppendedId(collection, existingId)
+            var started = false
             val ok = runCatching {
-                resolver.update(
+                val pending = resolver.update(
                     uri,
                     ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 1) },
                     null,
                     null,
                 )
+                if (pending <= 0) throw IOException("标记旧产物为 pending 失败")
+                started = true
                 resolver.openOutputStream(uri, "wt")?.use { out ->
                     source.inputStream().use { it.copyTo(out) }
                 } ?: throw IOException("openOutputStream 返回 null")
-                resolver.update(
+                val done = resolver.update(
                     uri,
                     ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
                     null,
                     null,
                 )
+                if (done <= 0) throw IOException("清除旧产物 pending 标记失败")
                 true
             }.getOrDefault(false)
             if (ok) return Artifact(uri, displayPath(displayName), displayName)
-            // 覆盖失败（例如旧条目属于上一次安装）：继续走新建。
+            // 覆盖失败后旧条目可能已经处于 IS_PENDING=1 或内容已被截断：
+            // 先尽力清 pending，再删除它，避免 Downloads 里留下不可见的僵尸条目；
+            // 随后走新建条目分支。
+            if (started) {
+                runCatching {
+                    resolver.update(
+                        uri,
+                        ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
+                        null,
+                        null,
+                    )
+                }
+                runCatching { resolver.delete(uri, null, null) }
+            }
         }
 
         val values = ContentValues().apply {

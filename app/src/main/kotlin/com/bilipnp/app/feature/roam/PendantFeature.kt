@@ -1210,10 +1210,12 @@ internal object PendantFeature {
                     it.type == java.lang.Long.TYPE
             }?.also { it.isAccessible = true }?.getLong(gdb)
         }.getOrNull() ?: 0L
-        android.util.Log.e(
-            "BiliNP-DIAG",
-            "commentWidget gdb mid=" + mid + " self=" + self,
-        )
+        if (com.bilipnp.app.core.util.DebugMode.on) {
+            com.bilipnp.app.core.util.Logger.i(
+                "roam",
+                "commentWidget gdb midLen=" + mid.toString().length + " selfMatch=" + (mid.toString() == self),
+            )
+        }
         if (self.isBlank() || mid.toString() != self) return false
         // 2) 是自己的：把模型登记进「允许叠画」集合，onDraw 里就会画
         allowOverlay.add(gdb)
@@ -1281,10 +1283,10 @@ internal object PendantFeature {
         }.getOrNull() ?: 0L
         val mine = self.isNotBlank() && mid.toString() == self
         val n = registerProbe.incrementAndGet()
-        if (n <= 30) {
-            android.util.Log.e(
-                "BiliNP-DIAG",
-                "registerIfMine #" + n + " mid=" + mid + " self=" + self + " mine=" + mine,
+        if (com.bilipnp.app.core.util.DebugMode.on && n <= 30) {
+            com.bilipnp.app.core.util.Logger.i(
+                "roam",
+                "registerIfMine #" + n + " midLen=" + mid.toString().length + " selfMatch=" + mine,
             )
         }
         if (mine) allowOverlay.add(model)

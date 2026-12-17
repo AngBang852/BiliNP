@@ -129,7 +129,9 @@ internal object UpdateCenter {
         val lastOk = sp.getBoolean(K_LAST_OK, false)
         val body = sp.getString(K_BODY, null)
         val ignored = sp.getInt(K_IGNORED, 0)
-        val update = UpdateFeed.parse(body, UpdateSources.CHANNEL)
+        // 只有上一次检查成功时才信任缓存清单。失败后 K_LAST_OK=false，
+        // 即使旧版本遗留了 K_BODY，也不能在下次冷启动时把旧更新重新当成有效结果。
+        val update = if (lastOk) UpdateFeed.parse(body, UpdateSources.CHANNEL) else null
         val local = BuildConfig.VERSION_CODE
         val phase = when {
             update == null -> when {
@@ -348,7 +350,7 @@ internal object UpdateCenter {
         )
         state = next
         val edit = sp.edit().putLong(K_CHECKED_AT, now).putBoolean(K_LAST_OK, update != null)
-        if (update != null && body.isNotEmpty()) edit.putString(K_BODY, body)
+        if (update != null && body.isNotEmpty()) edit.putString(K_BODY, body) else edit.remove(K_BODY)
         if (annBody != null) edit.putString(K_ANN_BODY, annBody)
         edit.apply()
         Logger.i(TAG, "checked manual=$manual phase=$phase remote=${update?.versionCode ?: -1} local=$local ann=${announcements.size}")

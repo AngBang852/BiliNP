@@ -34,7 +34,9 @@ object HostSignature {
     /** 读取宿主签名证书的 SHA-256（小写 hex）。失败返回 null。 */
     @Suppress("DEPRECATION")
     fun digest(ctx: Context): String? = runCatching {
-        val pi = ctx.packageManager.getPackageInfo(HOST_PACKAGE, PackageManager.GET_SIGNATURES)
+        // 用当前宿主包名，而不是固定 HOST_PACKAGE：Zygisk 改名/共存宿主下固定查
+        // 官方包会读到别的包签名（或读不到），让校验结果失真。
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
         val raw = pi.signatures?.firstOrNull()?.toByteArray() ?: return null
         MessageDigest.getInstance("SHA-256").digest(raw)
             .joinToString("") { "%02x".format(it) }
@@ -43,9 +45,9 @@ object HostSignature {
     /**
      * @return true = 允许继续装载业务 Hook。
      *
-     * 判定纪律（2026-10-13 修正）：**只有"确实读到了一份不同的签名"才拒绝**。
-     * 读不到签名（PackageManager 异常 / 字段为 null）属于"无法判定"，此时放行并留证——
-     * 否则一个读取失败就会让整个模块静默死亡，而"读不到"并不等于"被重打包"。
+     * 判定纪律：读不到签名或期望签名表为空时按 fail-closed 拒绝；
+     * 只有当前宿主包名对应的签名确实在 [EXPECTED_SHA256] 中才放行。
+     * 免 root 打包模式单独在 [PatchRuntime.active] 分支跳过（其来源校验在打包前完成）。
      */
     fun verify(ctx: Context): Boolean {
         // 免 root 打包模式（第三注入方案）：宿主 APK 本身就是本模块注入后重签名的产物，
@@ -56,13 +58,15 @@ object HostSignature {
         }
         val actual = digest(ctx)
         if (actual == null) {
-            Logger.w("gate", "signature unreadable -> not enforced (cannot judge != judged bad)")
-            return true
+            // 安全闸门 fail-closed：读不到当前宿主签名时拒绝装载业务 Hook，
+            // 避免“读取失败”成为重打包宿主绕过校验的入口。
+            Logger.e("gate", "signature unreadable -> reject (fail-closed)")
+            return false
         }
         if (EXPECTED_SHA256.isEmpty()) {
-            // 显式记录"未启用"，方便验收时一眼看到；不是静默放行
-            Logger.w("gate", "signature check NOT ENFORCED digest=${actual.take(16)}")
-            return true
+            // 显式记录"未启用"，并按 fail-closed 处理，避免配置遗漏变成静默放行。
+            Logger.e("gate", "signature check NOT CONFIGURED -> reject")
+            return false
         }
         val ok = actual.lowercase() in EXPECTED_SHA256
         if (ok) {

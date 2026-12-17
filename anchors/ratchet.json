@@ -1,0 +1,12 @@
+{
+  "note": "ratchet 基线：数字只能变好（uncovered/gone 不增、covered 不减）。由 tools/anchor_coverage.py --ratchet-update 写入。",
+  "apkKey": "2d3903a4e4429320",
+  "metrics": {
+    "hostLiterals": 278,
+    "exactLiterals": 250,
+    "covered": 14,
+    "uncovered": 236,
+    "gone": 70,
+    "anchorCount": 14
+  }
+}

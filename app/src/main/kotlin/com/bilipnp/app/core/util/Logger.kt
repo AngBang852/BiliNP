@@ -83,7 +83,7 @@ object Logger {
      */
     private val ID_FIELD = Regex(
         """(?i)\b(?:bv[0-9a-z]{10}|av\d{1,12}|ep\d{1,10}|ss\d{1,10}|""" +
-            """\w*(?:bvid|avid|cid|uid|mid|epid|url|uri)\s*=\s*\S+)""",
+            """\w*(?:bvid|avid|cid|uid|mid|epid|url|uri|title|nick|uname|desc|text|msg|content|path|file|self|u)\s*=\s*\S+)""",
     )
 
     private val counter = AtomicLong(0)

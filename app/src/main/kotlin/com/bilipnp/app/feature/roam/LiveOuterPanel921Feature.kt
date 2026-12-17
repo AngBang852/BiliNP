@@ -67,7 +67,7 @@ internal object LiveOuterPanel921Feature {
                     for (item in list) {
                         val title = titleOf(item)
                         if (title != null && seen.add(title)) {
-                            Logger.i("roam", "live_outer_panel item title=$title biz=${bizOf(item)} type=${typeOf(item)}")
+                            Logger.i("roam", "live_outer_panel item titleLen=${title.length} biz=${bizOf(item)} type=${typeOf(item)}")
                         }
                         if (shouldDrop(title)) dropped++ else kept.add(item)
                     }

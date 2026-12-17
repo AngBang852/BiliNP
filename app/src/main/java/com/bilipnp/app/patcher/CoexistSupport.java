@@ -5,6 +5,10 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -99,7 +103,9 @@ public final class CoexistSupport {
                     if (c != null) { mod = c; changed = true; }
                 }
                 if (!changed) continue;
-                if (isRaw) { skippedAssets++; continue; }
+                // raw/assets 只改写可严格按 UTF-8 解码的文本；二进制资源保持原样并计数，
+                // 由 PatchEngine 明确中止构建，避免生成仍引用官方包名的共存包。
+                if (isRaw && !isSafeText(mod)) { skippedAssets++; continue; }
                 if (isDex) mod = fixDexChecksums(mod);
                 File f = new File(replDir, name.replace('/', '_'));
                 writeFile(f, mod);
@@ -118,6 +124,20 @@ public final class CoexistSupport {
         byte[] r = new byte[ascii.length * 2];
         for (int i = 0; i < ascii.length; i++) r[i * 2] = ascii[i];
         return r;
+    }
+
+    /** 严格 UTF-8 文本判定：拒绝 NUL 与非法编码，避免把二进制资源当文本改写。 */
+    private static boolean isSafeText(byte[] data) {
+        for (byte b : data) if (b == 0) return false;
+        try {
+            CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT);
+            decoder.decode(ByteBuffer.wrap(data));
+            return true;
+        } catch (CharacterCodingException e) {
+            return false;
+        }
     }
 
     private static byte[] replaceBytes(byte[] src, byte[] find, byte[] repl) {

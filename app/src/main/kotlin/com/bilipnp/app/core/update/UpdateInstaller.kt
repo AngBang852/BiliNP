@@ -128,6 +128,13 @@ internal object UpdateInstaller {
     }
 
     private fun runDownload(ctx: Context, u: UpdateFeed.Update, url: String) {
+        // 没有 SHA-256 就不自动下载/拉起安装：清单或 CDN 被污染时，至少不能把
+        // 未校验的 APK 当成“校验通过”的更新交给用户。
+        val expected = u.download?.sha256.orEmpty()
+        if (expected.isEmpty()) {
+            fail("更新清单未提供 SHA-256，已停止自动下载")
+            return
+        }
         val dir = File(ctx.filesDir, "update").apply { mkdirs() }
         val file = File(dir, "bilipnp-${u.versionCode}.apk")
         val tmp = File(dir, "bilipnp-${u.versionCode}.apk.part")
@@ -218,8 +225,7 @@ internal object UpdateInstaller {
             }
             publish(State(Phase.VERIFYING, 100, "校验中…"))
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
-            val expected = u.download?.sha256.orEmpty()
-            if (expected.isNotEmpty() && !sha.equals(expected, ignoreCase = true)) {
+            if (!sha.equals(expected, ignoreCase = true)) {
                 tmp.delete()
                 fail("SHA-256 不匹配，已删除下载文件")
                 return
@@ -239,7 +245,7 @@ internal object UpdateInstaller {
                 State(
                     Phase.READY,
                     100,
-                    if (expected.isEmpty()) "未提供 SHA-256，请确认来源后安装" else "校验通过",
+                    "校验通过",
                     file.absolutePath,
                 ),
             )

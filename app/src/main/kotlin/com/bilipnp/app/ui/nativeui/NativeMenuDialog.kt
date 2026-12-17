@@ -150,11 +150,37 @@ internal class NativeMenuDialog private constructor(private val activity: Activi
             val act = HostActivity.usable(HostActivity.unwrap(ctx)) ?: return false
             if (Looper.myLooper() != Looper.getMainLooper()) { act.runOnUiThread { show(act, cl) }; return true }
             if (active?.surface?.isAttachedToWindow == true) return true
+            val content = act.findViewById<View>(android.R.id.content)
+            if (content == null || !content.isAttachedToWindow || !content.isHardwareAccelerated) {
+                // Activity 还在 onCreatePreferences 阶段，窗口尚未 attach：
+                // open() 里的 check(root.isAttachedToWindow && root.isHardwareAccelerated)
+                // 必然抛 IllegalStateException（2026-12-17 真机：EXTRA_OPEN_MENU 首次打开失败）。
+                // 等窗口就绪后再挂菜单，避免把「时机没到」误报成「打开失败」。
+                scheduleShowWhenAttached(act, cl, 0)
+                return true
+            }
             return runCatching { NativeMenuDialog(act, cl).also { active = it }.open(); true }.getOrElse {
                 active?.dismiss(); active = null
                 Logger.w("entry", "native settings failed: ${it.javaClass.simpleName}")
                 Toast.makeText(act, "原生菜单未打开：${it.javaClass.simpleName}", Toast.LENGTH_LONG).show(); false
             }
+        }
+
+        private fun scheduleShowWhenAttached(act: Activity, cl: ClassLoader, attempt: Int) {
+            if (attempt >= 80 || act.isFinishing || act.isDestroyed) {
+                Logger.w("entry", "native menu: window never became attached (attempt=$attempt)")
+                return
+            }
+            val handler = android.os.Handler(Looper.getMainLooper())
+            handler.postDelayed({
+                if (active?.surface?.isAttachedToWindow == true) return@postDelayed
+                val content = act.findViewById<View>(android.R.id.content)
+                if (content != null && content.isAttachedToWindow && content.isHardwareAccelerated) {
+                    show(act, cl)
+                } else {
+                    scheduleShowWhenAttached(act, cl, attempt + 1)
+                }
+            }, if (attempt == 0) 80L else 50L)
         }
     }
 }

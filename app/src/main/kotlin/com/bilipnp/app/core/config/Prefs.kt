@@ -1734,7 +1734,10 @@ object Prefs {
         }.getOrNull() ?: ctx
         val opened = target.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
         sp = opened
-        appContext = target.applicationContext ?: target
+        // 配置存储可以用模块 Context（LSPosed 下统一 SP），但 appContext 是业务侧的
+        // “当前宿主 Context”：space/splash 等文件目录、PackageManager、BiliAccounts
+        // 都必须指向被注入的宿主，不能跟着 target 跑到模块 App 目录。
+        appContext = ctx.applicationContext ?: ctx
         // 2026-12-16：调试模式总闸 —— 必须在下面的 prefs keys 转储 / probe 文件等
         // 原本 BuildConfig.DEBUG 的探针之前同步，探针改由 DebugMode.on 控制。
         syncDebugSwitch()
@@ -2148,6 +2151,7 @@ object Prefs {
             val e = sp?.edit() ?: return false
             e.remove(key)
             e.apply()
+            bumpGeneration()
             if (key == K_MAINT_DEBUG) syncDebugSwitch()
             Logger.i("config", "removed key=${key}")
             true
@@ -2164,7 +2168,8 @@ object Prefs {
         if (targets.isEmpty()) return 0
         val e = runCatching { sp?.edit() }.getOrNull() ?: return 0
         for (k in targets) e.remove(k)
-        runCatching { e.apply() }
+        val applied = runCatching { e.apply() }.isSuccess
+        if (applied) bumpGeneration()
         syncDebugSwitch()
         Logger.i("config", "reset removed=${targets.size}")
         return targets.size

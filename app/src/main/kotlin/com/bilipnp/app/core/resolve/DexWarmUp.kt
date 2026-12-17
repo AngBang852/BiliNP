@@ -6,6 +6,8 @@ import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.util.Logger
 import org.luckypray.dexkit.DexKitBridge
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 
@@ -117,19 +119,50 @@ object DexWarmUp {
             ?: throw IllegalStateException("module apk path unresolved")
 
         // 解到宿主的 codeCacheDir：同一 uid 可写，且不污染宿主的私有数据目录。
-        val out = File(ctx.codeCacheDir, "libdexkit-$abi.so")
-        if (!out.exists() || out.length() == 0L) {
+        // 缓存名带模块 APK 的长度+修改时间：模块更新后不会继续加载旧 libdexkit.so。
+        val apkFile = File(apk)
+        if (!apkFile.isFile) throw IllegalStateException("module apk missing: $apk")
+        val stamp = "${apkFile.length()}_${apkFile.lastModified()}"
+        val out = File(ctx.codeCacheDir, "libdexkit-$abi-$stamp.so")
+        if (!out.isFile || out.length() == 0L) {
+            extractNative(apk, abi, out)
+        }
+        try {
+            System.load(out.absolutePath)
+        } catch (t: Throwable) {
+            // 缓存损坏（例如旧版本写入中断）时删除并重解一次；仍失败则交给上层记录。
+            Logger.w("resolve", "dexkit native load retry abi=$abi reason=${t.javaClass.simpleName}")
+            runCatching { out.delete() }
+            extractNative(apk, abi, out)
+            System.load(out.absolutePath)
+        }
+        nativeLoaded.set(true)
+        return abi
+    }
+
+    /** 解出 libdexkit.so 到唯一临时文件，再 rename 到最终缓存路径。 */
+    private fun extractNative(apk: String, abi: String, out: File) {
+        out.parentFile?.mkdirs()
+        val tmp = File(out.parentFile, "${out.name}.tmp-${System.nanoTime()}")
+        try {
             ZipFile(apk).use { zip ->
                 val entry = zip.getEntry("lib/$abi/libdexkit.so")
                     ?: throw IllegalStateException("lib/$abi/libdexkit.so absent in $apk")
+                if (entry.size > 64L * 1024 * 1024) throw IOException("libdexkit.so too large")
                 zip.getInputStream(entry).use { input ->
-                    out.outputStream().use { input.copyTo(it) }
+                    FileOutputStream(tmp).use { fos ->
+                        input.copyTo(fos)
+                        fos.fd.sync()
+                    }
                 }
             }
+            if (!tmp.renameTo(out)) {
+                if (out.exists() && !out.delete()) throw IOException("delete old dexkit cache failed")
+                if (!tmp.renameTo(out)) throw IOException("rename dexkit cache failed")
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
-        System.load(out.absolutePath)
-        nativeLoaded.set(true)
-        return abi
     }
 
     /** 按进程位数挑设备实际支持的 ABI。 */

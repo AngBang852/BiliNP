@@ -3,6 +3,7 @@ package com.bilipnp.app.patch
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
@@ -19,8 +20,8 @@ import java.io.File
  * （实测 log：`skin_index: file missing`）。共存版启动时可从原补丁宿主
  * （authority `com.bilipnp.app.datashare`）把已有索引复制过来，见 [SiblingDataImporter]。
  *
- * 安全：导出只限白名单里这几个公开目录文件；调用方 uid 必须是本包、官方/补丁宿主、
- * 或带本打包器 provider（`com.bilipnp.app.patchinit.<pkg>`）的自定义包名补丁宿主。
+ * 安全：导出只限白名单里这几个公开目录文件；调用方必须是本包或与本补丁宿主
+ * 同签名的共存版宿主（原版与共存版由同一把本机自签证书签名），第三方应用读取被拒。
  */
 class DataShareProvider : ContentProvider() {
 
@@ -54,12 +55,18 @@ class DataShareProvider : ContentProvider() {
         else -> null
     }
 
-    private fun callerAllowed(@Suppress("UNUSED_PARAMETER") ctx: Context): Boolean {
-        // 只暴露公开目录索引文件（装扮/收藏集目录，非敏感数据）；任何应用可读。
-        // 不做包名/authority 反查：Android 11+ 包可见性会让调用方自身 manifest 缺少
-        // <queries><provider> 的原宿主看不到其他宿主，导致合法共存宿主也被拒
-        // （实测 datashare: rejected caller uid）。数据本身公开，放开读取即可。
-        return true
+    private fun callerAllowed(ctx: Context): Boolean {
+        // 只允许本进程或与本补丁宿主同签名的调用方（原版/共存版补丁宿主由同一把
+        // 本机自签证书签名）。任何第三方应用即使知道 authority，也拿不到索引。
+        val uid = Binder.getCallingUid()
+        if (uid == Process.myUid()) return true
+        val pm = ctx.packageManager
+        val packages = runCatching { pm.getPackagesForUid(uid) }.getOrNull() ?: return false
+        return packages.any { pkg ->
+            runCatching {
+                pm.checkSignatures(ctx.packageName, pkg) == PackageManager.SIGNATURE_MATCH
+            }.getOrDefault(false)
+        }
     }
 
     override fun query(

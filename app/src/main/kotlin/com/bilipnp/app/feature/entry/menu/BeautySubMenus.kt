@@ -33,6 +33,9 @@ internal object BeautySubMenus {
     /** 子页重绘钩子（异步任务完成后刷新）。 */
     @Volatile var hook: (() -> Unit)? = null
 
+    private const val MAX_IMAGE_BYTES = 32L * 1024 * 1024
+    private const val MAX_MOTION_BYTES = 256L * 1024 * 1024
+
     private fun refresh() {
         // 2026-11-10：**合并短时间内的多次刷新**。
         // 用户报「一直跳动」：异步任务（抓详情 / 拉列表 / 应用主题）常常在几十毫秒内
@@ -79,12 +82,7 @@ internal object BeautySubMenus {
         dialog.show()
         Thread {
             val bmp = runCatching {
-                val bytes: ByteArray = if (url.startsWith("data:")) {
-                    val b64 = url.substringAfter(",", "")
-                    android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                } else {
-                    java.net.URL(url).openStream().use { it.readBytes() }
-                }
+                val bytes = fetchBytes(url, 10_000, MAX_IMAGE_BYTES) ?: return@runCatching null
                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }.getOrNull()
             if (bmp != null) {
@@ -694,16 +692,14 @@ internal object BeautySubMenus {
             url.startsWith("http") -> {
                 val dir = java.io.File(ctx.filesDir, "garb-thumb").apply { mkdirs() }
                 val f = java.io.File(dir, Integer.toHexString(url.hashCode()) + ".raw2")
-                if (f.isFile && f.length() > 0L) f.readBytes()
-                else runCatching {
-                    val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 8000
-                        readTimeout = 8000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                        setRequestProperty("Referer", "https://www.bilibili.com/")
+                if (f.isFile && f.length() > 0L && f.length() <= MAX_IMAGE_BYTES) {
+                    f.inputStream().use {
+                        com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, MAX_IMAGE_BYTES)
                     }
-                    if (conn.responseCode !in 200..299) null
-                    else conn.inputStream.use { it.readBytes() }.also { if (it.isNotEmpty()) f.writeBytes(it) }
+                } else runCatching {
+                    val bytes = fetchBytes(url, 8_000, MAX_IMAGE_BYTES) ?: return@runCatching null
+                    if (bytes.isNotEmpty()) f.writeBytes(bytes)
+                    bytes
                 }.getOrNull()
             }
             // ★★★ 2026-11-17 02:15 **「没有当前预览图」的最后一环**：
@@ -711,10 +707,16 @@ internal object BeautySubMenus {
             //   ⇒ 被原样返回 ⇒ WebView（allowFileAccess=false）加载不了 ⇒ 那一行空白。
             //   现在把 `file://` 也读成字节，走同一套"裁空白 + 转 data URL"。
             url.startsWith("file://") -> runCatching {
-                java.io.File(url.removePrefix("file://")).readBytes()
+                java.io.File(url.removePrefix("file://")).inputStream().use {
+                    com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, MAX_IMAGE_BYTES)
+                }
             }.getOrNull()
             url.startsWith("data:") -> runCatching {
-                android.util.Base64.decode(url.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                val encoded = url.substringAfter("base64,")
+                if (encoded.length.toLong() > MAX_IMAGE_BYTES * 4L / 3L + 16L) return@runCatching null
+                val decoded = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+                if (decoded.size.toLong() > MAX_IMAGE_BYTES) return@runCatching null
+                decoded
             }.getOrNull()
             else -> null
         } ?: return url
@@ -1274,7 +1276,7 @@ internal object BeautySubMenus {
                 "preview_motion_" + Integer.toHexString(motionUrl.hashCode()) + ".mp4",
             )
             if (!cache.isFile || cache.length() < 4096L) {
-                val bytes = fetchBytes(motionUrl, 60_000)
+                val bytes = fetchBytes(motionUrl, 60_000, MAX_MOTION_BYTES)
                 if (bytes == null || bytes.size < 4096) {
                     MenuKit.toast(ctx, "动图下载失败（签名可能已过期），只显示首帧；重开收藏集刷新签名")
                     showStillPreview(ctx, title, still)
@@ -1468,13 +1470,7 @@ internal object BeautySubMenus {
         dlg.body.addView(iv, android.widget.FrameLayout.LayoutParams(-1, -2))
         Thread {
             val bmp = runCatching {
-                val bytes: ByteArray = if (url.startsWith("data:")) {
-                    android.util.Base64.decode(
-                        url.substringAfter(",", ""), android.util.Base64.DEFAULT,
-                    )
-                } else {
-                    java.net.URL(url).openStream().use { it.readBytes() }
-                }
+                val bytes = fetchBytes(url, 10_000, MAX_IMAGE_BYTES) ?: return@runCatching null
                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }.getOrNull()
             if (bmp != null) {
@@ -1608,7 +1604,7 @@ internal object BeautySubMenus {
             var motionOk = false
             if (anim.isNotBlank()) {
                 motionOk = runCatching {
-                    val bytes = fetchBytes(anim, 60_000) ?: return@runCatching false
+                    val bytes = fetchBytes(anim, 60_000, MAX_MOTION_BYTES) ?: return@runCatching false
                     // 少于 4KB 基本是错误页 / 空壳，别当视频写进去
                     if (bytes.size < 4096) return@runCatching false
                     motionFile.writeBytes(bytes)
@@ -1651,12 +1647,26 @@ internal object BeautySubMenus {
      *
      * @return null = 读失败（非 2xx / 网络异常 / 空 body）
      */
-    private fun fetchBytes(url: String, timeoutMs: Int = 10_000): ByteArray? = runCatching {
+    private fun fetchBytes(
+        url: String,
+        timeoutMs: Int = 10_000,
+        maxBytes: Long = MAX_IMAGE_BYTES,
+    ): ByteArray? = runCatching {
         when {
-            url.startsWith("data:") ->
-                android.util.Base64.decode(url.substringAfter(',', ""), android.util.Base64.DEFAULT)
-            url.startsWith("file://") ->
-                java.io.File(url.removePrefix("file://")).readBytes()
+            url.startsWith("data:") -> {
+                val encoded = url.substringAfter(',', "")
+                // Base64 编码长度约 4/3，先做长度预检，避免超大数据先解码再占内存。
+                if (encoded.length.toLong() > maxBytes * 4L / 3L + 16L) return null
+                val decoded = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+                if (decoded.size.toLong() > maxBytes) return null
+                decoded
+            }
+            url.startsWith("file://") -> {
+                val file = java.io.File(url.removePrefix("file://"))
+                file.inputStream().use {
+                    com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, maxBytes)
+                }
+            }
             else -> {
                 val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = timeoutMs
@@ -1667,7 +1677,9 @@ internal object BeautySubMenus {
                 }
                 try {
                     if (conn.responseCode !in 200..299) return null
-                    conn.inputStream.use { it.readBytes() }
+                    conn.inputStream.use {
+                        com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, maxBytes)
+                    }
                 } finally {
                     conn.disconnect()
                 }
@@ -1704,26 +1716,7 @@ internal object BeautySubMenus {
         }
         val target = java.io.File(dir, "space_bg.img")
         val ok = runCatching {
-            val bytes: ByteArray = when {
-                url.startsWith("data:") ->
-                    android.util.Base64.decode(url.substringAfter(',', ""), android.util.Base64.DEFAULT)
-                url.startsWith("file://") ->
-                    java.io.File(url.removePrefix("file://")).readBytes()
-                else -> {
-                    val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 10000
-                        readTimeout = 10000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
-                        setRequestProperty("Referer", "https://www.bilibili.com/")
-                    }
-                    try {
-                        if (conn.responseCode !in 200..299) throw IllegalStateException("http ${conn.responseCode}")
-                        conn.inputStream.use { it.readBytes() }
-                    } finally {
-                        conn.disconnect()
-                    }
-                }
-            }
+            val bytes = fetchBytes(url, 10_000, MAX_IMAGE_BYTES) ?: return@runCatching false
             target.writeBytes(bytes)
             target.length() > 0
         }.getOrDefault(false)
@@ -1738,7 +1731,7 @@ internal object BeautySubMenus {
                 // ★ 2026-12-07：收藏集的签名 mp4 动辄上百 MB（实测 115MB），
                 //   原来 20s 超时经常下不完 ⇒ motionOk=false ⇒ 应用后是静图。
                 //   这里给 90s，并按"文件是否真的写出"判定。
-                val bytes = fetchBytes(anim, 90_000) ?: return@runCatching false
+                val bytes = fetchBytes(anim, 90_000, MAX_MOTION_BYTES) ?: return@runCatching false
                 if (bytes.isEmpty()) return@runCatching false
                 motionFile.writeBytes(bytes)
                 motionFile.length() > 0L
@@ -1752,7 +1745,9 @@ internal object BeautySubMenus {
         var motionRecordPath = ""
         if (motionOk) {
             motionRecordPath = runCatching {
-                val bytes = motionFile.readBytes()
+                val bytes = motionFile.inputStream().use {
+                    com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, MAX_MOTION_BYTES)
+                }
                 val srcDir = java.io.File(dir, "src").apply { mkdirs() }
                 val h = java.security.MessageDigest.getInstance("SHA-1")
                     .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
@@ -1814,9 +1809,12 @@ internal object BeautySubMenus {
         // 这里给每个来源各存一份 src 文件，
         //   记录指向自己那份；应用某条记录时再把它复制成 space_bg.img。
         val recordPath = runCatching {
-            val bytes = if (url.startsWith("file://")) {
-                java.io.File(url.removePrefix("file://")).readBytes()
-            } else target.readBytes()
+            val src = if (url.startsWith("file://")) {
+                java.io.File(url.removePrefix("file://"))
+            } else target
+            val bytes = src.inputStream().use {
+                com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, MAX_IMAGE_BYTES)
+            }
             val srcDir = java.io.File(dir, "src").apply { mkdirs() }
             val name0 = java.security.MessageDigest.getInstance("SHA-1")
                 .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
@@ -1987,7 +1985,7 @@ internal object BeautySubMenus {
                         items = listOf(
                             UiNode.Buttons.Item(label = "应用") { applySkin(ctx, item) },
                             UiNode.Buttons.Item(label = "删除", danger = true) {
-                                deleteSkin(ctx, item.name)
+                                deleteSkin(ctx, item)
                             },
                         ),
                     ),
@@ -2065,11 +2063,12 @@ internal object BeautySubMenus {
     }
 
     /** 删除一条本地主题（2026-11-10：从列表里点名字后面的「删除」）。 */
-    private fun deleteSkin(ctx: Context, name: String) {
+    private fun deleteSkin(ctx: Context, item: com.bilipnp.app.feature.roam.ThemeLibrary.Item) {
+        val name = item.name
         val show = {
             confirmDelete(ctx, name) { delFiles ->
                 val ok = runCatching {
-                    com.bilipnp.app.feature.roam.ThemeLibrary.delete(name)
+                    com.bilipnp.app.feature.roam.ThemeLibrary.delete(item)
                 }.getOrDefault(false)
                 MenuKit.toast(
                     ctx,

@@ -70,6 +70,15 @@ internal object SkinLibraryStore {
 
     fun count(ctx: Context): Int = all(ctx).size
 
+    /**
+     * 备份导出专用：新库还没建时同步完成迁移，避免导出线程拿到
+     * all() 的“仅 SkinMall 预设”兜底结果，漏掉旧 SkinIndex 索引。
+     */
+    fun allForBackup(ctx: Context): List<Entry> {
+        if (file(ctx).isFile) return all(ctx)
+        return migrateNow(ctx)
+    }
+
     fun invalidate() {
         cache = null
         cacheAt = -1L
@@ -167,32 +176,39 @@ internal object SkinLibraryStore {
      * 迁移是**只增不减**的：旧库有的 id 全部保留（`verifiedAt=0`，下次拉取会核验），
      * 这样升级后列表不会突然变空。
      */
+    @Synchronized
+    private fun migrateNow(ctx: Context): List<Entry> {
+        if (file(ctx).isFile) return all(ctx)
+        val map = LinkedHashMap<Long, Entry>()
+        // 1) 旧双源：在线目录（快）
+        for (e in SkinMall.cached()) {
+            map[e.id] = Entry(e.id, e.name, source = "preset")
+        }
+        // 2) 预置索引（7.9MB，后台/备份线程解析；带 cover）
+        for (item in SkinIndex.all(ctx)) {
+            val cover = item.props.optString("image_cover")
+            val old = map[item.id]
+            map[item.id] = Entry(
+                id = item.id,
+                name = item.name.ifBlank { old?.name ?: "item_${item.id}" },
+                cover = cover,
+                source = "legacy",
+            )
+        }
+        if (map.isNotEmpty()) {
+            write(ctx, map.values.toList())
+            Logger.i(TAG, "skin_store: migrated n=${map.size}")
+        }
+        return map.values.toList()
+    }
+
     fun migrateAsync(ctx: Context) {
         if (!migrating.compareAndSet(false, true)) return
         val app = ctx.applicationContext ?: ctx
         Thread {
             try {
                 if (file(app).isFile) return@Thread
-                val map = LinkedHashMap<Long, Entry>()
-                // 1) 旧双源：在线目录（快）
-                for (e in SkinMall.cached()) {
-                    map[e.id] = Entry(e.id, e.name, source = "preset")
-                }
-                // 2) 预置索引（7.9MB，后台解析；带 cover）
-                for (item in SkinIndex.all(app)) {
-                    val cover = item.props.optString("image_cover")
-                    val old = map[item.id]
-                    map[item.id] = Entry(
-                        id = item.id,
-                        name = item.name.ifBlank { old?.name ?: "item_${item.id}" },
-                        cover = cover,
-                        source = "legacy",
-                    )
-                }
-                if (map.isNotEmpty()) {
-                    write(app, map.values.toList())
-                    Logger.i(TAG, "skin_store: migrated n=${map.size}")
-                }
+                migrateNow(app)
             } catch (e: Throwable) {
                 Logger.w(TAG, "skin_store: migrate failed ${e.javaClass.simpleName}")
             } finally {

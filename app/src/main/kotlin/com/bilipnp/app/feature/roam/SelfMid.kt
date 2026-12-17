@@ -88,7 +88,7 @@ internal object SelfMid {
                 cache = mid
                 com.bilipnp.app.core.util.Logger.i("roam", "self_mid via BiliAccounts ok")
             } else if (probe++ < 6) {
-                com.bilipnp.app.core.util.Logger.i("roam", "self_mid via BiliAccounts = " + mid)
+                com.bilipnp.app.core.util.Logger.i("roam", "self_mid via BiliAccounts len=" + mid.length)
             }
         }.onFailure {
             if (probe++ < 6) {

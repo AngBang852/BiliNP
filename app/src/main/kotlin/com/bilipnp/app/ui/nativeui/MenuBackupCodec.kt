@@ -130,10 +130,37 @@ internal object MenuBackupCodec {
             if (key !in allowed) continue
             val s = v as? String ?: continue
             if (s.isEmpty() || s.length > MAX_ACTIVE_SKIN_CHARS) continue
-            if (name == "theme" && runCatching { JSONObject(s) }.isFailure) continue
+            if (name == "theme" && !themeJsonSafe(s)) continue
             out[key] = s
         }
         return out
+    }
+
+    /** 备份里的主题 JSON 可含资源 URL，但本地文件 URL 只允许应用自己的 files/garb/ 目录。 */
+    private fun safeThemeString(s: String): Boolean {
+        val lower = s.lowercase()
+        if (lower.startsWith("file://")) {
+            val path = s.substring(7)
+            val lowerPath = path.lowercase()
+            if (path.split('/').any { it == ".." }) return false
+            if (lowerPath.contains("%2e") || lowerPath.contains("%2f") || lowerPath.contains("%5c")) return false
+            return path.contains("/files/garb/")
+        }
+        if (lower.startsWith("content:")) return false
+        if (lower.startsWith("data:") && !lower.startsWith("data:image/")) return false
+        return true
+    }
+
+    private fun themeJsonSafe(raw: String): Boolean {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        return themeValueSafe(root)
+    }
+
+    private fun themeValueSafe(v: Any?): Boolean = when (v) {
+        is String -> safeThemeString(v)
+        is JSONObject -> v.keys().asSequence().all { themeValueSafe(v.opt(it)) }
+        is JSONArray -> (0 until v.length()).all { themeValueSafe(v.opt(it)) }
+        else -> true
     }
 
     fun export(

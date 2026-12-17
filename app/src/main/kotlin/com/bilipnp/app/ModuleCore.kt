@@ -125,6 +125,10 @@ class ModuleCore(
         val entryOnlyHost = HostVersion.isEntryOnlyHostClassLoader(cl)
         if (entryOnlyHost) {
             Logger.i("lifecycle", "entry-only host detected: install home tab/search early hooks only")
+            // 9.21 入口先行的早装块同样受进程策略约束：:web 只允许 compat/entry，
+            // 不能因为这里没加 gate 就把底栏/搜索/主题/空间等主进程钩子装进 :web。
+            // proc 未知时保持旧行为（全装），避免 onModuleLoaded 未回调时误关主进程。
+            if (!procKnown || proc == ProcessPolicy.Proc.MAIN) {
             // 9.21 首页 tab 数据在 Application.onCreate 前装配完；顶部标签/游戏中心
             // 必须走 BottomBarFeature 的早期解析出口，搜索框文字同理走 installEarly。
             runCatching { com.bilipnp.app.feature.roam.BottomBarFeature.installEarly(xp, cl) }
@@ -216,6 +220,7 @@ class ModuleCore(
             //   表情入口（我的主题 → 表情）与「本地表情」页一并移除；
             //   **装扮库里的表情包筛选 / 查看 / 保存到本地保留**。
             //   备份：`_scratch/backup-20261209-emote-remove/`
+            }
         }
         val earlyAllowed: Set<String> =
             if (entryOnlyHost) emptySet()
@@ -395,12 +400,13 @@ class ModuleCore(
             )
         }
 
-        // 落盘目录：getExternalFilesDir(null) = /sdcard/Android/data/<宿主>/files/
-        // 选择理由（验收 BLOCKER-1）：内部 filesDir 在非 root 设备上 adb **读不到**，
-        // 而 getExternalFilesDir 仍属应用私有（Android 11+ 他应用不可读）且可被 adb 取证。
+        // 运行日志与崩溃日志只写宿主内部 filesDir：外部 filesDir 在 Android 10 及以下
+        // 可被持存储权限的其他应用读取，而日志里可能有用户内容。需要留档时由日志页的
+        // “保存”动作显式复制到外部目录，日常落盘不暴露。
         val dir = (ctx.getExternalFilesDir(null) ?: ctx.filesDir).let { File(it, "bilipnp") }
-        Logger.init(dir)
-        installCrashHandler(dir)
+        val logDir = File(ctx.filesDir, "bilipnp").apply { mkdirs() }
+        Logger.init(logDir)
+        installCrashHandler(logDir)
         note("log")
 
         // ★ 2026-11-09 真机取证后的顺序调整（M-6 落地）：
@@ -529,6 +535,9 @@ class ModuleCore(
                     runCatching { com.bilipnp.app.feature.notice.NoticePopupFeature.install(xp, cl) }
                         .onFailure { Logger.e("hook", "notice popup install failed", it) }
                 }
+                // 以下全部是主进程功能（我的页 / 首页过滤 / 底栏 / 动态过滤）。
+                // :web 的 allowed 只有 compat/entry，不能仅凭 FEATURE_ENTRY 就继续往下装。
+                if (proc == ProcessPolicy.Proc.MAIN) {
                 runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(xp, cl, ctx) }
                     .onFailure { Logger.e("hook", "mine_entry install failed", it) }
                 // ★ 2026-11-29 目标「先适配我的页」：入口之后先接我的页样式/净化/隐藏。
@@ -582,12 +591,14 @@ class ModuleCore(
                 // ★ 2026-12-03：杂项保留项（青少年弹窗 / 长按自由复制）也要在 9.21 entryOnly 装上。
                 runCatching { com.bilipnp.app.feature.roam.RoamFeature.installMiscOnly(xp, cl) }
                     .onFailure { Logger.e("hook", "misc install failed", it) }
+                }
                 note("entry-first")
                 val firstMs = System.currentTimeMillis() - t0
 
                 // ---- 非首帧（后台线程） ----------------------------------------------
                 // 直播 / 播放器 / 空间页 / 视频详情 / 搜索界面：只在进入对应页面时才被读到。
                 // 真机实测 entry-only 分支原来在主线程花 1473ms，这里把非首帧面移出。
+                if (proc == ProcessPolicy.Proc.MAIN) {
                 Thread(Runnable {
                     val d0 = System.currentTimeMillis()
                     if (proc == ProcessPolicy.Proc.MAIN) {
@@ -682,6 +693,7 @@ class ModuleCore(
                     //   再弹「核心锚点未命中」只会让用户以为模块坏了（真机反馈过）。
                     notifyCapabilityWarnings(ctx, entryOnly = true)
                 }, "bilipnp-deferred").start()
+                }
             }
             if (Prefs.bool(Prefs.K_MAINT_DEBUG)) {
                 toastRunInfo(ctx, code, name)

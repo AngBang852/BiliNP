@@ -7,6 +7,7 @@ import com.bilipnp.app.core.util.Logger
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipInputStream
@@ -31,6 +32,12 @@ internal object ThemeApplyFeature {
 
     /** 单个包解压总量上限（防 zip bomb 把 /data 写满）。 */
     private const val MAX_UNZIP_TOTAL_BYTES = 256L * 1024 * 1024
+
+    /** 主题包下载上限：与解压总量上限对齐，避免下载阶段先把磁盘/内存打满。 */
+    private const val MAX_DOWNLOAD_BYTES = 256L * 1024 * 1024
+
+    /** 单张装扮资源图下载上限。 */
+    private const val MAX_PROP_BYTES = 32L * 1024 * 1024
 
     /** 我们自己那份 garb JSON（宿主会覆盖磁盘上的 garb.conf，所以必须另存一份）。 */
     internal const val K_ROAM_THEME_GARB = "roam.theme_garb"
@@ -236,20 +243,40 @@ internal object ThemeApplyFeature {
     private fun garbConf(ctx: Context): File =
         File(File(ctx.filesDir, "garb/" + AccountsCompat.mid(ctx)), "garb.conf")
 
-    private fun download(url: String, out: File) {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) BiliApp/7040300")
+    private fun download(url: String, out: File, maxBytes: Long = MAX_DOWNLOAD_BYTES) {
+        var c: HttpURLConnection? = null
+        try {
+            c = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) BiliApp/7040300")
+            }
+            if (c.responseCode !in 200..299) {
+                throw IllegalStateException("皮肤包下载失败 HTTP ${c.responseCode}")
+            }
+            val declared = c.contentLengthLong
+            if (declared > maxBytes) throw IOException("下载内容超过上限")
+            var total = 0L
+            c.inputStream.use { input ->
+                out.outputStream().use { fos ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > maxBytes) throw IOException("下载内容超过上限")
+                        fos.write(buf, 0, n)
+                    }
+                }
+            }
+            if (total <= 0L) throw IOException("下载内容为空")
+        } catch (t: Throwable) {
+            runCatching { out.delete() }
+            throw t
+        } finally {
+            runCatching { c?.disconnect() }
         }
-        if (c.responseCode !in 200..299) {
-            val code = c.responseCode
-            c.disconnect()
-            throw IllegalStateException("皮肤包下载失败 HTTP $code")
-        }
-        c.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
-        c.disconnect()
     }
 
     /**
@@ -434,7 +461,7 @@ internal object ThemeApplyFeature {
                 continue
             }
             val got = runCatching {
-                download(url, out)
+                download(url, out, MAX_PROP_BYTES)
                 out.length() > 0
             }.getOrDefault(false)
             if (got) ok++ else Logger.w(TAG, "apply_from_props: download fail " + key)

@@ -45,6 +45,11 @@ object PatchEngine {
             if (coexistPackage != null) {
                 onStep(Step("共存版：改包名（manifest / dex / 资源 / 原生库）…", 22))
                 val prep = CoexistSupport.prepare(sourceApk, workDir, coexistPackage)
+                if (prep.skippedRawAssets > 0) {
+                    throw IllegalStateException(
+                        "共存版有 ${prep.skippedRawAssets} 个二进制 raw/assets 含包名，未安全改写，已中止构建",
+                    )
+                }
                 newManifest = ManifestPatcher.patchManifest(prep.manifest, coexistPackage)
                 replacements = prep.replacements
             } else {

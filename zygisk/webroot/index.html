@@ -28,6 +28,8 @@
   .row + .row { border-top: 1px solid #26292d; }
   .row .k { font-size: 15px; color: #dfe3e8; }
   .row .v { margin-left: auto; font-size: 13px; color: #9aa1aa; text-align: right; }
+  .row.clickable { cursor: pointer; }
+  .row.clickable:active { background: #22252a; }
   .btn { display: block; width: 100%; border: 0; border-radius: 16px; padding: 14px; font-size: 15px;
          font-weight: 600; margin-top: 10px; background: #2a2f36; color: #e8eaed; }
   .btn.primary { background: #2563eb; color: #fff; }
@@ -39,56 +41,86 @@
            color: #fff; padding: 9px 16px; border-radius: 12px; font-size: 13px; opacity: 0;
            transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
+  .page { display: none; }
+  .page.active { display: block; }
 </style>
 </head>
 <body>
-  <h1>哔哩NP</h1>
-  <div class="sub">Zygisk 注入模式 · 模块设置</div>
+  <div id="page-main" class="page active">
+    <h1>哔哩NP</h1>
+    <div class="sub">Zygisk 注入模式 · 模块设置</div>
 
-  <div id="banner" class="banner">
-    <div class="dot" id="dot">✓</div>
-    <div>
-      <div class="b-title" id="statusTitle">读取中…</div>
-      <div class="b-sub">模块版本 <span id="ver">-</span></div>
+    <div id="banner" class="banner">
+      <div class="dot" id="dot">✓</div>
+      <div>
+        <div class="b-title" id="statusTitle">读取中…</div>
+        <div class="b-sub">模块版本 <span id="ver">-</span></div>
+      </div>
+      <div class="chip">Zygisk</div>
     </div>
-    <div class="chip">Zygisk</div>
+
+    <h2>设备信息</h2>
+    <div class="card">
+      <div class="row"><div class="k">宿主版本</div><div class="v" id="hostVer">-</div></div>
+      <div class="row"><div class="k">模块版本</div><div class="v" id="modVer">-</div></div>
+      <div class="row"><div class="k">设备型号</div><div class="v" id="device">-</div></div>
+      <div class="row"><div class="k">安卓版本</div><div class="v" id="android">-</div></div>
+      <div class="row"><div class="k">加载环境</div><div class="v">Zygisk bilipnp-zygisk-1 · API 102</div></div>
+      <div class="row"><div class="k">系统架构</div><div class="v" id="abi">-</div></div>
+    </div>
+
+    <button class="btn primary" id="openMenu">打开模块菜单</button>
+    <button class="btn" id="refreshBtn">刷新状态</button>
+
+    <h2>关于</h2>
+    <div class="card">
+      <div class="row clickable" id="checkUpdate">
+        <div class="k">版本检查更新</div><div class="v" id="updateState">点击检查</div>
+      </div>
+      <div class="row clickable" id="openTelegram">
+        <div class="k">Telegram</div><div class="v">打开</div>
+      </div>
+      <div class="row clickable" id="openGithub">
+        <div class="k">GitHub</div><div class="v">打开</div>
+      </div>
+      <div class="row clickable" id="openSupport">
+        <div class="k">版本支持与收录站点</div><div class="v">查看</div>
+      </div>
+    </div>
   </div>
 
-  <h2>设备信息</h2>
-  <div class="card">
-    <div class="row"><div class="k">宿主版本</div><div class="v" id="hostVer">-</div></div>
-    <div class="row"><div class="k">模块版本</div><div class="v" id="modVer">-</div></div>
-    <div class="row"><div class="k">设备型号</div><div class="v" id="device">-</div></div>
-    <div class="row"><div class="k">安卓版本</div><div class="v" id="android">-</div></div>
-    <div class="row"><div class="k">加载环境</div><div class="v">Zygisk bilipnp-zygisk-1 · API 102</div></div>
-    <div class="row"><div class="k">系统架构</div><div class="v" id="abi">-</div></div>
+  <div id="page-support" class="page">
+    <div class="card">
+      <div class="row clickable" id="backMain"><div class="k">‹ 返回</div></div>
+    </div>
+    <h2>版本支持</h2>
+    <div class="card" id="versions"></div>
+    <div class="note">这里展示三种注入方式的支持目标与下载链接；完整开关请通过「打开模块菜单」进入宿主内的模块菜单调整。</div>
+
+    <h2>全版本收录站点</h2>
+    <div class="card" id="sites"></div>
   </div>
-
-  <button class="btn primary" id="openApp">打开模块 App 设置</button>
-  <button class="btn" id="installApp">安装 / 更新模块 App</button>
-  <button class="btn" id="refreshBtn">刷新状态</button>
-
-  <h2>版本支持</h2>
-  <div class="card" id="versions"></div>
-  <div class="note">在模块 App 首页的「查看支持的版本」可看到同样的三种注入方式支持目标与下载链接；这里只做入口与状态展示，完整开关仍在模块 App 内。</div>
-
-  <h2>全版本收录站点</h2>
-  <div class="card" id="sites"></div>
 
   <div class="toast" id="toast"></div>
 
 <script>
 (function () {
   var MODDIR = "/data/adb/modules/bilipnp_zygisk";
-  var APK = MODDIR + "/module.apk";
-  var PKG = "com.bilipnp.app";
+  var TELEGRAM = "https://t.me/BiliNP_APP";
+  var GITHUB = "https://github.com/AngBang852/BiliNP";
+  var UPDATE_URLS = [
+    "https://raw.githubusercontent.com/AngBang852/BiliNP/main/update/update.json",
+    "https://gitlab.com/1657914/BiliNP/-/raw/main/update/update.json",
+    "https://codeberg.org/1657914/BiliNP/raw/branch/main/update/update.json"
+  ];
   var APKMIRROR = "https://www.apkmirror.com/apk/bilibili-inc/bilibili-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9/";
   var APKMIRROR_9210 = "https://www.apkmirror.com/apk/bilibili-inc/bilibili-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9/bilibili-all-your-fav-videos-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9-%E5%BC%B9%E5%B9%95%E5%8A%A8%E7%94%BB%E7%9B%B4%E6%92%AD%E9%AB%98%E6%B8%85%E8%A7%86%E9%A2%91-9-21-0-release/";
+  var localVersionCode = 0;
 
   function $(id) { return document.getElementById(id); }
   function toast(msg) {
     var t = $("toast"); t.textContent = msg; t.classList.add("show");
-    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove("show"); }, 1800);
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove("show"); }, 2200);
   }
   function exec(cmd) {
     return new Promise(function (resolve) {
@@ -121,6 +153,12 @@
       var vv = document.createElement("div"); vv.className = "v"; vv.textContent = v; row.appendChild(vv);
     }
     parent.appendChild(row);
+  }
+  function showPage(id) {
+    var pages = document.querySelectorAll(".page");
+    for (var i = 0; i < pages.length; i++) {
+      pages[i].classList.toggle("active", pages[i].id === id);
+    }
   }
 
   function renderVersions() {
@@ -162,6 +200,7 @@
   async function refresh() {
     var info = await exec(
       "echo V=$(sed -n 's/^version=//p' " + MODDIR + "/module.prop 2>/dev/null); " +
+      "echo VC=$(sed -n 's/^versionCode=//p' " + MODDIR + "/module.prop 2>/dev/null); " +
       "echo D=$([ -f " + MODDIR + "/disable ] && echo 1 || echo 0); " +
       "echo R=$([ -f " + MODDIR + "/remove ] && echo 1 || echo 0); " +
       "echo H=$(dumpsys package tv.danmaku.bili 2>/dev/null | sed -n 's/.*versionName=//p' | head -1); " +
@@ -170,7 +209,6 @@
       "echo A=$(getprop ro.build.version.release); " +
       "echo S=$(getprop ro.build.version.sdk); " +
       "echo I=$(getprop ro.product.cpu.abi); " +
-      "echo P=$(pm path " + PKG + " 2>/dev/null | head -1); " +
       "echo T=$(head -n 1 " + STATUS + " 2>/dev/null); " +
       "echo PS=$(pid=$(pidof tv.danmaku.bili 2>/dev/null | awk '{print $1}'); [ -n \"$pid\" ] && stat -c %Y /proc/$pid 2>/dev/null || echo 0); " +
       "echo SM=$(stat -c %Y " + STATUS + " 2>/dev/null || echo 0)"
@@ -179,6 +217,7 @@
     info.stdout.split("\n").forEach(function (l) {
       var i = l.indexOf("="); if (i > 0) m[l.slice(0, i)] = l.slice(i + 1);
     });
+    localVersionCode = Number(m.VC || 0);
     var enabled = m.D !== "1" && m.R !== "1";
     var tline = (m.T || "").trim();
     var word = "", reason = "";
@@ -213,19 +252,73 @@
     $("device").textContent = ((m.M || "") + " " + (m.N || "")).trim() || "-";
     $("android").textContent = m.A ? ("Android " + m.A + " (API " + (m.S || "?") + ")") : "-";
     $("abi").textContent = m.I ? (m.I + (/64/.test(m.I) ? " · 64 位" : " · 32 位")) : "-";
-    $("installApp").textContent = m.P ? "重新安装 / 更新模块 App" : "安装模块 App";
+  }
+
+  async function fetchUpdateJson() {
+    for (var i = 0; i < UPDATE_URLS.length; i++) {
+      var url = UPDATE_URLS[i];
+      var cmd = "(curl -fsSL --max-time 8 '" + url + "' 2>/dev/null || " +
+        "wget -qO- --timeout=8 '" + url + "' 2>/dev/null || " +
+        "/data/adb/ksu/bin/busybox wget -qO- -T 8 '" + url + "' 2>/dev/null)";
+      var r = await exec(cmd);
+      if (r.errno === 0 && r.stdout) {
+        try { return JSON.parse(r.stdout); } catch (e) {}
+      }
+    }
+    return null;
   }
 
   $("refreshBtn").onclick = function () { refresh(); toast("已刷新"); };
+  $("openSupport").onclick = function () { showPage("page-support"); };
+  $("backMain").onclick = function () { showPage("page-main"); };
+  $("openTelegram").onclick = function () { openUrl(TELEGRAM); };
+  $("openGithub").onclick = function () { openUrl(GITHUB); };
 
-  $("openApp").onclick = async function () {
-    var r = await exec("am start -n " + PKG + "/.ui.LauncherAlias");
-    if (r.errno !== 0) toast("打开失败：" + (r.stderr || "未安装模块 App"));
+  $("checkUpdate").onclick = async function () {
+    var st = $("updateState");
+    st.textContent = "检查中…";
+    if (localVersionCode <= 0) await refresh();
+    var json = await fetchUpdateJson();
+    if (!json) {
+      st.textContent = "检查失败";
+      toast("检查更新失败");
+      return;
+    }
+    var remoteCode = Number(json.versionCode || 0);
+    var remoteName = String(json.versionName || remoteCode);
+    if (remoteCode > localVersionCode) {
+      st.textContent = "发现新版本 " + remoteName;
+      toast("发现新版本 " + remoteName);
+      var dl = (json.download && json.download.url) || json.home || TELEGRAM;
+      openUrl(dl);
+    } else if (remoteCode < localVersionCode) {
+      st.textContent = "本地版本更高";
+      toast("本地版本高于更新源");
+    } else {
+      st.textContent = "已是最新";
+      toast("已是最新版本");
+    }
   };
-  $("installApp").onclick = async function () {
-    toast("正在安装模块 App…");
-    var r = await exec("pm install -r " + APK);
-    toast(r.errno === 0 ? "安装完成" : ("安装失败：" + (r.stderr || r.stdout)));
+
+  $("openMenu").onclick = async function () {
+    // 用 NEW_TASK|MULTIPLE_TASK 强制新实例：宿主设置页被关闭/复用后，普通
+    // am start 可能只走 onNewIntent，不再触发 onCreatePreferences 里的换菜单逻辑。
+    var cmd = "am start --user 0 -n tv.danmaku.bili/com.bilibili.app.preferences.BiliPreferencesActivity " +
+      "-f 0x18000000 --ez com.bilipnp.app.extra.OPEN_MENU true";
+    var r = await exec(cmd);
+    var failed = r.errno !== 0 || /Exception|Permission Denial|Error:/i.test((r.stdout || "") + " " + (r.stderr || ""));
+    if (failed) {
+      // 部分系统会因后台启动限制拦截；先把宿主主界面拉到前台再试一次。
+      await exec("am start --user 0 -n tv.danmaku.bili/.MainActivityV2");
+      await new Promise(function (res) { setTimeout(res, 800); });
+      r = await exec(cmd);
+      failed = r.errno !== 0 || /Exception|Permission Denial|Error:/i.test((r.stdout || "") + " " + (r.stderr || ""));
+    }
+    if (failed) {
+      // 最终兜底：模块菜单入口不可用时，直接启动哔哩哔哩主界面。
+      await exec("am start --user 0 -n tv.danmaku.bili/.MainActivityV2");
+      toast("模块菜单不可用，已启动哔哩哔哩");
+    }
   };
 
   renderVersions();

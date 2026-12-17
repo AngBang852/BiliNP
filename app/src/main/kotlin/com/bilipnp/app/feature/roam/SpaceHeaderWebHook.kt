@@ -38,6 +38,10 @@ internal object SpaceHeaderWebHook {
 
     private const val HILO_CLIENT = "com.bilibili.common.hilowebview.client.HiloClient"
 
+    /** 空间接口文本与图片响应的上限，避免异常大包占满内存。 */
+    private const val MAX_TEXT_BYTES = 2L * 1024 * 1024
+    private const val MAX_IMAGE_BYTES = 32L * 1024 * 1024
+
     /** 拉接口用的 UA（与宿主 WebView 一致，避免风控差异）。 */
     private const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -275,7 +279,8 @@ internal object SpaceHeaderWebHook {
             ownSpace = self.isNotBlank() && mid.toString() == self
             Logger.i(
                 TAG,
-                "space_cover_web: own_space(json)=" + ownSpace + " mid=" + mid + " self=" + self,
+                "space_cover_web: own_space(json)=" + ownSpace +
+                    " midLen=" + mid.toString().length + " selfMatch=" + (mid.toString() == self),
             )
         }
     }
@@ -284,7 +289,8 @@ internal object SpaceHeaderWebHook {
     private fun updateOwnSpaceFromUrl(url: String?) {
         val u = url.orEmpty()
         if (u.contains("space", true) || u.contains("author", true) || u.contains("hilo", true)) {
-            Logger.i(TAG, "space_cover_web: load_url u=" + u.take(160))
+            val host = runCatching { java.net.URI(u).host }.getOrNull().orEmpty()
+            Logger.i(TAG, "space_cover_web: load_url host=$host len=${u.length}")
         }
         val m = Regex("""(?:space\.bilibili\.com|/space/|/author/)(\d+)""").find(u)
         val mid = m?.groupValues?.get(1)
@@ -629,7 +635,12 @@ internal object SpaceHeaderWebHook {
         return runCatching {
             try {
                 if (conn.responseCode !in 200..299) return@runCatching null
-                conn.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
+                conn.inputStream.use {
+                    String(
+                        com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, MAX_TEXT_BYTES),
+                        Charsets.UTF_8,
+                    )
+                }
             } finally {
                 conn.disconnect()
             }
@@ -649,7 +660,9 @@ internal object SpaceHeaderWebHook {
         return runCatching {
             try {
                 if (conn.responseCode !in 200..299) return@runCatching null
-                conn.inputStream.use { it.readBytes() }
+                conn.inputStream.use {
+                    com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, MAX_IMAGE_BYTES)
+                }
             } finally {
                 conn.disconnect()
             }
@@ -747,7 +760,11 @@ internal object SpaceHeaderWebHook {
             Logger.i(TAG, "space_cover_web: no local file " + name + " dir=" + (dir?.absolutePath ?: "-"))
             return null
         }
-        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        val bytes = runCatching {
+            file.inputStream().use {
+                com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, MAX_IMAGE_BYTES)
+            }
+        }.getOrNull() ?: return null
         if (bytes.isEmpty()) return null
         val mime = if (name.endsWith(".mp4")) "video/mp4" else mimeOf(bytes)
         Logger.i(TAG, "space_cover_web: serve " + name + " " + bytes.size + "B " + mime)

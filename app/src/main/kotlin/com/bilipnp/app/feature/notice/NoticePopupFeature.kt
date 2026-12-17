@@ -61,6 +61,8 @@ internal object NoticePopupFeature {
 
     @Volatile private var installed = false
     @Volatile private var shownThisProcess = false
+    /** 宿主进程只主动检查一次：onCreate 会因转屏/新实例重复触发，不能每次都绕过 6h 节流。 */
+    @Volatile private var checkedThisProcess = false
     @Volatile private var createdElapsed = 0L
     private val main = Handler(Looper.getMainLooper())
     private var hostRef: WeakReference<Activity>? = null
@@ -109,9 +111,12 @@ internal object NoticePopupFeature {
         UpdateCenter.current(app)
         UpdateCenter.addListener(listener)
         main.postDelayed({
-            // 每次 B 站冷启动检查一次（不看 6h 节流）：用户要求「打开 B 站首页有公告/更新就弹」，
-            // 去重由 prompted.update.key / announcement.read 保证，弹过的不再弹。
-            UpdateCenter.checkNow(app)
+            // 每个宿主进程只主动检查一次（不看 6h 节流）；转屏/重建 Activity 时
+            // onCreate 会再次进来，但 checkedThisProcess 已经置位，直接只做弹窗调度。
+            if (!checkedThisProcess) {
+                checkedThisProcess = true
+                UpdateCenter.checkNow(app)
+            }
             maybePopup()
         }, DELAY_MS)
     }

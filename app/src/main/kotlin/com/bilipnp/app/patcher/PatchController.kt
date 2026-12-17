@@ -28,6 +28,9 @@ object PatchController {
     const val REQ_PICK_APK = 0x7A11
     const val REQ_WRITE_STORAGE = 0x7A12
 
+    /** 选包复制的硬上限；官方 B 站 APK 约 250MB，留出后续增长空间。 */
+    private const val MAX_INPUT_APK_BYTES = 600L * 1024 * 1024
+
     data class State(
         /** 下拉菜单当前选中的适配目标（决定校验与打包参数）。 */
         val target: PatchTarget = PatchTargets.DEFAULT,
@@ -109,33 +112,38 @@ object PatchController {
         if (cur.target == target) return
         val file = cur.info?.file
         if (file == null || !file.isFile) {
-            update(cur.copy(target = target, info = null, status = "选择官方哔哩哔哩 APK"))
+            update(cur.copy(target = target, info = null, status = "选择官方哔哩哔哩 APK", outputPath = null, outputUri = null))
             return
         }
         update(
             cur.copy(
-                target = target, busy = true, progress = 0, status = "校验中…", outputPath = null,
+                target = target, busy = true, progress = 0, status = "校验中…", outputPath = null, outputUri = null,
             )
         )
         io.execute {
             try {
                 val info = ApkProbe.probe(ctx, file, target)
+                // 用 cur.copy 保留 coexist/coexistPackage；不能重建 State，
+                // 否则切换适配目标会把用户已勾选的共存版配置静默清掉。
                 update(
-                    State(
+                    cur.copy(
                         target = target,
-                        selectedName = cur.selectedName,
                         info = info,
                         busy = false,
                         status = statusFor(info),
+                        outputPath = null,
+                        outputUri = null,
                     )
                 )
             } catch (t: Throwable) {
                 update(
-                    State(
+                    cur.copy(
                         target = target,
-                        selectedName = cur.selectedName,
+                        info = null,
                         busy = false,
                         status = "校验失败：${t.javaClass.simpleName}",
+                        outputPath = null,
+                        outputUri = null,
                     )
                 )
             }
@@ -170,41 +178,54 @@ object PatchController {
     }
 
     private fun pick(ctx: Context, uri: Uri, displayName: String) {
-        val target = state.target
-        // 新选一个文件就清掉上一次的产物显示，避免误装旧包。
+        val base = state
+        val target = base.target
+        // 新选一个文件就清掉上一次的产物显示，避免误装旧包；用 base.copy
+        // 保留 coexist/coexistPackage，选包不能把共存版开关重置掉。
         update(
-            State(
-                target = target,
+            base.copy(
                 busy = true,
                 status = "读取并校验 APK…",
                 progress = 0,
                 selectedName = displayName,
+                info = null,
+                outputPath = null,
+                outputUri = null,
             )
         )
         io.execute {
+            val dir = File(ctx.cacheDir, "bilipnp-patch/input").apply { mkdirs() }
+            val dst = File(dir, "source.apk")
             try {
-                val dir = File(ctx.cacheDir, "bilipnp-patch/input").apply { mkdirs() }
-                val dst = File(dir, "source.apk")
                 ctx.contentResolver.openInputStream(uri)?.use { input ->
-                    dst.outputStream().use { input.copyTo(it) }
+                    dst.outputStream().use { out ->
+                        com.bilipnp.app.core.util.SafeIo.copyCapped(input, out, MAX_INPUT_APK_BYTES)
+                    }
                 } ?: throw IOException("无法读取选中的文件")
                 val info = ApkProbe.probe(ctx, dst, target)
                 update(
-                    State(
+                    base.copy(
                         target = target,
                         selectedName = displayName,
                         info = info,
                         busy = false,
                         status = statusFor(info),
+                        outputPath = null,
+                        outputUri = null,
                     )
                 )
             } catch (t: Throwable) {
+                // 超限/读取失败时清掉半截 source.apk，避免把 cache 留下大文件。
+                runCatching { dst.delete() }
                 update(
-                    State(
+                    base.copy(
                         target = target,
                         selectedName = displayName,
+                        info = null,
                         busy = false,
                         status = "读取失败：${t.javaClass.simpleName} ${t.message ?: ""}",
+                        outputPath = null,
+                        outputUri = null,
                     )
                 )
             }

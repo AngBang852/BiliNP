@@ -138,7 +138,10 @@ internal class ThemeDockOverlay(ctx: Context) : View(ctx) {
                 }
                 try {
                     if (conn.responseCode !in 200..299) return@runCatching null
-                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    val bytes = conn.inputStream.use {
+                        com.bilipnp.app.core.util.SafeIo.readBytesCapped(it, 16L * 1024 * 1024)
+                    }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 } finally {
                     conn.disconnect()
                 }

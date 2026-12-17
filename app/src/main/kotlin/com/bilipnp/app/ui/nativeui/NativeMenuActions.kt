@@ -64,8 +64,8 @@ internal class NativeMenuActions(private val ctx: Context) {
      * 页头「保存」：把当前日志另存一份到宿主的外部私有目录，返回可读路径。
      *
      * 为什么不写公共 `Download/`：Android 10+ 需要 MediaStore 或 SAF，而这里只是「留个副本
-     * 方便用户自己取」，写进 `getExternalFilesDir` 已足够（adb 可取，其他应用读不到，
-     * 与 [Logger] 的落盘口径一致）。
+     * 方便用户自己取」，写进 `getExternalFilesDir` 已足够。Logger 日常只写宿主内部
+     * filesDir，这里由用户显式导出到外部私有目录，便于 adb 取证。
      */
     fun saveLog(kind: String): String = runCatching {
         // 注意括号：`?:` 的优先级比 if 低，不括起来只会兜住 else 分支

@@ -6,11 +6,14 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import com.bilipnp.app.core.framework.HOST_PACKAGE
 import com.bilipnp.app.core.util.Logger
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * **模块资源通道**（2026-11-12）。
@@ -129,33 +132,69 @@ class AssetProvider : ContentProvider() {
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
+    /** 模块版本戳：缓存文件名带上它，模块 APK 更新后旧缓存自然失效。 */
+    private fun moduleStamp(ctx: Context): String {
+        val pkg = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        val code = when {
+            pkg == null -> 0L
+            Build.VERSION.SDK_INT >= 28 -> pkg.longVersionCode
+            else -> @Suppress("DEPRECATION") pkg.versionCode.toLong()
+        }
+        val updated = pkg?.lastUpdateTime?.takeIf { it > 0L } ?: runCatching {
+            File(ctx.applicationInfo.sourceDir).lastModified()
+        }.getOrDefault(0L)
+        return "${code}_$updated"
+    }
+
+    /**
+     * 原子写入缓存：先写同目录唯一临时文件，成功后再 rename。
+     * 并发 openFile 时，另一个调用要么读到完整旧文件，要么读到完整新文件，
+     * 不会看到被截断的 assets/.so。
+     */
+    private fun writeAtomic(out: File, writer: (FileOutputStream) -> Unit) {
+        out.parentFile?.mkdirs()
+        val tmp = File(out.parentFile, "${out.name}.tmp-${System.nanoTime()}")
+        try {
+            FileOutputStream(tmp).use { fos ->
+                writer(fos)
+                fos.fd.sync()
+            }
+            if (!tmp.renameTo(out)) {
+                // 目标已存在且 rename 失败时（少数文件系统）先移除再重命名。
+                // 同一缓存路径的写入由本类 @Synchronized 方法串行化，不会互相踩。
+                if (out.exists() && !out.delete()) throw IOException("delete old cache failed: ${out.name}")
+                if (!tmp.renameTo(out)) throw IOException("rename cache failed: ${out.name}")
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
     /** assets → 缓存文件（Provider 不能用管道返回流，只能给 fd）。 */
+    @Synchronized
     private fun assetToCache(ctx: Context, path: String): File {
         val safe = path.replace('/', '_')
-        val out = File(File(ctx.cacheDir, "asset-serve"), safe)
-        val assets = ctx.assets
-        val stamp = runCatching {
-            assets.open(path).use { probe ->
-                // 用流长度当版本戳：APK 更新后 assets 内容变化会被这里发现
-                probe.available().toLong()
-            }
-        }.getOrDefault(0L)
-        if (out.isFile && out.length() > 0 && stamp > 0 && out.length() == stamp) return out
-        out.parentFile?.mkdirs()
-        assets.open(path).use { input -> out.outputStream().use { input.copyTo(it) } }
+        val out = File(File(ctx.cacheDir, "asset-serve"), "${moduleStamp(ctx)}_$safe")
+        if (out.isFile && out.length() > 0) return out
+        writeAtomic(out) { fos ->
+            ctx.assets.open(path).use { input -> input.copyTo(fos) }
+        }
         return out
     }
 
     /** 从模块自己的 APK 里解出 so（模块进程里 sourceDir 一定拿得到）。 */
+    @Synchronized
     private fun libFromApk(ctx: Context, path: String): File {
         val apk = ctx.applicationInfo.sourceDir
-        val out = File(File(ctx.cacheDir, "lib-serve"), path.replace('/', '_'))
-        out.parentFile?.mkdirs()
+        val out = File(File(ctx.cacheDir, "lib-serve"), "${moduleStamp(ctx)}_${path.replace('/', '_')}")
         val entryName = path // lib/<abi>/libdexkit.so
         java.util.zip.ZipFile(apk).use { zip ->
             val entry = zip.getEntry(entryName) ?: error("absent: $entryName")
             if (entry.size > MAX_BYTES) error("too large: $entryName")
-            zip.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+            if (out.isFile && out.length() > 0 && entry.size >= 0L && out.length() == entry.size) return out
+            writeAtomic(out) { fos ->
+                zip.getInputStream(entry).use { input -> input.copyTo(fos) }
+            }
         }
         return out
     }

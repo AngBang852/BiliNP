@@ -230,12 +230,17 @@ internal object ThemeLibrary {
         return out
     }
 
-    /** 删除一条。 */
-    fun delete(name: String): Boolean {
+    /**
+     * 删除一条。按完整 Item 定位，不能按名字 removeAll：同名但 id/JSON 不同的
+     * 主题是合法共存项（save 也按 id 区分），按名字删会误删整组。
+     */
+    fun delete(item: Item): Boolean {
         val list = items().toMutableList()
-        val removed = list.removeAll { it.name == name }
-        if (removed) persist(list)
-        return removed
+        val index = list.indexOf(item)
+        if (index < 0) return false
+        list.removeAt(index)
+        persist(list)
+        return true
     }
 
     /** 应用某条：写入 `roam.theme_json` 并打开「启用自制主题」。 */

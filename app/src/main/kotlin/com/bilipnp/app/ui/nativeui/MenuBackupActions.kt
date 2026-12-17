@@ -107,7 +107,7 @@ internal object MenuBackupActions {
             val result=runCatching {
                 // 本地装扮库列表（skin-index.json）与当前应用的装扮数据（静图 / 动图 / 主题）随配置一起备份。
                 val skins = runCatching {
-                    com.bilipnp.app.feature.roam.SkinLibraryStore.all(a).map { e ->
+                    com.bilipnp.app.feature.roam.SkinLibraryStore.allForBackup(a).map { e ->
                         mapOf<String, Any>(
                             "id" to e.id, "name" to e.name, "cover" to e.cover, "parts" to e.parts,
                             "verifiedAt" to e.verifiedAt, "kind" to e.kind,
@@ -221,6 +221,9 @@ internal object MenuBackupActions {
                         }
                         check(store.write(a, merged.values.toList())) { "本地装扮库写入失败" }
                     }
+                    // 导入直接写 SharedPreferences，绕过了 Prefs.write；必须手动刷新代次，
+                    // 否则按 generation 缓存的首页过滤/挂件/主题会继续使用旧配置。
+                    Prefs.bumpGeneration()
                 }
                 catch(e:Exception){var ok=true;for(i in touched-1 downTo 0)ok=runCatching{apply(undo[i])}.getOrDefault(false)&&ok
                     if(appearance)runCatching{UiPrefs.reloadAfterBackup()};if(!ok)throw RecoveryFailure();throw e}

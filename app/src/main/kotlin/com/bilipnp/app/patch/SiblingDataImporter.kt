@@ -1,8 +1,10 @@
 package com.bilipnp.app.patch
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
+import com.bilipnp.app.core.util.SafeIo
 import java.io.File
 
 /**
@@ -16,6 +18,9 @@ object SiblingDataImporter {
     private const val TAG = "BiliNP-Patch"
     private const val SOURCE_AUTHORITY = "com.bilipnp.app.datashare"
     private const val OFFICIAL_PKG = "tv.danmaku.bili"
+
+    /** 单个索引文件的导入上限，防止伪造 provider 用超大流占满磁盘。 */
+    private const val MAX_IMPORT_BYTES = 32L * 1024 * 1024
 
     private val FILES = listOf(
         "np-skin-index.json" to true,
@@ -36,18 +41,28 @@ object SiblingDataImporter {
         for ((rel, external) in FILES) {
             val target = if (external) File(ctx.getExternalFilesDir(null), rel) else File(ctx.filesDir, rel)
             if (target.isFile && target.length() > 0L) continue
+            val tmp = File(target.path + ".tmp")
             val result = runCatching {
+                // 只接受与原补丁宿主同签名的 provider，防止 authority 被第三方抢占后
+                // 把伪造索引导入共存宿主。
+                val provider = ctx.packageManager.resolveContentProvider(SOURCE_AUTHORITY, 0)
+                    ?: throw IllegalStateException("provider unavailable")
+                val sameSigner = provider.packageName == ctx.packageName || runCatching {
+                    ctx.packageManager.checkSignatures(ctx.packageName, provider.packageName) ==
+                        PackageManager.SIGNATURE_MATCH
+                }.getOrDefault(false)
+                if (!sameSigner) throw IllegalStateException("provider signer mismatch")
                 val uri = Uri.parse("content://$SOURCE_AUTHORITY/$rel")
                 val input = cr.openInputStream(uri) ?: throw IllegalStateException("provider unavailable")
                 input.use { src ->
                     target.parentFile?.mkdirs()
-                    val tmp = File(target.path + ".tmp")
-                    tmp.outputStream().use { dst -> src.copyTo(dst) }
+                    tmp.outputStream().use { dst -> SafeIo.copyCapped(src, dst, MAX_IMPORT_BYTES) }
                     if (target.exists() && !target.delete()) throw IllegalStateException("old file")
                     if (!tmp.renameTo(target)) throw IllegalStateException("rename failed")
                 }
                 if (target.length() <= 0L) throw IllegalStateException("empty")
             }
+            if (result.isFailure) runCatching { tmp.delete() }
             if (result.isSuccess) {
                 imported++
                 Log.i(TAG, "sibling data import ok: $rel (${target.length()} B)")

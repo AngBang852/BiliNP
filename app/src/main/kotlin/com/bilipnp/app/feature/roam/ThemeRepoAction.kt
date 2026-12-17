@@ -177,8 +177,8 @@ internal object ThemeRepoAction {
             AlertDialog.Builder(host, dialogThemeOf(host))
                 .setTitle("删除主题")
                 .setItems(labels) { _, which ->
-                    val name = items[which].name
-                    onResult(if (ThemeLibrary.delete(name)) "已删除「$name」" else "删除失败")
+                    val item = items[which]
+                    onResult(if (ThemeLibrary.delete(item)) "已删除「${item.name}」" else "删除失败")
                 }
                 .setNegativeButton("取消", null)
                 .show()

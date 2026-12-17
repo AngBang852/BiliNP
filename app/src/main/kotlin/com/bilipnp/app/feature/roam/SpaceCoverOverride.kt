@@ -74,16 +74,33 @@ internal object SpaceCoverOverride {
     const val K_MOTION_ON = "roam.space_bg_motion_on"
     const val K_MOTION_FILE = "roam.space_bg_motion_file"
 
+    /**
+     * 只允许读取宿主空间目录下的本地头图/动图。
+     *
+     * 配置可能来自备份导入或广播，不能直接信任 `File(path)`：否则任意路径都会被
+     * 当作本地装扮文件读取/解码。这里 canonical 化后再做目录前缀校验，同时挡住
+     * `..` 和指向目录外的符号链接。
+     */
+    private fun safeLocalFile(path: String): File? {
+        if (path.isBlank()) return null
+        val ctx = Prefs.appContext ?: return null
+        val f = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
+        val roots = listOfNotNull(
+            ctx.getExternalFilesDir("space"),
+            ctx.getExternalFilesDir(null)?.let { File(it, "space") },
+            File(ctx.filesDir, "space"),
+        ).mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
+        if (roots.none { f.path == it.path || f.path.startsWith(it.path + File.separator) }) return null
+        if (!f.isFile || f.length() == 0L) return null
+        return f
+    }
+
     /** 本地动图文件（签名 mp4），没开或没文件返回 null。 */
     internal fun localMotionFile(): File? {
         // 总开关关掉时也不再提供动图（否则关开关后仍在播）。
         if (!switchOn()) return null
         if (!Prefs.bool(K_MOTION_ON)) return null
-        val path = Prefs.string(K_MOTION_FILE)
-        if (path.isBlank()) return null
-        val f = File(path)
-        if (!f.isFile || f.length() == 0L) return null
-        return f
+        return safeLocalFile(Prefs.string(K_MOTION_FILE))
     }
 
     /**
@@ -96,19 +113,19 @@ internal object SpaceCoverOverride {
     internal fun localFile(): File? {
         val on = switchOn()
         val path = Prefs.string(K_FILE)
-        val f = if (path.isBlank()) null else File(path)
-        val ok = on && f != null && f.isFile && f.length() > 0L
+        val f = safeLocalFile(path)
+        val ok = on && f != null
         // ★ 诊断：`/x/v2/space` 在 `:web` 进程被拦（`space json: hit`），
         //   而配置是主进程写的 —— 必须确认子进程能不能读到同一份配置。
         if (probe++ < 6 || !ok) {
             Logger.i(
                 TAG,
                 "space_cover: localFile on=" + on + " path=" + path.take(90) +
-                    " exists=" + (f?.isFile ?: false) + " len=" + (f?.length() ?: -1L) +
+                    " exists=" + (f != null) + " len=" + (f?.length() ?: -1L) +
                     " proc=" + android.app.Application.getProcessName().substringAfterLast(':'),
             )
         }
-        if (!ok) return null
+        if (!on || f == null) return null
         return f
     }
 
@@ -145,10 +162,7 @@ internal object SpaceCoverOverride {
         // 现代宿主上回退到服务端背景，至少保证页面正常显示。
         if (modernHost()) return null
         if (!Prefs.bool(K_ON)) return null
-        val path = Prefs.string(K_FILE)
-        if (path.isBlank()) return null
-        val f = File(path)
-        if (!f.isFile || f.length() == 0L) return null
+        val f = safeLocalFile(Prefs.string(K_FILE)) ?: return null
         // 9.21 的 Compose 图片加载器按扩展名判断格式；本地选择器把图存成 .img，
         // 直接喂 file://…img 会加载失败（空间背景空白）。这里生成/复用一个 .jpg 副本。
         val ext = f.extension.lowercase()

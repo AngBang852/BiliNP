@@ -138,11 +138,19 @@ object ZygiskEntry {
             // 宿主 CL 的 DexFile 是系统/宿主自己加载的，不需要也不应该被我们标记 trusted。
             // ★★ 2026-12-14 单包双模式重构：Zygisk 直接实例化 ModuleCore，**不再 new Module()**
             //   （Module 继承 XposedModule，会强制解析 libxposed 类型 —— 那正是单包双模式要断开的依赖）。
+            //
+            // 原生 loader 按包名前缀把模块注入 tv.danmaku.bili*（含共存版 tv.danmaku.bil2）。
+            // 必须在 onModuleLoaded 之前把实际宿主包名交给 ProcessPolicy；否则
+            // classify("tv.danmaku.bil2", "tv.danmaku.bili") 会落成 OTHER，整个主进程静默零 Hook。
+            val hostPkg = appInfo?.packageName?.takeIf { it.isNotBlank() }
+                ?: app?.packageName?.takeIf { it.isNotBlank() }
+                ?: HOST_PACKAGE
+            RuntimeEnv.hostPackage = hostPkg
             val core = ModuleCore(ZygiskHookBridge())
             core.onModuleLoaded(RuntimeEnv.processName)
             core.onPackageLoaded(
-                HOST_PACKAGE,
-                appInfo ?: ApplicationInfo().apply { packageName = HOST_PACKAGE },
+                hostPkg,
+                appInfo ?: ApplicationInfo().apply { packageName = hostPkg },
                 chosen,
             )
             core.onPackageReady(true)
@@ -157,7 +165,7 @@ object ZygiskEntry {
             runCatching { ArtHookBridge.startPeriodicReport() }
             // 引擎层基准：量化「每触发一次 hook 的固定成本」。
             // 只在主进程、只在调试模式跑一次，后台线程，不影响首帧。
-            if (com.bilipnp.app.core.util.DebugMode.on && RuntimeEnv.processName == HOST_PACKAGE) {
+            if (com.bilipnp.app.core.util.DebugMode.on && RuntimeEnv.processName == RuntimeEnv.hostPackage) {
                 runCatching { DispatchBench.runOnceAsync() }
             }
         }.onFailure {
