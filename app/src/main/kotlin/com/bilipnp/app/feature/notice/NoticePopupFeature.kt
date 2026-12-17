@@ -51,7 +51,7 @@ internal object NoticePopupFeature {
     private const val TAG = "update"
     private const val MAIN_ACTIVITY = "tv.danmaku.bili.MainActivityV2"
     private const val SP = "bilipnp_update"
-    private const val K_PROMPTED = "prompted.update.code"
+    private const val K_PROMPTED = "prompted.update.key"
 
     /** 首屏之后再弹：onCreate 返回后至少等这么久（检查结果本身还会再晚几秒）。 */
     private const val DELAY_MS = 1_500L
@@ -127,7 +127,7 @@ internal object NoticePopupFeature {
         val s = UpdateCenter.current(app)
         val ann = s.pendingAnnouncement
         val update = s.update?.takeIf {
-            s.hasUpdate && UpdateFeed.shouldNotice(it.versionCode, promptedCode(act))
+            s.hasUpdate && promptedKey(act) != updateKey(it)
         }
         if (ann == null && update == null) return
 
@@ -135,7 +135,7 @@ internal object NoticePopupFeature {
         // 用户点返回键关掉也算看到过了，下次启动不再追着弹。
         shownThisProcess = true
         if (ann != null) UpdateCenter.markAnnouncementRead(app, ann.id)
-        if (update != null) setPromptedCode(act, update.versionCode)
+        if (update != null) setPromptedKey(act, updateKey(update))
         showDialog(act, ann, update)
     }
 
@@ -163,10 +163,12 @@ internal object NoticePopupFeature {
         )
     }
 
-    private fun promptedCode(act: Activity): Int =
-        act.getSharedPreferences(SP, Activity.MODE_PRIVATE).getInt(K_PROMPTED, 0)
+    private fun updateKey(u: UpdateFeed.Update): String = "${u.versionCode}|${u.publishedAt}"
 
-    private fun setPromptedCode(act: Activity, code: Int) {
-        act.getSharedPreferences(SP, Activity.MODE_PRIVATE).edit().putInt(K_PROMPTED, code).apply()
+    private fun promptedKey(act: Activity): String =
+        act.getSharedPreferences(SP, Activity.MODE_PRIVATE).getString(K_PROMPTED, "").orEmpty()
+
+    private fun setPromptedKey(act: Activity, key: String) {
+        act.getSharedPreferences(SP, Activity.MODE_PRIVATE).edit().putString(K_PROMPTED, key).apply()
     }
 }

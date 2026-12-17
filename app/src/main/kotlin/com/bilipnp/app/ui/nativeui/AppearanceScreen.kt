@@ -115,10 +115,11 @@ internal class AppearanceScreen(
         val u = s.update ?: return
         if (!s.hasUpdate) return
         if (!force && dialogShownCode == u.versionCode) return
+        val key = "${u.versionCode}|${u.publishedAt}"
         val sp = ctx.getSharedPreferences("bilipnp_update", android.content.Context.MODE_PRIVATE)
-        if (!force && sp.getInt("prompted.update.code", 0) >= u.versionCode) return
+        if (!force && sp.getString("prompted.update.key", "") == key) return
         dialogShownCode = u.versionCode
-        sp.edit().putInt("prompted.update.code", u.versionCode).apply()
+        sp.edit().putString("prompted.update.key", key).apply()
         showUpdateDialog(u)
     }
 
