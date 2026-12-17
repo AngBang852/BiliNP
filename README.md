@@ -26,7 +26,7 @@
 | 方式 | 使用步骤 | 是否需要 Root |
 | --- | --- | --- |
 | LSPosed | 安装模块 APK → 在 LSPosed 中启用 → 勾选哔哩哔哩作用域 | 是（需 LSPosed） |
-| Zygisk | Root 管理器刷入 `out/bilipnp-zygisk.zip` → 重启 | 是 |
+| Zygisk | 将 `out/bilipnp-zygisk.apk` 改后缀为 `.zip`，用 KernelSU 刷入 → 重启 | 是 |
 | 免 root 打包 | 模块 App「功能」页 → 选择受支持的官方 APK → 开始打包 → 安装补丁版 | 否 |
 
 > 同一台设备**不要同时启用多种注入方式**。使用 LSPosed 时先移除模块作用域再刷 Zygisk 包；
@@ -65,8 +65,8 @@ powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
 
 | 产物 | 用法 |
 | --- | --- |
-| `out/bilipnp-zygisk.zip` | Root 管理器刷入后重启 |
-| `out/bilipnp-zygisk.apk` | 直接安装作模块 App；改名为 `.zip` 也可刷入 |
+| `out/bilipnp-zygisk.apk` | 改后缀为 `.zip`，用 KernelSU 刷入后重启 |
+| `out/bilipnp-zygisk.zip` | 已打包好的刷写包，也可用 KernelSU 直接刷入 |
 
 构建脚本保持纯 ASCII（PowerShell 5.1 按 ANSI 读取无 BOM 的 `.ps1`）。
 

@@ -4,11 +4,22 @@
   "versionName": "1.4",
   "versionCode": 11,
   "publishedAt": "2026-12-17",
-  "notes": "当前发布版本 1.4 (11)。发新版时把 versionName / versionCode 同步成 app/build.gradle.kts 里的值，并把 changes 换成这次的更新内容。",
-  "changes": [],
+  "notes": "首个正式版 1.4 (11)，适配哔哩哔哩 9.21.0（arm64-v8a）。",
+  "changes": [
+    "首个正式版，适配哔哩哔哩 9.21.0（arm64-v8a）",
+    "支持 LSPosed、Zygisk、免 root 打包三种注入方式",
+    "修复更新检查失败后旧缓存重新出现，公告/更新每进程只检查一次",
+    "更新清单缺少 SHA-256 时停止自动下载并提示",
+    "配置备份包含本地装扮库与当前应用装扮，导入增加路径与主题校验",
+    "Zygisk 模式修复 Hook 并发安装与异常模式，模块 WebUI 支持打开菜单、版本检查、Telegram/GitHub 入口与版本支持子页",
+    "修复首次打开模块菜单的窗口竞态",
+    "宿主签名校验改为 fail-closed，跨宿主数据共享增加签名校验，日志改到内部存储",
+    "修复 MediaStore pending、选包/切目标丢失共存配置等问题",
+    "重启逻辑区分免 root 打包、LSPosed、Zygisk 三种模式"
+  ],
   "download": {
-    "url": "https://t.me/BiliNP_APP",
-    "sha256": ""
+    "url": "https://github.com/AngBang852/BiliNP/releases/download/v1.4/BiliNP-1.4.apk",
+    "sha256": "00f909d15dc9118f9cfd34ce2b7dd13d801e47646aba1c3b12d33146c52c1c99"
   },
-  "home": "https://t.me/BiliNP_APP"
+  "home": "https://github.com/AngBang852/BiliNP"
 }
