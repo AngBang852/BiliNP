@@ -133,35 +133,47 @@ internal object NoticePopupFeature {
         }
         if (ann == null && update == null) return
 
-        // 先记账再弹：弹窗一旦出现，这条公告 / 这个版本就算「提示过」——
-        // 用户点返回键关掉也算看到过了，下次启动不再追着弹。
+        // 分开弹：先公告，关闭后再弹更新；两者各自的去重键独立记录。
+        // 弹窗一旦出现就算「提示过」（公告点「知道了」才记已读，按返回键关掉下次还会弹公告）。
         shownThisProcess = true
-        if (ann != null) UpdateCenter.markAnnouncementRead(app, ann.id)
-        if (update != null) setPromptedKey(act, updateKey(update))
-        showDialog(act, ann, update)
+        if (ann != null) {
+            showAnnouncementDialog(act, ann) {
+                if (update != null) showUpdateDialog(act, update)
+            }
+        } else if (update != null) {
+            showUpdateDialog(act, update)
+        }
     }
 
-    private fun showDialog(act: Activity, ann: AnnouncementFeed.Item?, update: UpdateFeed.Update?) {
+    private fun showAnnouncementDialog(act: Activity, ann: AnnouncementFeed.Item, onClosed: () -> Unit) {
+        val d = com.bilipnp.app.ui.nativeui.NoticeDialog.show(
+            act,
+            ann.title,
+            ann.content,
+            "知道了",
+            onPositive = { UpdateCenter.markAnnouncementRead(act.applicationContext, ann.id) },
+        )
+        d?.setOnDismissListener { onClosed() }
+    }
+
+    private fun showUpdateDialog(act: Activity, update: UpdateFeed.Update) {
+        if (promptedKey(act) == updateKey(update)) return
+        setPromptedKey(act, updateKey(update))
         val body = StringBuilder()
-        if (ann != null) body.append(ann.content)
-        if (update != null) {
-            if (body.isNotEmpty()) body.append("\n\n")
-            body.append("发现新版本 ").append(update.versionName)
-                .append("（当前 ").append(BuildConfig.VERSION_NAME).append("）")
-            if (update.changes.isNotEmpty()) {
-                body.append("\n")
-                update.changes.take(MAX_CHANGES_IN_DIALOG).forEach { body.append("· ").append(it).append("\n") }
-                if (update.changes.size > MAX_CHANGES_IN_DIALOG) body.append("……")
-            }
+        body.append("当前 ").append(BuildConfig.VERSION_NAME).append("（").append(BuildConfig.VERSION_CODE).append("）")
+        if (update.publishedAt.isNotEmpty()) body.append(" · ").append(update.publishedAt)
+        if (update.changes.isNotEmpty()) {
+            body.append("\n")
+            update.changes.take(MAX_CHANGES_IN_DIALOG).forEach { body.append("· ").append(it).append("\n") }
+            if (update.changes.size > MAX_CHANGES_IN_DIALOG) body.append("……")
         }
-        val title = ann?.title ?: "发现新版本 ${update?.versionName.orEmpty()}"
         com.bilipnp.app.ui.nativeui.NoticeDialog.show(
             act,
-            title,
+            "发现新版本 ${update.versionName}",
             body.toString().trim(),
-            positive = if (update != null) "前往下载" else "知道了",
-            onPositive = { if (update != null) UpdateCenter.openDownload(act) },
-            negative = if (update != null) "知道了" else null,
+            positive = "前往下载",
+            onPositive = { UpdateCenter.openDownload(act) },
+            negative = "知道了",
         )
     }
 
