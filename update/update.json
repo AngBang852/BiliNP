@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "versionName": "1.4",
+  "versionCode": 11,
+  "publishedAt": "2026-12-17",
+  "notes": "当前发布版本 1.4 (11)。发新版时把 versionName / versionCode 同步成 app/build.gradle.kts 里的值，并把 changes 换成这次的更新内容。",
+  "changes": [],
+  "download": {
+    "url": "https://t.me/BiliNP_APP",
+    "sha256": ""
+  },
+  "home": "https://t.me/BiliNP_APP"
+}

@@ -20,6 +20,8 @@ internal object OverviewScreen {
      *                    宿主内菜单传 null 时沿用原来的 `ctx.packageName` 读取。
      * @param activeOverride 独立 App 用 XposedService 的 scope 判定是否激活，宿主内用 HookRegistry。
      * @param frameworkLabel 独立 App 里 FrameworkInfo 未必有宿主内的绑定状态，允许显式覆盖。
+     * @param updateNotice 非空 = 顶部显示一条「发现新版本」提示（由 `UpdateCenter` 的缓存结论拼好传入）。
+     *                     宿主内菜单不传 —— 更新检查只在模块 App 进程里做。
      */
     fun build(
         ctx: Context,
@@ -31,6 +33,7 @@ internal object OverviewScreen {
         statusInset: Int = 0,
         sharedActions: Boolean = true,
         onSupportedVersions: (() -> Unit)? = null,
+        updateNotice: String? = null,
     ): FadeHeaderScaffold {
         val mi=UiTheme.isMiuix(ctx)
         val (scroll,column)=NativeUi.page(ctx)
@@ -53,7 +56,19 @@ internal object OverviewScreen {
         val chipText=frameworkLabel ?: if(FrameworkInfo.bound) FrameworkInfo.injectionName else "未连接"
         if(chipText.isNotBlank()) banner.addView(NativeUi.text(ctx,chipText,11f,bold=true).apply{
             background=GradientDrawable().apply{cornerRadius=dp(6).toFloat();setColor(palette.chip)};setTextColor(palette.onChip);setPadding(dp(8),dp(4),dp(8),dp(4))})
-        column.addView(banner,LinearLayout.LayoutParams(-1,-2));group("设备信息")
+        column.addView(banner,LinearLayout.LayoutParams(-1,-2));
+        // 「发现新版本」提示条：只在有缓存结论时出现，点击进设置页看更新内容与下载入口。
+        //   刻意不做成弹窗 —— 提示不该打断用户打开 App 的目的。
+        if (!updateNotice.isNullOrBlank()) {
+            val notice = NativeUi.card(ctx).apply {
+                minimumHeight = dp(54); gravity = Gravity.CENTER_VERTICAL
+                foreground = UiTheme.rowRipple(ctx)
+                setOnClickListener { navigate(Tabs.Tab.SETTING) }
+                addView(NativeUi.text(ctx, updateNotice, 14f, NativeUi.Tone.ACCENT, true))
+            }
+            column.addView(notice, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
+        }
+        group("设备信息")
         @Suppress("DEPRECATION") val host=hostVersion ?: runCatching {val p=ctx.packageManager.getPackageInfo(ctx.packageName,0);"${p.versionName} (${p.versionCode})"}.getOrDefault("未读取")
         val env = environment ?: "${SysInfoFields.frameworkVersion(FrameworkInfo.injectionName,FrameworkInfo.injectionVersion)} · API ${SysInfoFields.frameworkApi(FrameworkInfo.injectionApi)}"
         val fields=listOf("宿主版本" to host,"模块版本" to ModuleInfo.VERSION,"构建时间" to SysInfoFields.buildTime(ctx),"设备型号" to SysInfoFields.deviceModel(),

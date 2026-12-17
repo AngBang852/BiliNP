@@ -12,7 +12,10 @@ import android.widget.TextView
 import com.bilipnp.app.BuildConfig
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HOST_PACKAGE
+import com.bilipnp.app.core.update.UpdateCenter
 import com.bilipnp.app.feature.roam.SubtitleStylePolicy
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -38,6 +41,22 @@ internal class AppearanceScreen(
     private var status: TextView? = null
     private var closed = false
     private var previewing = false
+
+    /**
+     * 「更新」区块（2026-12-17）。
+     *
+     * 单独一个 holder：检查是异步的，结论回来时只重建这一块 —— 整页 `render()` 会重置滚动位置，
+     * 用户正看到「关于」时不该被拽回页首。
+     *
+     * 只在模块 App（`hosted == false`）显示：宿主进程里自动联网既多一次外发请求，
+     * 也会让 B 站的风控把模块的相关请求一并看得更清楚，代价不值。
+     */
+    private val updateHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private var lastUpdate: UpdateCenter.State? = null
+    private val updateListener: (UpdateCenter.State) -> Unit = { s ->
+        lastUpdate = s
+        if (!closed) rebuildUpdate()
+    }
 
     /** 关于卡片行：summary 非空就渲染小字；openUrl 非空整行可点（Telegram/GitHub 行不显示小字链接）。 */
     private fun linkRow(symbol: String, title: String, summary: String, openUrl: String?): View {
@@ -65,6 +84,7 @@ internal class AppearanceScreen(
     fun close() {
         if (closed) return
         closed = true
+        UpdateCenter.clearListener(updateListener)
         popup?.dismiss(); popup = null
         if (previewing) UiPrefs.save()
         status = null; column.removeAllViews(); root.removeAllViews()
@@ -130,6 +150,7 @@ internal class AppearanceScreen(
         rows.section(column, "界面", ui)
 
         renderConfig()
+        renderUpdateSection()
         // The liquid-glass values stay at their defaults. The optical trio used to be exposed here,
         // but the final design treats the dock as one fixed material instead of user-tuned sliders.
 
@@ -178,6 +199,80 @@ internal class AppearanceScreen(
             rows.section(column, "调试", debug)
         }
     }
+
+    /**
+     * 更新区块：先把 holder 挂进页面，再填内容。
+     *
+     * `hosted`（宿主内菜单）整块不显示 —— 检查逻辑在模块 App 进程里跑，
+     * 宿主内只保留「检查更新」跳转入口（见 RootMenu），不重复做一套联网与解析。
+     */
+    private fun renderUpdateSection() {
+        if (hosted) return
+        lastUpdate = lastUpdate ?: UpdateCenter.current(ctx)
+        column.addView(updateHolder, LinearLayout.LayoutParams(-1, -2))
+        rebuildUpdate()
+        UpdateCenter.setListener(updateListener)
+    }
+
+    /**
+     * 只重建「更新」这一块（检查完成/忽略版本后由 listener 触发）。
+     *
+     * 不做整页 `render()`：那会把 ScrollView 的滚动位置重置，用户正在看「关于」时会被拽回页首。
+     */
+    private fun rebuildUpdate() {
+        if (closed) return
+        updateHolder.removeAllViews()
+        val s = lastUpdate ?: UpdateCenter.current(ctx).also { lastUpdate = it }
+        val entries = mutableListOf<View>()
+        val update = s.update
+        if (s.hasUpdate && update != null) {
+            val detail = listOfNotNull(
+                update.publishedAt.takeIf { it.isNotEmpty() },
+                "当前 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            ).joinToString(" · ")
+            entries += rows.infoWithIcon("download", "新版本 ${update.versionName}", detail)
+            // 更新内容合成**一块文本**：逐条拆行在 Material 风格下会变成一串独立小卡，
+            // 一条一个背景，看着像十几项设置；整块文本才是「一段更新日志」该有的样子。
+            val body = (listOf(update.notes) + update.changes.map { "· $it" })
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+            if (body.isNotEmpty()) {
+                entries += NativeUi.text(ctx, body, 13f, NativeUi.Tone.MUTED).apply {
+                    setPadding(NativeUi.px(ctx, 4), NativeUi.px(ctx, 6), NativeUi.px(ctx, 4), NativeUi.px(ctx, 6))
+                }
+            }
+            update.download?.sha256?.takeIf { it.isNotEmpty() }?.let {
+                // 只露前 16 位：完整摘要由下载页给出，这里够「一眼认出是不是同一个包」。
+                entries += NativeUi.note(ctx, "SHA-256 ${it.take(16)}…")
+            }
+            val buttons = NativeUi.row(ctx)
+            buttons.addView(
+                NativeUi.button(ctx, "前往下载", true) { UpdateCenter.openDownload(ctx) },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            buttons.addView(
+                NativeUi.button(ctx, "忽略此版本", false) { UpdateCenter.ignore(ctx) },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = NativeUi.px(ctx, 8)
+                },
+            )
+            entries += buttons
+        }
+        val status = when (s.phase) {
+            UpdateCenter.Phase.CHECKING -> "正在检查…"
+            UpdateCenter.Phase.AVAILABLE -> "发现新版本 ${update?.versionName.orEmpty()}"
+            UpdateCenter.Phase.UPTODATE ->
+                "已是最新" + (s.checkedAt.takeIf { it > 0L }?.let { " · 上次检查 ${clock(it)}" } ?: "")
+            UpdateCenter.Phase.FAILED -> "检查失败：${s.message.ifBlank { "更新源不可达" }} · 点此重试"
+            UpdateCenter.Phase.IDLE -> "尚未检查"
+        }
+        entries += rows.command("settings:check-update", "download", "检查更新", status) {
+            if (!closed) UpdateCenter.checkNow(ctx)
+        }
+        rows.section(updateHolder, "更新", entries)
+    }
+
+    private fun clock(ms: Long): String = SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(Date(ms))
 
     @Suppress("DEPRECATION")
     private fun currentHostVersion(): String? {

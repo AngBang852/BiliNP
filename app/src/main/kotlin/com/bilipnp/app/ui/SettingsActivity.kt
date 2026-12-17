@@ -138,6 +138,9 @@ class SettingsActivity : Activity() {
         bars.apply()
         setContentView(root);active=WeakReference(this);runCatching { bindOnce() };render()
         root.requestApplyInsets()
+        // 冷启动后 3s 静默检查更新（内部 24h 节流 / 失败 6h 退避）。
+        // 只提示新版本与更新内容，不下载、不安装 —— 安装动作交给系统安装器与用户。
+        com.bilipnp.app.core.update.UpdateCenter.autoCheck(applicationContext)
     }
     /** 滑动预览页：直接按 [render] 的分支构建真实页面；构建产物存入 [previewPage] 供 render() 接管。 */
     private fun buildPreviewPage(target: Tabs.Tab): View = runCatching {
@@ -164,6 +167,7 @@ class SettingsActivity : Activity() {
                     statusInset = statusInset,
                     sharedActions = false,
                     onSupportedVersions = { openSupportedVersions() },
+                    updateNotice = com.bilipnp.app.core.update.UpdateCenter.noticeLabel(this),
                 )
             }
             Tabs.Tab.FEATURE -> buildFeaturePage()
@@ -311,6 +315,7 @@ class SettingsActivity : Activity() {
                     statusInset = statusInset,
                     sharedActions = false,
                     onSupportedVersions = { openSupportedVersions() },
+                    updateNotice = com.bilipnp.app.core.update.UpdateCenter.noticeLabel(this),
                 )
             }
             Tabs.Tab.FEATURE -> buildFeaturePage()
