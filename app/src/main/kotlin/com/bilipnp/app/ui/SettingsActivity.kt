@@ -1,6 +1,7 @@
 package com.bilipnp.app.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +32,16 @@ class SettingsActivity : Activity() {
     private lateinit var motion:NativePageMotion
     private var lastTab:Tabs.Tab?=null
     private var current=Tabs.Tab.HOME
+
+    /** 本次进程内已弹过窗的公告 id（未点「知道了」就关掉时，下次启动会再弹）。 */
+    private val shownAnnouncements = mutableSetOf<String>()
+    private val announcementListener: (com.bilipnp.app.core.update.UpdateCenter.State) -> Unit = { s ->
+        s.pendingAnnouncement?.let { item ->
+            if (shownAnnouncements.add(item.id) && !isFinishing && !isDestroyed) {
+                showAnnouncement(item)
+            }
+        }
+    }
     /** 滑动手势提交后置位：render() 用 Kind.NONE 原位接管预览页，不再重播切换动画。 */
     private var swipeSkipMotion = false
     private var statusInset = 0
@@ -138,9 +149,23 @@ class SettingsActivity : Activity() {
         bars.apply()
         setContentView(root);active=WeakReference(this);runCatching { bindOnce() };render()
         root.requestApplyInsets()
-        // 冷启动后 3s 静默检查更新（内部 24h 节流 / 失败 6h 退避）。
+        // 更新与公告同一轮检查：冷启动后 3s 静默拉取（6h 节流 / 失败 6h 退避）。
         // 只提示新版本与更新内容，不下载、不安装 —— 安装动作交给系统安装器与用户。
+        com.bilipnp.app.core.update.UpdateCenter.current(applicationContext)
+        com.bilipnp.app.core.update.UpdateCenter.addListener(announcementListener)
         com.bilipnp.app.core.update.UpdateCenter.autoCheck(applicationContext)
+    }
+
+    /** 公告弹窗：每条公告只在本次进程弹一次；点「知道了」才记已读。 */
+    private fun showAnnouncement(item: com.bilipnp.app.core.update.AnnouncementFeed.Item) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle(item.title)
+            .setMessage(item.content)
+            .setPositiveButton("知道了") { _, _ ->
+                com.bilipnp.app.core.update.UpdateCenter.markAnnouncementRead(applicationContext, item.id)
+            }
+            .show()
     }
     /** 滑动预览页：直接按 [render] 的分支构建真实页面；构建产物存入 [previewPage] 供 render() 接管。 */
     private fun buildPreviewPage(target: Tabs.Tab): View = runCatching {
@@ -168,6 +193,10 @@ class SettingsActivity : Activity() {
                     sharedActions = false,
                     onSupportedVersions = { openSupportedVersions() },
                     updateNotice = com.bilipnp.app.core.update.UpdateCenter.noticeLabel(this),
+                    announcementNotice = com.bilipnp.app.core.update.UpdateCenter.announcementLabel(this),
+                    onAnnouncement = {
+                        com.bilipnp.app.core.update.UpdateCenter.pendingAnnouncement(this)?.let { showAnnouncement(it) }
+                    },
                 )
             }
             Tabs.Tab.FEATURE -> buildFeaturePage()
@@ -316,6 +345,10 @@ class SettingsActivity : Activity() {
                     sharedActions = false,
                     onSupportedVersions = { openSupportedVersions() },
                     updateNotice = com.bilipnp.app.core.update.UpdateCenter.noticeLabel(this),
+                    announcementNotice = com.bilipnp.app.core.update.UpdateCenter.announcementLabel(this),
+                    onAnnouncement = {
+                        com.bilipnp.app.core.update.UpdateCenter.pendingAnnouncement(this)?.let { showAnnouncement(it) }
+                    },
                 )
             }
             Tabs.Tab.FEATURE -> buildFeaturePage()
@@ -364,6 +397,7 @@ class SettingsActivity : Activity() {
 
     override fun onDestroy(){
         if(active?.get()===this)active=null
+        com.bilipnp.app.core.update.UpdateCenter.removeListener(announcementListener)
         patchScreen?.close(); patchScreen = null
         if (::versionsOverlay.isInitialized) versionsOverlay.destroy()
         previewAppearance?.close(); previewAppearance=null

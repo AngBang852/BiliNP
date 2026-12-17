@@ -84,7 +84,7 @@ internal class AppearanceScreen(
     fun close() {
         if (closed) return
         closed = true
-        UpdateCenter.clearListener(updateListener)
+        UpdateCenter.removeListener(updateListener)
         popup?.dismiss(); popup = null
         if (previewing) UiPrefs.save()
         status = null; column.removeAllViews(); root.removeAllViews()
@@ -211,7 +211,9 @@ internal class AppearanceScreen(
         lastUpdate = lastUpdate ?: UpdateCenter.current(ctx)
         column.addView(updateHolder, LinearLayout.LayoutParams(-1, -2))
         rebuildUpdate()
-        UpdateCenter.setListener(updateListener)
+        // addListener 而不是 setListener：Activity 自己还挂着「新公告弹窗」监听，
+        // setListener 会把那个监听清掉。
+        UpdateCenter.addListener(updateListener)
     }
 
     /**

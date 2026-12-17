@@ -41,8 +41,18 @@ internal object UpdateSources {
         "https://codeberg.org/1657914/BiliNP/raw/branch/main/update/update.json",
     )
 
+    private val ANNOUNCEMENT_FEEDS = listOf(
+        // 与更新清单同一组三仓库（主 GitHub，备 GitLab / Codeberg），文件在 update/announcement.json。
+        "https://raw.githubusercontent.com/AngBang852/BiliNP/main/update/announcement.json",
+        "https://gitlab.com/1657914/BiliNP/-/raw/main/update/announcement.json",
+        "https://codeberg.org/1657914/BiliNP/raw/branch/main/update/announcement.json",
+    )
+
     /** 候选清单地址（副本，调用方不可改内部表）。 */
     fun feeds(): List<String> = FEEDS
+
+    /** 公告清单地址（1 主 2 备，与 [FEEDS] 同仓库同分支）。 */
+    fun announcementFeeds(): List<String> = ANNOUNCEMENT_FEEDS
 
     /** 下载页（清单里没给 `download.url` 时用它）。 */
     fun home(): String = HOME

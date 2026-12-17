@@ -10,7 +10,6 @@ import com.bilipnp.app.BuildConfig
 import com.bilipnp.app.core.util.HttpText
 import com.bilipnp.app.core.util.Logger
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 更新检查器（2026-12-17）。
@@ -26,10 +25,11 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * | 触发 | 节流 | 失败退避 |
  * | --- | --- | --- |
- * | 模块 App 冷启动（延迟 3s，后台线程） | 成功一次管 24h | 6h（不拿坏网络反复戳） |
+ * | 模块 App 冷启动（延迟 3s，后台线程） | 成功一次管 6h | 6h（不拿坏网络反复戳） |
  * | 用户点「检查更新」 | 无（永远真查） | 无（用户主动，立即重试） |
  *
  * 节流只作用于**自动**检查：否则一天开十次 App 就是十次外网请求，且没有任何新信息。
+ * 6h 而不是 24h：同一轮还要拉**公告**（`update/announcement.json`），公告比版本更讲时效。
  *
  * ## 多源取最大值
  *
@@ -51,15 +51,19 @@ internal object UpdateCenter {
     private const val K_LAST_OK = "last.ok"
     private const val K_BODY = "body"
     private const val K_IGNORED = "ignored.code"
+    private const val K_ANN_BODY = "announcement.body"
+    private const val K_ANN_READ = "announcement.read"
 
-    /** 自动检查间隔：成功一次 24h 内不再查。 */
-    private const val AUTO_INTERVAL_MS = 24L * 60 * 60 * 1000
+    /** 自动检查间隔：成功一次 6h 内不再查（公告与更新同一轮）。 */
+    private const val AUTO_INTERVAL_MS = 6L * 60 * 60 * 1000
     /** 失败退避：6h。 */
     private const val FAIL_BACKOFF_MS = 6L * 60 * 60 * 1000
     /** 冷启动后延迟多久开始查（不跟首帧抢 CPU）。 */
     private const val START_DELAY_MS = 3_000L
     /** 一次检查的总预算。 */
     private const val TOTAL_BUDGET_MS = 12_000L
+    /** 公告拉取的单独预算（更新清单可能已用掉总预算）。 */
+    private const val ANN_BUDGET_MS = 8_000L
     /** 单条清单的体积上限（正常 < 4KB，64KB 足够挡住被污染的响应）。 */
     private const val MAX_BODY = 64 * 1024
 
@@ -71,6 +75,10 @@ internal object UpdateCenter {
         val checkedAt: Long = 0L,
         val message: String = "",
         val manual: Boolean = false,
+        /** 当前有效公告（已过滤过期，按清单顺序）。 */
+        val announcements: List<AnnouncementFeed.Item> = emptyList(),
+        /** 最新一条未读公告；null = 没有要提示的公告。 */
+        val pendingAnnouncement: AnnouncementFeed.Item? = null,
     ) {
         val hasUpdate: Boolean get() = phase == Phase.AVAILABLE && update != null
     }
@@ -81,21 +89,31 @@ internal object UpdateCenter {
     @Volatile
     private var autoScheduled = false
 
-    private val listener = AtomicReference<((State) -> Unit)?>(null)
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<(State) -> Unit>()
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r ->
         Thread(r, "bilipnp-update").apply { isDaemon = true }
     }
 
-    /** 界面注册回调（主线程）；注册时立即回一次当前状态。 */
-    fun setListener(l: (State) -> Unit) {
-        listener.set(l)
-        main.post { if (listener.get() === l) l(state) }
+    /** 界面注册回调（主线程）；注册时立即回一次当前状态。可注册多个（设置页 + 启动公告弹窗）。 */
+    fun addListener(l: (State) -> Unit) {
+        // 去重：AppearanceScreen 每次 render 都会 addListener（同一个实例），
+        // 不去重会让同一次 dispatch 触发多遍 rebuildUpdate。
+        if (!listeners.contains(l)) listeners.add(l)
+        main.post { l(state) }
     }
 
-    fun clearListener(l: (State) -> Unit) {
-        listener.compareAndSet(l, null)
+    fun removeListener(l: (State) -> Unit) {
+        listeners.remove(l)
     }
+
+    /** 兼容旧调用：只保留这一个监听器（新代码请用 [addListener]）。 */
+    fun setListener(l: (State) -> Unit) {
+        listeners.clear()
+        addListener(l)
+    }
+
+    fun clearListener(l: (State) -> Unit) = removeListener(l)
 
     /** 当前状态：本进程已有结论就用内存的，否则从 SP 还原（冷启动第一次进设置页）。 */
     fun current(ctx: Context): State {
@@ -124,12 +142,36 @@ internal object UpdateCenter {
                 UpdateFeed.shouldNotice(update.versionCode, ignored) -> Phase.AVAILABLE
             else -> Phase.UPTODATE
         }
-        return State(phase, update, checkedAt, "", false)
+        val announcements = AnnouncementFeed.parse(sp.getString(K_ANN_BODY, null)).orEmpty()
+        val read = sp.getStringSet(K_ANN_READ, emptySet()).orEmpty()
+        val pending = announcements.firstOrNull { it.id !in read }
+        return State(phase, update, checkedAt, "", false, announcements, pending)
     }
 
     /** 首页提示文案；null = 不提示。 */
     fun noticeLabel(ctx: Context): String? =
         current(ctx).takeIf { it.hasUpdate }?.update?.let { "发现新版本 ${it.versionName} · 查看更新内容" }
+
+    /** 未读公告（没有则为 null）。 */
+    fun pendingAnnouncement(ctx: Context): AnnouncementFeed.Item? = current(ctx).pendingAnnouncement
+
+    /** 首页公告提示文案；null = 不提示。 */
+    fun announcementLabel(ctx: Context): String? =
+        pendingAnnouncement(ctx)?.let { "公告：${it.title} · 点击查看" }
+
+    /** 用户点「知道了」：按 id 记已读；更高优先级/新 id 的公告仍会提示。 */
+    fun markAnnouncementRead(ctx: Context, id: String) {
+        val app = ctx.applicationContext ?: ctx
+        val sp = prefs(app)
+        val read = (sp.getStringSet(K_ANN_READ, emptySet()) ?: emptySet()).toMutableSet()
+        read.add(id)
+        sp.edit().putStringSet(K_ANN_READ, read.toSet()).apply()
+        val s = state
+        val pending = s.announcements.firstOrNull { it.id !in read }
+        state = s.copy(pendingAnnouncement = pending)
+        dispatch()
+        Logger.i(TAG, "announcement read id=$id")
+    }
 
     /** 冷启动自动检查（模块 App 调用；宿主内菜单不要调）。 */
     fun autoCheck(ctx: Context) {
@@ -194,7 +236,7 @@ internal object UpdateCenter {
     private fun launch(ctx: Context, manual: Boolean) {
         synchronized(this) {
             if (state.phase == Phase.CHECKING) return
-            state = State(Phase.CHECKING, state.update, state.checkedAt, "正在检查更新", manual)
+            state = state.copy(phase = Phase.CHECKING, message = "正在检查更新", manual = manual)
         }
         dispatch()
         io.execute {
@@ -235,11 +277,44 @@ internal object UpdateCenter {
                     break
                 }
             }
-            finish(ctx, manual, best, bestBody, reason)
+            // 公告与更新同一轮拉：独立预算（更新源全挂时不能把公告也拖死）。
+            val annBody = fetchAnnouncements()
+            finish(ctx, manual, best, bestBody, reason, annBody)
         }
     }
 
-    private fun finish(ctx: Context, manual: Boolean, update: UpdateFeed.Update?, body: String, reason: String) {
+    /** 公告取第一个成功解析的源（三仓库同步推送，内容一致；不比较新旧）。 */
+    private fun fetchAnnouncements(): String? {
+        val started = SystemClock.elapsedRealtime()
+        for (url in UpdateSources.announcementFeeds()) {
+            if (SystemClock.elapsedRealtime() - started > ANN_BUDGET_MS) break
+            val body = runCatching {
+                HttpText.getText(
+                    url,
+                    headers = mapOf("Cache-Control" to "no-cache"),
+                    connectTimeoutMs = 3_500,
+                    readTimeoutMs = 5_000,
+                    maxBytes = MAX_BODY,
+                )
+            }.getOrNull()
+            if (body.isNullOrBlank()) continue
+            if (AnnouncementFeed.parse(body) == null) {
+                Logger.w(TAG, "announcement rejected url=${hostOf(url)}")
+                continue
+            }
+            return body
+        }
+        return null
+    }
+
+    private fun finish(
+        ctx: Context,
+        manual: Boolean,
+        update: UpdateFeed.Update?,
+        body: String,
+        reason: String,
+        annBody: String?,
+    ) {
         val sp = prefs(ctx)
         val now = System.currentTimeMillis()
         val local = BuildConfig.VERSION_CODE
@@ -252,6 +327,11 @@ internal object UpdateCenter {
             available -> Phase.AVAILABLE
             else -> Phase.UPTODATE
         }
+        val announcements = AnnouncementFeed.parse(
+            annBody ?: sp.getString(K_ANN_BODY, null),
+        ).orEmpty()
+        val read = sp.getStringSet(K_ANN_READ, emptySet()).orEmpty()
+        val pending = announcements.firstOrNull { it.id !in read }
         val next = State(
             phase = phase,
             update = update,
@@ -263,18 +343,21 @@ internal object UpdateCenter {
                 else -> ""
             },
             manual = manual,
+            announcements = announcements,
+            pendingAnnouncement = pending,
         )
         state = next
         val edit = sp.edit().putLong(K_CHECKED_AT, now).putBoolean(K_LAST_OK, update != null)
         if (update != null && body.isNotEmpty()) edit.putString(K_BODY, body)
+        if (annBody != null) edit.putString(K_ANN_BODY, annBody)
         edit.apply()
-        Logger.i(TAG, "checked manual=$manual phase=$phase remote=${update?.versionCode ?: -1} local=$local")
+        Logger.i(TAG, "checked manual=$manual phase=$phase remote=${update?.versionCode ?: -1} local=$local ann=${announcements.size}")
         dispatch()
     }
 
     private fun dispatch() {
         val s = state
-        main.post { listener.get()?.invoke(s) }
+        main.post { for (l in listeners) l(s) }
     }
 
     private fun prefs(ctx: Context) =

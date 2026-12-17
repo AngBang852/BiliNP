@@ -34,6 +34,8 @@ internal object OverviewScreen {
         sharedActions: Boolean = true,
         onSupportedVersions: (() -> Unit)? = null,
         updateNotice: String? = null,
+        announcementNotice: String? = null,
+        onAnnouncement: (() -> Unit)? = null,
     ): FadeHeaderScaffold {
         val mi=UiTheme.isMiuix(ctx)
         val (scroll,column)=NativeUi.page(ctx)
@@ -57,6 +59,16 @@ internal object OverviewScreen {
         if(chipText.isNotBlank()) banner.addView(NativeUi.text(ctx,chipText,11f,bold=true).apply{
             background=GradientDrawable().apply{cornerRadius=dp(6).toFloat();setColor(palette.chip)};setTextColor(palette.onChip);setPadding(dp(8),dp(4),dp(8),dp(4))})
         column.addView(banner,LinearLayout.LayoutParams(-1,-2));
+        // 未读公告提示条：点击弹公告全文（没有回调时退回设置页）。
+        if (!announcementNotice.isNullOrBlank()) {
+            val notice = NativeUi.card(ctx).apply {
+                minimumHeight = dp(54); gravity = Gravity.CENTER_VERTICAL
+                foreground = UiTheme.rowRipple(ctx)
+                setOnClickListener { onAnnouncement?.invoke() ?: navigate(Tabs.Tab.SETTING) }
+                addView(NativeUi.text(ctx, announcementNotice, 14f, NativeUi.Tone.ACCENT, true))
+            }
+            column.addView(notice, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
+        }
         // 「发现新版本」提示条：只在有缓存结论时出现，点击进设置页看更新内容与下载入口。
         //   刻意不做成弹窗 —— 提示不该打断用户打开 App 的目的。
         if (!updateNotice.isNullOrBlank()) {
