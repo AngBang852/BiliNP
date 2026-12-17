@@ -34,26 +34,19 @@ class SettingsActivity : Activity() {
 
     /** 本次进程内已弹过窗的公告 id（未点「知道了」就关掉时，下次启动会再弹）。 */
     private val shownAnnouncements = mutableSetOf<String>()
-    private val announcementListener: (com.bilipnp.app.core.update.UpdateCenter.State) -> Unit = { s ->
-        s.pendingAnnouncement?.let { item ->
-            if (shownAnnouncements.add(item.id) && !isFinishing && !isDestroyed) {
-                showAnnouncement(item)
-            }
-        }
-    }
-
     /** 手动点版本行检查：下一次「有新版本」结果强制弹窗（同一版本也可再弹）。 */
     private var forceNextUpdateDialog = false
-    private val updatePromptListener: (com.bilipnp.app.core.update.UpdateCenter.State) -> Unit = { s ->
-        val u = s.update
-        if (s.hasUpdate && u != null) {
-            val key = "${u.versionCode}|${u.publishedAt}"
-            val sp = getSharedPreferences("bilipnp_update", MODE_PRIVATE)
-            val prompted = sp.getString("prompted.update.key", "").orEmpty()
-            if (forceNextUpdateDialog || prompted != key) {
-                forceNextUpdateDialog = false
-                sp.edit().putString("prompted.update.key", key).apply()
-                showUpdateDialog(u)
+    private var announcementDialogShowing = false
+    private var updateDialogShowing = false
+
+    /** 统一弹窗调度：先公告，公告弹窗关闭后才弹更新 —— 两个弹窗不叠加显示。 */
+    private val noticeListener: (com.bilipnp.app.core.update.UpdateCenter.State) -> Unit = { s ->
+        if (!isFinishing && !isDestroyed) {
+            val item = s.pendingAnnouncement
+            if (item != null && shownAnnouncements.add(item.id)) {
+                showAnnouncement(item) { maybeShowUpdateDialog() }
+            } else if (!announcementDialogShowing) {
+                maybeShowUpdateDialog()
             }
         }
     }
@@ -63,16 +56,32 @@ class SettingsActivity : Activity() {
         com.bilipnp.app.core.update.UpdateCenter.checkNow(applicationContext)
     }
 
+    /** 更新弹窗（模块风格）：公告弹窗关闭后才弹；按 prompted.update.key 去重，手动检查强制弹。 */
+    private fun maybeShowUpdateDialog() {
+        if (isFinishing || isDestroyed || announcementDialogShowing || updateDialogShowing) return
+        val s = com.bilipnp.app.core.update.UpdateCenter.current(applicationContext)
+        val u = s.update ?: return
+        if (!s.hasUpdate) return
+        val key = "${u.versionCode}|${u.publishedAt}"
+        val sp = getSharedPreferences("bilipnp_update", MODE_PRIVATE)
+        val prompted = sp.getString("prompted.update.key", "").orEmpty()
+        if (!forceNextUpdateDialog && prompted == key) return
+        forceNextUpdateDialog = false
+        sp.edit().putString("prompted.update.key", key).apply()
+        showUpdateDialog(u)
+    }
+
     /** 更新弹窗（模块风格）：不依赖设置页是否打开，冷启动自动检查到新版也弹。 */
     private fun showUpdateDialog(u: com.bilipnp.app.core.update.UpdateFeed.Update) {
-        if (isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed || updateDialogShowing) return
+        updateDialogShowing = true
         val body = StringBuilder()
         body.append("当前 ${com.bilipnp.app.BuildConfig.VERSION_NAME} (${com.bilipnp.app.BuildConfig.VERSION_CODE})")
         if (u.publishedAt.isNotEmpty()) body.append(" · ").append(u.publishedAt)
         if (u.notes.isNotEmpty()) body.append("\n").append(u.notes)
         u.changes.take(8).forEach { body.append("\n· ").append(it) }
         if (u.changes.size > 8) body.append("\n……")
-        com.bilipnp.app.ui.nativeui.NoticeDialog.show(
+        val d = com.bilipnp.app.ui.nativeui.NoticeDialog.show(
             this,
             "发现新版本 ${u.versionName}",
             body.toString().trim(),
@@ -81,6 +90,8 @@ class SettingsActivity : Activity() {
             negative = "忽略此版本",
             onNegative = { com.bilipnp.app.core.update.UpdateCenter.ignore(applicationContext) },
         )
+        d?.setOnDismissListener { updateDialogShowing = false }
+        if (d == null) updateDialogShowing = false
     }
     /** 滑动手势提交后置位：render() 用 Kind.NONE 原位接管预览页，不再重播切换动画。 */
     private var swipeSkipMotion = false
@@ -192,15 +203,18 @@ class SettingsActivity : Activity() {
         // 更新与公告同一轮检查：冷启动后 3s 静默拉取（6h 节流 / 失败 6h 退避）。
         // 只提示新版本与更新内容，不下载、不安装 —— 安装动作交给系统安装器与用户。
         com.bilipnp.app.core.update.UpdateCenter.current(applicationContext)
-        com.bilipnp.app.core.update.UpdateCenter.addListener(announcementListener)
-        com.bilipnp.app.core.update.UpdateCenter.addListener(updatePromptListener)
+        com.bilipnp.app.core.update.UpdateCenter.addListener(noticeListener)
         com.bilipnp.app.core.update.UpdateCenter.autoCheck(applicationContext)
     }
 
-    /** 公告弹窗：每条公告只在本次进程弹一次；点「知道了」才记已读。 */
-    private fun showAnnouncement(item: com.bilipnp.app.core.update.AnnouncementFeed.Item) {
-        if (isFinishing || isDestroyed) return
-        com.bilipnp.app.ui.nativeui.NoticeDialog.show(
+    /** 公告弹窗：每条公告只在本次进程弹一次；点「知道了」才记已读；关闭后回调 onClosed。 */
+    private fun showAnnouncement(
+        item: com.bilipnp.app.core.update.AnnouncementFeed.Item,
+        onClosed: (() -> Unit)? = null,
+    ) {
+        if (isFinishing || isDestroyed || announcementDialogShowing) return
+        announcementDialogShowing = true
+        val d = com.bilipnp.app.ui.nativeui.NoticeDialog.show(
             this,
             item.title,
             item.content,
@@ -209,6 +223,11 @@ class SettingsActivity : Activity() {
                 com.bilipnp.app.core.update.UpdateCenter.markAnnouncementRead(applicationContext, item.id)
             },
         )
+        d?.setOnDismissListener {
+            announcementDialogShowing = false
+            onClosed?.invoke()
+        }
+        if (d == null) announcementDialogShowing = false
     }
     /** 滑动预览页：直接按 [render] 的分支构建真实页面；构建产物存入 [previewPage] 供 render() 接管。 */
     private fun buildPreviewPage(target: Tabs.Tab): View = runCatching {
@@ -440,8 +459,7 @@ class SettingsActivity : Activity() {
 
     override fun onDestroy(){
         if(active?.get()===this)active=null
-        com.bilipnp.app.core.update.UpdateCenter.removeListener(announcementListener)
-        com.bilipnp.app.core.update.UpdateCenter.removeListener(updatePromptListener)
+        com.bilipnp.app.core.update.UpdateCenter.removeListener(noticeListener)
         patchScreen?.close(); patchScreen = null
         if (::versionsOverlay.isInitialized) versionsOverlay.destroy()
         previewAppearance?.close(); previewAppearance=null
