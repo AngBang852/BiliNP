@@ -474,7 +474,7 @@ object HostSettingsEntry {
             prefCls.getConstructor(Context::class.java).newInstance(ctx)
         }.getOrNull() ?: return
         runCatching { prefCls.getMethod("setKey", String::class.java).invoke(pref, "bilinp_entry") }
-        runCatching { prefCls.getMethod("setTitle", CharSequence::class.java).invoke(pref, "哔哩NP") }
+        runCatching { prefCls.getMethod("setTitle", CharSequence::class.java).invoke(pref, com.bilipnp.app.core.update.UpdateBadge.entryTitle(ctx, "哔哩NP")) }
         runCatching { prefCls.getMethod("setOrder", Integer.TYPE).invoke(pref, -1000) }
         runCatching {
             val res = appContext.resources

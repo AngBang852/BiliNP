@@ -117,6 +117,14 @@ internal object MineEntryFeature {
     internal const val MORE_SERVICES_TITLE = "更多服务"
 
     /**
+     * 入口标题：有版本更新时带「（有新版本）」后缀（2026-12-17）。
+     *
+     * 只读 `UpdateCenter` 的宿主进程结论，不联网；`isOurs` 靠 uri/id 判定，不依赖 title。
+     */
+    private fun entryTitle(): String =
+        com.bilipnp.app.core.update.UpdateBadge.entryTitle(appContext, ENTRY_TITLE)
+
+    /**
      * 图标墨迹占图标槽位的比例。
      *
      * 真机实测（2026-10-21，截屏后按像素量）：宿主「更多服务」列表里的图标槽约 82px，
@@ -526,7 +534,7 @@ internal object MineEntryFeature {
             runCatching { item.javaClass.getField("type").set(item, t) }
         }
         set(item, "id", ENTRY_ID)
-        set(item, "title", ENTRY_TITLE)
+        set(item, "title", entryTitle())
         set(item, "uri", ENTRY_URI)
         set(item, "visible", 1)
         set(item, "localShow", true)
@@ -629,7 +637,7 @@ internal object MineEntryFeature {
     /** 用同组第一条做模板克隆，再覆盖 title/uri/id/icon。 */
     private fun buildV2Entry(proto: Any?): Any? {
         val p = proto ?: return null
-        val item = cloneV2Item(p, ENTRY_TITLE, ENTRY_ID, ENTRY_URI) ?: return null
+        val item = cloneV2Item(p, entryTitle(), ENTRY_ID, ENTRY_URI) ?: return null
         // ★ Kotlin data class 的字段都是 private final，`getField` 只能拿 public → 必须强开声明字段。
         setForce(item, "icon", appContext?.let { entryIconFileUrl(it) } ?: "")
         setForce(item, "visible", 1)
@@ -690,7 +698,7 @@ internal object MineEntryFeature {
             val target = items.firstOrNull {
                 (readField(it, "title") as? String) == "联系客服"
             } ?: continue
-            set(target, "title", ENTRY_TITLE)
+            set(target, "title", entryTitle())
             set(target, "uri", ENTRY_URI)
             set(target, "id", ENTRY_ID)
             Logger.i("roam", "mine_entry v2 rewritten 联系客服 -> $ENTRY_TITLE")
@@ -737,7 +745,7 @@ internal object MineEntryFeature {
                 continue
             }
             val proto = items.lastOrNull() ?: continue
-            val cloned = cloneV2Item(proto, ENTRY_TITLE, ENTRY_ID, ENTRY_URI)
+            val cloned = cloneV2Item(proto, entryTitle(), ENTRY_ID, ENTRY_URI)
             if (cloned == null) {
                 Logger.w("roam", "mine_entry v2: clone failed proto=" + proto.javaClass.name)
                 continue
@@ -1153,7 +1161,7 @@ internal object MineEntryFeature {
             runCatching { item.javaClass.getField("type").set(item, siblingType) }
         }
         set(item, "id", ENTRY_ID)
-        set(item, "title", ENTRY_TITLE)
+        set(item, "title", entryTitle())
         set(item, "uri", ENTRY_URI)
         set(item, "visible", 1)
         set(item, "localShow", true)
@@ -1272,7 +1280,7 @@ internal object MineEntryFeature {
             runCatching { item.javaClass.getField("type").set(item, t) }
         }
         set(item, "id", ENTRY_ID)
-        set(item, "title", ENTRY_TITLE)
+        set(item, "title", entryTitle())
         set(item, "uri", ENTRY_URI)
         set(item, "visible", 1)
         set(item, "localShow", true)
