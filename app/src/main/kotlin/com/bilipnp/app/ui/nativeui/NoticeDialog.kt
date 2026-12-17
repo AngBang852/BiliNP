@@ -55,7 +55,7 @@ internal object NoticeDialog {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(act, 20), dp(act, 18), dp(act, 20), dp(act, 14))
             background = GradientDrawable().apply {
-                cornerRadius = dp(act, UiTheme.groupRadius(act)).toFloat()
+                cornerRadius = UiTheme.dp(act, UiTheme.groupRadius(act))
                 setColor(UiTheme.container(act))
                 if (!miuix) setStroke(dp(act, 1).coerceAtLeast(1), UiTheme.withAlpha(UiTheme.textDim(act), 0x33))
             }
