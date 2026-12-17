@@ -2,6 +2,7 @@ package com.bilipnp.app.ui.nativeui
 
 import com.bilipnp.app.core.config.ConfigBackup
 import com.bilipnp.app.core.config.Prefs
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -14,14 +15,25 @@ import java.util.zip.ZipInputStream
 
 /** Portable configuration, not a dump of the host's private storage. No files/URIs/identities in this model. */
 internal object MenuBackupCodec {
-    const val MAX_BYTES = 1024 * 1024
+    const val MAX_BYTES = 8 * 1024 * 1024
     private const val MAX_KEYS = 4096
+    private const val MAX_SKINS = 10000
+    private const val MAX_ACTIVE_SKIN_CHARS = 256 * 1024
     private const val NAV = "navigation"
     private val appearanceTypes = AppearanceValues().toMap()
     val navigationDefaults = mapOf("ui_style" to "material", "page_motion" to "aosp", "dock_mode" to "glass")
     private val navValues = mapOf("ui_style" to setOf("material","miuix"), "page_motion" to setOf("aosp","miuix"),
         "dock_mode" to setOf("glass","docked","hidden","blur","plain"))
-    data class Data(val features: Map<String,Any>, val appearance: Map<String,Any>, val navigation: Map<String,Any>, val skipped: Int)
+    data class Data(
+        val features: Map<String,Any>,
+        val appearance: Map<String,Any>,
+        val navigation: Map<String,Any>,
+        val skipped: Int,
+        /** 本地装扮库列表（skin-index.json 的条目；2026-12-17 起进备份）。 */
+        val skins: List<Map<String,Any>> = emptyList(),
+        /** 当前应用的装扮数据：按 静图 / 动图 / 主题主数据 分区（2026-12-17 起进备份）。 */
+        val activeSkin: Map<String, Map<String, String>> = emptyMap(),
+    )
     data class Export(val bytes: ByteArray, val included: Int, val skipped: Int)
     private val intRanges = mapOf(Prefs.K_SPONSOR_MIN_SECONDS to 0..3600, Prefs.K_ROAM_DANMAKU_WEIGHT to 0..10)
     private val cats = setOf("sponsor","selfpromo","interaction","intro","outro","preview","filler","padding","music_offtopic","jumpscare","poi_highlight","exclusive_access")
@@ -85,14 +97,79 @@ internal object MenuBackupCodec {
             else -> null
         }
     }
-    fun export(values:Map<String,*>, appearance:Map<String,*>, nav:Map<String,*>, now:Long, module:String):Export {
-        fun clean(input:Map<String,*>,select:(String,Any?)->Any?):Map<String,Any> = input.mapNotNull { (k,v)->select(k,v)?.let{k to it} }.toMap()
-        val f=clean(values,::featureValue);val a=clean(appearance,::appearanceValue)
-        val n=clean(nav){ k,v->(v as? String)?.takeIf { it in navValues[k].orEmpty() } }
-        val obj=JSONObject(ConfigBackup.export(f,now,module,a).json)
-        if(n.isNotEmpty())obj.put(NAV,JSONObject(n)) // additive: older schema 2 readers ignore this section
-        val bytes=obj.toString(2).toByteArray(Charsets.UTF_8);require(bytes.size<=MAX_BYTES){"配置文件过大"}
-        return Export(bytes,f.size+a.size+n.size,values.size+appearance.size+nav.size-f.size-a.size-n.size)
+    private val ACTIVE_SKIN_KEYS = mapOf(
+        // 静图 / 动图 分开记：空间头图静图与动图各一个文件路径键，不能混在一个桶里。
+        "static" to setOf("roam.space_bg_local_file"),
+        "motion" to setOf("roam.space_bg_motion_file"),
+        "theme" to setOf("roam.theme_garb", "roam.theme_json"),
+    )
+
+    /** 本地装扮库条目：只收 skin-index.json 的固定字段，丢弃其它一切。 */
+    private fun normalizeSkin(m: Map<String, Any?>): Map<String, Any>? {
+        val id = (m["id"] as? Number)?.toLong() ?: return null
+        if (id <= 0L) return null
+        val name = (m["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 200 } ?: return null
+        val cover = (m["cover"] as? String)?.takeIf { it.length <= 512 } ?: ""
+        val parts = (m["parts"] as? String)?.takeIf { it.length <= 200 } ?: ""
+        val verifiedAt = (m["verifiedAt"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        val kind = (m["kind"] as? String)?.takeIf { it.length <= 16 } ?: ""
+        val pkg = (m["pkg"] as? Number)?.toInt()?.coerceIn(0, 1) ?: 0
+        val source = (m["source"] as? String)?.takeIf { it.length <= 16 } ?: "catalog"
+        return linkedMapOf(
+            "id" to id, "name" to name, "cover" to cover, "parts" to parts,
+            "verifiedAt" to verifiedAt, "kind" to kind, "pkg" to pkg, "source" to source,
+        )
+    }
+
+    private fun activeSkinPart(name: String, raw: Map<*, *>?): Map<String, String> {
+        if (raw == null) return emptyMap()
+        val allowed = ACTIVE_SKIN_KEYS[name] ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in raw) {
+            val key = k as? String ?: continue
+            if (key !in allowed) continue
+            val s = v as? String ?: continue
+            if (s.isEmpty() || s.length > MAX_ACTIVE_SKIN_CHARS) continue
+            if (name == "theme" && runCatching { JSONObject(s) }.isFailure) continue
+            out[key] = s
+        }
+        return out
+    }
+
+    fun export(
+        values: Map<String, *>,
+        appearance: Map<String, *>,
+        nav: Map<String, *>,
+        now: Long,
+        module: String,
+        skins: List<Map<String, *>> = emptyList(),
+        activeSkin: Map<String, Map<String, String>> = emptyMap(),
+    ): Export {
+        fun clean(input: Map<String, *>, select: (String, Any?) -> Any?): Map<String, Any> =
+            input.mapNotNull { (k, v) -> select(k, v)?.let { k to it } }.toMap()
+        val f = clean(values, ::featureValue)
+        val a = clean(appearance, ::appearanceValue)
+        val n = clean(nav) { k, v -> (v as? String)?.takeIf { it in navValues[k].orEmpty() } }
+        val sk = skins.mapNotNull { m ->
+            @Suppress("UNCHECKED_CAST")
+            normalizeSkin(m as Map<String, Any?>)
+        }
+        val ac = ACTIVE_SKIN_KEYS.keys.mapNotNull { part ->
+            val cleaned = activeSkinPart(part, activeSkin[part] as Map<*, *>?)
+            if (cleaned.isNotEmpty()) part to cleaned else null
+        }.toMap()
+        val obj = JSONObject(ConfigBackup.export(f, now, module, a).json)
+        if (n.isNotEmpty()) obj.put(NAV, JSONObject(n))
+        if (sk.isNotEmpty()) obj.put("skins", JSONArray(sk.map { JSONObject(it) }))
+        if (ac.isNotEmpty()) obj.put("activeSkin", JSONObject().apply {
+            for ((part, m) in ac) put(part, JSONObject(m))
+        })
+        val bytes = obj.toString(2).toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_BYTES) { "配置文件过大" }
+        val included = f.size + a.size + n.size + sk.size + ac.values.sumOf { it.size }
+        val skipped = values.size + appearance.size + nav.size + skins.size +
+            activeSkin.values.sumOf { it.size } - included
+        return Export(bytes, included, skipped)
     }
     fun decode(json:String):Data {
         require(json.length<=MAX_BYTES && json.toByteArray(Charsets.UTF_8).size<=MAX_BYTES){"配置文件过大"}
@@ -115,7 +192,40 @@ internal object MenuBackupCodec {
         for(k in a.keys){ if(k!="schema" && k!="font")normalized[k]?.let {knownAppearance[k]=it} }
         if(legacyFont && "font.percent" !in knownAppearance)knownAppearance["font.percent"]=normalized.getValue("font.percent")
         for((k,v) in rawN)if(v is String && v in navValues[k].orEmpty())n[k]=v else skipped++
-        return Data(f,knownAppearance,n,skipped)
+        // 本地装扮库列表（可选分区；旧备份没有这一节 → 空列表，保持兼容）
+        val skins = ArrayList<Map<String, Any>>()
+        root["skins"]?.let { rawS ->
+            require(rawS is List<*>) { "本地装扮分区格式错误" }
+            for (item in rawS) {
+                val m = item as? Map<*, *>
+                @Suppress("UNCHECKED_CAST")
+                val norm = if (m != null) normalizeSkin(m as Map<String, Any?>) else null
+                if (norm != null) skins.add(norm) else skipped++
+            }
+            require(skins.size <= MAX_SKINS) { "本地装扮条目过多" }
+        }
+        // 当前应用的装扮数据（静图 / 动图 / 主题主数据）
+        val active = LinkedHashMap<String, Map<String, String>>()
+        root["activeSkin"]?.let { rawA ->
+            require(rawA is Map<*, *>) { "当前装扮分区格式错误" }
+            for (part in ACTIVE_SKIN_KEYS.keys) {
+                val sub = rawA[part] as? Map<*, *> ?: continue
+                val allowed = ACTIVE_SKIN_KEYS.getValue(part)
+                val cleaned = LinkedHashMap<String, String>()
+                for ((k, v) in sub) {
+                    val key = k as? String
+                    if (key == null || key !in allowed) { skipped++; continue }
+                    val s = v as? String
+                    if (s == null || s.isEmpty() || s.length > MAX_ACTIVE_SKIN_CHARS ||
+                        (part == "theme" && runCatching { JSONObject(s) }.isFailure)) {
+                        skipped++; continue
+                    }
+                    cleaned[key] = s
+                }
+                if (cleaned.isNotEmpty()) active[part] = cleaned
+            }
+        }
+        return Data(f,knownAppearance,n,skipped,skins,active)
     }
     /** Old ConfigBundle.export always writes config.json FIRST. Do not traverse, copy or extract assets. */
     fun read(input:InputStream):Data {
@@ -150,10 +260,10 @@ private class FlatBackupJson(private val s:String){
     private fun take(c:Char):Boolean {ws();if(p<s.length && s[p]==c){p++;return true};return false}
     fun root():Map<String,Any?>{ws();val v=value(0);ws();valid(p==s.length && v is Map<*,*>);@Suppress("UNCHECKED_CAST") return v as Map<String,Any?>}
     private fun value(depth:Int):Any?{
-        ws();valid(++tokens<=24000 && depth<=12 && p<s.length)
+        ws();valid(++tokens<=400000 && depth<=12 && p<s.length)
         return when(s[p]){
             '{' -> {p++;val m=linkedMapOf<String,Any?>();if(!take('}')){do { ws();valid(p<s.length && s[p]=='"');val k=string();valid(k.length<=128&&!m.containsKey(k));valid(take(':'));m[k]=value(depth+1);valid(m.size<=4096) }while(take(','));valid(take('}'))};m}
-            '[' -> {p++;val list=ArrayList<Any?>();if(!take(']')){do{list+=value(depth+1);valid(list.size<=4096)}while(take(','));valid(take(']'))};list}
+            '[' -> {p++;val list=ArrayList<Any?>();if(!take(']')){do{list+=value(depth+1);valid(list.size<=12000)}while(take(','));valid(take(']'))};list}
             '"' -> string();'t' -> literal("true",true);'f' -> literal("false",false);'n' -> literal("null",null)
             '-', in '0'..'9' -> number();else -> {valid(false);null}
         }
@@ -161,7 +271,7 @@ private class FlatBackupJson(private val s:String){
     private fun literal(word:String,v:Any?):Any?{valid(s.startsWith(word,p));p+=word.length;return v}
     private fun string():String{
         valid(s[p++]=='"');val out=StringBuilder();while(p<s.length){val c=s[p++];when(c){'"'->return out.toString();'\\'->{valid(p<s.length);when(val e=s[p++]){
-            '"','\\','/'->out.append(e);'b'->out.append('\b');'f'->out.append('\u000C');'n'->out.append('\n');'r'->out.append('\r');'t'->out.append('\t');'u'->{valid(p+4<=s.length);var n=0;repeat(4){val h=s[p++];valid(h in '0'..'9'||h in 'a'..'f'||h in 'A'..'F');n=(n shl 4)+h.digitToInt(16)};out.append(n.toChar())};else->valid(false)}};else->{valid(c>=' ');out.append(c)}};valid(out.length<=262144)};valid(false);return ""
+            '"','\\','/'->out.append(e);'b'->out.append('\b');'f'->out.append('\u000C');'n'->out.append('\n');'r'->out.append('\r');'t'->out.append('\t');'u'->{valid(p+4<=s.length);var n=0;repeat(4){val h=s[p++];valid(h in '0'..'9'||h in 'a'..'f'||h in 'A'..'F');n=(n shl 4)+h.digitToInt(16)};out.append(n.toChar())};else->valid(false)}};else->{valid(c>=' ');out.append(c)}};valid(out.length<=1048576)};valid(false);return ""
     }
     private fun number():Any{
         val start=p;if(s[p]=='-')p++;valid(p<s.length)

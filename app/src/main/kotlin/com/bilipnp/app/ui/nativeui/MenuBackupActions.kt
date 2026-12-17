@@ -105,11 +105,32 @@ internal object MenuBackupActions {
         io.execute {
             if(!live(s,a))return@execute
             val result=runCatching {
+                // 本地装扮库列表（skin-index.json）与当前应用的装扮数据（静图 / 动图 / 主题）随配置一起备份。
+                val skins = runCatching {
+                    com.bilipnp.app.feature.roam.SkinLibraryStore.all(a).map { e ->
+                        mapOf<String, Any>(
+                            "id" to e.id, "name" to e.name, "cover" to e.cover, "parts" to e.parts,
+                            "verifiedAt" to e.verifiedAt, "kind" to e.kind,
+                            "pkg" to (if (e.hasPkg) 1 else 0), "source" to e.source,
+                        )
+                    }
+                }.getOrDefault(emptyList())
+                val activeSkin = LinkedHashMap<String, Map<String, String>>()
+                fun putActive(part: String, key: String, value: String) {
+                    if (value.isEmpty()) return
+                    val m = LinkedHashMap(activeSkin[part].orEmpty())
+                    m[key] = value
+                    activeSkin[part] = m
+                }
+                putActive("static", "roam.space_bg_local_file", Prefs.string("roam.space_bg_local_file"))
+                putActive("motion", "roam.space_bg_motion_file", Prefs.string("roam.space_bg_motion_file"))
+                putActive("theme", "roam.theme_garb", Prefs.string("roam.theme_garb"))
+                putActive("theme", "roam.theme_json", Prefs.string(Prefs.K_ROAM_THEME_JSON))
                 val exported=MenuBackupCodec.export(Prefs.checkedBackupStore().all,
                     synchronized(UiPrefs){UiPrefs.checkedBackupStore(a);UiPrefs.values.toMap()},
                     a.getSharedPreferences(STYLE_FILE,Activity.MODE_PRIVATE).all.let { stored ->
                         MenuBackupCodec.navigationDefaults + stored.filterKeys { it in MenuBackupCodec.navigationDefaults }
-                    },System.currentTimeMillis(),ModuleInfo.VERSION)
+                    },System.currentTimeMillis(),ModuleInfo.VERSION, skins = skins, activeSkin = activeSkin)
                 // ACTION_CREATE_DOCUMENT creates a new document. Do not replace a non-empty document even
                 // if a provider unexpectedly returns one; this code never writes to any other location.
                 val size=readSize(a.contentResolver,uri)
@@ -131,9 +152,10 @@ internal object MenuBackupActions {
     }.getOrNull()
     private fun isEmptyDocument(cr:ContentResolver,u:Uri):Boolean = runCatching { cr.openInputStream(u)?.use{it.read()==-1}==true }.getOrDefault(false)
     private fun preview(a:Activity,s:Session,data:MenuBackupCodec.Data){
-        val counts=listOf(data.features.size,data.appearance.size,data.navigation.size)
+        val activeCount=data.activeSkin.values.sumOf { it.size }
+        val counts=listOf(data.features.size,data.appearance.size,data.navigation.size,data.skins.size,activeCount)
         if(counts.sum()==0){end(s);toast(a,"这份文件没有可导入的设置；未作更改。");return}
-        val names=listOf("功能设置","界面外观","导航样式");val slots=counts.indices.filter{counts[it]>0}
+        val names=listOf("功能设置","界面外观","导航样式","本地装扮库","当前应用装扮");val slots=counts.indices.filter{counts[it]>0}
         val selected=BooleanArray(slots.size){true};val labels=slots.map { "${names[it]}（${counts[it]} 项）" }.toTypedArray()
         val title="导入预览 · ${counts.sum()} 项";val builder=AlertDialog.Builder(UiTheme.controlContext(a)).setTitle(title)
             .setMultiChoiceItems(labels,selected){dialog,index,yes-> selected[index]=yes;(dialog as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled=selected.any{it} }
@@ -141,18 +163,18 @@ internal object MenuBackupActions {
         val d=builder.create();s.dialog=d;d.show()
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if(!live(s,a)||selected.none{it})return@setOnClickListener
-            val enabled=BooleanArray(3);slots.forEachIndexed { i,slot->enabled[slot]=selected[i] }
+            val enabled=BooleanArray(5);slots.forEachIndexed { i,slot->enabled[slot]=selected[i] }
             val summary=enabled.indices.filter{enabled[it]}.joinToString("、"){"${names[it]} ${counts[it]} 项"}
             val confirm=AlertDialog.Builder(UiTheme.controlContext(a)).setTitle("确认导入配置？")
                 .setMessage("$summary。仅覆盖文件中包含且已勾选的设置；未选择的现有设置不变。已跳过 ${data.skipped} 项。不会还原账号、文件、素材或系统设置。")
-                .setNegativeButton("取消"){_,_->end(s)}.setPositiveButton("确认导入"){_,_->if(live(s,a))commit(a,s,data,enabled[0],enabled[1],enabled[2])}
+                .setNegativeButton("取消"){_,_->end(s)}.setPositiveButton("确认导入"){_,_->if(live(s,a))commit(a,s,data,enabled[0],enabled[1],enabled[2],enabled[3],enabled[4])}
                 .setOnCancelListener {end(s)}.create()
             d.dismiss();s.dialog=confirm
             try{confirm.show()}catch(_:Exception){end(s);toast(a,"确认未完成，设置未更改。")}
         }
     }
     private data class Write(val store:SharedPreferences,val patch:Map<String,Any?>)
-    private fun commit(a:Activity,s:Session,data:MenuBackupCodec.Data?,features:Boolean,appearance:Boolean,nav:Boolean){
+    private fun commit(a:Activity,s:Session,data:MenuBackupCodec.Data?,features:Boolean,appearance:Boolean,nav:Boolean,skins:Boolean=false,activeSkin:Boolean=false){
         // All input parsing/validation/selection is complete. Commit synchronously on one worker;
         // SharedPreferences.commit, unlike the old applyBatch, reports actual write failures.
         io.execute {
@@ -170,9 +192,36 @@ internal object MenuBackupActions {
                     if(patch.isNotEmpty())writes+=Write(store,patch)}
                 if(nav){val store=a.getSharedPreferences(STYLE_FILE,Activity.MODE_PRIVATE);val patch=data?.navigation ?: store.all.keys.filter{it in MenuBackupCodec.navigationDefaults}.associateWith { null }
                     if(patch.isNotEmpty())writes+=Write(store,patch)}
+                // 当前应用装扮（静图 / 动图 / 主题主数据）与本地装扮库列表（2026-12-17）
+                if(activeSkin && data!=null && data.activeSkin.isNotEmpty()){
+                    val store=Prefs.checkedBackupStore()
+                    val patch=LinkedHashMap<String,Any?>()
+                    for((_,m) in data.activeSkin) for((k,v) in m) patch[k]=v
+                    if(patch.isNotEmpty())writes+=Write(store,patch)
+                }
                 val undo=writes.map { w->val old=w.store.all;Write(w.store,w.patch.keys.associateWith { old[it] }) }
                 var touched=0
-                try { for(w in writes){ check(live(s,a));touched++;check(apply(w)) };if(appearance)UiPrefs.reloadAfterBackup() }
+                try { for(w in writes){ check(live(s,a));touched++;check(apply(w)) };if(appearance)UiPrefs.reloadAfterBackup()
+                    if(skins && data!=null && data.skins.isNotEmpty()){
+                        val store=com.bilipnp.app.feature.roam.SkinLibraryStore
+                        val merged=LinkedHashMap<Long,com.bilipnp.app.feature.roam.SkinLibraryStore.Entry>()
+                        for(e in store.all(a)) merged[e.id]=e
+                        for(m in data.skins){
+                            val id=(m["id"] as? Number)?.toLong() ?: continue
+                            merged[id]=com.bilipnp.app.feature.roam.SkinLibraryStore.Entry(
+                                id=id,
+                                name=(m["name"] as? String)?.ifBlank { "item_$id" } ?: "item_$id",
+                                cover=(m["cover"] as? String).orEmpty(),
+                                parts=(m["parts"] as? String).orEmpty(),
+                                verifiedAt=(m["verifiedAt"] as? Number)?.toLong() ?: 0L,
+                                kind=(m["kind"] as? String).orEmpty(),
+                                hasPkg=(m["pkg"] as? Number)?.toInt()==1,
+                                source=(m["source"] as? String)?.ifBlank { "catalog" } ?: "catalog",
+                            )
+                        }
+                        check(store.write(a, merged.values.toList())) { "本地装扮库写入失败" }
+                    }
+                }
                 catch(e:Exception){var ok=true;for(i in touched-1 downTo 0)ok=runCatching{apply(undo[i])}.getOrDefault(false)&&ok
                     if(appearance)runCatching{UiPrefs.reloadAfterBackup()};if(!ok)throw RecoveryFailure();throw e}
             } }

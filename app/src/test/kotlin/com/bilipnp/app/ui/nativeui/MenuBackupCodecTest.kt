@@ -59,4 +59,30 @@ class MenuBackupCodecTest {
         val parsed=MenuBackupCodec.read(zip(listOf("config.json" to bytes(sample),"files/demo" to bytes("ignored"))).inputStream());assertEquals(mapOf("master" to true),parsed.features)
         for(name in listOf("files/demo","../config.json","config.json/","nested/config.json")){rejected{MenuBackupCodec.read(zip(listOf(name to bytes(sample))).inputStream())}}
     }
+    @Test fun localSkinsAndActiveSkinRoundTrip(){
+        val skins=listOf(mapOf<String,Any>("id" to 1140L,"name" to "阴阳师","cover" to "https://x/cover.jpg","parts" to "card,skin","verifiedAt" to 1796423695526L,"kind" to "suit","pkg" to 1,"source" to "catalog"))
+        val active=mapOf(
+            "static" to mapOf("roam.space_bg_local_file" to "/storage/space_static.png"),
+            "motion" to mapOf("roam.space_bg_motion_file" to "/storage/space_motion.mp4"),
+            "theme" to mapOf("roam.theme_garb" to """{"name":"t"}""","roam.theme_json" to """{"user_equip":{}}"""),
+        )
+        val dumped=MenuBackupCodec.export(emptyMap<String,Any>(),emptyMap<String,Any>(),emptyMap<String,Any>(),1L,"test",skins=skins,activeSkin=active)
+        val decoded=MenuBackupCodec.read(dumped.bytes.inputStream())
+        assertEquals(1,decoded.skins.size)
+        assertEquals("阴阳师",decoded.skins[0]["name"])
+        assertEquals(active["static"],decoded.activeSkin["static"])
+        assertEquals(active["motion"],decoded.activeSkin["motion"])
+        assertEquals(active["theme"],decoded.activeSkin["theme"])
+        assertEquals(0,decoded.skipped)
+        assertEquals(5,dumped.included)
+    }
+    @Test fun invalidSkinEntriesAndActiveKeysAreSkipped(){
+        val bad="""{"format":"bilipnp-config","schema":2,"values":{},"skins":[{"id":0,"name":"x"},{"id":5,"name":"ok","pkg":1,"cover":"c","parts":"p","verifiedAt":1,"kind":"suit","source":"catalog"}],"activeSkin":{"static":{"roam.space_bg_local_file":"/a.png","evil":"x"},"motion":{"roam.space_bg_motion_file":5},"theme":{"roam.theme_garb":"not json"}}}"""
+        val d=MenuBackupCodec.decode(bad)
+        assertEquals(1,d.skins.size)
+        assertEquals(mapOf("roam.space_bg_local_file" to "/a.png"),d.activeSkin["static"])
+        assertTrue(d.activeSkin["motion"]==null)
+        assertTrue(d.activeSkin["theme"]==null)
+        assertTrue(d.skipped>=4)
+    }
 }
