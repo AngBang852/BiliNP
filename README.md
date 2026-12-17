@@ -8,17 +8,18 @@
 | --- | --- |
 | 宿主包名 | `tv.danmaku.bili` |
 | 模块包名 | `com.bilipnp.app` |
-| 模块版本 | 随发布变化，以安装包与模块 App「设置 → 关于」显示的版本为准（源码里见 `ModuleInfo.VERSION` 与 `app/build.gradle.kts` 的 `versionCode`） |
+| 模块版本 | 1.4（`11`） |
 | 框架 | libxposed Modern API 102 |
 | SDK | minSdk 27 / targetSdk 35 / compileSdk 36 |
 | 许可 | MIT |
 
 ## 适配版本
 
-宿主适配版本随宿主更新而变，这里不写死：
+| 版本 | versionCode | 架构 |
+| --- | --- | --- |
+| 9.21.0 | 9210300 | arm64-v8a |
 
-- 模块 App 首页的「版本支持」页列出当前构建适配的全部宿主版本（versionCode、架构）；
-- 「功能」页的适配目标下拉同步列出，选中即可用于免 root 打包。
+适配新的宿主版本时更新此表（模块 App 首页「版本支持」页列出当前构建实际支持的版本）。
 
 ## 三种注入方式
 
