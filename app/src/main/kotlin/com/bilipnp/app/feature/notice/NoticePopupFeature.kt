@@ -109,7 +109,9 @@ internal object NoticePopupFeature {
         UpdateCenter.current(app)
         UpdateCenter.addListener(listener)
         main.postDelayed({
-            UpdateCenter.autoCheck(app)
+            // 每次 B 站冷启动检查一次（不看 6h 节流）：用户要求「打开 B 站首页有公告/更新就弹」，
+            // 去重由 prompted.update.key / announcement.read 保证，弹过的不再弹。
+            UpdateCenter.checkNow(app)
             maybePopup()
         }, DELAY_MS)
     }

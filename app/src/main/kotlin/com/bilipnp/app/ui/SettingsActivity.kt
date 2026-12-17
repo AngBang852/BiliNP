@@ -41,6 +41,47 @@ class SettingsActivity : Activity() {
             }
         }
     }
+
+    /** 手动点版本行检查：下一次「有新版本」结果强制弹窗（同一版本也可再弹）。 */
+    private var forceNextUpdateDialog = false
+    private val updatePromptListener: (com.bilipnp.app.core.update.UpdateCenter.State) -> Unit = { s ->
+        val u = s.update
+        if (s.hasUpdate && u != null) {
+            val key = "${u.versionCode}|${u.publishedAt}"
+            val sp = getSharedPreferences("bilipnp_update", MODE_PRIVATE)
+            val prompted = sp.getString("prompted.update.key", "").orEmpty()
+            if (forceNextUpdateDialog || prompted != key) {
+                forceNextUpdateDialog = false
+                sp.edit().putString("prompted.update.key", key).apply()
+                showUpdateDialog(u)
+            }
+        }
+    }
+
+    private fun requestManualUpdateCheck() {
+        forceNextUpdateDialog = true
+        com.bilipnp.app.core.update.UpdateCenter.checkNow(applicationContext)
+    }
+
+    /** 更新弹窗（模块风格）：不依赖设置页是否打开，冷启动自动检查到新版也弹。 */
+    private fun showUpdateDialog(u: com.bilipnp.app.core.update.UpdateFeed.Update) {
+        if (isFinishing || isDestroyed) return
+        val body = StringBuilder()
+        body.append("当前 ${com.bilipnp.app.BuildConfig.VERSION_NAME} (${com.bilipnp.app.BuildConfig.VERSION_CODE})")
+        if (u.publishedAt.isNotEmpty()) body.append(" · ").append(u.publishedAt)
+        if (u.notes.isNotEmpty()) body.append("\n").append(u.notes)
+        u.changes.take(8).forEach { body.append("\n· ").append(it) }
+        if (u.changes.size > 8) body.append("\n……")
+        com.bilipnp.app.ui.nativeui.NoticeDialog.show(
+            this,
+            "发现新版本 ${u.versionName}",
+            body.toString().trim(),
+            "下载并安装",
+            onPositive = { com.bilipnp.app.core.update.UpdateInstaller.start(applicationContext) },
+            negative = "忽略此版本",
+            onNegative = { com.bilipnp.app.core.update.UpdateCenter.ignore(applicationContext) },
+        )
+    }
     /** 滑动手势提交后置位：render() 用 Kind.NONE 原位接管预览页，不再重播切换动画。 */
     private var swipeSkipMotion = false
     private var statusInset = 0
@@ -152,6 +193,7 @@ class SettingsActivity : Activity() {
         // 只提示新版本与更新内容，不下载、不安装 —— 安装动作交给系统安装器与用户。
         com.bilipnp.app.core.update.UpdateCenter.current(applicationContext)
         com.bilipnp.app.core.update.UpdateCenter.addListener(announcementListener)
+        com.bilipnp.app.core.update.UpdateCenter.addListener(updatePromptListener)
         com.bilipnp.app.core.update.UpdateCenter.autoCheck(applicationContext)
     }
 
@@ -173,7 +215,7 @@ class SettingsActivity : Activity() {
         when (target) {
             Tabs.Tab.SETTING -> {
                 appearance?.close()
-                AppearanceScreen(this, ::updateAppearance, statusInset = statusInset, sharedActions = false)
+                AppearanceScreen(this, ::updateAppearance, statusInset = statusInset, sharedActions = false, onCheckUpdate = ::requestManualUpdateCheck)
                     .also { previewAppearance = it }.build()
             }
             Tabs.Tab.HOME -> {
@@ -324,7 +366,7 @@ class SettingsActivity : Activity() {
                     reused.build() // build() 只是 render()+return root，幂等；补一次保证内容就绪
                 } else {
                     appearance?.close()
-                    AppearanceScreen(this, ::updateAppearance, statusInset = statusInset, sharedActions = false)
+                    AppearanceScreen(this, ::updateAppearance, statusInset = statusInset, sharedActions = false, onCheckUpdate = ::requestManualUpdateCheck)
                         .also { appearance = it }.build()
                 }
             }
@@ -399,6 +441,7 @@ class SettingsActivity : Activity() {
     override fun onDestroy(){
         if(active?.get()===this)active=null
         com.bilipnp.app.core.update.UpdateCenter.removeListener(announcementListener)
+        com.bilipnp.app.core.update.UpdateCenter.removeListener(updatePromptListener)
         patchScreen?.close(); patchScreen = null
         if (::versionsOverlay.isInitialized) versionsOverlay.destroy()
         previewAppearance?.close(); previewAppearance=null

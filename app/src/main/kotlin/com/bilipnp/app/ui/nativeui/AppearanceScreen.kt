@@ -29,6 +29,8 @@ internal class AppearanceScreen(
     private val onClearConfig: (() -> Unit)? = null,
     statusInset: Int = 0,
     private val sharedActions: Boolean = true,
+    /** 手动点版本行检查更新（模块 App 由 SettingsActivity 传入：检查完成后强制弹窗）。 */
+    private val onCheckUpdate: (() -> Unit)? = null,
 ) {
     private val page = NativeUi.page(ctx, UiTheme.DOCK_HEIGHT + 40)
     val scroll: ScrollView = page.first
@@ -50,14 +52,11 @@ internal class AppearanceScreen(
     private var lastUpdate: UpdateCenter.State? = null
     private var awaitingManual = false
     private var lastVersionLine: String? = null
-    private var dialogShownCode = -1
     private val updateListener: (UpdateCenter.State) -> Unit = { s ->
         lastUpdate = s
         if (!closed) {
-            var manualDone = false
             if (awaitingManual && s.phase != UpdateCenter.Phase.CHECKING) {
                 awaitingManual = false
-                manualDone = true
                 val msg = when (s.phase) {
                     UpdateCenter.Phase.AVAILABLE -> "发现新版本 ${s.update?.versionName.orEmpty()}"
                     UpdateCenter.Phase.UPTODATE -> "已是最新"
@@ -68,8 +67,6 @@ internal class AppearanceScreen(
                     android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
-            // 弹窗先于重绘：重绘里 addListener 的立即回调会因已记录 prompted 而跳过。
-            maybeShowUpdateDialog(s, force = manualDone)
             val line = versionLineText(s)
             if (line != lastVersionLine) {
                 lastVersionLine = line
@@ -103,43 +100,6 @@ internal class AppearanceScreen(
                 else -> {}
             }
         }
-    }
-
-    /**
-     * 有新版时弹窗（新版本号 + 更新内容）。
-     *
-     * @param force true = 用户刚手动点「检查更新」查到的，强制弹（同一版本也可再弹）；
-     *              false = 自动检查/界面重建，按 `prompted.update.code` 去重（同一版本只弹一次）。
-     */
-    private fun maybeShowUpdateDialog(s: UpdateCenter.State, force: Boolean) {
-        val u = s.update ?: return
-        if (!s.hasUpdate) return
-        if (!force && dialogShownCode == u.versionCode) return
-        val key = "${u.versionCode}|${u.publishedAt}"
-        val sp = ctx.getSharedPreferences("bilipnp_update", android.content.Context.MODE_PRIVATE)
-        if (!force && sp.getString("prompted.update.key", "") == key) return
-        dialogShownCode = u.versionCode
-        sp.edit().putString("prompted.update.key", key).apply()
-        showUpdateDialog(u)
-    }
-
-    private fun showUpdateDialog(u: com.bilipnp.app.core.update.UpdateFeed.Update) {
-        if (closed) return
-        val body = StringBuilder()
-        body.append("当前 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-        if (u.publishedAt.isNotEmpty()) body.append(" · ").append(u.publishedAt)
-        if (u.notes.isNotEmpty()) body.append("\n").append(u.notes)
-        u.changes.take(8).forEach { body.append("\n· ").append(it) }
-        if (u.changes.size > 8) body.append("\n……")
-        NoticeDialog.show(
-            ctx,
-            "发现新版本 ${u.versionName}",
-            body.toString().trim(),
-            if (hosted) "前往下载" else "下载并安装",
-            onPositive = { if (hosted) UpdateCenter.openDownload(ctx) else UpdateInstaller.start(ctx) },
-            negative = "忽略此版本",
-            onNegative = { UpdateCenter.ignore(ctx) },
-        )
     }
 
     /** 关于卡片行：summary 非空就渲染小字；openUrl 非空整行可点（Telegram/GitHub 行不显示小字链接）。 */
@@ -256,7 +216,7 @@ internal class AppearanceScreen(
         ) {
             if (!closed) {
                 awaitingManual = true
-                UpdateCenter.checkNow(ctx)
+                if (onCheckUpdate != null) onCheckUpdate() else UpdateCenter.checkNow(ctx)
             }
         }
         about += linkRow("telegram", "Telegram", "https://t.me/BiliNP_APP", "https://t.me/BiliNP_APP")
