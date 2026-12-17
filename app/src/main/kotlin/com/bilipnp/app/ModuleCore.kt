@@ -524,6 +524,11 @@ class ModuleCore(
                 // 这些在首帧或首屏数据里就会被读到。
                 runCatching { HostSettingsEntry.install(xp, cl, ctx) }
                     .onFailure { Logger.e("hook", "entry install failed", it) }
+                // 2026-12-17：宿主内公告 / 版本更新弹窗（打开 B 站时检查一次，每条只弹一次）。
+                if (proc == ProcessPolicy.Proc.MAIN) {
+                    runCatching { com.bilipnp.app.feature.notice.NoticePopupFeature.install(xp, cl) }
+                        .onFailure { Logger.e("hook", "notice popup install failed", it) }
+                }
                 runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(xp, cl, ctx) }
                     .onFailure { Logger.e("hook", "mine_entry install failed", it) }
                 // ★ 2026-11-29 目标「先适配我的页」：入口之后先接我的页样式/净化/隐藏。
@@ -723,6 +728,11 @@ class ModuleCore(
             val t0 = System.currentTimeMillis()
             runCatching { HostSettingsEntry.install(xp, cl, ctx) }
                 .onFailure { Logger.e("hook", "entry install failed", it) }
+            // 2026-12-17：宿主内公告 / 版本更新弹窗（打开 B 站时检查一次，每条只弹一次）。
+            if (proc == ProcessPolicy.Proc.MAIN) {
+                runCatching { com.bilipnp.app.feature.notice.NoticePopupFeature.install(xp, cl) }
+                    .onFailure { Logger.e("hook", "notice popup install failed", it) }
+            }
             Logger.i("hook", "install done: entry in ${System.currentTimeMillis() - t0}ms (main thread)")
         }
         note("entry")
