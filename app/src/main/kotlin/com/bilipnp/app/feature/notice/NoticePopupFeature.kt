@@ -1,7 +1,6 @@
 package com.bilipnp.app.feature.notice
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,7 +11,6 @@ import com.bilipnp.app.core.update.AnnouncementFeed
 import com.bilipnp.app.core.update.UpdateCenter
 import com.bilipnp.app.core.update.UpdateFeed
 import com.bilipnp.app.core.util.Logger
-import com.bilipnp.app.core.util.dialogThemeOf
 import java.lang.ref.WeakReference
 
 /**
@@ -154,17 +152,15 @@ internal object NoticePopupFeature {
                 if (update.changes.size > MAX_CHANGES_IN_DIALOG) body.append("……")
             }
         }
-        val builder = AlertDialog.Builder(act, dialogThemeOf(act))
-            .setTitle(ann?.title ?: "发现新版本 ${update?.versionName.orEmpty()}")
-            .setMessage(body.toString().trim())
-        if (update != null) {
-            builder.setPositiveButton("前往下载") { _, _ -> UpdateCenter.openDownload(act) }
-            builder.setNegativeButton("知道了") { _, _ -> }
-        } else {
-            builder.setPositiveButton("知道了") { _, _ -> }
-        }
-        runCatching { builder.show() }
-            .onFailure { Logger.w(TAG, "notice popup show failed: ${it.javaClass.simpleName}") }
+        val title = ann?.title ?: "发现新版本 ${update?.versionName.orEmpty()}"
+        com.bilipnp.app.ui.nativeui.NoticeDialog.show(
+            act,
+            title,
+            body.toString().trim(),
+            positive = if (update != null) "前往下载" else "知道了",
+            onPositive = { if (update != null) UpdateCenter.openDownload(act) },
+            negative = if (update != null) "知道了" else null,
+        )
     }
 
     private fun promptedCode(act: Activity): Int =

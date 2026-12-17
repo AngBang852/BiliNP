@@ -1,7 +1,6 @@
 package com.bilipnp.app.ui
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -159,13 +158,15 @@ class SettingsActivity : Activity() {
     /** 公告弹窗：每条公告只在本次进程弹一次；点「知道了」才记已读。 */
     private fun showAnnouncement(item: com.bilipnp.app.core.update.AnnouncementFeed.Item) {
         if (isFinishing || isDestroyed) return
-        AlertDialog.Builder(this)
-            .setTitle(item.title)
-            .setMessage(item.content)
-            .setPositiveButton("知道了") { _, _ ->
+        com.bilipnp.app.ui.nativeui.NoticeDialog.show(
+            this,
+            item.title,
+            item.content,
+            "知道了",
+            onPositive = {
                 com.bilipnp.app.core.update.UpdateCenter.markAnnouncementRead(applicationContext, item.id)
-            }
-            .show()
+            },
+        )
     }
     /** 滑动预览页：直接按 [render] 的分支构建真实页面；构建产物存入 [previewPage] 供 render() 接管。 */
     private fun buildPreviewPage(target: Tabs.Tab): View = runCatching {

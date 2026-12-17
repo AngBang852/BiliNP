@@ -130,18 +130,15 @@ internal class AppearanceScreen(
         if (u.notes.isNotEmpty()) body.append("\n").append(u.notes)
         u.changes.take(8).forEach { body.append("\n· ").append(it) }
         if (u.changes.size > 8) body.append("\n……")
-        val builder = if (hosted) {
-            android.app.AlertDialog.Builder(ctx, com.bilipnp.app.core.util.dialogThemeOf(ctx))
-        } else {
-            android.app.AlertDialog.Builder(ctx)
-        }
-        builder.setTitle("发现新版本 ${u.versionName}")
-            .setMessage(body.toString().trim())
-            .setPositiveButton(if (hosted) "前往下载" else "下载并安装") { _, _ ->
-                if (hosted) UpdateCenter.openDownload(ctx) else UpdateInstaller.start(ctx)
-            }
-            .setNegativeButton("忽略此版本") { _, _ -> UpdateCenter.ignore(ctx) }
-            .show()
+        NoticeDialog.show(
+            ctx,
+            "发现新版本 ${u.versionName}",
+            body.toString().trim(),
+            if (hosted) "前往下载" else "下载并安装",
+            onPositive = { if (hosted) UpdateCenter.openDownload(ctx) else UpdateInstaller.start(ctx) },
+            negative = "忽略此版本",
+            onNegative = { UpdateCenter.ignore(ctx) },
+        )
     }
 
     /** 关于卡片行：summary 非空就渲染小字；openUrl 非空整行可点（Telegram/GitHub 行不显示小字链接）。 */
