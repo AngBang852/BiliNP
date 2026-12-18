@@ -435,6 +435,13 @@ object Prefs {
     const val K_ROAM_DYN_HIDE_UP_RECOMMEND = "roam.dyn.hide_up_recommend"
 
     /**
+     * 「过滤购物推广动态」：动态正文/转发说明/视频标题命中购物链接、外卖券、口令等
+     * 推广内容时整卡移除（判定见 [com.bilipnp.app.feature.roam.DynPromoPolicy]）。
+     * 默认关。
+     */
+    const val K_ROAM_DYN_HIDE_PROMO = "roam.dyn.hide_promo"
+
+    /**
      * 「热门净化」三件套（2026-10-13）：
      * 逗号/换行分隔，可用值 `topbar`（热门顶栏）/ `topic`（热门话题）/
      * `follow`（热门推荐关注）。命中即从 `PopularMoss.list(PopularResultReq)`
@@ -1338,7 +1345,7 @@ object Prefs {
         K_ADBLOCK_RM_UP_VIP_LABEL, K_ADBLOCK_RM_MY_VIP_BANNER, K_ADBLOCK_BLOCK_UPDATE,
         K_ADBLOCK_SPACE_KEYS,
         K_COMPAT_PLAYER_UNITE, K_COMPAT_CHARGE_ENTRY,
-        K_ROAM_RELATE_MODE, K_ROAM_DYN_HIDE_UP_RECOMMEND, 
+        K_ROAM_RELATE_MODE, K_ROAM_DYN_HIDE_UP_RECOMMEND, K_ROAM_DYN_HIDE_PROMO, 
         K_ROAM_HOME_BLOCK_POPULAR_TOP, K_ROAM_HOME_BLOCK_POPULAR_TOPIC,
         K_ROAM_HOME_BLOCK_POPULAR_UP, K_ROAM_HOME_BLOCK_POPULAR_LIVE,
         K_ROAM_HOME_NO_AUTO_REFRESH, K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE,
@@ -1482,6 +1489,7 @@ object Prefs {
         "roam.home.seen_rnames" to "",
         // 动态类型过滤：默认空 = 关（装上即无行为变化，BLOCKER-3）
         K_ROAM_DYN_HIDE_UP_RECOMMEND to false,
+        K_ROAM_DYN_HIDE_PROMO to false,
         // 热门净化三件套：默认空 = 关
         K_ROAM_HOT_ITEMS to "",
         // 搜索过滤：默认全关（装上即无行为变化，BLOCKER-3）

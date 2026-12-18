@@ -77,6 +77,9 @@ object RoamFeature {
 
     /** 关注页累计过滤掉的条目数（日志用）…?*/
     private val dynDropCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 「过滤购物推广动态」累计移除条数（日志用）。 */
+    private val dynPromoDropCount = java.util.concurrent.atomic.AtomicInteger(0)
     private val dynGoodsDiag = AtomicBoolean(false)
     private val dynGoodsCount = java.util.concurrent.atomic.AtomicInteger(0)
     private val dynModuleDiag = AtomicBoolean(false)
@@ -293,7 +296,10 @@ object RoamFeature {
         val ranges = emptyList<HomeRangeFilter.Range?>()
         val anyRange = false
         val hideUpRecommend = Prefs.bool(Prefs.K_ROAM_DYN_HIDE_UP_RECOMMEND, false)
-        if ((!typesEnabled || types.isEmpty()) && kwRules.isEmpty && !anyRange && !hideUpRecommend) {
+        val hidePromo = Prefs.bool(Prefs.K_ROAM_DYN_HIDE_PROMO, false)
+        if ((!typesEnabled || types.isEmpty()) && kwRules.isEmpty && !anyRange &&
+            !hideUpRecommend && !hidePromo
+        ) {
             HookRegistry.register(F, 8, sig, true, false, reason = "no dyn filter configured")
             return
         }
@@ -306,14 +312,22 @@ object RoamFeature {
             for ((method, reqSimple, replySimple) in listOf(
                 Quad("dynAll", "DynAllReq", "DynAllReply"),
                 Quad("dynVideo", "DynVideoReq", "DynVideoReply"),
+                // 2026-12-18：关注页还会走这两个「个人」/「增量更新」接口，
+                // 回复没有 getDynamicList，直接带 getListList（list<DynamicItem>）。
+                Quad("dynAllPersonal", "DynAllPersonalReq", "DynAllPersonalReply"),
+                Quad("dynVideoPersonal", "DynVideoPersonalReq", "DynVideoPersonalReply"),
             )) {
                 val reqCls = Class.forName("$DYN_PKG.${reqSimple}", false, cl)
                 val replyCls = Class.forName("$DYN_PKG.${replySimple}", false, cl)
                 // 9.21 只有异步版 `dynAll(Req, MossResponseHandler)`（同步版已消失）：
                 // 同步版存在才装，不再因为找不到它整块 continue（2026-12-03 真机 MISSED 根因）。
                 val m = runCatching { moss.getDeclaredMethod(method, reqCls) }.getOrNull()
-                val getDynamicList = runCatching { replyCls.getDeclaredMethod("getDynamicList") }
-                    .getOrNull()
+                val isFlat = replySimple.contains("Personal")
+                val getDynamicList = if (isFlat) {
+                    runCatching { replyCls.getDeclaredMethod("getListList") }.getOrNull()
+                } else {
+                    runCatching { replyCls.getDeclaredMethod("getDynamicList") }.getOrNull()
+                }
                 if (m != null && getDynamicList != null) {
                     val id = HookRegistry.makeId(F, 8, "$sig#$method")
                     xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
@@ -322,8 +336,14 @@ object RoamFeature {
                                 Logger.i("roam", "dyn sync enter: $method")
                             }
                             val r = chain.proceed() ?: return@intercept null
-                            runCatching { filterDynReply(r) { item -> shouldDropDyn(item, types, typesEnabled, kwRules, ranges, anyRange, hideUpRecommend) } }
-                                .getOrElse { r }
+                            runCatching {
+                                filterDynReply(r, flat = isFlat) { item ->
+                                    shouldDropDyn(
+                                        item, types, typesEnabled,
+                                        kwRules, ranges, anyRange, hideUpRecommend, hidePromo,
+                                    )
+                                }
+                            }.getOrElse { r }
                         }
                     hooked++
                 }
@@ -344,19 +364,25 @@ object RoamFeature {
                             val proxy = java.lang.reflect.Proxy.newProxyInstance(
                                 handlerCls.classLoader, arrayOf(handlerCls),
                             ) { _, mm, margs ->
-                                runCatching {
-                                    val a0 = margs?.firstOrNull()
-                                    if (a0 != null && mm.name == "onNext") {
-                                        filterDynReply(a0) { item ->
-                                            shouldDropDyn(
-                                                item, types, typesEnabled,
-                                                kwRules, ranges, anyRange, hideUpRecommend,
-                                            )
-                                        }
+                                val args = margs ?: emptyArray()
+                                if (mm.name == "onNext" && args.isNotEmpty()) {
+                                    val a0 = args[0]
+                                    if (a0 != null) {
+                                        // ★ 2026-12-18 修复：过滤结果必须写回 args[0] 再转交原 handler，
+                                        //   原来只调用 filterDynReply 却丢弃返回值，宿主仍拿到原列表。
+                                        val filtered = runCatching {
+                                            filterDynReply(a0, flat = isFlat) { item ->
+                                                shouldDropDyn(
+                                                    item, types, typesEnabled,
+                                                    kwRules, ranges, anyRange, hideUpRecommend, hidePromo,
+                                                )
+                                            }
+                                        }.getOrElse { a0 }
+                                        args[0] = filtered
                                     }
                                 }
                                 try {
-                                    mm.invoke(origin, *(margs ?: emptyArray()))
+                                    mm.invoke(origin, *args)
                                 } catch (e: java.lang.reflect.InvocationTargetException) {
                                     throw (e.targetException ?: e)
                                 }
@@ -387,27 +413,29 @@ object RoamFeature {
                                 val proxy = java.lang.reflect.Proxy.newProxyInstance(
                                     streamObserver.classLoader, arrayOf(streamObserver),
                                 ) { _, mm, margs ->
-                                    if (mm.name == "onNext") {
-                                        val a0 = margs?.firstOrNull()
-                                        if (a0 != null && dynAsyncDiag.compareAndSet(false, true)) {
-                                            Logger.i(
-                                                "roam",
-                                                "dyn grpc onNext: cls=${a0.javaClass.simpleName}",
-                                            )
-                                        }
+                                    val args = margs ?: emptyArray()
+                                    if (mm.name == "onNext" && args.isNotEmpty()) {
+                                        val a0 = args[0]
                                         if (a0 != null) {
-                                            runCatching {
+                                            if (dynAsyncDiag.compareAndSet(false, true)) {
+                                                Logger.i(
+                                                    "roam",
+                                                    "dyn grpc onNext: cls=${a0.javaClass.simpleName}",
+                                                )
+                                            }
+                                            val filtered = runCatching {
                                                 filterDynReply(a0) { item ->
                                                     shouldDropDyn(
                                                         item, types, typesEnabled,
-                                                        kwRules, ranges, anyRange, hideUpRecommend,
+                                                        kwRules, ranges, anyRange, hideUpRecommend, hidePromo,
                                                     )
                                                 }
-                                            }
+                                            }.getOrElse { a0 }
+                                            args[0] = filtered
                                         }
                                     }
                                     try {
-                                        mm.invoke(origin, *(margs ?: emptyArray()))
+                                        mm.invoke(origin, *args)
                                     } catch (e: java.lang.reflect.InvocationTargetException) {
                                         throw (e.targetException ?: e)
                                     }
@@ -425,7 +453,7 @@ object RoamFeature {
             reason = if (ok) {
                 "dynamic list filtered on $hooked reply(s) (types=${if (typesEnabled) types.size else 0}, " +
                     "kw=${kwRules.content.size}/${kwRules.up.size}/${kwRules.uid.size}/${kwRules.topic.size}, " +
-                    "ranges=${ranges.count { it != null }})"
+                    "ranges=${ranges.count { it != null }}, promo=$hidePromo)"
             } else {
                 "dynAll/dynVideo reflection failed"
             },
@@ -433,7 +461,7 @@ object RoamFeature {
         Logger.i(
             "roam",
             "dyn_filter installed ok=$ok hooks=$hooked types=$types($typesEnabled) " +
-                "kwRules=$kwRules ranges=$ranges",
+                "kwRules=$kwRules ranges=$ranges promo=$hidePromo",
         )
     }
 
@@ -513,8 +541,19 @@ object RoamFeature {
                 val desc = runCatching { mod.javaClass.getMethod("getModuleDesc").invoke(mod) }.getOrNull()
                     ?: continue
                 val text = runCatching { desc.javaClass.getMethod("getText").invoke(desc) as? String }
-                    .getOrNull() ?: continue
+                    .getOrNull() ?: ""
                 sb.append(text)
+                // 2026-12-17：9.21 图文卡正文在 moduleDesc.descList[].content（moduleDesc.text 为空）。
+                runCatching {
+                    val list = desc.javaClass.getMethod("getDescList").invoke(desc) as? List<*> ?: return@runCatching
+                    for (d in list) {
+                        if (d == null) continue
+                        val c = runCatching {
+                            d.javaClass.getMethod("getContent").invoke(d) as? String
+                        }.getOrNull() ?: continue
+                        sb.append(' ').append(c)
+                    }
+                }
             }
         }
         runCatching {
@@ -532,7 +571,85 @@ object RoamFeature {
     }
 
     /**
+     * 「过滤购物推广动态」的判定文本：在 [dynMatchText]（正文 + 转发说明）基础上，
+     * 再补 `DynamicItem.desc` 与投稿卡的 `moduleDynamic.dynArchive.title/desc/text`。
+     *
+     * 每一步都 runCatching，取不到就少拼一段，不让整体判定失败。
+     */
+    private fun dynPromoText(item: Any): String {
+        val sb = StringBuilder(dynMatchText(item))
+        runCatching {
+            val desc = item.javaClass.getMethod("getDesc").invoke(item) as? String
+            if (!desc.isNullOrEmpty()) sb.append(' ').append(desc)
+        }
+        // 2026-12-18：整张动态里所有模块的 proto 子消息都递归取一遍字符串字段
+        // （文章卡正文在 moduleDynamic.dynArticle / moduleDesc.descList[].content，
+        //  转发卡在 moduleDynamic.dynForward.item，商品/推荐卡在 moduleAdditional…；
+        //  逐一枚举分支会一直漏，这里统一递归，深度上限 4、节点上限 300）。
+        runCatching {
+            val modules = item.javaClass.getMethod("getModulesList").invoke(item) as? List<*>
+                ?: return@runCatching
+            val budget = intArrayOf(300)
+            for (mod in modules) {
+                if (mod == null || budget[0] <= 0) continue
+                collectProtoStrings(mod, 0, budget, sb)
+            }
+        }
+        return sb.toString()
+    }
 
+    /**
+     * 递归收集 proto 子消息里的非空字符串（深度上限 4，节点预算 [budget]）。
+     * 只进 `com.bapis.bilibili.app.dynamic.v2.` 包内的消息，避免把宿主其它对象也扫一遍。
+     * 有 `hasXxx()` 的 getter 先判 has，未设置的 oneof 分支直接跳过（protobuf 会返回默认实例）。
+     */
+    private fun collectProtoStrings(node: Any, depth: Int, budget: IntArray, sb: StringBuilder) {
+        if (depth > 4 || budget[0] <= 0) return
+        val methods = runCatching {
+            node.javaClass.methods.filter { it.parameterCount == 0 && it.name.startsWith("get") }
+        }.getOrDefault(emptyList())
+        val hasCache = HashMap<String, Boolean>()
+        for (m in methods) {
+            if (budget[0] <= 0) return
+            val name = m.name
+            if (name == "getDefaultInstance" || name == "getDefaultInstanceForType" ||
+                name == "getDescriptor" || name == "getClass"
+            ) continue
+            // hasXxx 存在且为 false → 该字段未设置，跳过（避免默认实例占满预算）
+            val hasName = "has" + name.removePrefix("get")
+            val has = hasCache.getOrPut(hasName) {
+                runCatching {
+                    node.javaClass.getMethod(hasName).invoke(node) as? Boolean
+                }.getOrNull() ?: true
+            }
+            if (!has) continue
+            val v = runCatching { m.invoke(node) }.getOrNull() ?: continue
+            when {
+                v is String -> if (v.isNotEmpty()) {
+                    budget[0]--
+                    sb.append(' ').append(v)
+                }
+                v.javaClass.name.startsWith("com.bapis.bilibili.app.dynamic.v2.") -> {
+                    budget[0]--
+                    collectProtoStrings(v, depth + 1, budget, sb)
+                }
+                v is List<*> -> {
+                    for (e in v.take(4)) {
+                        if (e == null) continue
+                        if (e is String && e.isNotEmpty()) {
+                            budget[0]--
+                            sb.append(' ').append(e)
+                        } else if (e.javaClass.name.startsWith("com.bapis.bilibili.app.dynamic.v2.")) {
+                            budget[0]--
+                            collectProtoStrings(e, depth + 1, budget, sb)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * 判定一条动态该不该从关注页移除（[installDynFilter] 里组装的四组规则全部在这里生效）…
 
      */
@@ -553,6 +670,8 @@ object RoamFeature {
 
         hideUpRecommend: Boolean,
 
+        hidePromo: Boolean,
+
     ): Boolean {
 
         if (item == null) return false
@@ -564,6 +683,22 @@ object RoamFeature {
                 Logger.i("roam", "dyn goods drop: cardType=${dynCardType(item)}")
             }
             return true
+        }
+
+        // 2026-12-17：「过滤购物推广动态」——正文/转发说明/视频标题命中购物链接、
+        // 外卖券、口令等推广内容时整卡移除（纯逻辑判定见 [DynPromoPolicy]）。
+        if (hidePromo) {
+            val promoReason = DynPromoPolicy.matchReason(dynPromoText(item))
+            if (promoReason != null) {
+                val n = dynPromoDropCount.incrementAndGet()
+                if (n <= 5 || n % 20 == 0) {
+                    Logger.i(
+                        "roam",
+                        "dyn promo drop#$n: cardType=${dynCardType(item)} up=[${dynUserName(item)}] reason=$promoReason",
+                    )
+                }
+                return true
+            }
         }
 
         if (dynDiag.compareAndSet(false, true)) {
@@ -628,8 +763,20 @@ object RoamFeature {
      */
     private fun filterDynReply(
         reply: Any,
+        flat: Boolean = false,
         shouldDrop: (Any?) -> Boolean,
     ): Any {
+        if (flat) {
+            // 2026-12-18：DynAllPersonalReply / DynVideoPersonalReply 直接带 getListList，
+            // 用 clearList / addAllList 重建（同 DynamicList 的 Builder 契约）。
+            val getter = runCatching { reply.javaClass.getMethod("getListList") }.getOrNull()
+                ?: return reply
+            val rebuilt = ProtoListFilter.refilterProtoList(
+                reply, getter, "clearList", "addAllList",
+            ) { shouldDrop(it) } ?: return reply
+            Logger.i("roam", "dyn personal reply rebuilt with filtered list")
+            return rebuilt
+        }
         val outer = runCatching { reply.javaClass.getMethod("getDynamicList").invoke(reply) }
             .getOrNull()
         if (dynReplyDiag.compareAndSet(false, true)) {
