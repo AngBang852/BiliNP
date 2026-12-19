@@ -329,13 +329,30 @@ internal class LyricsView(ctx: Context) : View(ctx) {
     }
 
     private fun drawWords(canvas: Canvas, line: LyricLine, y: Float, w: Float, pos: Long) {
+        val words = line.words
         var total = 0f
-        for (wd in line.words) total += sungPaint.measureText(wd.text)
+        for (wd in words) total += curPaint.measureText(wd.text)
         var x = (w - total) / 2f
-        for (wd in line.words) {
-            val p = if (pos >= wd.startMs) sungPaint else curPaint
-            canvas.drawText(wd.text, x, y, p)
-            x += p.measureText(wd.text)
+        val clipTop = y + curPaint.ascent() - 2f
+        val clipBottom = y + curPaint.descent() + 2f
+        for ((i, wd) in words.withIndex()) {
+            val width = curPaint.measureText(wd.text)
+            // 未唱底色
+            canvas.drawText(wd.text, x, y, curPaint)
+            val endMs = when {
+                wd.endMs > wd.startMs -> wd.endMs
+                i + 1 < words.size -> words[i + 1].startMs
+                else -> line.endMs
+            }
+            val frac = karaokeFill(pos, wd.startMs, endMs)
+            if (frac > 0f && width > 0f) {
+                val save = canvas.save()
+                // 按当前时间从左到右裁出已唱部分：字/词不是到点整块变色，而是平滑填满
+                canvas.clipRect(x, clipTop, x + width * frac, clipBottom)
+                canvas.drawText(wd.text, x, y, sungPaint)
+                canvas.restoreToCount(save)
+            }
+            x += width
         }
     }
 }

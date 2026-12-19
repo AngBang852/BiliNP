@@ -336,20 +336,30 @@ internal object MusicPlayback {
     }
 
     fun removeAt(i: Int) {
+        main.post { removeAtInternal(i) }
+    }
+
+    /** 按 bvid 移除队列项（异步网络返回后队列可能已变，避免依赖旧下标）。 */
+    fun removeByBvid(bvid: String) {
         main.post {
-            if (i !in queue.indices) return@post
-            val wasCurrent = i == index
-            queue.removeAt(i)
-            saveQueueAsync()
-            listeners.forEach { runCatching { it.onQueueChanged() } }
-            if (queue.isEmpty()) { index = -1; stopInternal(); return@post }
-            if (wasCurrent) {
-                index = i.coerceAtMost(queue.size - 1)
-                playAtInternal(index)
-            } else {
-                if (i < index) index--
-                publish()
-            }
+            val i = queue.indexOfFirst { it.bvid == bvid }
+            if (i >= 0) removeAtInternal(i)
+        }
+    }
+
+    private fun removeAtInternal(i: Int) {
+        if (i !in queue.indices) return
+        val wasCurrent = i == index
+        queue.removeAt(i)
+        saveQueueAsync()
+        listeners.forEach { runCatching { it.onQueueChanged() } }
+        if (queue.isEmpty()) { index = -1; stopInternal(); return }
+        if (wasCurrent) {
+            index = i.coerceAtMost(queue.size - 1)
+            playAtInternal(index)
+        } else {
+            if (i < index) index--
+            publish()
         }
     }
 

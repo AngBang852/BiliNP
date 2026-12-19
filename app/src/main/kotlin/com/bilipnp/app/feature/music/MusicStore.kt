@@ -4,6 +4,8 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * 音乐播放器的本地存储（宿主 filesDir 下，不放 Prefs）。
@@ -22,10 +24,16 @@ internal object MusicStore {
     private fun writeAtomic(file: File, text: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(text, Charsets.UTF_8)
-        if (file.exists()) file.delete()
-        if (!tmp.renameTo(file)) {
-            file.writeText(text, Charsets.UTF_8)
-            tmp.delete()
+        val src = tmp.toPath()
+        val dst = file.toPath()
+        try {
+            Files.move(src, dst, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: Exception) {
+            runCatching { Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING) }
+                .onFailure {
+                    file.writeText(text, Charsets.UTF_8)
+                    tmp.delete()
+                }
         }
     }
 
@@ -179,7 +187,7 @@ internal object MusicStore {
         }
     }
 
-    /** 每首歌当前选中的歌词文件（bvid → LyricCandidate.key）。 */
+    /** 每首歌手动选中的歌词文件（bvid → LyricCandidate.key）；空 = 自动匹配。 */
     fun selectedLyric(ctx: Context, bvid: String): String = loadMap(ctx, "lyric_sel.json")[bvid].orEmpty()
 
     fun saveSelectedLyric(ctx: Context, bvid: String, key: String) {

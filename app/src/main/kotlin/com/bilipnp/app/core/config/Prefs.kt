@@ -1092,6 +1092,9 @@ object Prefs {
     /** 音乐播放器 · 默认收藏夹名字（String）。 */
     const val K_ROAM_MUSIC_DEFAULT_FAV_NAME = "roam.music.default_fav_name"
 
+    /** 音乐播放器 · 歌单页隐藏的收藏夹 id 列表（String，换行分隔，2026-12-19）。 */
+    const val K_ROAM_MUSIC_HIDDEN_FAV_IDS = "roam.music.hidden_fav_ids"
+
     /**
      *
      *   标成 `vipFree=true`、`needVip=false`，并 `clearAb()`。本模块按同一语义实现，见
@@ -1409,6 +1412,7 @@ object Prefs {
         K_ROAM_MUSIC_LYRIC_SOURCE, K_ROAM_MUSIC_QUALITY,
         K_ROAM_MUSIC_SHOW_TITLE, K_ROAM_MUSIC_START_LYRICS, K_ROAM_MUSIC_DEFAULT_PAGE,
         K_ROAM_MUSIC_LYRIC_MODE, K_ROAM_MUSIC_DEFAULT_FAV_ID, K_ROAM_MUSIC_DEFAULT_FAV_NAME,
+        K_ROAM_MUSIC_HIDDEN_FAV_IDS,
         K_ROAM_HIDE_BOTTOM_ENABLED,
         K_ROAM_HIDE_BOTTOM_ITEMS,
         K_ROAM_BOTTOM_ORDER,
@@ -1644,6 +1648,7 @@ object Prefs {
         K_ROAM_MUSIC_LYRIC_MODE to 0,
         K_ROAM_MUSIC_DEFAULT_FAV_ID to 0L,
         K_ROAM_MUSIC_DEFAULT_FAV_NAME to "",
+        K_ROAM_MUSIC_HIDDEN_FAV_IDS to "",
         K_DECODER_MODE to "auto",
         // 视频补帧（2026-12-09）：默认关、强度 35%（30% 太弱看不见，50% 在快速横摇镜头
         // 会出现明显双重曝光，35% 是「能看出平滑、又不出鬼影」的折中）、源帧率下限 20。

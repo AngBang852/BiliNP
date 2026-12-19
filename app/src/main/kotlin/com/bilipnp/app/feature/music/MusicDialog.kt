@@ -37,6 +37,9 @@ internal object MusicDialog {
         (v.parent as? ViewGroup)?.removeView(v)
     }
 
+    /** 判断某个弹窗实例是否仍是当前显示的一层（后台任务回填前用）。 */
+    fun isCurrent(v: View?): Boolean = v != null && current === v
+
     fun list(host: FrameLayout, ctx: Context, title: String, items: List<Item>): View? =
         show(host, ctx, title, body = { c, content ->
             for (it in items) content.addView(rowItem(c, it))
@@ -56,9 +59,7 @@ internal object MusicDialog {
         if (host.parent == null && host.width == 0) return null
         dismissCurrent()
 
-        val scrim = object : FrameLayout(ctx) {
-            override fun onTouchEvent(event: android.view.MotionEvent): Boolean = true
-        }.apply {
+        val scrim = FrameLayout(ctx).apply {
             setBackgroundColor(0x99000000.toInt())
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(-1, -1)

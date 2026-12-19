@@ -114,4 +114,15 @@ class BiliJsonTest {
         assertNull(BiliJson.parseView("not json"))
         assertFalse(BiliJson.parseSearch("not json").isNotEmpty())
     }
+
+    @Test
+    fun biliOwnedHost_matchesByHostOnly() {
+        assertTrue(isBiliOwnedHost("https://api.bilibili.com/x/web-interface/nav"))
+        assertTrue(isBiliOwnedHost("https://aisubtitle.hdslb.com/x.json"))
+        assertTrue(isBiliOwnedHost("https://upos-sz.bilivideo.com/x.m4s"))
+        assertFalse(isBiliOwnedHost("https://evil.example/?next=bilibili.com"))
+        assertFalse(isBiliOwnedHost("https://notbilibili.com/x"))
+        assertFalse(isBiliOwnedHost("https://bilibili.com.evil.example/x"))
+        assertFalse(isBiliOwnedHost("not a url"))
+    }
 }

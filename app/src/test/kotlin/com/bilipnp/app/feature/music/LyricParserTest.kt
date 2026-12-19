@@ -172,4 +172,57 @@ class LyricParserTest {
         assertEquals(1, doc.lines.size)
         assertEquals("测试", doc.lines[0].text)
     }
+
+    @Test
+    fun ttml_preservesSpacesBetweenSpans() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+            <p begin="00:42.835" end="00:45.864">
+              <span begin="00:42.835" end="00:43.274">Re</span> <span begin="00:43.274" end="00:43.699">So</span> <span begin="00:43.699" end="00:44.135">So</span>
+            </p>
+            </div></body></tt>
+        """.trimIndent()
+        val doc = LyricParser.parseTtml(ttml, "AMLL")
+        assertEquals(1, doc.lines.size)
+        val line = doc.lines[0]
+        assertEquals("Re So So", line.text)
+        assertEquals(3, line.words.size)
+        assertEquals("Re So So", line.words.joinToString("") { it.text })
+        assertEquals(42_835L, line.words[0].startMs)
+        assertEquals(43_274L, line.words[0].endMs)
+        assertEquals(43_699L, line.words[1].endMs)
+    }
+
+    @Test
+    fun ttml_unboundTtmPrefixStillParsed() {
+        val ttml = "<tt><body><p begin=\"00:01.000\" end=\"00:03.000\">" +
+            "<span begin=\"00:01.000\" end=\"00:02.000\">Hello</span> " +
+            "<span begin=\"00:02.000\" end=\"00:03.000\">world</span>" +
+            "<span ttm:role=\"x-translation\">你好</span></p></body></tt>"
+        val doc = LyricParser.parseTtml(ttml, "x")
+        assertEquals(1, doc.lines.size)
+        assertEquals("Hello world", doc.lines[0].text)
+        assertEquals(1, doc.translations.size)
+        assertEquals("你好", doc.translations[0].text)
+    }
+
+    @Test
+    fun ttml_nestedBackgroundVocalIsSeparateLine() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+            <p begin="00:03.440" end="00:04.938">
+              <span begin="00:03.440" end="00:03.648">以</span><span begin="00:03.648" end="00:04.308">最卑微</span>
+              <span ttm:role="x-bg" begin="00:04.019" end="00:05.460"><span begin="00:04.019" end="00:04.471">(去吗</span> <span begin="00:04.918" end="00:05.460">去啊)</span></span>
+            </p>
+            </div></body></tt>
+        """.trimIndent()
+        val doc = LyricParser.parseTtml(ttml, "AMLL")
+        assertEquals(2, doc.lines.size)
+        assertEquals("以最卑微", doc.lines[0].text)
+        assertEquals("(去吗 去啊)", doc.lines[1].text)
+        assertEquals(4_019L, doc.lines[1].startMs)
+        assertEquals(5_460L, doc.lines[1].endMs)
+        assertEquals(2, doc.lines[1].words.size)
+        assertEquals("(去吗 去啊)", doc.lines[1].words.joinToString("") { it.text })
+    }
 }

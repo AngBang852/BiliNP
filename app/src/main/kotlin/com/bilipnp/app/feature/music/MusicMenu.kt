@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.PopupWindow
+import android.widget.ScrollView
 import com.bilipnp.app.ui.nativeui.NativeUi
 import com.bilipnp.app.ui.nativeui.UiTheme
 
@@ -22,8 +23,15 @@ internal object MusicMenu {
     class Entry(val label: String, val value: String = "", val checked: Boolean = false, val onClick: () -> Unit)
 
     private var current: PopupWindow? = null
+    private var pendingToken: Any? = null
+    private var pendingRunnable: Runnable? = null
+    private var pendingAnchor: View? = null
 
     fun dismiss() {
+        pendingRunnable?.let { r -> pendingAnchor?.removeCallbacks(r) }
+        pendingRunnable = null
+        pendingAnchor = null
+        pendingToken = null
         current?.dismiss()
         current = null
     }
@@ -51,7 +59,7 @@ internal object MusicMenu {
      */
     private fun popup(ctx: Context, anchor: View, content: View) {
         dismiss()
-
+        if (!anchor.isAttachedToWindow) return
 
         val popup = PopupWindow(content, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
@@ -59,12 +67,27 @@ internal object MusicMenu {
             elevation = NativeUi.px(ctx, 10).toFloat()
         }
         current = popup
-        anchor.postDelayed({
-            runCatching {
+        val token = Any()
+        val show = Runnable {
+            if (pendingToken !== token) return@Runnable
+            pendingToken = null
+            pendingRunnable = null
+            pendingAnchor = null
+            if (current !== popup) return@Runnable
+            if (!anchor.isAttachedToWindow) {
+                current = null
+                return@Runnable
+            }
+            val shown = runCatching {
                 // Gravity.END：菜单右边缘对齐锚点右边缘 —— 从行尾「值/箭头」那一侧展开（2026-12-19）
                 popup.showAsDropDown(anchor, 0, NativeUi.px(ctx, 6), Gravity.END)
-            }
-        }, 80L)
+            }.isSuccess
+            if (!shown) current = null
+        }
+        pendingToken = token
+        pendingRunnable = show
+        pendingAnchor = anchor
+        anchor.postDelayed(show, 80L)
     }
 
     /** 宽度受上下限约束的竖向容器：短文字不留空、长文字不超过 300dp。 */
@@ -87,11 +110,6 @@ internal object MusicMenu {
         val col = BoundedColumn(ctx, NativeUi.px(ctx, 152), NativeUi.px(ctx, 300)).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(NativeUi.px(ctx, 6), NativeUi.px(ctx, 6), NativeUi.px(ctx, 6), NativeUi.px(ctx, 6))
-            background = GradientDrawable().apply {
-                cornerRadius = UiTheme.dp(ctx, UiTheme.groupRadius(ctx))
-                setColor(UiTheme.container(ctx))
-                if (!UiTheme.isMiuix(ctx)) setStroke(NativeUi.px(ctx, 1), UiTheme.withAlpha(UiTheme.textDim(ctx), 0x33))
-            }
         }
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -154,6 +172,24 @@ internal object MusicMenu {
             row.addView(texts)
             col.addView(row)
         }
-        return col
+        val maxHeight = (ctx.resources.displayMetrics.heightPixels * 0.68f).toInt().coerceAtLeast(NativeUi.px(ctx, 180))
+        return MaxHeightScrollView(ctx, maxHeight).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            background = GradientDrawable().apply {
+                cornerRadius = UiTheme.dp(ctx, UiTheme.groupRadius(ctx))
+                setColor(UiTheme.container(ctx))
+                if (!UiTheme.isMiuix(ctx)) setStroke(NativeUi.px(ctx, 1), UiTheme.withAlpha(UiTheme.textDim(ctx), 0x33))
+            }
+            addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    /** 高度上限按屏幕比例收口；内容少时仍按内容高度，不额外留白。 */
+    private class MaxHeightScrollView(ctx: Context, private val maxHeight: Int) : ScrollView(ctx) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val capped = MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST)
+            super.onMeasure(widthMeasureSpec, capped)
+        }
     }
 }

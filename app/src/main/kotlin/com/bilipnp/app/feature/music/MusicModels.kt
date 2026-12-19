@@ -112,3 +112,29 @@ internal data class LyricCandidate(
     /** 是否来自当前视频本身（B 站字幕）——时长天然一致。 */
     val isSubtitle: Boolean get() = source.contains("字幕")
 }
+
+/**
+ * URL 的 host 是否属于 B 站自有域名（含 CDN）。
+ * 只看 host，避免拿整串 URL 做 contains：`https://evil.example/?bilibili.com` 会误带账号 Cookie。
+ */
+internal fun isBiliOwnedHost(url: String): Boolean {
+    val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return false
+    return host == "bilibili.com" || host.endsWith(".bilibili.com") ||
+        host == "hdslb.com" || host.endsWith(".hdslb.com") ||
+        host == "bilivideo.com" || host.endsWith(".bilivideo.com")
+}
+
+/** 逐字歌词的填充进度：0=未唱，1=唱完；字内按起止时间线性推进。 */
+internal fun karaokeFill(posMs: Long, startMs: Long, endMs: Long): Float {
+    if (endMs <= startMs) return if (posMs >= startMs) 1f else 0f
+    return ((posMs - startMs).toDouble() / (endMs - startMs).toDouble()).toFloat().coerceIn(0f, 1f)
+}
+
+/** 歌单页可见收藏夹：过滤隐藏 id，并把默认收藏夹置顶。 */
+internal fun visibleFolders(
+    folders: List<FavFolder>,
+    hiddenIds: Set<String>,
+    defaultId: Long,
+): List<FavFolder> = folders
+    .filter { it.id.toString() !in hiddenIds }
+    .sortedByDescending { it.id == defaultId }

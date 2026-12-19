@@ -103,8 +103,8 @@ internal object BiliMusicApi {
 
     fun getText(url: String, extra: Map<String, String> = emptyMap()): String? {
         val h = HashMap<String, String>()
-        // B 站域名才带账号 Cookie / Origin；第三方歌词源只带 UA + 调用方给的 Referer
-        if (url.contains("bilibili.com") || url.contains("hdslb.com") || url.contains("bilivideo.com")) {
+        // 只有 B 站自有域名才带账号 Cookie / Origin；按 host 精确判断，避免 URL 查询串伪造
+        if (isBiliOwnedHost(url)) {
             h.putAll(headers())
         } else {
             h["User-Agent"] = UA
@@ -167,25 +167,27 @@ internal object BiliMusicApi {
     }
 
     /**
-     * 字幕地址列表（2026-12-19）：先走老接口 `x/player/v2`，拿不到再走 **WBI 版 `x/player/wbi/v2`** ——
-     * 9.x 的新版 AI 字幕（TTML）只在 wbi 版里返回。
+     * 字幕地址列表（2026-12-19 修复）：老接口 `x/player/v2` 与 **WBI 版 `x/player/wbi/v2`** 都查，合并去重。
+     * 9.x 的新版 AI 字幕（TTML）只在 wbi 版里返回；老接口即使返回了旧字幕，也要继续查 WBI。
      */
     fun subtitleUrls(bvid: String, cid: Long): List<String> {
-        val plain = getText("$API/x/player/v2?bvid=$bvid&cid=$cid")
-        if (plain != null) {
-            val list = BiliJson.parseSubtitleUrls(plain)
-            if (list.isNotEmpty()) return list
+        val out = LinkedHashSet<String>()
+        getText("$API/x/player/v2?bvid=$bvid&cid=$cid")?.let {
+            out.addAll(BiliJson.parseSubtitleUrls(it))
         }
-        val nav = nav() ?: return emptyList()
-        val mixin = Wbi.mixinKey(nav.imgKey, nav.subKey)
-        val params = LinkedHashMap<String, String>()
-        params["bvid"] = bvid
-        params["cid"] = cid.toString()
-        val q = Wbi.sign(params, mixin)
-        val wbi = getText("$API/x/player/wbi/v2?$q") ?: return emptyList()
-        val list = BiliJson.parseSubtitleUrls(wbi)
-        if (list.isEmpty()) Log.i(TAG, "subtitle none bvid=$bvid cid=$cid")
-        return list
+        val nav = nav()
+        if (nav != null) {
+            val mixin = Wbi.mixinKey(nav.imgKey, nav.subKey)
+            val params = LinkedHashMap<String, String>()
+            params["bvid"] = bvid
+            params["cid"] = cid.toString()
+            val q = Wbi.sign(params, mixin)
+            getText("$API/x/player/wbi/v2?$q")?.let {
+                out.addAll(BiliJson.parseSubtitleUrls(it))
+            }
+        }
+        if (out.isEmpty()) Log.i(TAG, "subtitle none bvid=$bvid cid=$cid")
+        return out.toList()
     }
 
     fun subtitleJson(url: String): String? = getText(url)

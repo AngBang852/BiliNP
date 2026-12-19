@@ -1,6 +1,13 @@
 package com.bilipnp.app.feature.music
 
 import org.json.JSONObject
+import org.w3c.dom.CharacterData
+import org.w3c.dom.Document
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import org.xml.sax.InputSource
+import java.io.StringReader
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * 歌词解析（纯逻辑，JVM 单测守护）。
@@ -223,13 +230,287 @@ internal object LyricParser {
     private val TTML_ATTR_BEGIN = Regex("begin\\s*=\\s*\"([^\"]+)\"")
 
     /**
-     * TTML 歌词（B 站 / QQ 音乐 / Apple Music 通用）。
+     * TTML 歌词（B 站 / QQ 音乐 / Apple Music / AMLL 通用）。
      *
-     * 结构：`<p begin="00:00:12.34" end="00:00:15.00">原文<br/><span ttm:role="x-translation">译文</span></p>`；
-     * 有的源把每个字/词拆成 `<span begin="..">字</span>`，这里同时支持逐字时间轴。
-     * 译文/罗马音按 role（`x-translation` / `x-roman` / `x-romanization`）分拣。
+     * 用 DOM 解析而不是正则拍平：保留 `<span>` 之间的文本节点空格，支持嵌套 span
+     * 与 `ttm:role="x-bg"`（背景人声单独成行）。XML 解析失败时退回旧正则解析器。
      */
     fun parseTtml(text: String, source: String = "TTML"): LyricDoc {
+        val doc = parseTtmlDom(text)
+        if (doc == null) return parseTtmlRegex(text, source)
+        return parseTtmlDocument(doc, source)
+    }
+
+    private fun parseTtmlDom(text: String): Document? = runCatching {
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = true
+        factory.isExpandEntityReferences = false
+        runCatching { factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        runCatching { factory.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        var safe = text
+            .replace("&nbsp;", " ")
+            .replace(Regex("&(?!#\\d+;|#x[0-9A-Fa-f]+;|[A-Za-z][A-Za-z0-9]+;)"), "&amp;")
+        // 有的 TTML 用了 ttm:/itunes:/amll: 前缀却没声明命名空间，补上后继续走 DOM
+        val extraNs = buildString {
+            if (safe.contains("ttm:") && !safe.contains("xmlns:ttm=")) {
+                append(" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\"")
+            }
+            if (safe.contains("itunes:") && !safe.contains("xmlns:itunes=")) {
+                append(" xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\"")
+            }
+            if (safe.contains("amll:") && !safe.contains("xmlns:amll=")) {
+                append(" xmlns:amll=\"http://www.example.com/ns/amll\"")
+            }
+        }
+        if (extraNs.isNotEmpty()) {
+            safe = safe.replaceFirst(Regex("<tt(?=[\\s>])"), "<tt$extraNs")
+        }
+        val builder = factory.newDocumentBuilder()
+        builder.setErrorHandler(object : org.xml.sax.ErrorHandler {
+            override fun warning(e: org.xml.sax.SAXParseException) = Unit
+            override fun error(e: org.xml.sax.SAXParseException) { throw e }
+            override fun fatalError(e: org.xml.sax.SAXParseException) { throw e }
+        })
+        builder.parse(InputSource(StringReader(safe)))
+    }.getOrNull()
+
+    private fun parseTtmlDocument(doc: Document, source: String): LyricDoc {
+        val main = ArrayList<LyricLine>()
+        val trans = ArrayList<LyricLine>()
+        val roman = ArrayList<LyricLine>()
+        val nodes = doc.getElementsByTagNameNS("*", "p").let {
+            if (it.length > 0) it else doc.getElementsByTagName("p")
+        }
+        for (i in 0 until nodes.length) {
+            val p = nodes.item(i) as? Element ?: continue
+            val beginMs = ttmlTime(ttmlAttr(p, "begin")) ?: continue
+            val endAttr = ttmlTime(ttmlAttr(p, "end"))
+            val durAttr = ttmlTime(ttmlAttr(p, "dur"))
+            val endMs = endAttr ?: durAttr?.let { beginMs + it } ?: (beginMs + 3000L)
+            val lineEnd = endMs.coerceAtLeast(beginMs + 200L)
+
+            if (!hasTtmlSpan(p)) {
+                val parts = plainTtmlParts(p)
+                val mainText = parts.getOrElse(0) { "" }.trim()
+                val transText = parts.getOrElse(1) { "" }.trim()
+                if (mainText.isBlank() && transText.isBlank()) continue
+                val line = LyricLine(beginMs, lineEnd, mainText.ifBlank { transText })
+                main.add(line)
+                if (transText.isNotBlank()) trans.add(LyricLine(beginMs, lineEnd, transText))
+                continue
+            }
+
+            val c = TtmlCollector(beginMs, lineEnd)
+            var child = p.firstChild
+            while (child != null) {
+                collectTtml(child, c, null, c.main, true)
+                child = child.nextSibling
+            }
+            val mainText = c.main.text.toString().trim()
+            val transText = normalizeTtmlText(c.trans.toString()).trim()
+            val romanText = normalizeTtmlText(c.roman.toString()).trim()
+            if (mainText.isNotBlank() || transText.isNotBlank()) {
+                val words = buildTtmlWords(c.main.words, lineEnd)
+                val line = LyricLine(
+                    beginMs, lineEnd, mainText.ifBlank { transText },
+                    if (words.size > 1) words else emptyList(),
+                )
+                main.add(line)
+                if (transText.isNotBlank()) trans.add(LyricLine(beginMs, lineEnd, transText))
+                if (romanText.isNotBlank()) roman.add(LyricLine(beginMs, lineEnd, romanText))
+            }
+            main.addAll(c.extra)
+        }
+        main.sortBy { it.startMs }
+        trans.sortBy { it.startMs }
+        roman.sortBy { it.startMs }
+        return LyricDoc(source, main, 0L, "", "", "", trans, roman)
+    }
+
+    private class TtmlWord(val startMs: Long, val endMs: Long?, val text: StringBuilder = StringBuilder())
+
+    private class TtmlPart {
+        val text = StringBuilder()
+        val words = ArrayList<TtmlWord>()
+        val leading = StringBuilder()
+    }
+
+    private class TtmlCollector(val beginMs: Long, val endMs: Long) {
+        val main = TtmlPart()
+        val trans = StringBuilder()
+        val roman = StringBuilder()
+        val extra = ArrayList<LyricLine>()
+    }
+
+    private fun collectTtml(
+        node: Node,
+        c: TtmlCollector,
+        currentWord: TtmlWord?,
+        part: TtmlPart,
+        allowBg: Boolean,
+    ) {
+        when (node.nodeType) {
+            Node.TEXT_NODE, Node.CDATA_SECTION_NODE -> {
+                val s = normalizeTtmlText((node as? CharacterData)?.data.orEmpty())
+                if (s.isNotEmpty()) appendTtmlText(part, currentWord, s)
+            }
+            Node.ELEMENT_NODE -> {
+                val el = node as Element
+                val name = ttmlLocalName(el)
+                if (name == "br") {
+                    appendTtmlText(part, currentWord, " ")
+                    return
+                }
+                if (name != "span") {
+                    var child = el.firstChild
+                    while (child != null) {
+                        collectTtml(child, c, currentWord, part, allowBg)
+                        child = child.nextSibling
+                    }
+                    return
+                }
+                val role = ttmlAttr(el, "role").lowercase()
+                when {
+                    role.contains("metadata") -> Unit
+                    role.contains("translation") -> {
+                        c.trans.append(normalizeTtmlText(el.textContent.orEmpty()))
+                    }
+                    role.contains("roman") -> {
+                        c.roman.append(normalizeTtmlText(el.textContent.orEmpty()))
+                    }
+                    allowBg && isBackgroundRole(role) -> {
+                        val bg = TtmlPart()
+                        val bgBegin = ttmlTime(ttmlAttr(el, "begin")) ?: c.beginMs
+                        val bgEnd = ttmlTime(ttmlAttr(el, "end")) ?: c.endMs
+                        var child = el.firstChild
+                        while (child != null) {
+                            collectTtml(child, c, null, bg, false)
+                            child = child.nextSibling
+                        }
+                        val bgText = bg.text.toString().trim()
+                        if (bgText.isNotBlank()) {
+                            val words = buildTtmlWords(bg.words, bgEnd)
+                            c.extra.add(
+                                LyricLine(
+                                    bgBegin, bgEnd.coerceAtLeast(bgBegin + 200L), bgText,
+                                    if (words.size > 1) words else emptyList(),
+                                ),
+                            )
+                        }
+                    }
+                    else -> {
+                        val wb = ttmlTime(ttmlAttr(el, "begin"))
+                        val we = ttmlTime(ttmlAttr(el, "end"))
+                        val word = if (wb != null) {
+                            TtmlWord(wb, we).also { w ->
+                                if (part.leading.isNotEmpty()) {
+                                    w.text.append(part.leading)
+                                    part.leading.setLength(0)
+                                }
+                                part.words.add(w)
+                            }
+                        } else currentWord
+                        var child = el.firstChild
+                        while (child != null) {
+                            collectTtml(child, c, word, part, allowBg)
+                            child = child.nextSibling
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun appendTtmlText(part: TtmlPart, word: TtmlWord?, s: String) {
+        if (s.isEmpty()) return
+        part.text.append(s)
+        when {
+            word != null -> word.text.append(s)
+            else -> {
+                val prev = part.words.lastOrNull { it.text.isNotEmpty() }
+                if (prev != null) prev.text.append(s) else part.leading.append(s)
+            }
+        }
+    }
+
+    private fun buildTtmlWords(words: List<TtmlWord>, fallbackEnd: Long): List<LyricWord> {
+        val nonEmpty = words.filter { it.text.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return emptyList()
+        val texts = nonEmpty.map { it.text.toString() }.toMutableList()
+        val first = texts.indexOfFirst { it.isNotBlank() }
+        val last = texts.indexOfLast { it.isNotBlank() }
+        if (first >= 0) texts[first] = texts[first].trimStart()
+        if (last >= 0) texts[last] = texts[last].trimEnd()
+        val out = ArrayList<LyricWord>()
+        for (i in nonEmpty.indices) {
+            val text = texts[i]
+            if (text.isEmpty()) continue
+            val w = nonEmpty[i]
+            val nextStart = nonEmpty.getOrNull(i + 1)?.startMs
+            var end = w.endMs ?: nextStart ?: fallbackEnd
+            if (nextStart != null && end > nextStart) end = nextStart
+            end = end.coerceAtLeast(w.startMs)
+            out.add(LyricWord(w.startMs, end, text))
+        }
+        return out
+    }
+
+    private fun hasTtmlSpan(p: Element): Boolean =
+        p.getElementsByTagNameNS("*", "span").length > 0 || p.getElementsByTagName("span").length > 0
+
+    private fun plainTtmlParts(p: Element): List<String> {
+        val parts = ArrayList<StringBuilder>()
+        parts.add(StringBuilder())
+        fun walk(n: Node) {
+            when (n.nodeType) {
+                Node.TEXT_NODE, Node.CDATA_SECTION_NODE -> {
+                    parts.last().append((n as? CharacterData)?.data.orEmpty())
+                }
+                Node.ELEMENT_NODE -> {
+                    val el = n as Element
+                    if (ttmlLocalName(el) == "br") {
+                        parts.add(StringBuilder())
+                    } else {
+                        var ch = el.firstChild
+                        while (ch != null) { walk(ch); ch = ch.nextSibling }
+                    }
+                }
+            }
+        }
+        var ch = p.firstChild
+        while (ch != null) { walk(ch); ch = ch.nextSibling }
+        return parts.map { normalizeTtmlText(it.toString()) }
+    }
+
+    private fun normalizeTtmlText(raw: String): String {
+        if (raw.isEmpty()) return ""
+        if (raw.all { it.isWhitespace() }) {
+            return if (raw.indexOf('\n') >= 0 || raw.indexOf('\r') >= 0) "" else " "
+        }
+        return raw.replace(Regex("\\s+"), " ")
+    }
+
+    private fun ttmlAttr(el: Element, name: String): String {
+        val direct = el.getAttribute(name)
+        if (direct.isNotEmpty()) return direct
+        val attrs = el.attributes ?: return ""
+        for (i in 0 until attrs.length) {
+            val a = attrs.item(i) ?: continue
+            val local = a.localName ?: a.nodeName.substringAfter(':')
+            if (local.equals(name, true)) return a.nodeValue.orEmpty()
+        }
+        return ""
+    }
+
+    private fun ttmlLocalName(el: Element): String =
+        (el.localName ?: el.nodeName.substringAfter(':')).lowercase()
+
+    private fun isBackgroundRole(role: String): Boolean =
+        role == "x-bg" || role == "bg" || role.endsWith("-bg")
+
+    /** XML 不合法时的兜底：旧正则版，逻辑保持原样。 */
+    private fun parseTtmlRegex(text: String, source: String): LyricDoc {
         val main = ArrayList<LyricLine>()
         val trans = ArrayList<LyricLine>()
         val roman = ArrayList<LyricLine>()
