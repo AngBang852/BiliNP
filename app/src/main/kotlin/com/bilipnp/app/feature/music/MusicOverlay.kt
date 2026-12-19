@@ -103,6 +103,12 @@ internal class MusicOverlay private constructor(
 
     // 歌单页
     private lateinit var foldersContainer: LinearLayout
+    private lateinit var foldersHost: FrameLayout
+    private lateinit var foldersListPage: View
+    private lateinit var folderDetailPage: View
+    private lateinit var folderDetailTitle: TextView
+    private lateinit var folderDetailContainer: LinearLayout
+    private val folderItems = ArrayList<MusicTrack>()
     private var foldersLoading = false
     private var folderLoading = false
     private var currentFolderId = 0L
@@ -147,6 +153,8 @@ internal class MusicOverlay private constructor(
         root.setBackgroundColor(colorBg)
         root.isClickable = true
         root.isFocusableInTouchMode = true
+        // 兜底拦截：任何没被子 View 消费的触摸都在这里吃掉，绝不落到宿主页面（2026-12-19）
+        root.setOnTouchListener { _, _ -> true }
         content.addView(root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         // 入场动画：淡入 + 轻微上滑（2026-12-19）
         root.alpha = 0f
@@ -169,6 +177,13 @@ internal class MusicOverlay private constructor(
         }
         runCatching { backRegistration?.close() }
         backRegistration = null
+        // 退出动画期间也要吞掉触摸：否则淡出的 180ms 里点到的是「看得见的播放器」，
+        // 事件却已经落到下面的宿主页面（2026-12-19 反馈「偶尔穿透」）
+        runCatching {
+            root.setOnTouchListener { _, _ -> true }
+            MusicDialog.dismissCurrent()
+            MusicMenu.dismiss()
+        }
         // 退场动画：淡出 + 轻微下滑后再摘除（2026-12-19）
         val finish = Runnable {
             (root.parent as? ViewGroup)?.removeView(root)
@@ -332,67 +347,80 @@ internal class MusicOverlay private constructor(
     /** 右上角「更多」菜单：刷新 / 歌词换源、偏移、显示模式 / 编辑歌名歌手 / 清空队列。 */
     private fun showMoreMenu(anchor: View) {
         val hasTrack = MusicPlayback.currentTrack() != null
-        val items = arrayListOf<Pair<String, () -> Unit>>()
-        items.add("刷新当前页" to {
-            refreshPlayer(); refreshQueue()
-            if (page == 2) loadFolders()
-            if (page == 4) rebuildSettings()
-            toast("已刷新")
-        })
+        val items = arrayListOf<MusicMenu.Entry>()
+        items.add(
+            MusicMenu.Entry("刷新当前页") {
+                refreshPlayer(); refreshQueue()
+                if (page == 2) loadFolders()
+                if (page == 4) rebuildSettings()
+                toast("已刷新")
+            },
+        )
         if (hasTrack) {
-            items.add("歌词来源：$lyricStatus" to { if (!closed) showLyricPicker() })
-            items.add("重新匹配歌词" to {
-                val t = MusicPlayback.currentTrack()
-                if (t == null) {
-                    toast("还没有播放的歌曲")
+            // 恢复下拉菜单形态（2026-12-19）：来源/偏移都进二级下拉，不弹窗
+            items.add(MusicMenu.Entry("歌词来源", onClick = { showLyricSourceMenu(anchor) }))
+            items.add(
+                MusicMenu.Entry("重新匹配歌词") {
+                    val t = MusicPlayback.currentTrack()
+                    if (t == null) {
+                        toast("还没有播放的歌曲")
+                    } else {
+                        MusicStore.saveSelectedLyric(activity.applicationContext, t.bvid, "")
+                        ensureLyric(true)
+                        toast("正在重新匹配歌词…")
+                    }
+                },
+            )
+            items.add(
+                MusicMenu.Entry(
+                    "歌词偏移",
+                    value = if (lyricOffsetMs == 0L) "当前 0.0s" else String.format(java.util.Locale.US, "当前 %+.1fs", lyricOffsetMs / 1000.0),
+                    onClick = { showOffsetMenu(anchor) },
+                ),
+            )
+
+            items.add(
+                MusicMenu.Entry("歌词显示：${lyricMode().label}") {
+                    val next = when (lyricMode()) {
+                        LyricMode.ORIGINAL -> LyricMode.TRANSLATION
+                        LyricMode.TRANSLATION -> LyricMode.BILINGUAL
+                        LyricMode.BILINGUAL -> LyricMode.ORIGINAL
+                    }
+                    Prefs.putLocal(Prefs.K_ROAM_MUSIC_LYRIC_MODE, next.ordinal)
+                    lyricsView.setMode(next)
+                    toast("歌词显示：${next.label}")
+                },
+            )
+            items.add(MusicMenu.Entry("编辑歌名 / 歌手") { showEditMetaDialog() })
+        }
+        items.add(
+            MusicMenu.Entry("清空播放队列") {
+                MusicPlayback.clearQueue()
+                toast("队列已清空")
+            },
+        )
+        MusicMenu.show(activity, anchor, items)
+    }
+
+    /** 按 B 站字幕自动对齐歌词偏移（字幕时间轴对这条视频天然是准的）。 */
+    private fun alignLyricBySubtitle() {
+        val t = MusicPlayback.currentTrack() ?: return
+        val doc = lyricDoc
+        if (doc == null || doc.lines.isEmpty()) { toast("还没有歌词可对齐"); return }
+        toast("正在用 B 站字幕对齐…")
+        worker.execute {
+            val delta = LyricRepo.alignWithSubtitle(activity.applicationContext, t, doc)
+            ui.post {
+                if (closed) return@post
+                if (MusicPlayback.currentTrack()?.bvid != t.bvid) return@post
+                if (delta == null) {
+                    toast("这个视频没有可用字幕，无法自动对齐")
                 } else {
-                    MusicStore.saveSelectedLyric(activity.applicationContext, t.bvid, "")
-                    ensureLyric(true)
-                    toast("正在重新匹配歌词…")
-                }
-            })
-            items.add("歌词提前 0.5s" to { adjustLyricOffset(-500L) })
-            items.add("歌词延后 0.5s" to { adjustLyricOffset(500L) })
-            items.add("歌词偏移归零" to { adjustLyricOffset(-lyricOffsetMs) })
-            items.add("歌词显示：${lyricMode().label}" to {
-                val next = when (lyricMode()) {
-                    LyricMode.ORIGINAL -> LyricMode.TRANSLATION
-                    LyricMode.TRANSLATION -> LyricMode.BILINGUAL
-                    LyricMode.BILINGUAL -> LyricMode.ORIGINAL
-                }
-                Prefs.putLocal(Prefs.K_ROAM_MUSIC_LYRIC_MODE, next.ordinal)
-                lyricsView.setMode(next)
-                toast("歌词显示：${next.label}")
-            })
-            items.add("编辑歌名 / 歌手" to { showEditMetaDialog() })
-        }
-        items.add("清空播放队列" to {
-            MusicPlayback.clearQueue()
-            toast("队列已清空")
-        })
-        val list = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(colorCard, 14)
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-        }
-        val popup = android.widget.PopupWindow(list, dp(250), ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
-            isOutsideTouchable = true
-            elevation = dp(8).toFloat()
-        }
-        for ((text, action) in items) {
-            val row = tv(text, 13.5f, false, colorText).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(14), dp(11), dp(14), dp(11))
-                isClickable = true
-                setOnClickListener {
-                    popup.dismiss()
-                    if (!closed) action()
+                    adjustLyricOffset(delta - lyricOffsetMs)
+                    toast(String.format(java.util.Locale.US, "已按字幕对齐：%+.1fs", delta / 1000.0))
                 }
             }
-            list.addView(row)
         }
-        runCatching { popup.showAsDropDown(anchor, -dp(200), dp(4)) }
     }
 
     private fun buildTabBar(): LinearLayout {
@@ -729,18 +757,54 @@ internal class MusicOverlay private constructor(
     // ---------------------------------------------------------------- 歌单页
 
     private fun buildFoldersPage(): View {
-        val col = LinearLayout(activity).apply {
+        foldersHost = FrameLayout(activity)
+
+        // ① 收藏夹列表
+        val listPage = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(4), dp(16), dp(6))
         }
-        col.addView(tv("我的收藏夹", 15f, true, colorText).apply { setPadding(dp(4), dp(2), 0, dp(6)) })
+        listPage.addView(tv("我的收藏夹", 15f, true, colorText).apply { setPadding(dp(4), dp(2), 0, dp(6)) })
         val scroll = ScrollView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         foldersContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(foldersContainer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        col.addView(scroll)
-        return col
+        listPage.addView(scroll)
+        foldersListPage = listPage
+        foldersHost.addView(listPage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // ② 收藏夹详情（可逐首删减）
+        val detailPage = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(6))
+            visibility = View.GONE
+        }
+        val head = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(6))
+        }
+        head.addView(iconButton(MusicIcon.BACK, 20, colorText, 40) { showFolderList() })
+        folderDetailTitle = tv("收藏夹", 15f, true, colorText).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(6), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        head.addView(folderDetailTitle)
+        head.addView(pill("播放全部", colorAccent, colorCard) { if (!closed) playFolderFrom(0) })
+        detailPage.addView(head)
+        val detailScroll = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        folderDetailContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        detailScroll.addView(folderDetailContainer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        detailPage.addView(detailScroll)
+        folderDetailPage = detailPage
+        foldersHost.addView(detailPage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        return foldersHost
     }
 
     // ---------------------------------------------------------------- 搜索页
@@ -822,45 +886,29 @@ internal class MusicOverlay private constructor(
 
         settingsContainer.addView(sectionTitle("歌词与显示"))
         val source = runCatching { Prefs.string(Prefs.K_ROAM_MUSIC_LYRIC_SOURCE, "auto") }.getOrDefault("auto")
-        val sourceLabel = when (source) {
-            "subtitle" -> "仅 B 站字幕"
-            "netease" -> "仅网易云"
-            "qq" -> "仅 QQ 音乐"
-            else -> "自动（网易云 → QQ → B 站字幕）"
-        }
+
+        val sourceValues = listOf("auto", "netease", "qq", "subtitle")
         settingsContainer.addView(
-            settingRow("歌词来源", sourceLabel) {
-                val next = when (source) {
-                    "auto" -> "netease"
-                    "netease" -> "qq"
-                    "qq" -> "subtitle"
-                    else -> "auto"
-                }
-                Prefs.putLocal(Prefs.K_ROAM_MUSIC_LYRIC_SOURCE, next)
+            optionRow(
+                "歌词来源",
+                listOf("自动", "仅网易云", "仅 QQ 音乐", "仅 B 站字幕"),
+                sourceValues.indexOf(source).coerceAtLeast(0),
+            ) { i ->
+                Prefs.putLocal(Prefs.K_ROAM_MUSIC_LYRIC_SOURCE, sourceValues[i])
                 lyricFor = ""
                 ensureLyric(true)
-                rebuildSettings()
             },
         )
 
         val quality = runCatching { Prefs.int(Prefs.K_ROAM_MUSIC_QUALITY, 0) }.getOrDefault(0)
-        val qLabel = when (quality) {
-            192 -> "192K"
-            132 -> "132K"
-            64 -> "64K"
-            else -> "自动（最高可用）"
-        }
+
+        val qualityValues = listOf(0, 192, 132, 64)
         settingsContainer.addView(
-            settingRow("音质", qLabel) {
-                val next = when (quality) {
-                    0 -> 192
-                    192 -> 132
-                    132 -> 64
-                    else -> 0
-                }
-                Prefs.putLocal(Prefs.K_ROAM_MUSIC_QUALITY, next)
-                rebuildSettings()
-            },
+            optionRow(
+                "音质",
+                listOf("自动", "192K", "132K", "64K"),
+                qualityValues.indexOf(quality).coerceAtLeast(0),
+            ) { i -> Prefs.putLocal(Prefs.K_ROAM_MUSIC_QUALITY, qualityValues[i]) },
         )
 
         settingsContainer.addView(
@@ -876,25 +924,25 @@ internal class MusicOverlay private constructor(
         )
 
         val defPage = runCatching { Prefs.int(Prefs.K_ROAM_MUSIC_DEFAULT_PAGE, 0) }.getOrDefault(0)
-        val defLabel = arrayOf("播放", "队列", "歌单", "搜索").getOrElse(defPage) { "播放" }
+
         settingsContainer.addView(
-            settingRow("默认页", defLabel) {
-                Prefs.putLocal(Prefs.K_ROAM_MUSIC_DEFAULT_PAGE, (defPage + 1) % 4)
-                rebuildSettings()
-            },
+            optionRow(
+                "默认页",
+                listOf("播放", "队列", "歌单", "搜索"),
+                defPage.coerceIn(0, 3),
+            ) { i -> Prefs.putLocal(Prefs.K_ROAM_MUSIC_DEFAULT_PAGE, i) },
         )
 
         // 歌词显示模式（原文 / 译文 / 双语）
         settingsContainer.addView(
-            settingRow("歌词显示", lyricMode().label) {
-                val next = when (lyricMode()) {
-                    LyricMode.ORIGINAL -> LyricMode.TRANSLATION
-                    LyricMode.TRANSLATION -> LyricMode.BILINGUAL
-                    LyricMode.BILINGUAL -> LyricMode.ORIGINAL
-                }
-                Prefs.putLocal(Prefs.K_ROAM_MUSIC_LYRIC_MODE, next.ordinal)
-                if (::lyricsView.isInitialized) lyricsView.setMode(next)
-                rebuildSettings()
+            optionRow(
+                "歌词显示",
+                LyricMode.values().map { it.label },
+                lyricMode().ordinal,
+            ) { i ->
+                val m = LyricMode.values()[i]
+                Prefs.putLocal(Prefs.K_ROAM_MUSIC_LYRIC_MODE, m.ordinal)
+                if (::lyricsView.isInitialized) lyricsView.setMode(m)
             },
         )
 
@@ -902,8 +950,8 @@ internal class MusicOverlay private constructor(
         val defFavName = runCatching { Prefs.string(Prefs.K_ROAM_MUSIC_DEFAULT_FAV_NAME, "") }.getOrDefault("")
         val defFavId = runCatching { Prefs.long(Prefs.K_ROAM_MUSIC_DEFAULT_FAV_ID, 0L) }.getOrDefault(0L)
         settingsContainer.addView(
-            settingRow("默认收藏夹", defFavName.ifBlank { "未设置" }) {
-                pickDefaultFolder(defFavId)
+            settingRow("默认收藏夹", defFavName.ifBlank { "未设置" }) { anchor ->
+                pickDefaultFolder(defFavId, anchor)
             },
         )
 
@@ -925,31 +973,47 @@ internal class MusicOverlay private constructor(
                 toast("队列已清空")
             },
         )
-        settingsContainer.addView(
-            tv(
-                "逐字歌词支持：网易云 YRC、QQ QRC、酷狗 KRC、增强 LRC（A2）、TTML。B 站字幕只有整句时间轴。\n" +
-                    "歌词换源 / 偏移 / 显示模式 / 编辑歌名歌手 都在右上角「更多」里；偏移按「视频 + 歌词文件」分别保存。",
-                11f, false, colorFaint,
-            ).apply { setPadding(dp(4), dp(10), dp(4), 0) },
-        )
     }
 
     private fun sectionTitle(text: String): TextView =
         tv(text, 11f, true, colorFaint).apply { setPadding(dp(4), dp(14), 0, dp(4)) }
 
-    private fun settingRow(title: String, value: String, onClick: () -> Unit): View {
+    private fun settingRow(title: String, value: String, onPick: (View) -> Unit): View {
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(13), dp(4), dp(13))
             isClickable = true
-            setOnClickListener { if (!closed) onClick() }
         }
         row.addView(tv(title, 14f, false, colorText), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(tv(value, 12.5f, false, colorDim))
         row.addView(MusicIconView(activity, MusicIcon.CHEVRON_RIGHT, 16, colorFaint).apply {
             layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { leftMargin = dp(6) }
         })
+        row.setOnClickListener { if (!closed) onPick(row) }
+        return row
+    }
+
+    /**
+     * 选项行（2026-12-19）：点开是**下拉菜单**选一项，不再「点一下循环切一个」。
+     * @param labels 显示文案；@param current 当前项下标；@param onSelected 回调下标
+     */
+    private fun optionRow(
+        title: String,
+        labels: List<String>,
+        current: Int,
+        onSelected: (Int) -> Unit,
+    ): View {
+        val row = settingRow(title, labels.getOrElse(current) { labels.firstOrNull().orEmpty() }) { anchor ->
+            val items = labels.mapIndexed { i, label ->
+                MusicMenu.Entry(label, checked = i == current, onClick = {
+                    onSelected(i)
+                    // 选中后立即重建这一页，右侧文案跟着变
+                    rebuildSettings()
+                })
+            }
+            MusicMenu.show(activity, anchor, items, title)
+        }
         return row
     }
 
@@ -1006,8 +1070,8 @@ internal class MusicOverlay private constructor(
         return LyricMode.values().getOrElse(i) { LyricMode.ORIGINAL }
     }
 
-    /** 设置页：选默认收藏夹。 */
-    private fun pickDefaultFolder(currentId: Long) {
+    /** 设置页：选默认收藏夹（下拉菜单，2026-12-19）。 */
+    private fun pickDefaultFolder(currentId: Long, anchor: View) {
         toast("正在获取收藏夹…")
         worker.execute {
             val nav = BiliMusicApi.nav()
@@ -1015,21 +1079,21 @@ internal class MusicOverlay private constructor(
             ui.post {
                 if (closed) return@post
                 if (folders.isEmpty()) { toast("没有可用收藏夹（或未登录）"); return@post }
-                val names = folders.map {
-                    (if (it.id == currentId) "✓ " else "") + "${it.title}（${it.count}）"
-                }.toTypedArray()
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle("默认收藏夹")
-                    .setItems(names) { _, which ->
-                        val f = folders.getOrNull(which) ?: return@setItems
-                        Prefs.putLocal(Prefs.K_ROAM_MUSIC_DEFAULT_FAV_ID, f.id)
-                        Prefs.putLocal(Prefs.K_ROAM_MUSIC_DEFAULT_FAV_NAME, f.title)
-                        loadFolders()
-                        rebuildSettings()
-                        toast("默认收藏夹：${f.title}")
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
+                val items = folders.map { f ->
+                    MusicMenu.Entry(
+                        f.title.ifBlank { "未命名收藏夹" },
+                        value = "${f.count} 首" + if (f.id == currentId) " · 当前默认" else "",
+                        checked = f.id == currentId,
+                        onClick = {
+                            Prefs.putLocal(Prefs.K_ROAM_MUSIC_DEFAULT_FAV_ID, f.id)
+                            Prefs.putLocal(Prefs.K_ROAM_MUSIC_DEFAULT_FAV_NAME, f.title)
+                            loadFolders()
+                            rebuildSettings()
+                            toast("默认收藏夹：${f.title}")
+                        },
+                    )
+                }
+                MusicMenu.show(activity, anchor, items, "默认收藏夹")
             }
         }
     }
@@ -1174,8 +1238,9 @@ internal class MusicOverlay private constructor(
         folderLoading = true
         currentFolderId = f.id
         currentFolderTitle = f.title
-        statusText.text = "正在加载收藏夹：${f.title}…"
-        switchPage(0)
+        showFolderDetail(f.title)
+        folderDetailContainer.removeAllViews()
+        folderDetailContainer.addView(hint("加载中…").apply { setPadding(dp(8), dp(12), 0, 0) })
         worker.execute {
             val tracks = ArrayList<MusicTrack>()
             var p = 1
@@ -1189,14 +1254,110 @@ internal class MusicOverlay private constructor(
             ui.post {
                 folderLoading = false
                 if (closed) return@post
-                if (tracks.isEmpty()) {
-                    statusText.text = "收藏夹为空或加载失败"
-                    return@post
-                }
-                statusText.text = ""
-                MusicPlayback.setQueue(tracks, 0, true)
+                folderItems.clear()
+                folderItems.addAll(tracks)
+                renderFolderDetail()
             }
         }
+    }
+
+    private fun showFolderDetail(title: String) {
+        foldersListPage.visibility = View.GONE
+        folderDetailPage.visibility = View.VISIBLE
+        folderDetailTitle.text = title
+    }
+
+    private fun showFolderList() {
+        folderDetailPage.visibility = View.GONE
+        foldersListPage.visibility = View.VISIBLE
+    }
+
+    /** 收藏夹详情：逐首可播 / 可删，删的是 B 站收藏夹里的这一条。 */
+    private fun renderFolderDetail() {
+        folderDetailContainer.removeAllViews()
+        folderDetailTitle.text = "${currentFolderTitle.ifBlank { "收藏夹" }}（${folderItems.size}）"
+        if (folderItems.isEmpty()) {
+            folderDetailContainer.addView(hint("收藏夹为空或加载失败"))
+            return
+        }
+        folderItems.forEachIndexed { i, t -> folderDetailContainer.addView(folderItemRow(t, i)) }
+    }
+
+    private fun folderItemRow(t: MusicTrack, i: Int): View {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(7), dp(4), dp(7))
+        }
+        val thumb = FrameLayout(activity).apply {
+            background = rounded(colorCard, 8)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+        }
+        row.addView(thumb)
+        loadThumb(thumb, t.cover)
+        val texts = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(10), 0, dp(6), 0)
+        }
+        texts.addView(tv(t.shownTitle, 14f, false, colorText).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        texts.addView(tv("${t.shownArtist.ifBlank { "未知UP主" }} · ${fmt(t.durationMs)}", 11f, false, colorDim).apply {
+            setPadding(0, dp(3), 0, 0)
+        })
+        row.addView(texts)
+        row.addView(
+            iconButton(MusicIcon.CLOSE, 15, colorFaint, 34) { removeFolderItem(i) },
+        )
+        row.setOnClickListener {
+            if (!closed) MusicPlayback.setQueue(ArrayList(folderItems), i, true).also { switchPage(0) }
+        }
+        return row
+    }
+
+    private fun playFolderFrom(index: Int) {
+        if (folderItems.isEmpty()) { toast("收藏夹为空"); return }
+        MusicPlayback.setQueue(ArrayList(folderItems), index.coerceIn(0, folderItems.size - 1), true)
+        switchPage(0)
+    }
+
+    /** 从当前收藏夹删掉第 i 条（真删 B 站收藏夹内容）。 */
+    private fun removeFolderItem(i: Int) {
+        val t = folderItems.getOrNull(i) ?: return
+        if (currentFolderId <= 0L) { toast("当前不在收藏夹里"); return }
+        MusicDialog.show(
+            root,
+            activity,
+            "从收藏夹移除",
+            body = { ctx, content ->
+                content.addView(com.bilipnp.app.ui.nativeui.NativeUi.text(
+                    ctx, "把「${t.shownTitle}」从「${currentFolderTitle.ifBlank { "收藏夹" }}」移除？",
+                    14f, com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED,
+                ))
+            },
+            positive = "移除",
+            onPositive = {
+                toast("正在移除…")
+                worker.execute {
+                    // aid 缺失就先查一次 view（收藏夹列表一般已带，兜底防 0）
+                    val aid = if (t.aid > 0L) t.aid else (BiliMusicApi.view(t.bvid)?.aid ?: 0L)
+                    val (ok, msg) = BiliMusicApi.favDel(currentFolderId, listOf(aid))
+                    ui.post {
+                        if (closed) return@post
+                        if (ok) {
+                            val idx = folderItems.indexOfFirst { it.bvid == t.bvid }
+                            if (idx >= 0) folderItems.removeAt(idx)
+                            renderFolderDetail()
+                            toast("已移除")
+                        } else {
+                            toast("移除失败：$msg")
+                        }
+                    }
+                }
+            },
+        )
     }
 
     /** 从当前收藏夹移除某一首（队列页长按触发）。 */
@@ -1207,26 +1368,36 @@ internal class MusicOverlay private constructor(
             toast("当前队列不是从收藏夹加载的")
             return
         }
-        android.app.AlertDialog.Builder(activity)
-            .setTitle("从收藏夹移除")
-            .setMessage("把「${t.shownTitle}」从「${currentFolderTitle.ifBlank { "收藏夹" }}」移除？")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("移除") { _, _ ->
+        MusicDialog.show(
+            root,
+            activity,
+            "从收藏夹移除",
+            body = { ctx, content ->
+                content.addView(com.bilipnp.app.ui.nativeui.NativeUi.text(
+                    ctx,
+                    "把「${t.shownTitle}」从「${currentFolderTitle.ifBlank { "收藏夹" }}」移除？",
+                    14f, com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED,
+                ))
+            },
+            positive = "移除",
+            onPositive = {
                 toast("正在移除…")
                 worker.execute {
-                    val ok = BiliMusicApi.favDel(currentFolderId, listOf(t.aid))
+                    // aid 缺失就先查一次 view（收藏夹列表一般已带，兜底防 0）
+                    val aid = if (t.aid > 0L) t.aid else (BiliMusicApi.view(t.bvid)?.aid ?: 0L)
+                    val (ok, msg) = BiliMusicApi.favDel(currentFolderId, listOf(aid))
                     ui.post {
                         if (closed) return@post
                         if (ok) {
                             MusicPlayback.removeAt(i)
                             toast("已移除")
                         } else {
-                            toast("移除失败（可能未登录或无权限）")
+                            toast("移除失败：$msg")
                         }
                     }
                 }
-            }
-            .show()
+            },
+        )
     }
 
     private fun doSearch() {
@@ -1345,10 +1516,11 @@ internal class MusicOverlay private constructor(
                         val f = folders.getOrNull(which) ?: return@setItems
                         toast("正在加入「${f.title}」…")
                         worker.execute {
-                            val ok = BiliMusicApi.favAdd(f.id, listOf(t.aid).filter { it > 0L })
+                            val aid = if (t.aid > 0L) t.aid else (BiliMusicApi.view(t.bvid)?.aid ?: 0L)
+                            val (ok, msg) = BiliMusicApi.favAdd(f.id, listOf(aid))
                             ui.post {
                                 if (closed) return@post
-                                toast(if (ok) "已加入「${f.title}」" else "加入失败（可能未登录或该视频不允许收藏）")
+                                toast(if (ok) "已加入「${f.title}」" else "加入失败：$msg")
                             }
                         }
                     }
@@ -1455,39 +1627,85 @@ internal class MusicOverlay private constructor(
         updateLyricPreview(MusicPlayback.positionMs())
     }
 
-    /** 歌词来源选择器：列出当前视频的所有候选歌词文件（含 B 站字幕）。 */
-    private fun showLyricPicker() {
+    /** 歌词来源二级下拉：只列候选 + 当前项勾选（2026-12-19）。 */
+    private fun showLyricSourceMenu(anchor: View) {
         val t = MusicPlayback.currentTrack()
         if (t == null) { toast("还没有播放的歌曲"); return }
         toast("正在获取歌词候选…")
         worker.execute {
             val cands = LyricRepo.candidates(activity.applicationContext, t)
+            val currentKey = lyricDoc?.key.orEmpty()
             ui.post {
                 if (closed || MusicPlayback.currentTrack()?.bvid != t.bvid) return@post
                 if (cands.isEmpty()) { toast("没有可用的歌词候选"); return@post }
-                val items = ArrayList<String>()
-                items.add("自动匹配（按时长门槛 + 分数）")
-                for (c in cands) {
-                    val dur = fmt(c.durationMs)
-                    val tag = if (c.isSubtitle) "字幕" else "分 ${c.score}"
-                    items.add("${c.source} · ${c.title} — ${c.artist} · $dur · $tag${if (c.note.isNotBlank()) " · ${c.note}" else ""}")
-                }
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle("选择歌词文件")
-                    .setItems(items.toTypedArray()) { _, which ->
-                        if (which == 0) {
+                val list = ArrayList<MusicMenu.Entry>()
+                list.add(
+                    MusicMenu.Entry(
+                        "自动匹配",
+                        value = "按时长门槛 + 分数选最优，匹配不上用 B 站字幕",
+                        checked = currentKey.isBlank(),
+                        onClick = {
                             MusicStore.saveSelectedLyric(activity.applicationContext, t.bvid, "")
                             ensureLyric(true)
                             toast("正在重新匹配…")
-                        } else {
-                            val c = cands.getOrNull(which - 1) ?: return@setItems
-                            applyChosenLyric(t, c)
-                        }
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
+                        },
+                    ),
+                )
+                for (c in cands) {
+                    val dur = fmt(c.durationMs)
+                    val tag = if (c.isSubtitle) "字幕" else "匹配分 ${c.score}"
+                    list.add(
+                        MusicMenu.Entry(
+                            "${c.source} · ${c.title}",
+                            value = buildString {
+                                append(c.artist.ifBlank { "未知" })
+                                append(" · ").append(dur).append(" · ").append(tag)
+                                if (c.note.isNotBlank()) append(" · ").append(c.note)
+                            },
+                            checked = c.key == currentKey,
+                            onClick = { applyChosenLyric(t, c) },
+                        ),
+                    )
+                }
+                MusicMenu.showSub(activity, anchor, "歌词来源", list, onBack = { showMoreMenu(anchor) })
             }
         }
+    }
+
+    /**
+     * 歌词偏移二级下拉（2026-12-19 改造）：
+     * - 步进式：点一次加/减一次，可连续点（菜单保持打开）；
+     * - 「复原」清零；顶部显示当前偏移值；
+     * - 「按 B 站字幕自动对齐」只在这里，一级菜单不再重复。
+     */
+    private fun showOffsetMenu(anchor: View) {
+        fun step(delta: Long): () -> Unit = {
+            adjustLyricOffset(delta)
+            showOffsetMenu(anchor)   // 重新弹出同层菜单：连续点不打断
+        }
+        val items = arrayListOf<MusicMenu.Entry>()
+        items.add(MusicMenu.Entry("提前 0.5s（−0.5s）", value = "歌词比现在早 0.5 秒", onClick = step(-500L)))
+        items.add(MusicMenu.Entry("延后 0.5s（+0.5s）", value = "歌词比现在晚 0.5 秒", onClick = step(500L)))
+        items.add(MusicMenu.Entry("提前 0.1s（−0.1s）", value = "微调", onClick = step(-100L)))
+        items.add(MusicMenu.Entry("延后 0.1s（+0.1s）", value = "微调", onClick = step(100L)))
+        items.add(
+            MusicMenu.Entry("复原（0.0s）") {
+                adjustLyricOffset(-lyricOffsetMs)
+                showOffsetMenu(anchor)
+            },
+        )
+        items.add(
+            MusicMenu.Entry("按 B 站字幕自动对齐", value = "以这条视频的字幕时间轴为准") {
+                alignLyricBySubtitle()
+            },
+        )
+        val cur = if (lyricOffsetMs == 0L) "当前 0.0s（未偏移）"
+        else String.format(java.util.Locale.US, "当前 %+.1fs（%s）", lyricOffsetMs / 1000.0, if (lyricOffsetMs < 0) "提前" else "延后")
+        MusicMenu.showSub(
+            activity, anchor, "歌词偏移", items,
+            onBack = { showMoreMenu(anchor) },
+            subtitle = cur,
+        )
     }
 
     private fun applyChosenLyric(t: MusicTrack, c: LyricCandidate) {
@@ -1507,49 +1725,107 @@ internal class MusicOverlay private constructor(
         }
     }
 
-    /** 手动编辑当前视频显示的歌名/歌手（按视频保存；自动匹配不再覆盖）。 */
+    /**
+     * 编辑歌名/歌手（2026-12-19 改版）：
+     * - 模块风格弹窗（`MusicDialog`，跟随主题/风格/字体大小）；
+     * - 上方展示**源标题**与**简介**，并给「用标题推断 / 用简介推断」快速按钮；
+     * - 下面两个输入框直接改显示用的歌名/歌手，保存后 `metaManual=true` 不再被自动匹配覆盖。
+     */
     private fun showEditMetaDialog() {
         val t = MusicPlayback.currentTrack() ?: return
-        val box = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(4))
+        // 简介可能还没拉过：先展示已有的，后台补拉一次再刷新弹窗
+        val srcTitle = t.title.ifBlank { t.displayTitle }
+        var srcDesc = t.desc
+        val titleEt = MusicDialog.input(activity, "显示的歌名", t.shownTitle)
+        val artistEt = MusicDialog.input(activity, "显示的歌手", t.shownArtist)
+        var opened = false
+
+        fun open() {
+            opened = true
+            MusicDialog.show(
+                root,
+                activity,
+                "编辑歌名 / 歌手",
+                body = { ctx, content ->
+                    // 源信息
+                    content.addView(
+                        com.bilipnp.app.ui.nativeui.NativeUi.text(ctx, "源标题", 11.5f, com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED)
+                            .apply { setPadding(0, 0, 0, dp(3)) },
+                    )
+                    content.addView(
+                        com.bilipnp.app.ui.nativeui.NativeUi.text(ctx, srcTitle, 13f, com.bilipnp.app.ui.nativeui.NativeUi.Tone.MAIN)
+                            .apply { setPadding(0, 0, 0, dp(8)) },
+                    )
+                    content.addView(
+                        com.bilipnp.app.ui.nativeui.NativeUi.text(ctx, "简介", 11.5f, com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED)
+                            .apply { setPadding(0, 0, 0, dp(3)) },
+                    )
+                    content.addView(
+                        com.bilipnp.app.ui.nativeui.NativeUi.text(
+                            ctx,
+                            srcDesc.ifBlank { "（没有简介）" }.take(300),
+                            12.5f, com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED,
+                        ).apply { setPadding(0, 0, 0, dp(10)) },
+                    )
+                    // 快速推断
+                    val chips = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, 0, 0, dp(12))
+                    }
+                    val byTitle = MusicDialog.chip(ctx, "用标题推断") {
+                        val r = MetaInfer.infer(srcTitle, "", t.artist)
+                        titleEt.setText(r.title)
+                        if (r.artist.isNotBlank()) artistEt.setText(r.artist)
+                    }
+                    val byDesc = MusicDialog.chip(ctx, "用简介推断") {
+                        val r = MetaInfer.infer(srcTitle, srcDesc, t.artist)
+                        titleEt.setText(r.title)
+                        if (r.artist.isNotBlank()) artistEt.setText(r.artist)
+                    }
+                    chips.addView(byTitle, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+                    chips.addView(byDesc, LinearLayout.LayoutParams(-2, -2))
+                    content.addView(chips)
+                    // 输入框
+                    content.addView(titleEt, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                    content.addView(artistEt, LinearLayout.LayoutParams(-1, -2))
+                },
+                positive = "保存",
+                onPositive = {
+                    val nt = titleEt.text?.toString()?.trim().orEmpty()
+                    val na = artistEt.text?.toString()?.trim().orEmpty()
+                    MusicPlayback.updateTrackMeta(t.bvid, nt, na, manual = true)
+                    MusicStore.saveSelectedLyric(activity.applicationContext, t.bvid, "")
+                    lyricFor = ""
+                    ensureLyric(true)
+                    toast("已保存，正在按新信息匹配歌词…")
+                },
+                neutral = "恢复自动",
+                onNeutral = {
+                    MusicPlayback.resetTrackMeta(t.bvid)
+                    MusicStore.saveSelectedLyric(activity.applicationContext, t.bvid, "")
+                    lyricFor = ""
+                    ensureLyric(true)
+                    toast("已恢复自动识别")
+                },
+            )
         }
-        val titleEt = EditText(activity).apply {
-            hint = "歌名"
-            setText(t.shownTitle)
-            setSingleLine()
-            textSize = 14f
-            setTextColor(colorText)
-            setHintTextColor(colorDim)
-        }
-        val artistEt = EditText(activity).apply {
-            hint = "歌手"
-            setText(t.shownArtist)
-            setSingleLine()
-            textSize = 14f
-            setTextColor(colorText)
-            setHintTextColor(colorDim)
-        }
-        box.addView(titleEt)
-        box.addView(artistEt)
-        android.app.AlertDialog.Builder(activity)
-            .setTitle("编辑歌名 / 歌手")
-            .setView(box)
-            .setPositiveButton("保存") { _, _ ->
-                val nt = titleEt.text?.toString()?.trim().orEmpty()
-                val na = artistEt.text?.toString()?.trim().orEmpty()
-                MusicPlayback.updateTrackMeta(t.bvid, nt, na, manual = true)
-                MusicStore.saveSelectedLyric(activity.applicationContext, t.bvid, "")
-                ensureLyric(true)
-                toast("已保存，正在按新信息匹配歌词…")
+        open()
+        // 简介为空时后台补拉，拉到后重开一次浮层（已输入的歌名/歌手保留在输入框实例里）
+        if (srcDesc.isBlank()) {
+            worker.execute {
+                val v = BiliMusicApi.view(t.bvid)
+                val d = v?.desc.orEmpty()
+                if (d.isNotBlank()) {
+                    srcDesc = d
+                    MusicPlayback.updateTrackDesc(t.bvid, d)
+                    ui.post {
+                        if (closed || !opened) return@post
+                        MusicDialog.dismissCurrent()
+                        open()
+                    }
+                }
             }
-            .setNeutralButton("恢复自动") { _, _ ->
-                MusicPlayback.resetTrackMeta(t.bvid)
-                MusicStore.saveSelectedLyric(activity.applicationContext, t.bvid, "")
-                ensureLyric(true)
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        }
     }
 
     private fun updateLyricPreview(positionMs: Long) {

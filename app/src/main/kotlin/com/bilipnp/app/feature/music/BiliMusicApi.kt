@@ -166,9 +166,26 @@ internal object BiliMusicApi {
         return BiliJson.parsePlayUrl(txt)
     }
 
+    /**
+     * 字幕地址列表（2026-12-19）：先走老接口 `x/player/v2`，拿不到再走 **WBI 版 `x/player/wbi/v2`** ——
+     * 9.x 的新版 AI 字幕（TTML）只在 wbi 版里返回。
+     */
     fun subtitleUrls(bvid: String, cid: Long): List<String> {
-        val txt = getText("$API/x/player/v2?bvid=$bvid&cid=$cid") ?: return emptyList()
-        return BiliJson.parseSubtitleUrls(txt)
+        val plain = getText("$API/x/player/v2?bvid=$bvid&cid=$cid")
+        if (plain != null) {
+            val list = BiliJson.parseSubtitleUrls(plain)
+            if (list.isNotEmpty()) return list
+        }
+        val nav = nav() ?: return emptyList()
+        val mixin = Wbi.mixinKey(nav.imgKey, nav.subKey)
+        val params = LinkedHashMap<String, String>()
+        params["bvid"] = bvid
+        params["cid"] = cid.toString()
+        val q = Wbi.sign(params, mixin)
+        val wbi = getText("$API/x/player/wbi/v2?$q") ?: return emptyList()
+        val list = BiliJson.parseSubtitleUrls(wbi)
+        if (list.isEmpty()) Log.i(TAG, "subtitle none bvid=$bvid cid=$cid")
+        return list
     }
 
     fun subtitleJson(url: String): String? = getText(url)
@@ -180,50 +197,101 @@ internal object BiliMusicApi {
             ?.firstOrNull { it.startsWith("bili_jct=") }?.substringAfter('=').orEmpty()
     }.getOrDefault("")
 
-    /** 把视频加入收藏夹；[folderId] 为目标收藏夹 id。 */
-    fun favAdd(folderId: Long, aids: List<Long>): Boolean {
-        if (folderId <= 0L || aids.isEmpty()) return false
+    /**
+     * 收藏夹「收藏/取消收藏」的通用接口（web 收藏弹窗用的就是它）：
+     * `POST /x/v3/fav/resource/deal` + `rid`(aid) / `type=2` / `add_media_ids` / `del_media_ids` / `csrf`。
+     * 比 batch/add、batch/del 更稳，两个操作走同一个口。
+     */
+    private fun favDeal(aid: Long, addIds: List<Long>, delIds: List<Long>): Pair<Boolean, String> {
+        if (aid <= 0L) return false to "缺少 aid"
         val csrf = csrf()
-        if (csrf.isBlank()) {
-            Log.w(TAG, "favAdd: no csrf")
-            return false
-        }
+        if (csrf.isBlank()) return false to "缺少 bili_jct，请在宿主重新登录"
         val txt = HttpText.postForm(
-            "$API/x/v3/fav/resource/batch/add",
+            "$API/x/v3/fav/resource/deal?csrf=$csrf&platform=web",
+            mapOf(
+                "rid" to aid.toString(),
+                "type" to "2",
+                "add_media_ids" to addIds.joinToString(","),
+                "del_media_ids" to delIds.joinToString(","),
+                "platform" to "web",
+                "csrf" to csrf,
+            ),
+            headers() + mapOf("Referer" to "https://www.bilibili.com/video/av$aid"),
+            connectTimeoutMs = 8_000,
+            readTimeoutMs = 12_000,
+        ) ?: return false to "网络请求失败"
+        val root = runCatching { JSONObject(txt) }.getOrNull() ?: return false to "返回解析失败"
+        val code = root.optInt("code", -1)
+        val msg = root.optString("message").ifBlank { root.optString("msg") }
+        Log.i(TAG, "favDeal aid=$aid add=$addIds del=$delIds code=$code msg=$msg csrfLen=${csrf.length}")
+        return (code == 0) to if (code == 0) "成功" else "code=$code ${msg.take(40)}"
+    }
+
+    /**
+     * 把视频加入收藏夹；[folderId] 为目标收藏夹 id。
+     *
+     * 2026-12-19：加/删都失败过一次，先试 web 收藏弹窗的 `fav/resource/deal`，失败再退回
+     * `batch/add`；csrf 同时放 query 与 body，Referer 指向该收藏夹/视频页，`resources` 用 `aid:2`；
+     * 服务端 `code/message` 原样带回界面（-101 未登录 / -111 csrf 失效 / 11010 重复收藏）。
+     */
+    fun favAdd(folderId: Long, aids: List<Long>): Pair<Boolean, String> {
+        if (folderId <= 0L) return false to "收藏夹 id 无效"
+        if (aids.isEmpty()) return false to "没有可加入的稿件"
+        // ① web 收藏弹窗接口
+        aids.firstOrNull()?.let { aid ->
+            val (ok, msg) = favDeal(aid, listOf(folderId), emptyList())
+            if (ok) return true to "已加入"
+            Log.i(TAG, "favAdd deal failed($msg), fallback batch/add")
+        }
+        val csrf = csrf()
+        if (csrf.isBlank()) return false to "缺少 bili_jct，请在宿主重新登录"
+        val txt = HttpText.postForm(
+            "$API/x/v3/fav/resource/batch/add?csrf=$csrf&platform=web",
             mapOf(
                 "resources" to aids.joinToString(",") { "$it:2" },
                 "platform" to "web",
                 "csrf" to csrf,
             ),
-            headers(),
+            headers() + mapOf("Referer" to "https://www.bilibili.com/medialist/detail/ml$folderId"),
             connectTimeoutMs = 8_000,
             readTimeoutMs = 12_000,
-        ) ?: return false
-        val code = runCatching { JSONObject(txt).optInt("code", -1) }.getOrDefault(-1)
-        Log.i(TAG, "favAdd folder=$folderId n=${aids.size} code=$code")
-        return code == 0
+        ) ?: return false to "网络请求失败"
+        val root = runCatching { JSONObject(txt) }.getOrNull() ?: return false to "返回解析失败"
+        val code = root.optInt("code", -1)
+        val msg = root.optString("message").ifBlank { root.optString("msg") }
+        Log.i(TAG, "favAdd folder=$folderId n=${aids.size} code=$code msg=$msg csrfLen=${csrf.length}")
+        return (code == 0) to if (code == 0) "已加入" else "失败 code=$code ${msg.take(40)}"
     }
 
-    /** 从收藏夹移除视频。 */
-    fun favDel(folderId: Long, aids: List<Long>): Boolean {
-        if (folderId <= 0L || aids.isEmpty()) return false
+    /** 从收藏夹移除视频。返回 (成功, 说明) —— 失败时把 code/message 带到界面上。 */
+    fun favDel(folderId: Long, aids: List<Long>): Pair<Boolean, String> {
+        if (folderId <= 0L) return false to "收藏夹 id 无效"
+        if (aids.isEmpty()) return false to "这条没有稿件 id"
+        // ① web 收藏弹窗接口（del_media_ids）
+        aids.firstOrNull()?.let { aid ->
+            val (ok, msg) = favDeal(aid, emptyList(), listOf(folderId))
+            if (ok) return true to "已移除"
+            Log.i(TAG, "favDel deal failed($msg), fallback batch/del")
+        }
         val csrf = csrf()
-        if (csrf.isBlank()) return false
+        if (csrf.isBlank()) return false to "缺少 bili_jct（未登录？）"
         val txt = HttpText.postForm(
-            "$API/x/v3/fav/resource/batch/del",
+            "$API/x/v3/fav/resource/batch/del?csrf=$csrf&platform=web",
             mapOf(
                 "resources" to aids.joinToString(",") { "$it:2" },
                 "media_id" to folderId.toString(),
                 "platform" to "web",
                 "csrf" to csrf,
             ),
-            headers(),
+            headers() + mapOf("Referer" to "https://www.bilibili.com/medialist/detail/ml$folderId"),
             connectTimeoutMs = 8_000,
             readTimeoutMs = 12_000,
-        ) ?: return false
-        val code = runCatching { JSONObject(txt).optInt("code", -1) }.getOrDefault(-1)
-        Log.i(TAG, "favDel folder=$folderId n=${aids.size} code=$code")
-        return code == 0
+        ) ?: return false to "网络请求失败"
+        val root = runCatching { JSONObject(txt) }.getOrNull() ?: return false to "返回解析失败"
+        val code = root.optInt("code", -1)
+        val msg = root.optString("message").ifBlank { root.optString("msg") }
+        Log.i(TAG, "favDel folder=$folderId n=${aids.size} code=$code msg=$msg")
+        return (code == 0) to if (code == 0) "已移除" else "失败 code=$code ${msg.take(40)}"
     }
 
     /** 拉封面/图片字节（上限 3MB）。 */

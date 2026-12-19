@@ -227,6 +227,17 @@ internal object MusicPlayback {
         }
     }
 
+    /** 回填视频简介（编辑歌名弹窗里要用，抓到后存下来避免每次重拉）。 */
+    fun updateTrackDesc(bvid: String, desc: String) {
+        main.post {
+            val i = queue.indexOfFirst { it.bvid == bvid }
+            if (i < 0) return@post
+            if (queue[i].desc == desc) return@post
+            queue[i] = queue[i].copy(desc = desc)
+            saveQueueAsync()
+        }
+    }
+
     /** 恢复自动识别（清掉手动改过的歌名/歌手）。 */
     fun resetTrackMeta(bvid: String) {
         main.post {

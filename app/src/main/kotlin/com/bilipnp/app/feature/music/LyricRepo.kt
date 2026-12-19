@@ -71,7 +71,10 @@ internal object LyricRepo {
         val cands = candidates(app, track)
         val best = cands.filter { !it.isSubtitle }.maxByOrNull { it.score }
         if (best != null && best.score >= LyricMatch.THRESHOLD) {
-            val doc = fetchCandidate(app, track, best)
+            // 若 AMLL 库有这首歌的 TTML（逐字+译文），优先用它，再退回平台歌词
+            val amll = cands.firstOrNull { it.source.startsWith("AMLL") }
+            val doc = if (amll != null) fetchCandidate(app, track, amll) ?: fetchCandidate(app, track, best)
+            else fetchCandidate(app, track, best)
             if (doc != null) {
                 MusicStore.saveSelectedLyric(app, track.bvid, best.key)
                 MusicStore.saveLyric(app, track.bvid, doc)
@@ -114,23 +117,138 @@ internal object LyricRepo {
         out.sortWith(compareByDescending<LyricCandidate> { it.score }
             .thenBy { kotlin.math.abs(it.durationMs - dur) })
 
-        // 2) B 站字幕（时长天然一致，放最后当兜底；但可选）
+        // 2) AMLL TTML 库：用平台 id 直接查（有就用逐字 + 译文那份）
+        for ((pf, c) in listOf("ncm" to out.firstOrNull { it.source.contains("网易") },
+            "qq" to out.firstOrNull { it.source.contains("QQ") })) {
+            if (c == null) continue
+            if (!amllAvailable(pf, c.id)) continue
+            val key = "AMLL TTML|$pf:${c.id}"
+            if (seen.add(key)) {
+                out.add(
+                    LyricCandidate(
+                        source = "AMLL TTML", id = "$pf:${c.id}", title = c.title,
+                        artist = c.artist, durationMs = c.durationMs, score = c.score + 5,
+                        note = "逐字 + 译文（AMLL 库）",
+                    ),
+                )
+            }
+        }
+        out.sortWith(compareByDescending<LyricCandidate> { it.score }
+            .thenBy { kotlin.math.abs(it.durationMs - dur) })
+
+        // 3) B 站字幕（时长天然一致，放最后当兜底；但可选）
+        //    字幕有两种数据形态：老版 JSON（body[]）与新版 TTML（<tt><p begin=…>）。
+        //    这里探一下真实格式，候选里直接标出来，用户能看到「B站字幕 · TTML」（2026-12-19）。
         val cid = if (track.cid > 0L) track.cid else BiliMusicApi.view(track.bvid)?.cid ?: 0L
         if (cid > 0L) {
             val urls = BiliMusicApi.subtitleUrls(track.bvid, cid)
             urls.forEachIndexed { i, u ->
                 if (seen.add("B站字幕|$u")) {
+                    val fmt = probeSubtitleFormat(u)
                     out.add(
                         LyricCandidate(
-                            source = "B站字幕", id = u, title = track.title,
+                            source = if (fmt == "TTML") "B站字幕 · TTML" else "B站字幕",
+                            id = u, title = track.title,
                             artist = track.artist, durationMs = dur, score = 0,
-                            note = if (urls.size > 1) "字幕 ${i + 1}" else "",
+                            note = buildString {
+                                if (urls.size > 1) append("字幕 ${i + 1}")
+                                if (fmt.isNotBlank()) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append(fmt)
+                                }
+                            },
                         ),
                     )
                 }
             }
         }
         return out
+    }
+
+    /** 探测字幕文件格式：`<tt` 开头即 TTML，`{"body"` 即 JSON。失败返回空串。 */
+    private fun probeSubtitleFormat(url: String): String = runCatching {
+        val head = BiliMusicApi.getText(url)?.trimStart()?.take(64).orEmpty()
+        when {
+            head.startsWith("<") || head.contains("<tt", ignoreCase = true) -> "TTML"
+            head.startsWith("{") -> "JSON"
+            else -> ""
+        }
+    }.getOrDefault("")
+
+    /**
+     * 用 B 站字幕给「平台歌词」自动对齐（2026-12-19）。
+     *
+     * B 站字幕的时间轴天然对准这个视频（它就是对这条视频做的），所以拿它当基准：
+     * 1. 拉当前视频的字幕行（`from` 秒 → 毫秒）；
+     * 2. 对每条字幕，在平台歌词里找**文本最相似**的那一行（归一化后相同 = 1.0，否则按交集比例）；
+     * 3. 相似度过线（≥0.6）的样本取 `字幕时间 - 歌词时间` 的**中位数**，即自动偏移量；
+     * 4. 样本太少（<3）就返回 null，不动用户设置。
+     */
+    fun alignWithSubtitle(ctx: Context, track: MusicTrack, doc: LyricDoc): Long? {
+        if (doc.lines.isEmpty()) return null
+        val cid = if (track.cid > 0L) track.cid else BiliMusicApi.view(track.bvid)?.cid ?: 0L
+        if (cid <= 0L) return null
+        val urls = BiliMusicApi.subtitleUrls(track.bvid, cid)
+        if (urls.isEmpty()) return null
+        val subLines = runCatching {
+            for (u in urls) {
+                val body = BiliMusicApi.subtitleJson(u) ?: continue
+                val sub = LyricParser.fromSubtitleJson(body)
+                if (sub.lines.isNotEmpty()) return@runCatching sub.lines
+                val ttml = LyricParser.parseAuto(body, "B站字幕")
+                if (ttml.lines.isNotEmpty()) return@runCatching ttml.lines
+            }
+            emptyList<LyricLine>()
+        }.getOrDefault(emptyList())
+        if (subLines.size < 3) return null
+
+        val deltas = ArrayList<Long>()
+        for (sub in subLines) {
+            val key = norm(sub.text)
+            if (key.length < 2) continue
+            var bestIdx = -1
+            var bestScore = 0.0
+            for ((i, l) in doc.lines.withIndex()) {
+                val lk = norm(l.text)
+                if (lk.isEmpty()) continue
+                val score = when {
+                    lk == key -> 1.0
+                    lk.contains(key) || key.contains(lk) ->
+                        minOf(lk.length, key.length).toDouble() / maxOf(lk.length, key.length)
+                    else -> commonRatio(lk, key)
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestIdx = i
+                }
+            }
+            if (bestIdx >= 0 && bestScore >= 0.6) {
+                deltas.add(sub.startMs - doc.lines[bestIdx].startMs)
+            }
+        }
+        if (deltas.size < 3) return null
+        deltas.sort()
+        val median = deltas[deltas.size / 2]
+        // 偏移过大（>30s）说明匹配到了错的句子，宁可不改
+        if (kotlin.math.abs(median) > 30_000L) return null
+        Log.i(TAG, "align by subtitle: samples=${deltas.size} median=${median}ms")
+        return median
+    }
+
+    private fun norm(s: String): String =
+        s.lowercase().replace(Regex("[\\s\\p{Punct}，。！？、；：\"'（）《》【】·…—～]"), "")
+
+    private fun commonRatio(a: String, b: String): Double {
+        var hit = 0
+        val bb = b.toCharArray().toMutableList()
+        for (ch in a) {
+            val idx = bb.indexOf(ch)
+            if (idx >= 0) {
+                hit++
+                bb.removeAt(idx)
+            }
+        }
+        return if (a.isEmpty()) 0.0 else hit.toDouble() / a.length
     }
 
     /** 清空本地歌词缓存（设置页「清空歌词缓存」）。 */
@@ -155,6 +273,7 @@ internal object LyricRepo {
                 if (json.lines.isNotEmpty()) json
                 else LyricParser.parseAuto(body, "B站字幕").takeIf { it.lines.isNotEmpty() }
             }
+            c.source.contains("AMLL") -> amllLyric(c.id, c.title, c.artist, c.key)
             c.source.contains("网易") -> neteaseLyric(c.id, c.title, c.artist, c.key)
             c.source.contains("QQ") -> qqLyric(c.id, c.title, c.artist, c.key)
             c.source.contains("酷狗") -> kugouLyric(c.id, c.title, c.artist, c.key)
@@ -165,6 +284,33 @@ internal object LyricRepo {
         )
         return fixed.takeIf { it.lines.isNotEmpty() }
     }
+
+    // ---------------------------------------------------------------- AMLL TTML DB
+
+    /** AMLL TTML DB 的原始文件地址：[platform] 取 `ncm` / `qq`，[id] 是对应平台的歌曲 id。 */
+    private fun amllUrl(platform: String, id: String): String {
+        val dir = if (platform == "ncm") "ncm-lyrics" else "qq-lyrics"
+        return "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/$dir/$id.ttml"
+    }
+
+    /** 拉 AMLL 的 TTML（逐字 + 译文/音译都在这一个文件里）。[id] 形如 `ncm:123456` / `qq:003xxxx`。 */
+    private fun amllLyric(id: String, songTitle: String, songArtist: String, key: String): LyricDoc? = runCatching {
+        val platform = id.substringBefore(':')
+        val songId = id.substringAfter(':')
+        if (songId.isBlank()) return@runCatching null
+        val body = BiliMusicApi.getText(amllUrl(platform, songId)) ?: return@runCatching null
+        if (!body.contains("<tt", ignoreCase = true)) return@runCatching null
+        val doc = LyricParser.parseTtml(body, "AMLL TTML")
+        if (doc.lines.isEmpty()) return@runCatching null
+        Log.i(TAG, "amll hit id=$id lines=${doc.lines.size} trans=${doc.translations.size}")
+        doc.copy(songTitle = songTitle, songArtist = songArtist, key = key)
+    }.onFailure { Log.w(TAG, "amll failed ${it.javaClass.simpleName}") }.getOrNull()
+
+    /** 探测某个平台 id 在 AMLL 库里有没有 TTML。 */
+    private fun amllAvailable(platform: String, songId: String): Boolean = runCatching {
+        val body = BiliMusicApi.getText(amllUrl(platform, songId)) ?: return@runCatching false
+        body.contains("<tt", ignoreCase = true)
+    }.getOrDefault(false)
 
     // ---------------------------------------------------------------- 网易云
 
