@@ -114,6 +114,11 @@ internal object MineEntryFeature {
     internal const val ENTRY_TITLE = "哔哩NP"
     internal const val ENTRY_URI = "bilipnp://menu"
     internal const val ENTRY_ID = -20261021L
+
+    // 2026-12-18：音乐播放器入口（开关 Prefs.K_ROAM_MUSIC_ON 打开时才注入）
+    internal const val MUSIC_TITLE = "音乐播放器"
+    internal const val MUSIC_URI = "bilipnp://music"
+    internal const val MUSIC_ID = -20261218L
     internal const val MORE_SERVICES_TITLE = "更多服务"
 
     /**
@@ -348,11 +353,14 @@ internal object MineEntryFeature {
                 val hit = title == MORE_SERVICES_TITLE ||
                     ((hasSettings || hasContact) && orig.size >= 3)
                 if (!hit) return@intercept orig
-                if (orig.any { isOurs(it) }) return@intercept orig
                 // moduleType==2 的组（游戏中心）在 ViewModel 里会把 getItemList 的返回原地
                 // clear()+addAll()，不能给它换成新 List；入口也不需要插在那里。
                 if ((readField(group, "moduleType") as? Int) == 2) return@intercept orig
                 val proto = orig.lastOrNull { it != null } ?: return@intercept orig
+                val wantMusic = musicEnabled()
+                val hasMenu = orig.any { isMenuEntry(it) }
+                val hasMusic = orig.any { isMusicEntry(it) }
+                if (hasMenu && (!wantMusic || hasMusic)) return@intercept orig
                 if (v2ListProbe++ < 8) {
                     val st = Thread.currentThread().stackTrace.drop(3).take(6).joinToString(" <- ") {
                         it.className.substringAfterLast('.') + "#" + it.methodName
@@ -360,26 +368,33 @@ internal object MineEntryFeature {
                     Logger.i("roam", "mine_entry v2list caller[$title]: $st")
                 }
                 // Compose 的 changed() 用 equals 判等：同内容的新 List 会让页面反复重组。
-                // key = group 身份 + 原列表 size + 首尾条目身份；key 不变就复用同一份返回实例。
+                // key = group 身份 + 原列表 size + 首尾条目身份 + 音乐开关状态；key 不变就复用同一份返回实例。
                 val key = System.identityHashCode(group).toString() + ":" + orig.size + ":" +
                     System.identityHashCode(orig.firstOrNull()).toString() + ":" +
-                    System.identityHashCode(proto)
+                    System.identityHashCode(proto) + ":" + (if (wantMusic) 1 else 0)
                 val cached = synchronized(v2ListLock) {
                     if (key == v2ListKey) v2ListCached else null
                 }
                 if (cached != null) return@intercept cached
-                val entry = buildV2Entry(proto) ?: return@intercept orig
-                val out = ArrayList<Any?>(orig.size + 1)
+                val out = ArrayList<Any?>(orig.size + 2)
                 out.addAll(orig)
-                val at = insertionIndex(out)
-                out.add(at, entry)
+                if (!wantMusic) out.removeAll { isMusicEntry(it) }
+                val toAdd = ArrayList<Any>()
+                if (!hasMenu) buildV2Entry(proto, 1)?.let { toAdd.add(it) }
+                if (wantMusic && !hasMusic) buildV2Entry(proto, 2)?.let { toAdd.add(it) }
+                if (toAdd.isEmpty()) return@intercept orig
+                var at = insertionIndex(out)
+                for (e in toAdd) {
+                    out.add(at, e)
+                    at++
+                }
                 synchronized(v2ListLock) {
                     v2ListKey = key
                     v2ListCached = out
                 }
                 Logger.i(
                     "roam",
-                    "mine_entry v2list injected: group=[$title] size=${out.size} at=$at",
+                    "mine_entry v2list injected: group=[$title] size=${out.size} at=$at music=$wantMusic",
                 )
                 out
             }
@@ -470,16 +485,18 @@ internal object MineEntryFeature {
                         val item = chain.args.firstOrNull {
                             it != null && it.javaClass.name.endsWith("MenuGroup\$Item")
                         }
-                        if (isOurs(item)) {
+                        val kind = entryKind(item)
+                        if (kind != 0) {
                             if (clickLogged.compareAndSet(false, true)) {
-                                Logger.i("roam", "mine_entry legacy clicked -> open module menu (${m.name})")
+                                Logger.i("roam", "mine_entry legacy clicked kind=$kind (${m.name})")
                             }
                             val host = chain.thisObject
                             val frag = if (selfIsFragment) host else readField(host, "a")
                             val ctx = runCatching {
                                 frag?.javaClass?.getMethod("getContext")?.invoke(frag) as? Context
                             }.getOrNull() ?: appContext
-                            com.bilipnp.app.ui.nativeui.NativeMenuDialog.show(ctx, cl)
+                            if (kind == 2) com.bilipnp.app.feature.music.MusicOverlay.show(ctx, cl)
+                            else com.bilipnp.app.ui.nativeui.NativeMenuDialog.show(ctx, cl)
                             return@intercept null
                         }
                         chain.proceed()
@@ -527,33 +544,42 @@ internal object MineEntryFeature {
             items.any { readField(it, "title") == HOST_SETTINGS_TITLE }
         } ?: return false
         val items = readField(group, "itemList") as? MutableList<Any?> ?: return false
-        if (items.any { isOurs(it) }) return false
-        val proto = items.lastOrNull { it != null } ?: return false
-        val item = newItem(items) ?: return false
-        readField(proto, "type")?.let { t ->
-            runCatching { item.javaClass.getField("type").set(item, t) }
+        var changed = false
+        if (!musicEnabled() && items.removeAll { isMusicEntry(it) }) changed = true
+        val kinds = if (musicEnabled()) intArrayOf(2, 1) else intArrayOf(1)
+        for (kind in kinds) {
+            if (items.any { entryKind(it) == kind }) continue
+            val proto = items.lastOrNull { it != null && entryKind(it) == 0 }
+                ?: items.lastOrNull { it != null } ?: continue
+            val item = newItem(items) ?: continue
+            readField(proto, "type")?.let { t ->
+                runCatching { item.javaClass.getField("type").set(item, t) }
+            }
+            val title = if (kind == 2) MUSIC_TITLE else entryTitle()
+            set(item, "id", if (kind == 2) MUSIC_ID else ENTRY_ID)
+            set(item, "title", title)
+            set(item, "uri", if (kind == 2) MUSIC_URI else ENTRY_URI)
+            set(item, "visible", 1)
+            set(item, "localShow", true)
+            set(item, "icon", appContext?.let { if (kind == 2) musicIconFileUrl(it) else entryIconFileUrl(it) } ?: "")
+            for (f in listOf("commonOpItem", "itemMngResource", "redDotSecond")) {
+                runCatching { item.javaClass.getField(f).set(item, null) }
+            }
+            set(item, "needLogin", 0)
+            set(item, "redDot", 0)
+            set(item, "globalRedDot", 0)
+            set(item, "localRedDot", 0)
+            val at = insertionIndex(items)
+            if (runCatching { items.add(at, item) }.isSuccess) {
+                changed = true
+                Logger.i(
+                    "roam",
+                    "mine_entry legacy injected: group=[${readField(group, "title")}] via=$from " +
+                        "title=$title items=${items.size} at=$at",
+                )
+            }
         }
-        set(item, "id", ENTRY_ID)
-        set(item, "title", entryTitle())
-        set(item, "uri", ENTRY_URI)
-        set(item, "visible", 1)
-        set(item, "localShow", true)
-        set(item, "icon", appContext?.let { entryIconFileUrl(it) } ?: "")
-        for (f in listOf("commonOpItem", "itemMngResource", "redDotSecond")) {
-            runCatching { item.javaClass.getField(f).set(item, null) }
-        }
-        set(item, "needLogin", 0)
-        set(item, "redDot", 0)
-        set(item, "globalRedDot", 0)
-        set(item, "localRedDot", 0)
-        val at = insertionIndex(items)
-        if (!runCatching { items.add(at, item) }.isSuccess) return false
-        Logger.i(
-            "roam",
-            "mine_entry legacy injected: group=[${readField(group, "title")}] via=$from " +
-                "items=${items.size} at=$at",
-        )
-        return true
+        return changed
     }
 
     /** 9.21 Compose 条目点击：最终都走 `BLRouter.routeTo(RouteRequest, Context)`。 */
@@ -588,6 +614,13 @@ internal object MineEntryFeature {
                         )
                         return@intercept okRouteResponse(cl, request)
                     }
+                    if (uri == MUSIC_URI) {
+                        Logger.i("roam", "mine_entry v2 clicked -> open music player (BLRouter)")
+                        com.bilipnp.app.feature.music.MusicOverlay.show(
+                            chain.args.getOrNull(1) as? Context, cl,
+                        )
+                        return@intercept okRouteResponse(cl, request)
+                    }
                     chain.proceed()
                 }
             armed++
@@ -606,7 +639,16 @@ internal object MineEntryFeature {
                 .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE_V2_CLICK, "mine_entry_v2_click_delegate"))
                 .intercept { chain ->
-                    if (isOurs(chain.args.getOrNull(1))) {
+                    val item = chain.args.getOrNull(1)
+                    val kind = entryKind(item)
+                    if (kind == 2) {
+                        Logger.i("roam", "mine_entry v2 clicked -> open music player (delegate)")
+                        com.bilipnp.app.feature.music.MusicOverlay.show(
+                            chain.args.getOrNull(0) as? Context, cl,
+                        )
+                        return@intercept null
+                    }
+                    if (kind == 1) {
                         if (clickLogged.compareAndSet(false, true)) {
                             Logger.i("roam", "mine_entry v2 clicked -> open module menu (delegate)")
                         }
@@ -634,12 +676,15 @@ internal object MineEntryFeature {
         respCls.getConstructor(codeCls, request.javaClass).newInstance(ok, request)
     }.getOrNull()
 
-    /** 用同组第一条做模板克隆，再覆盖 title/uri/id/icon。 */
-    private fun buildV2Entry(proto: Any?): Any? {
+    /** 用同组第一条做模板克隆，再覆盖 title/uri/id/icon。[kind]：1=哔哩NP，2=音乐播放器。 */
+    private fun buildV2Entry(proto: Any?, kind: Int): Any? {
         val p = proto ?: return null
-        val item = cloneV2Item(p, entryTitle(), ENTRY_ID, ENTRY_URI) ?: return null
+        val title = if (kind == 2) MUSIC_TITLE else entryTitle()
+        val id = if (kind == 2) MUSIC_ID else ENTRY_ID
+        val uri = if (kind == 2) MUSIC_URI else ENTRY_URI
+        val item = cloneV2Item(p, title, id, uri) ?: return null
         // ★ Kotlin data class 的字段都是 private final，`getField` 只能拿 public → 必须强开声明字段。
-        setForce(item, "icon", appContext?.let { entryIconFileUrl(it) } ?: "")
+        setForce(item, "icon", appContext?.let { if (kind == 2) musicIconFileUrl(it) else entryIconFileUrl(it) } ?: "")
         setForce(item, "visible", 1)
         setForce(item, "localShow", true)
         setForce(item, "localDefault", false)
@@ -657,7 +702,7 @@ internal object MineEntryFeature {
         setForce(item, "redDotRorNew", false)
         setForce(item, "isReportMngResourceId", false)
         // 组内可能按 bizKey 去重；克隆体与模板同 bizKey 会被丢掉。
-        setForce(item, "bizKey", "bilinp_entry")
+        setForce(item, "bizKey", if (kind == 2) "bilinp_music" else "bilinp_entry")
         Logger.i(
             "roam",
             "mine_entry v2list item: title=" + readField(item, "title") +
@@ -855,6 +900,50 @@ internal object MineEntryFeature {
         }.getOrNull()
     }
 
+    // ---- 音乐播放器入口图标（2026-12-18）：自绘音符，96×96 → 192×192，墨迹比例同 0.78 ----
+
+    private var cachedMusicIconUrl: String? = null
+
+    private fun musicIconFileUrl(ctx: Context): String? {
+        cachedMusicIconUrl?.let { return it }
+        return runCatching {
+            val dir = File(ctx.getExternalFilesDir(null), "bilipnp").apply { mkdirs() }
+            val out = File(dir, "mine_music.png")
+            val ms = java.io.ByteArrayOutputStream()
+            paddedMusicIcon(192).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, ms)
+            val bytes = ms.toByteArray()
+            if (!out.isFile || out.length() != bytes.size.toLong()) out.writeBytes(bytes)
+            "file://${out.absolutePath}".also {
+                cachedMusicIconUrl = it
+                Logger.i("roam", "mine_music icon file ready: bytes=${bytes.size}")
+            }
+        }.getOrNull()
+    }
+
+    private fun paddedMusicIcon(size: Int): android.graphics.Bitmap {
+        val side = if (size > 0) size else 120
+        val out = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val ink = side * ICON_INK_RATIO
+        val off = (side - ink) / 2f
+        c.save()
+        c.translate(off, off)
+        c.scale(ink / 48f, ink / 48f)
+        p.color = 0xFFFB7299.toInt()
+        p.style = android.graphics.Paint.Style.FILL
+        c.drawOval(6f, 30f, 20f, 42f, p)
+        c.drawOval(26f, 26f, 40f, 38f, p)
+        p.style = android.graphics.Paint.Style.STROKE
+        p.strokeWidth = 3.4f
+        p.strokeCap = android.graphics.Paint.Cap.ROUND
+        c.drawLine(19f, 36f, 19f, 10f, p)
+        c.drawLine(39f, 32f, 39f, 6f, p)
+        c.drawLine(19f, 10f, 39f, 6f, p)
+        c.restore()
+        return out
+    }
+
     /** 绑定后兜底设图（真图异步加载完成后会覆盖，两者都是同一张图，无副作用）。 */
     private fun hookIconBind(xp: IHookBridge, cl: ClassLoader): Int {
         var armed = 0
@@ -877,7 +966,8 @@ internal object MineEntryFeature {
                         val r = chain.proceed()
                         runCatching {
                             val holder = chain.thisObject ?: return@runCatching
-                            if (!isOurs(readField(holder, "a"))) return@runCatching
+                            val kind = entryKind(readField(holder, "a"))
+                            if (kind == 0) return@runCatching
                             val n = bindCount.incrementAndGet()
                             // ★ 2026-10-21 真机取证（截屏 + 像素测量）：
                             //   ① 绑定后直接 `setImageDrawable`（本段）是唯一能让**我们自己这张图**上屏的路；
@@ -898,7 +988,7 @@ internal object MineEntryFeature {
                                 //   ② 再晚一点补一次，压过那次失败回调。
                                 val apply = Runnable {
                                     val side = if (iv.width > 0) iv.width else 120
-                                    val bmp = paddedIcon(side) ?: return@Runnable
+                                    val bmp = (if (kind == 2) paddedMusicIcon(side) else paddedIcon(side)) ?: return@Runnable
                                     val d = android.graphics.drawable.BitmapDrawable(iv.context.resources, bmp)
                                     d.setBounds(0, 0, bmp.width, bmp.height)
                                     runCatching { iv.imageTintList = null }
@@ -943,12 +1033,14 @@ internal object MineEntryFeature {
                 .setId(HookRegistry.makeId(F, SITE, "$SIG/click"))
                 .intercept { chain ->
                     val self = chain.thisObject
-                    if (isOurs(readField(self, "a"))) {
+                    val kind = entryKind(readField(self, "a"))
+                    if (kind != 0) {
                         if (clickLogged.compareAndSet(false, true)) {
-                            Logger.i("roam", "mine_entry clicked -> open module menu")
+                            Logger.i("roam", "mine_entry clicked kind=$kind")
                         }
                         val ctx = (chain.args.firstOrNull() as? android.view.View)?.context ?: contextOf(self)
-                        com.bilipnp.app.ui.nativeui.NativeMenuDialog.show(ctx, cl)
+                        if (kind == 2) com.bilipnp.app.feature.music.MusicOverlay.show(ctx, cl)
+                        else com.bilipnp.app.ui.nativeui.NativeMenuDialog.show(ctx, cl)
                         return@intercept null
                     }
                     chain.proceed()
@@ -1130,52 +1222,44 @@ internal object MineEntryFeature {
     internal fun reinjectInto(items: MutableList<Any?>): Boolean = injectInto(items, "grid")
 
     private fun injectInto(items: MutableList<Any?>, from: String): Boolean {
-        if (items.any { isOurs(it) }) return false
-        // `M0` 每个 section 调一次；两个 section 都命中判定 ⇒ 两条。
-        // 每套样式各插一次（宫格与列表读的是两份不同 List），但**总条目数仍为 1**：
-        // 用「列表引用 → 已插过」的记忆代替全局一次性标记（2026-10-21 真机：全局标记把宫格也挡掉了，
-        // 出现「列表有、宫格没有」）。
-        // ★ 2026-10-22 真机：「启动后进我的页，模块入口和设置项不见，切页才出现」。
-        //   根因：首帧 `M0` 传进来的是**空列表**（日志 `M0 section=[更多服务] items=0`），
-        //   而空列表是 `Collections.emptyList()` 这类**单例**；用 `identityHashCode(items)` 去重
-        //   时第一次就把这个单例登记成"已插过"，之后所有空分区全被跳过 ⇒ 永远插不进去。
-        //   改为「按列表内容判断是否已含我们的条目」（上面那行 `items.any { isOurs(it) }` 已经是
-        //   这个语义），不再需要按对象身份的记忆 —— 空列表本来就没有内容可去重。
-        // ★★ 第二轮：「按钮模式下，更多服务下面那些项目的图标还是小图标，文字挤成省略号
-        //   没在图标下方，> 号还在」——根因（`holder/b` 反编译 classes9.dex 确证）：
-        //   ```
-        //   public static int d = 1;   // 宫格
-        //   public static int e = 3;
-        //   onCreateViewHolder(vg, i) { int t = this.b.get(i).type;
-        //       if (d == t) return f.n2(vg, c);              // type==1 → holder.f：图标在上、文字在下
-        //       return e == t ? d.k2(vg, c) : c.k2(vg, c);   // 其它（含 0）→ holder.c：小图标 + 单行文字 + `>`
-        //   }
-        //   ```
-        //   我们 `newItem()` 出来的条目 `type` 是默认值 0 ⇒ 必然走**行式** holder.c，
-        //   所以在四列宫格里就成了「小图标 + 挤成省略号的文字 + 箭头」。
-        //   ⇒ 沿用**同分区兄弟条目**的 `type`（不写死 1：列表样式下宿主给的值不一样）。
-        val sibling = items.firstOrNull { it != null && !isOurs(it) }
+        var changed = false
+        // 关闭开关时把旧音乐入口从列表里摘掉（宿主列表可能仍留着上次注入的条目）
+        if (!musicEnabled() && items.removeAll { isMusicEntry(it) }) changed = true
+        // 先补音乐入口（后插的在后面），再补模块入口 → 顺序：设置、哔哩NP、音乐播放器
+        val kinds = if (musicEnabled()) intArrayOf(2, 1) else intArrayOf(1)
+        for (kind in kinds) {
+            if (items.any { entryKind(it) == kind }) continue
+            if (addEntryToList(items, kind, from)) changed = true
+        }
+        return changed
+    }
+
+    /**
+     * 往列表里补一条我们的入口（[kind]：1=哔哩NP，2=音乐播放器）。
+     *
+     * type 沿用同分区兄弟条目（宫格 1 / 行式 3）；插在「设置」后面（见 [insertionIndex]）。
+     */
+    private fun addEntryToList(items: MutableList<Any?>, kind: Int, from: String): Boolean {
+        val sibling = items.firstOrNull { it != null && entryKind(it) == 0 }
         val siblingType = readField(sibling, "type")
         val item = newItem(items) ?: return false
         if (siblingType != null) {
             runCatching { item.javaClass.getField("type").set(item, siblingType) }
         }
-        set(item, "id", ENTRY_ID)
-        set(item, "title", entryTitle())
-        set(item, "uri", ENTRY_URI)
+        val title = if (kind == 2) MUSIC_TITLE else entryTitle()
+        set(item, "id", if (kind == 2) MUSIC_ID else ENTRY_ID)
+        set(item, "title", title)
+        set(item, "uri", if (kind == 2) MUSIC_URI else ENTRY_URI)
         set(item, "visible", 1)
         set(item, "localShow", true)
-        // 图标**给一份真实地址**（见 [entryIconFileUrl]）：空 icon 在宫格分支下会把整个分区渲染弄塌。
-        // 观感仍由 [hookIconBind] 的兜底 setImageDrawable 保证（两处都是同一张图）。
-        set(item, "icon", appContext?.let { entryIconFileUrl(it) } ?: "")
-        //   定位宿主「设置」那一行，插到它**后面**；找不到「设置」就追加到末尾
-        //   （不退回 index 0 —— 那样又变成排在频道中心前面了）。
+        // 图标**给一份真实地址**：空 icon 在宫格分支下会把整个分区渲染弄塌。
+        set(item, "icon", appContext?.let { if (kind == 2) musicIconFileUrl(it) else entryIconFileUrl(it) } ?: "")
         val at = insertionIndex(items)
         if (!runCatching { items.add(at, item) }.isSuccess) return false
         // ★ 每次插入都留痕（不再只打第一次）：插错分区时这条日志是唯一的对号依据。
         Logger.i(
             "roam",
-            "mine_entry injected: '$ENTRY_TITLE' into [$MORE_SERVICES_TITLE] via $from " +
+            "mine_entry injected: '$title' into [$MORE_SERVICES_TITLE] via $from " +
                 "(items=${items.size} at=$at type=${readField(item, "type")})",
         )
         if (injectedLogged.compareAndSet(false, true)) {
@@ -1240,60 +1324,45 @@ internal object MineEntryFeature {
      */
     private fun ensureInAdapter(adapter: Any?): Boolean {
         if (adapter == null) return false
-        // ★ 2026-10-29 真机日志：`adapter.b size=0` —— 「更多服务」这一格在标题被隐藏后
-        //   整块被 [MinePurifyFeature.mergeIntoPreviousGrid] 搬进上一个网格，它自己的列表是空的。
-        //   所以入口要补到**当前可见的那个网格**（`MinePurifyFeature.currentGridItems()`），
-        //   而不是这个已经空掉的分区。
-        //
-        //   `currentGridItems()` 依赖 `lastVisibleAdapter`，**首帧还没 bind 过任何可见分区时它是 null**，
-        //   于是这里直接 return false、什么也不做 ⇒ 首屏没有入口，切页重绑才补上。
-        //   兜底：拿不到「可见网格」就用**这个适配器自己的 `b`**（`M0` 的 thisObject 就是它）。
         @Suppress("UNCHECKED_CAST")
         val visible = MinePurifyFeature.currentGridItems()
         @Suppress("UNCHECKED_CAST")
         val own = readField(adapter, "b") as? MutableList<Any?>
-        // 两个候选列表里只要**任意一个**已经有我们的条目，就说明入口在渲染链上，不动
-        if ((visible?.count { isOurs(it) } ?: 0) > 0) return false
-        if ((own?.count { isOurs(it) } ?: 0) > 0) return false
-        // 都还没有：挑「更可能被渲染」的那个 —— 条目多的优先（空的分区列表是死壳）
+        // 优先补到当前可见网格；它空/不存在时退回适配器自己的 b
         val list = when {
-            visible == null -> own
-            own == null -> visible
-            own.size > visible.size -> own
-            else -> visible
+            visible != null && visible.isNotEmpty() -> visible
+            own != null && own.isNotEmpty() -> own
+            else -> visible ?: own
         }
         if (list == null) {
             Logger.i("roam", "mine_entry: no grid list yet (visible=null, adapter.b=null)")
             return false
         }
-        val ours = list.count { isOurs(it) }
+        val want = musicEnabled()
+        val needMenu = !list.any { isMenuEntry(it) }
+        val needMusic = want && !list.any { isMusicEntry(it) }
+        val removeMusic = !want && list.any { isMusicEntry(it) }
+        if (!needMenu && !needMusic && !removeMusic) return false
         Logger.i(
             "roam",
-            "mine_entry: visible grid size=${list.size} ours=$ours " +
+            "mine_entry: visible grid size=${list.size} menu=$needMenu music=$needMusic removeMusic=$removeMusic " +
                 "titles=${list.take(8).joinToString("|") { (readField(it, "title") as? String).orEmpty() }}",
         )
-        if (ours > 0) return false
-        // 兄弟条目取第一条非我们的：拿它的 type（宫格 1 / 行式 3）与类
-        val sibling = list.firstOrNull { it != null && !isOurs(it) }
-        val item = newItem(list) ?: return false
-        readField(sibling, "type")?.let { t ->
-            runCatching { item.javaClass.getField("type").set(item, t) }
+        var changed = false
+        if (removeMusic && list.removeAll { isMusicEntry(it) }) changed = true
+        val kinds = if (want) intArrayOf(2, 1) else intArrayOf(1)
+        for (kind in kinds) {
+            if (list.any { entryKind(it) == kind }) continue
+            if (addEntryToList(list, kind, "adapter")) changed = true
         }
-        set(item, "id", ENTRY_ID)
-        set(item, "title", entryTitle())
-        set(item, "uri", ENTRY_URI)
-        set(item, "visible", 1)
-        set(item, "localShow", true)
-        set(item, "icon", appContext?.let { entryIconFileUrl(it) } ?: "")
-        val at = insertionIndex(list)
-        if (!runCatching { list.add(at, item) }.isSuccess) return false
-        Logger.i("roam", "mine_entry: re-injected into adapter.b (size=${list.size} at=$at)")
-        runCatching {
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                runCatching { CompatReflect.callMethod(adapter, "notifyDataSetChanged") }
+        if (changed) {
+            runCatching {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    runCatching { CompatReflect.callMethod(adapter, "notifyDataSetChanged") }
+                }
             }
         }
-        return true
+        return changed
     }
 
     /**
@@ -1314,11 +1383,21 @@ internal object MineEntryFeature {
      * 只看 `adapter.b` 会误判：「更多服务」被合并进上一个网格后，它自己的 `b` 恒为 0，
      * 而入口其实已经在上一个网格里渲染。两个都查才不会一直误报「missing」。
      */
-    private fun oursCount(adapter: Any?): Int {
-        val visible = MinePurifyFeature.currentGridItems()?.count { isOurs(it) } ?: 0
+    /**
+     * 入口是否齐全（2026-12-18 改为多入口）：可见网格（或适配器 b）里
+     * 模块入口在、音乐入口按开关在/不在。
+     */
+    private fun entriesComplete(adapter: Any?): Boolean {
+        if (adapter == null) return true
+        val visible = MinePurifyFeature.currentGridItems()
         @Suppress("UNCHECKED_CAST")
-        val own = (readField(adapter, "b") as? List<Any?>)?.count { isOurs(it) } ?: 0
-        return maxOf(visible, own)
+        val own = readField(adapter, "b") as? List<Any?>
+        val list = visible?.takeIf { it.isNotEmpty() }
+            ?: own?.takeIf { it.isNotEmpty() } ?: visible ?: own ?: return false
+        if (!list.any { isMenuEntry(it) }) return false
+        if (musicEnabled() && !list.any { isMusicEntry(it) }) return false
+        if (!musicEnabled() && list.any { isMusicEntry(it) }) return false
+        return true
     }
 
     private fun scheduleSelfHeal(adapter: Any?) {
@@ -1335,9 +1414,8 @@ internal object MineEntryFeature {
             handler.postDelayed({
                 runCatching {
                     // 读「可见网格 ∪ 适配器自身 b」——只读 adapter.b 会把合并后的网格误判成空
-                    val present = oursCount(adapter)
-                    if (present > 0) {
-                        Logger.i("roam", "mine_entry heal +${delay}ms ok (ours=$present)")
+                    if (entriesComplete(adapter)) {
+                        Logger.i("roam", "mine_entry heal +${delay}ms ok")
                         return@runCatching
                     }
                     val injected = ensureInAdapter(adapter)
@@ -1363,13 +1441,28 @@ internal object MineEntryFeature {
         }.getOrNull()
     }
 
-    private fun isOurs(item: Any?): Boolean {
-        if (item == null) return false
+    /**
+     * 入口类型：0=不是我们的；1=哔哩NP；2=音乐播放器（2026-12-18 多入口）。
+     *
+     * uri 优先，其次 title / id（宿主可能改写其中一个）。
+     */
+    private fun entryKind(item: Any?): Int {
+        if (item == null) return 0
         val uri = readField(item, "uri") as? String
         val title = readField(item, "title") as? String
         val id = (readField(item, "id") as? Number)?.toLong()
-        return uri == ENTRY_URI || title == ENTRY_TITLE || id == ENTRY_ID
+        return when {
+            uri == ENTRY_URI || title == ENTRY_TITLE || id == ENTRY_ID -> 1
+            uri == MUSIC_URI || title == MUSIC_TITLE || id == MUSIC_ID -> 2
+            else -> 0
+        }
     }
+
+    private fun isMenuEntry(item: Any?): Boolean = entryKind(item) == 1
+    private fun isMusicEntry(item: Any?): Boolean = entryKind(item) == 2
+    private fun isOurs(item: Any?): Boolean = entryKind(item) != 0
+    private fun musicEnabled(): Boolean =
+        runCatching { Prefs.bool(Prefs.K_ROAM_MUSIC_ON) }.getOrDefault(false)
 
     /**
      * 拿一个**能弹 Dialog 的 Context**。

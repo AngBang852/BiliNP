@@ -40,6 +40,9 @@ internal object MineHideAction {
     /** 本模块在「我的」页插的入口标题（不是宿主项目，候选里要排除）。 */
     internal const val MINE_ENTRY_TITLE = "哔哩NP"
 
+    /** 音乐播放器入口标题（2026-12-18，同样不是宿主项目）。 */
+    internal const val MUSIC_ENTRY_TITLE = "音乐播放器"
+
     /** 已隐藏、因此已从数据快照里消失的条目 —— 对话框里补回来供取消勾选。 */
     internal const val KIND_HIDDEN = "已隐藏"
 
@@ -86,11 +89,11 @@ internal object MineHideAction {
             // 无标题分区/按钮是宿主数据的占位文案，勾了也匹配不到，直接不列。
             if (e.label.startsWith("(")) continue
             // 本模块自己的「我的」页入口不是宿主的项目，不该出现在可隐藏清单里。
-            if (e.label == MINE_ENTRY_TITLE) continue
+            if (e.label == MINE_ENTRY_TITLE || e.label == MUSIC_ENTRY_TITLE) continue
             seen.putIfAbsent(e.label, e)
         }
         for (title in hidden) {
-            if (title.isBlank() || title == MINE_ENTRY_TITLE) continue
+            if (title.isBlank() || title == MINE_ENTRY_TITLE || title == MUSIC_ENTRY_TITLE) continue
             seen.putIfAbsent(title, JsonHookFeature.MineEntry(KIND_HIDDEN, title))
         }
         return seen.values.toList().take(MAX_ROWS)

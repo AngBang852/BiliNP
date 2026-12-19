@@ -255,6 +255,7 @@
   }
 
   async function fetchUpdateJson() {
+    var best = null;
     for (var i = 0; i < UPDATE_URLS.length; i++) {
       var url = UPDATE_URLS[i];
       var cmd = "(curl -fsSL --max-time 8 '" + url + "' 2>/dev/null || " +
@@ -262,10 +263,27 @@
         "/data/adb/ksu/bin/busybox wget -qO- -T 8 '" + url + "' 2>/dev/null)";
       var r = await exec(cmd);
       if (r.errno === 0 && r.stdout) {
-        try { return JSON.parse(r.stdout); } catch (e) {}
+        try {
+          var parsed = JSON.parse(r.stdout);
+          if (!best || Number(parsed.versionCode || 0) > Number(best.json.versionCode || 0)) {
+            best = { json: parsed, sourceUrl: url };
+          }
+        } catch (e) {}
       }
     }
-    return null;
+    return best;
+  }
+
+  function releasePageFor(sourceUrl, versionName) {
+    var tag = "v" + String(versionName || "").replace(/^v/, "");
+    if (tag.length <= 1) return "";
+    if (/raw\.githubusercontent\.com|github\.com/.test(sourceUrl))
+      return "https://github.com/AngBang852/BiliNP/releases/tag/" + tag;
+    if (/gitlab\.com/.test(sourceUrl))
+      return "https://gitlab.com/1657914/BiliNP/-/releases/" + tag;
+    if (/codeberg\.org/.test(sourceUrl))
+      return "https://codeberg.org/1657914/BiliNP/releases/tag/" + tag;
+    return "";
   }
 
   $("refreshBtn").onclick = function () { refresh(); toast("已刷新"); };
@@ -278,18 +296,20 @@
     var st = $("updateState");
     st.textContent = "检查中…";
     if (localVersionCode <= 0) await refresh();
-    var json = await fetchUpdateJson();
-    if (!json) {
+    var best = await fetchUpdateJson();
+    if (!best) {
       st.textContent = "检查失败";
       toast("检查更新失败");
       return;
     }
+    var json = best.json;
     var remoteCode = Number(json.versionCode || 0);
     var remoteName = String(json.versionName || remoteCode);
     if (remoteCode > localVersionCode) {
       st.textContent = "发现新版本 " + remoteName;
       toast("发现新版本 " + remoteName);
-      var dl = (json.download && json.download.url) || json.home || TELEGRAM;
+      var dl = releasePageFor(best.sourceUrl, remoteName) ||
+        (json.download && json.download.url) || json.home || TELEGRAM;
       openUrl(dl);
     } else if (remoteCode < localVersionCode) {
       st.textContent = "本地版本更高";

@@ -14,9 +14,9 @@ package com.bilipnp.app.core.update
  * 三个仓库 2026-12-17 已从私有改为公开并实测匿名可读（三份清单内容一致，同一提交推送）。
  * 任何一条返回 200 JSON 即可；全挂只是「这次没查到」，不影响功能。
  *
- * `UpdateCenter` 的取法：按顺序问，**一旦发现比本机新且未被忽略的版本就停**（省流量）；
- * 一路都是旧版本时继续问其余源，取 versionCode 最大的那份 —— 防止某个仓库同步慢
- * 导致漏提示。三仓库同步靠发版时 `git push origin main gitlab main codeberg main`。
+ * `UpdateCenter` 的取法：依次询问三个源，取 versionCode 最大的那份；同时记录
+ * 提供该版本的源 URL，供「前往下载」跳转到对应仓库的 Release 页 —— 防止某个
+ * 仓库同步慢导致漏提示。三仓库同步靠发版时 `git push origin main gitlab main codeberg main`。
  *
  * ## 发布一侧要做的（一次配置，之后每次发版只改 JSON）
  *
@@ -56,4 +56,25 @@ internal object UpdateSources {
 
     /** 下载页（清单里没给 `download.url` 时用它）。 */
     fun home(): String = HOME
+
+    /**
+     * 把「实际返回更新的源 URL」映射到对应仓库的 Release 页。
+     *
+     * 更新清单三仓库内容一致，但用户点击「前往下载」时应回到提供更新的那个仓库，
+     * 而不是永远跳 GitHub。版本 tag 统一使用 `v<versionName>`。
+     */
+    fun releasePageFor(feedUrl: String, versionName: String): String? {
+        val host = runCatching { java.net.URI(feedUrl).host?.lowercase() }.getOrNull() ?: return null
+        val tag = "v" + versionName.trim().removePrefix("v")
+        if (tag.length <= 1) return null
+        return when (host) {
+            "github.com", "raw.githubusercontent.com" ->
+                "https://github.com/AngBang852/BiliNP/releases/tag/$tag"
+            "gitlab.com" ->
+                "https://gitlab.com/1657914/BiliNP/-/releases/$tag"
+            "codeberg.org" ->
+                "https://codeberg.org/1657914/BiliNP/releases/tag/$tag"
+            else -> null
+        }
+    }
 }

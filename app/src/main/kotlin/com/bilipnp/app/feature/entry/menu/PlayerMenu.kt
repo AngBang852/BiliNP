@@ -16,6 +16,13 @@ internal object PlayerMenu {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_FOLLOW, "移除关注UP主按钮", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_RECOMMEND, "移除播放器内视频推荐列表", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_DM_NO_AUTO_NEXT, "小窗播放时禁止自动连播相关视频", ""))
+            // 2026-12-18：音乐播放器（启用后在「我的」页注入入口，点开是全屏播放器界面）
+            it(
+                MenuKit.switchRow(
+                    ctx, cl, Prefs.K_ROAM_MUSIC_ON,
+                    "音乐播放器", "启用后在「我的」页显示入口",
+                ),
+            )
             //   ⇒ 播放器页只放一行入口，开关与档位都在子页里（与「清晰度 / 倍速」同一个形态）。
             it(
                 MenuKit.nav(

@@ -504,8 +504,8 @@ internal object MinePurifyFeature {
         return true
     }
 
-    /** 受保护条目标题：宿主设置入口 + 本模块入口，任何情况下都不隐藏。 */
-    internal val PROTECTED_TITLES = setOf("设置", "哔哩NP")
+    /** 受保护条目标题：宿主设置入口 + 本模块入口（+ 音乐播放器入口），任何情况下都不隐藏。 */
+    internal val PROTECTED_TITLES = setOf("设置", "哔哩NP", "音乐播放器")
 
     /** 单条目是否该隐藏：命中隐藏集 + 不在受保护名单里。 */
     internal fun shouldHideItem(title: String?, hidden: Set<String>): Boolean =

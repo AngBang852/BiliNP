@@ -50,6 +50,7 @@ internal object UpdateCenter {
     private const val K_CHECKED_AT = "checked.at"
     private const val K_LAST_OK = "last.ok"
     private const val K_BODY = "body"
+    private const val K_SOURCE = "source"
     private const val K_IGNORED = "ignored.code"
     private const val K_ANN_BODY = "announcement.body"
     private const val K_ANN_READ = "announcement.read"
@@ -211,13 +212,18 @@ internal object UpdateCenter {
         Logger.i(TAG, "ignored versionCode=$code")
     }
 
-    /** 「前往下载」：清单里的直链 → 清单主页 → 内置频道，逐级回落。 */
+    /** 「前往下载」：来源仓库 Release 页 → 清单直链 → 清单主页 → 内置频道，逐级回落。 */
     fun openDownload(ctx: Context) {
         val app = ctx.applicationContext ?: ctx
         // 用 current()：冷启动后还没进过设置页时，内存 state 仍是 IDLE，
         // 但 SP 里可能已有上次的清单 —— 直接读 state 会把用户送回频道页。
         val u = current(app).update
-        val url = u?.download?.url?.takeIf { it.isNotEmpty() }
+        val source = prefs(app).getString(K_SOURCE, null)
+        val sourcePage = if (u != null) source?.let {
+            UpdateSources.releasePageFor(it, u.versionName)
+        } else null
+        val url = sourcePage?.takeIf { UpdateFeed.isAllowedLink(it) }
+            ?: u?.download?.url?.takeIf { it.isNotEmpty() }
             ?: u?.home?.takeIf { it.isNotEmpty() }
             ?: UpdateSources.home()
         open(app, url)
@@ -245,6 +251,7 @@ internal object UpdateCenter {
             val started = SystemClock.elapsedRealtime()
             var best: UpdateFeed.Update? = null
             var bestBody = ""
+            var bestSource: String? = null
             var reason = "更新源不可达"
             val ignored = prefs(ctx).getInt(K_IGNORED, 0)
             val local = BuildConfig.VERSION_CODE
@@ -272,16 +279,17 @@ internal object UpdateCenter {
                 if (best == null || parsed.versionCode > best.versionCode) {
                     best = parsed
                     bestBody = body
+                    bestSource = url
                 }
-                // 已经发现一个「要提示」的新版本：不必继续问其余源（它们不会更新）。
+                // 继续问完其余源：三个仓库可能短暂不同步，取 versionCode 最大的那份，
+                // 并记录来源 URL，供「前往下载」跳到对应仓库。
                 if (UpdateFeed.isNewer(parsed.versionCode, local) && UpdateFeed.shouldNotice(parsed.versionCode, ignored)) {
                     reason = ""
-                    break
                 }
             }
             // 公告与更新同一轮拉：独立预算（更新源全挂时不能把公告也拖死）。
             val annBody = fetchAnnouncements()
-            finish(ctx, manual, best, bestBody, reason, annBody)
+            finish(ctx, manual, best, bestBody, reason, annBody, bestSource)
         }
     }
 
@@ -316,6 +324,7 @@ internal object UpdateCenter {
         body: String,
         reason: String,
         annBody: String?,
+        sourceUrl: String?,
     ) {
         val sp = prefs(ctx)
         val now = System.currentTimeMillis()
@@ -351,6 +360,7 @@ internal object UpdateCenter {
         state = next
         val edit = sp.edit().putLong(K_CHECKED_AT, now).putBoolean(K_LAST_OK, update != null)
         if (update != null && body.isNotEmpty()) edit.putString(K_BODY, body) else edit.remove(K_BODY)
+        if (update != null && !sourceUrl.isNullOrBlank()) edit.putString(K_SOURCE, sourceUrl) else edit.remove(K_SOURCE)
         if (annBody != null) edit.putString(K_ANN_BODY, annBody)
         edit.apply()
         Logger.i(TAG, "checked manual=$manual phase=$phase remote=${update?.versionCode ?: -1} local=$local ann=${announcements.size}")

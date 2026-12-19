@@ -161,7 +161,8 @@ dependencies {
 
     // ★ 2026-12-16 删除 media3（原 `UnlockOverlay.playWithExo()` 早已下线，
     //   全项目 androidx.media3 / ExoPlayer 0 处引用；release dex 里只剩 1 个残类）。
-    //   要恢复 ExoPlayer 路线时再加回：media3-exoplayer + media3-exoplayer-hls。
+    //   2026-12-18 音乐播放器恢复：只引 media3-exoplayer 及其传递依赖（不引 ui/session）。
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
     //
     // ★★ 2026-12-04 删除 gsyvideoplayer：带进约 40 MB 的 .so，全项目 0 命中。
     //   删除后 APK 从 76.7 MB 降到 36.6 MB（历史记录，供参考）。
@@ -203,4 +204,10 @@ dependencies {
     //   XposedNewApi / InternalApi 一条都不跑。
     //   宁可不接：一个"声明了却在静默跳过"的检查比没有检查更糟 —— 它制造已受保护的假象。
     //   要真正启用需把 AGP 升到 8.13+（独立的一次升级动作）。
+}
+
+// 2026-12-18：离线缓存里 collection 1.2.0 只有 pom/module（没有 jar），
+// 强制用缓存齐全的 1.4.4（collection-jvm 1.4.4 jar 已缓存）。
+configurations.all {
+    resolutionStrategy.force("androidx.collection:collection:1.4.4")
 }

@@ -1062,6 +1062,37 @@ object Prefs {
     const val K_ROAM_HIDE_PLAYER_RECOMMEND = "roam.hide_player_recommend"
 
     /**
+     * 「音乐播放器」（Boolean，默认 false，2026-12-18）：
+     * 模块菜单「播放器」页开关；启用后在 B 站「我的」页注入「音乐播放器」入口，
+     * 点开进入全屏播放器（收藏夹当歌单 / 搜索 B 站音乐 / 歌词适配与逐字歌词）。
+     */
+    const val K_ROAM_MUSIC_ON = "roam.music.enabled"
+
+    /** 音乐播放器 · 歌词源顺序（String，2026-12-18）：`auto` / `subtitle` / `netease` / `qq`。 */
+    const val K_ROAM_MUSIC_LYRIC_SOURCE = "roam.music.lyric_source"
+
+    /** 音乐播放器 · 音质偏好（Int）：0=自动最高，192 / 132 / 64 对应 DASH 音频档 id。 */
+    const val K_ROAM_MUSIC_QUALITY = "roam.music.quality"
+
+    /** 音乐播放器 · 播放页是否额外显示视频原标题（Boolean，默认 true）。 */
+    const val K_ROAM_MUSIC_SHOW_TITLE = "roam.music.show_video_title"
+
+    /** 音乐播放器 · 打开时是否直接显示歌词（Boolean，默认 false）。 */
+    const val K_ROAM_MUSIC_START_LYRICS = "roam.music.start_lyrics"
+
+    /** 音乐播放器 · 默认页（Int）：0 播放 / 1 队列 / 2 歌单 / 3 搜索。 */
+    const val K_ROAM_MUSIC_DEFAULT_PAGE = "roam.music.default_page"
+
+    /** 音乐播放器 · 歌词显示模式（Int，2026-12-19）：0=原文，1=译文，2=双语。 */
+    const val K_ROAM_MUSIC_LYRIC_MODE = "roam.music.lyric_mode"
+
+    /** 音乐播放器 · 默认收藏夹 id（Long，0=未设置）。 */
+    const val K_ROAM_MUSIC_DEFAULT_FAV_ID = "roam.music.default_fav_id"
+
+    /** 音乐播放器 · 默认收藏夹名字（String）。 */
+    const val K_ROAM_MUSIC_DEFAULT_FAV_NAME = "roam.music.default_fav_name"
+
+    /**
      *
      *   标成 `vipFree=true`、`needVip=false`，并 `clearAb()`。本模块按同一语义实现，见
      *   `TrialVipPolicy`（保留）/`TrialVipFeature`（已删除）。
@@ -1374,6 +1405,10 @@ object Prefs {
         K_ROAM_ADD_BANGUMI, K_ROAM_ADD_MOVIE, K_ROAM_ADD_KOREA,
         K_ROAM_BLOCK_TIPS,
         K_ROAM_HIDE_PLAYER_FOLLOW, K_ROAM_HIDE_PLAYER_RECOMMEND,
+        K_ROAM_MUSIC_ON,
+        K_ROAM_MUSIC_LYRIC_SOURCE, K_ROAM_MUSIC_QUALITY,
+        K_ROAM_MUSIC_SHOW_TITLE, K_ROAM_MUSIC_START_LYRICS, K_ROAM_MUSIC_DEFAULT_PAGE,
+        K_ROAM_MUSIC_LYRIC_MODE, K_ROAM_MUSIC_DEFAULT_FAV_ID, K_ROAM_MUSIC_DEFAULT_FAV_NAME,
         K_ROAM_HIDE_BOTTOM_ENABLED,
         K_ROAM_HIDE_BOTTOM_ITEMS,
         K_ROAM_BOTTOM_ORDER,
@@ -1600,6 +1635,15 @@ object Prefs {
         K_ROAM_BLOCK_TIPS to false,
         K_ROAM_HIDE_PLAYER_FOLLOW to false,
         K_ROAM_HIDE_PLAYER_RECOMMEND to false,
+        K_ROAM_MUSIC_ON to false,
+        K_ROAM_MUSIC_LYRIC_SOURCE to "auto",
+        K_ROAM_MUSIC_QUALITY to 0,
+        K_ROAM_MUSIC_SHOW_TITLE to true,
+        K_ROAM_MUSIC_START_LYRICS to false,
+        K_ROAM_MUSIC_DEFAULT_PAGE to 0,
+        K_ROAM_MUSIC_LYRIC_MODE to 0,
+        K_ROAM_MUSIC_DEFAULT_FAV_ID to 0L,
+        K_ROAM_MUSIC_DEFAULT_FAV_NAME to "",
         K_DECODER_MODE to "auto",
         // 视频补帧（2026-12-09）：默认关、强度 35%（30% 太弱看不见，50% 在快速横摇镜头
         // 会出现明显双重曝光，35% 是「能看出平滑、又不出鬼影」的折中）、源帧率下限 20。

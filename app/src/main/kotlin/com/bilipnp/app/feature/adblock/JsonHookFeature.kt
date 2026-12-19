@@ -130,11 +130,11 @@ object JsonHookFeature {
         title != null && hidden.isNotEmpty() && title in hidden
 
     /**
-     * 受保护条目：`设置`（宿主设置入口）与 `哔哩NP`（本模块入口）。
+     * 受保护条目：`设置`（宿主设置入口）、`哔哩NP`（本模块入口）、`音乐播放器`（2026-12-18）。
      *
      * （`JSONPatch.customizeMine`：`!"设置".equals(itemTitle)`）。
      */
-    internal val PROTECTED_MINE_TITLES = setOf("设置", "哔哩NP")
+    internal val PROTECTED_MINE_TITLES = setOf("设置", "哔哩NP", "音乐播放器")
 
     /** 条目是否该隐藏（受保护条目永不隐藏）。 */
     internal fun shouldHideEntry(entry: Any?, hidden: Set<String>): Boolean {

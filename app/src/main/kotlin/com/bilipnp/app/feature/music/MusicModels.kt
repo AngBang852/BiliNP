@@ -1,0 +1,114 @@
+package com.bilipnp.app.feature.music
+
+/**
+ * 音乐播放器数据模型（2026-12-18，2026-12-19 增补）。
+ *
+ * 一首曲目 = B 站一个视频（取它的 DASH 音频流来播）。所有字段都可序列化到
+ * `filesDir/bilipnp/music/` 下的 JSON；队列/歌词缓存不放 Prefs（单值上限 256KB）。
+ */
+internal data class MusicTrack(
+    val bvid: String,
+    val cid: Long = 0L,
+    val title: String = "",
+    val artist: String = "",
+    val cover: String = "",
+    val durationMs: Long = 0L,
+    val aid: Long = 0L,
+    /** 视频简介（用于识别歌名/歌手，见 [MetaInfer]）。 */
+    val desc: String = "",
+    /** 歌词源匹配到的曲名（有值就优先展示）。 */
+    val songTitle: String = "",
+    /** 歌词源匹配到的歌手。 */
+    val songArtist: String = "",
+    /** 用户手动改过歌名/歌手：自动匹配不再覆盖。 */
+    val metaManual: Boolean = false,
+) {
+    /** 搜索/列表用的清洗标题（去掉「官方MV/4K/完整版」等噪声）。 */
+    val displayTitle: String get() = TitleClean.clean(title).ifBlank { title }
+
+    /** 播放页展示的歌名：手动/歌词源匹配结果 → 标题+简介推断 → 清洗标题。 */
+    val shownTitle: String
+        get() = songTitle.ifBlank { MetaInfer.infer(title, desc, artist).title }.ifBlank { title }
+
+    /** 播放页展示的歌手：手动/歌词源匹配结果 → 标题+简介推断 → UP 主。 */
+    val shownArtist: String
+        get() = songArtist.ifBlank { MetaInfer.infer(title, desc, artist).artist }.ifBlank { artist }
+}
+
+/** 登录信息 + WBI 签名用的两个 key。 */
+internal data class NavInfo(
+    val isLogin: Boolean,
+    val mid: Long,
+    val uname: String,
+    val imgKey: String,
+    val subKey: String,
+)
+
+/** 我的收藏夹（B 站账号的视频收藏夹）。 */
+internal data class FavFolder(val id: Long, val title: String, val count: Int)
+
+/** DASH 音频流。id：30280=192K、30232=132K、30216=64K。 */
+internal data class AudioStream(
+    val url: String,
+    val bandwidth: Long,
+    val id: Int,
+    val backups: List<String> = emptyList(),
+)
+
+internal data class PlayUrlResult(val streams: List<AudioStream>, val durationMs: Long = 0L)
+
+internal enum class PlayMode(val label: String) {
+    SEQUENCE("顺序"),
+    LIST_LOOP("列表循环"),
+    SINGLE_LOOP("单曲循环"),
+    SHUFFLE("随机"),
+}
+
+/** 逐字歌词的一个词（时间为毫秒，绝对歌曲时间）。 */
+internal data class LyricWord(val startMs: Long, val endMs: Long, val text: String)
+
+/** 一行歌词；[words] 非空表示逐字歌词。 */
+internal data class LyricLine(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String,
+    val words: List<LyricWord> = emptyList(),
+)
+
+internal data class LyricDoc(
+    val source: String,
+    val lines: List<LyricLine>,
+    val offsetMs: Long = 0L,
+    /** 歌词源给出的曲名/歌手（用于校正 B 站视频标题）。 */
+    val songTitle: String = "",
+    val songArtist: String = "",
+    /** 这份歌词的稳定标识（`source|id`），用于按歌词文件分别保存偏移。 */
+    val key: String = "",
+    /** 译文行（时间轴与 [lines] 对应；来自网易云 tlyric / QQ trans / TTML x-translation）。 */
+    val translations: List<LyricLine> = emptyList(),
+    /** 罗马音/音译行（网易云 romalrc / QQ roma / TTML x-roman）。 */
+    val roman: List<LyricLine> = emptyList(),
+)
+
+/** 歌词显示模式（2026-12-19）：原文 / 译文 / 双语。 */
+internal enum class LyricMode(val label: String) {
+    ORIGINAL("原文"),
+    TRANSLATION("译文"),
+    BILINGUAL("双语"),
+}
+
+/** 一个可选的歌词候选（播放页「歌词来源」里给用户挑）。 */
+internal data class LyricCandidate(
+    val source: String,
+    val id: String,
+    val title: String,
+    val artist: String,
+    val durationMs: Long,
+    val score: Int = 0,
+    /** 副标题/备注（如字幕语言）。 */
+    val note: String = "",
+) {
+    val key: String get() = "$source|$id"
+    /** 是否来自当前视频本身（B 站字幕）——时长天然一致。 */
+    val isSubtitle: Boolean get() = source.contains("字幕")
+}
