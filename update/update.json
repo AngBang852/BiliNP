@@ -1,25 +1,25 @@
 {
   "schema": 1,
   "channel": "stable",
-  "versionName": "1.4",
-  "versionCode": 11,
-  "publishedAt": "2026-12-17",
-  "notes": "首个正式版 1.4 (11)，适配哔哩哔哩 9.21.0（arm64-v8a）。",
+  "versionName": "1.5",
+  "versionCode": 12,
+  "publishedAt": "2026-12-19",
+  "notes": "1.5 (12) 新增音乐播放器、收藏夹显示管理与动态页购物推广过滤，并修复歌词解析、偏移方向与收藏夹异步删除等问题。",
   "changes": [
-    "首个正式版，适配哔哩哔哩 9.21.0（arm64-v8a）",
-    "支持 LSPosed、Zygisk、免 root 打包三种注入方式",
-    "修复更新检查失败后旧缓存重新出现，公告/更新每进程只检查一次",
-    "更新清单缺少 SHA-256 时停止自动下载并提示",
-    "配置备份包含本地装扮库与当前应用装扮，导入增加路径与主题校验",
-    "Zygisk 模式修复 Hook 并发安装与异常模式，模块 WebUI 支持打开菜单、版本检查、Telegram/GitHub 入口与版本支持子页",
-    "修复首次打开模块菜单的窗口竞态",
-    "宿主签名校验改为 fail-closed，跨宿主数据共享增加签名校验，日志改到内部存储",
-    "修复 MediaStore pending、选包/切目标丢失共存配置等问题",
-    "重启逻辑区分免 root 打包、LSPosed、Zygisk 三种模式"
+    "新增音乐播放器：收藏夹当歌单、搜索 B 站视频、队列与后台播放、媒体通知栏控制",
+    "收藏夹支持显示管理：勾选显示/隐藏、长按隐藏、全部显示",
+    "歌词支持 AMLL TTML、网易云、QQ、酷狗与 B 站字幕；逐字歌词平滑填充",
+    "歌词偏移统一为：正数提前、负数延后；支持按 B 站字幕自动对齐",
+    "重写 TTML 解析：保留 span 间空格，x-bg 背景人声单独成行",
+    "修复编辑歌名弹窗重建崩溃、AMLL 回退、歌词来源设置不生效等问题",
+    "修复收藏夹异步删除竞态与封面下载堵塞；下拉菜单支持滚动与取消延迟弹出",
+    "动态页新增过滤购物推广动态开关，开启后重启 B 站生效",
+    "修复字幕接口漏查 WBI 新版 AI 字幕的问题",
+    "歌词/队列存储改用原子移动，Cookie 改为按域名精确匹配"
   ],
   "download": {
-    "url": "https://github.com/AngBang852/BiliNP/releases/download/v1.4/BiliNP-1.4.apk",
-    "sha256": "00f909d15dc9118f9cfd34ce2b7dd13d801e47646aba1c3b12d33146c52c1c99"
+    "url": "https://github.com/AngBang852/BiliNP/releases/download/v1.5/BiliNP-1.5.apk",
+    "sha256": "c8adca2c1d5c195c1a3df5a4fa5dcea9f736edd74d5b74871b33cc40347fd73c"
   },
   "home": "https://github.com/AngBang852/BiliNP"
 }

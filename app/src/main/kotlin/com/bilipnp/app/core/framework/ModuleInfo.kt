@@ -8,7 +8,7 @@ package com.bilipnp.app.core.framework
  * 改版本时**只改这里**，`app/build.gradle.kts` 的 versionName 需同步。
  */
 object ModuleInfo {
-    const val VERSION = "1.4"
+    const val VERSION = "1.5"
 
     /**
      * 宿主版本闸门（**人类可读的展示串**）。

@@ -1,6 +1,6 @@
 id=bilipnp_zygisk
 name=哔哩NP (Zygisk)
-version=1.4-zygisk
-versionCode=11
+version=1.5-zygisk
+versionCode=12
 author=bilipnp
 description=哔哩哔哩模块的 Zygisk 注入模式
