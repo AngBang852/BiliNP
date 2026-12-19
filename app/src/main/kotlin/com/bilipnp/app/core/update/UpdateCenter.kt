@@ -90,6 +90,10 @@ internal object UpdateCenter {
     @Volatile
     private var autoScheduled = false
 
+    /** 手动检查在自动检查进行中触发时，等当前请求结束再补跑一次。 */
+    @Volatile
+    private var manualQueued = false
+
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<(State) -> Unit>()
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r ->
@@ -196,9 +200,19 @@ internal object UpdateCenter {
         main.postDelayed({ launch(app, manual = false) }, START_DELAY_MS)
     }
 
-    /** 手动检查：忽略节流；正在检查时只回当前状态（不重复起请求）。 */
-    fun checkNow(ctx: Context) {
-        launch(ctx.applicationContext ?: ctx, manual = true)
+    /** 检查更新；[manual] 为 true 时清掉「忽略此版本」并排队等待当前检查结束。 */
+    fun checkNow(ctx: Context, manual: Boolean = true) {
+        val app = ctx.applicationContext ?: ctx
+        if (manual) {
+            runCatching { prefs(app).edit().putInt(K_IGNORED, 0).apply() }
+            synchronized(this) {
+                if (state.phase == Phase.CHECKING) {
+                    manualQueued = true
+                    return
+                }
+            }
+        }
+        launch(app, manual = manual)
     }
 
     /** 忽略当前版本（只压这一个 versionCode，更高版本还会提示）。 */
@@ -326,6 +340,17 @@ internal object UpdateCenter {
         annBody: String?,
         sourceUrl: String?,
     ) {
+        // 手动检查插队：丢弃这一轮中间结论，立刻按 manual 重新查，避免界面先弹一次旧的「已是最新/已忽略」
+        val rerunManual = synchronized(this) {
+            val queued = manualQueued
+            manualQueued = false
+            queued
+        }
+        if (rerunManual) {
+            state = state.copy(phase = Phase.IDLE)
+            launch(ctx.applicationContext ?: ctx, manual = true)
+            return
+        }
         val sp = prefs(ctx)
         val now = System.currentTimeMillis()
         val local = BuildConfig.VERSION_CODE

@@ -115,7 +115,7 @@ internal object NoticePopupFeature {
             // onCreate 会再次进来，但 checkedThisProcess 已经置位，直接只做弹窗调度。
             if (!checkedThisProcess) {
                 checkedThisProcess = true
-                UpdateCenter.checkNow(app)
+                UpdateCenter.checkNow(app, manual = false)
             }
             maybePopup()
         }, DELAY_MS)

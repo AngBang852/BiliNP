@@ -59,7 +59,7 @@ internal class AppearanceScreen(
                 awaitingManual = false
                 val msg = when (s.phase) {
                     UpdateCenter.Phase.AVAILABLE -> "发现新版本 ${s.update?.versionName.orEmpty()}"
-                    UpdateCenter.Phase.UPTODATE -> "已是最新"
+                    UpdateCenter.Phase.UPTODATE -> s.message.ifBlank { "已是最新" }
                     UpdateCenter.Phase.FAILED -> "检查失败：${s.message.ifBlank { "更新源不可达" }}"
                     else -> ""
                 }
@@ -79,7 +79,7 @@ internal class AppearanceScreen(
     private fun versionLineText(s: UpdateCenter.State = UpdateCenter.current(ctx)): String {
         val base = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
         val u = s.update
-        return if (u != null && com.bilipnp.app.core.update.UpdateFeed.isNewer(u.versionCode, BuildConfig.VERSION_CODE)) {
+        return if (s.hasUpdate && u != null && com.bilipnp.app.core.update.UpdateFeed.isNewer(u.versionCode, BuildConfig.VERSION_CODE)) {
             "$base → ${u.versionName}（有新版本）"
         } else {
             base
