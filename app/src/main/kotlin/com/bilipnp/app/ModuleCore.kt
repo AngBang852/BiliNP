@@ -458,6 +458,9 @@ class ModuleCore(
         // 再试一次远端（onPackageLoaded 时服务可能还未就绪）。
         Prefs.init(ctx)
         note("prefs")
+        // ★ 2026-12-20：启动图预热（Prefs 就绪后立刻在后台解码一次），
+        //   避免冷启动首帧宿主原启动图闪现（见 SplashFeature.warmSplashBitmap）。
+        runCatching { com.bilipnp.app.feature.roam.SplashFeature.warmSplashBitmap() }
 
         // ★ 2026-12-13：锚点解析器绑定宿主元信息 + 加载上次的解析缓存。
         //   必须在任何 feature 装钩之前：缓存键是 hostCode + 宿主签名，
@@ -634,6 +637,12 @@ class ModuleCore(
                                     .onFailure { Logger.e("hook", "live qn field 9.21 install failed", it) }
                                 runCatching { com.bilipnp.app.feature.roam.DynGoodsViewFeature.install(xp, cl) }
                                     .onFailure { Logger.e("hook", "dyn goods view install failed", it) }
+                                // ★ 2026-12-20：动态页「最常访问」UP 主更新红点（读时归零，开关现查）。
+                                runCatching { com.bilipnp.app.feature.roam.DynFrequentRedDotFeature.install(xp, cl) }
+                                    .onFailure { Logger.e("hook", "dyn frequent reddot install failed", it) }
+                                // ★ 2026-12-20：离线缓存并发上限（覆盖宿主 c_max_concurrent 的读取值）。
+                                runCatching { com.bilipnp.app.feature.roam.OfflineMaxConcurrentFeature.install(xp, cl) }
+                                    .onFailure { Logger.e("hook", "offline max concurrent install failed", it) }
                                 // ★ 2026-12-09：视频补帧（IJKPlayerExternalRender.drawFrame 后置帧混合）。
                                 //   常装钩、开关在拦截器里现查，所以这里不判 Prefs（装钩期它还没 init）。
                                 runCatching { com.bilipnp.app.feature.video.FxMemcFeature.install(xp, cl) }

@@ -33,6 +33,14 @@ internal object DynamicMenu {
                     "",
                 ),
             )
+            it(
+                MenuKit.switchRow(
+                    ctx, cl,
+                    Prefs.K_ROAM_DYN_HIDE_FREQUENT_REDDOT,
+                    "去除最常访问红点",
+                    "",
+                ),
+            )
         }
     }
 }

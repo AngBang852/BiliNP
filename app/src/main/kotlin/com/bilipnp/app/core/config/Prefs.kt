@@ -283,6 +283,21 @@ object Prefs {
      */
     const val K_ROAM_UNLOCK_GIF = "roam.unlock_gif"
 
+    /**
+     * 「同时缓存数量」：覆盖离线下载的并发上限。
+     *
+     * 宿主把上限存在自己的 SharedPreferences（key `c_max_concurrent`，默认 1；
+     * 大会员由客户端/服务端下发到 3）。这里存字符串 `"0"`..`"5"`：
+     * `0` = 不改（跟随宿主），`N` = 读取时至少返回 N（见 `OfflineMaxConcurrentFeature`）。
+     */
+    const val K_ROAM_OFFLINE_MAX_CONCURRENT = "roam.offline.max_concurrent"
+
+    /** 缓存导出方式：`raw` = 原样导出分片；`mp4` = 合成单文件。 */
+    const val K_OFFLINE_EXPORT_MODE = "roam.offline.export.mode"
+
+    /** 缓存导出勾选项（换行分隔的缓存目录相对路径）。 */
+    const val K_OFFLINE_EXPORT_PICKED = "roam.offline.export.picked"
+
     // ------------------------------------------------------------------
     //
     // 直接返回表里的定值，忽略 `origin`；不在表里则原样返回。
@@ -440,6 +455,15 @@ object Prefs {
      * 默认关。
      */
     const val K_ROAM_DYN_HIDE_PROMO = "roam.dyn.hide_promo"
+
+    /**
+     * 「去除最常访问红点」：动态页顶部「最常访问」里的 UP 主更新红点/更新角标。
+     *
+     * 数据源是 `DynAllReply.upList` 的 `UpListItem`（字段 `hasUpdate` / `updateIcon` /
+     * `textBadge`）。开启后在读取侧把这些标记归零（见 `DynFrequentRedDotFeature`），
+     * 不动列表本身，所以不会影响未读计数与进房逻辑。默认关。
+     */
+    const val K_ROAM_DYN_HIDE_FREQUENT_REDDOT = "roam.dyn.hide_frequent_reddot"
 
     /**
      * 「热门净化」三件套（2026-10-13）：
@@ -1368,6 +1392,8 @@ object Prefs {
         K_ADBLOCK_RM_VIP_TIP,
         K_HOME_RM_SEARCH_TEXT,
         K_ROAM_UNLOCK_GIF,
+        K_ROAM_OFFLINE_MAX_CONCURRENT,
+        K_OFFLINE_EXPORT_MODE, K_OFFLINE_EXPORT_PICKED,
         K_ADBLOCK_DISABLE_AVIF,
         K_ROAM_FORCE_OLD_FAV,
         K_ROAM_DISABLE_P2P_UPLOAD,
@@ -1379,7 +1405,8 @@ object Prefs {
         K_ADBLOCK_RM_UP_VIP_LABEL, K_ADBLOCK_RM_MY_VIP_BANNER, K_ADBLOCK_BLOCK_UPDATE,
         K_ADBLOCK_SPACE_KEYS,
         K_COMPAT_PLAYER_UNITE, K_COMPAT_CHARGE_ENTRY,
-        K_ROAM_RELATE_MODE, K_ROAM_DYN_HIDE_UP_RECOMMEND, K_ROAM_DYN_HIDE_PROMO, 
+        K_ROAM_RELATE_MODE, K_ROAM_DYN_HIDE_UP_RECOMMEND, K_ROAM_DYN_HIDE_PROMO,
+        K_ROAM_DYN_HIDE_FREQUENT_REDDOT, 
         K_ROAM_HOME_BLOCK_POPULAR_TOP, K_ROAM_HOME_BLOCK_POPULAR_TOPIC,
         K_ROAM_HOME_BLOCK_POPULAR_UP, K_ROAM_HOME_BLOCK_POPULAR_LIVE,
         K_ROAM_HOME_NO_AUTO_REFRESH, K_ROAM_HOME_BLOCK_RECOMMEND_GUIDANCE,
@@ -1529,6 +1556,7 @@ object Prefs {
         // 动态类型过滤：默认空 = 关（装上即无行为变化，BLOCKER-3）
         K_ROAM_DYN_HIDE_UP_RECOMMEND to false,
         K_ROAM_DYN_HIDE_PROMO to false,
+        K_ROAM_DYN_HIDE_FREQUENT_REDDOT to false,
         // 热门净化三件套：默认空 = 关
         K_ROAM_HOT_ITEMS to "",
         // 搜索过滤：默认全关（装上即无行为变化，BLOCKER-3）
@@ -1543,6 +1571,9 @@ object Prefs {
         K_ADBLOCK_RM_VIP_TIP to false,
         K_HOME_RM_SEARCH_TEXT to false,
         K_ROAM_UNLOCK_GIF to false,
+        K_ROAM_OFFLINE_MAX_CONCURRENT to "0",
+        K_OFFLINE_EXPORT_MODE to "raw",
+        K_OFFLINE_EXPORT_PICKED to "",
         K_ADBLOCK_DISABLE_AVIF to false,
         K_ROAM_FORCE_OLD_FAV to false,
         K_ROAM_DISABLE_P2P_UPLOAD to false,
