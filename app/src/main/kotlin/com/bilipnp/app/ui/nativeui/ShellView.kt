@@ -15,6 +15,7 @@ import android.widget.ScrollView
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.entry.ModuleMenu
 import com.bilipnp.app.feature.entry.menu.BeautySubMenus
+import com.bilipnp.app.feature.entry.menu.CacheExportMenu
 import com.bilipnp.app.feature.entry.menu.SponsorServerMenuRefresh
 import kotlin.math.min
 
@@ -197,6 +198,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         root.post { if (!closed) { root.requestApplyInsets(); layoutWindow() } }
         root.onFrameReady = { if (!closed && tab == Tabs.Tab.SETTING) appearance?.updateStatus() }
         SponsorServerMenuRefresh.hook = refreshHook; BeautySubMenus.hook = refreshHook
+        CacheExportMenu.hook = refreshHook
         if (com.bilipnp.app.core.util.DebugMode.on) android.util.Log.i("BiliNP-NativeUI", "native menu palette=${UiPrefs.themeMode()} dark=${UiTheme.isDark(ctx)} scale=${UiTheme.fontScale()} uiStyle=${StyleOptions.uiStyle(ctx)}")
         Logger.i("entry", "native theme ready: imageBackground=false")
         render(); onThemeChanged()
@@ -430,6 +432,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         com.bilipnp.app.core.util.HostActivity.unwrap(ctx)?.let(MenuBackupActions::cancel)
         if (SponsorServerMenuRefresh.hook === refreshHook) SponsorServerMenuRefresh.hook = null
         if (BeautySubMenus.hook === refreshHook) BeautySubMenus.hook = null
+        if (CacheExportMenu.hook === refreshHook) CacheExportMenu.hook = null
         if (::root.isInitialized) { root.onFrameReady = null; root.setOnApplyWindowInsetsListener(null) }
         if (::dock.isInitialized) dock.close()
         appearance?.close(); appearance = null

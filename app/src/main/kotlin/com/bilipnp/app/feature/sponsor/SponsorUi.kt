@@ -1232,13 +1232,12 @@ internal object SponsorUi {
     }
 
     /**
-     * 9.24：**浮层版**空降按钮组。
+     * 空降按钮组的 **decor 浮层兜底版**（只在容器版插不进去时使用）。
      *
-     * 为什么不再只靠插进宿主控制栏：9.24 的 `control_container` 里有两个层级不同的
-     * 控制栏（一个 alpha=0 的旧层 + 可见层），插进去的 View 虽然 `getGlobalVisibleRect`
-     * 为 true，但实际被视频层盖住 —— 用户看到的就是「按钮没有」。
-     * ⇒ 改成和「跳过」按钮同样的做法：挂到 decor 上，按**可见的 seek 条**定位，
-     *   始终压在视频上方；seek 条不在（控制栏收起）时整组隐藏，与宿主行为一致。
+     * 容器版（[place921Controls]）贴在宿主自己的控制栏里，位置才是对的，优先使用。
+     * 当页面找不到可用的容器（例如 `control_container` / `bottom_end_widget_group` /
+     * 半屏进度条都不可用）时，才退回浮层：挂到 decor 上，按**可见的 seek 条**定位，
+     * 压在视频上方；seek 条不在（控制栏收起）时整组隐藏，与宿主行为一致。
      */
     private val idDiag = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -1901,9 +1900,12 @@ internal object SponsorUi {
      */
     private fun refreshGroupButtons() {
         val decor = currentDecor ?: return
-        // 浮层优先：9.24 起按钮组挂在 decor 上，容器版已不再插入。
-        val group = decor.findViewWithTag<ViewGroup>(GROUP_OVERLAY_TAG)
-            ?: (if (currentHost) controls921 else decor.findViewWithTag<ViewGroup>(GROUP_TAG))
+        // 容器版优先：按钮组贴在宿主自己的控制栏里，位置才对；只有容器版没插进去时
+        // 才刷新 decor 浮层（浮层位置不对，只做兜底）。
+        val container = if (currentHost) controls921?.takeIf { it.parent != null } else null
+        val group = container
+            ?: decor.findViewWithTag<ViewGroup>(GROUP_OVERLAY_TAG)
+            ?: decor.findViewWithTag<ViewGroup>(GROUP_TAG)
             ?: return
         group.findViewWithTag<View>("$GROUP_TAG:$BTN_UPLOAD")?.visibility =
             if (SegmentDraft.showUpload()) View.VISIBLE else View.GONE

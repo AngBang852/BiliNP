@@ -35,7 +35,7 @@ internal object MiscMenu {
             it(
                 MenuKit.radioSubRow(
                     ctx, cl, Prefs.K_ROAM_OFFLINE_MAX_CONCURRENT,
-                    "同时缓存数量",
+                    "同时缓存数量（下限）",
                     cacheLabels, cacheValues,
                     read = { Prefs.string(Prefs.K_ROAM_OFFLINE_MAX_CONCURRENT, "0") },
                     bodyTitle = "",

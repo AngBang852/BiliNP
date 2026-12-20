@@ -460,7 +460,10 @@ class ModuleCore(
         note("prefs")
         // ★ 2026-12-20：启动图预热（Prefs 就绪后立刻在后台解码一次），
         //   避免冷启动首帧宿主原启动图闪现（见 SplashFeature.warmSplashBitmap）。
-        runCatching { com.bilipnp.app.feature.roam.SplashFeature.warmSplashBitmap() }
+        //   启动图只在主进程，:web 进程预热没有意义。
+        if (proc == ProcessPolicy.Proc.MAIN) {
+            runCatching { com.bilipnp.app.feature.roam.SplashFeature.warmSplashBitmap() }
+        }
 
         // ★ 2026-12-13：锚点解析器绑定宿主元信息 + 加载上次的解析缓存。
         //   必须在任何 feature 装钩之前：缓存键是 hostCode + 宿主签名，

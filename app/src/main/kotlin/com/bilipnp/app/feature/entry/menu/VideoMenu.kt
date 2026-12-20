@@ -92,10 +92,5 @@ internal object VideoMenu {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_VIDEO_MENTIONS, "移除视频提及广告", ""))
         }
 
-        MenuKit.section(screen, ctx, cl, "") {
-            // 2026-11-29 删除：禁止自动订阅合集 / 过滤渐变色弹幕 /
-            // 修复合集分P播放 / 修复稍后再看。菜单行与对应装钩一起下线。
-            // 2026-12-20：「同时缓存数量」已迁到「杂项」页。
-        }
     }
 }

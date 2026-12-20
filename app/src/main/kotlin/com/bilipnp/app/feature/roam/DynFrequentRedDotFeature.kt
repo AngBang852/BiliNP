@@ -44,7 +44,8 @@ internal object DynFrequentRedDotFeature {
             HookRegistry.register(F, SITE, SIG, false, false, "$UP_ITEM not found")
             return
         }
-        var armed = 0
+        var hooked = false
+        var failure: Throwable? = null
         // hasUpdate：红点开关
         runCatching {
             val m = cls.getDeclaredMethod("getHasUpdate")
@@ -55,18 +56,23 @@ internal object DynFrequentRedDotFeature {
                     val original = chain.proceed()
                     if (enabled() && original != false) false else original
                 }
-            armed++
-        }.onFailure { Logger.d("roam", "freq_reddot hasUpdate: ${it.javaClass.simpleName}") }
+            hooked = true
+        }.onFailure {
+            failure = it
+            Logger.w("roam", "freq_reddot hasUpdate hook failed: ${it.javaClass.simpleName}")
+        }
 
         // ⚠️ 只动 `hasUpdate`。`getUpdateIcon()` / `getTextBadge()` 返回的是 protobuf 默认实例
         //   （永不返回 null），宿主侧直接 `.xxx()` 链式取值；我们返回 null 会让关注页在
         //   渲染「最常访问」时 NPE，整页加载失败（2026-12-20 真机实测）。
+        //   如果宿主独立用 updateIcon/textBadge 渲染角标，只清 hasUpdate 可能仍会残留角标，
+        //   需要真机确认。
 
         HookRegistry.register(
-            F, SITE, SIG, resolved = true, armed = armed > 0,
-            reason = if (armed > 0) "frequent-visit update badge stripped at read time ($armed getter)"
-            else "UpListItem getters not resolvable",
+            F, SITE, SIG, resolved = true, armed = hooked,
+            reason = if (hooked) "frequent-visit update badge stripped at read time (1 getter)"
+            else "getHasUpdate hook() failed: ${failure?.javaClass?.simpleName ?: "unknown"}",
         )
-        Logger.i("roam", "freq_reddot armed=$armed")
+        Logger.i("roam", "freq_reddot armed=$hooked")
     }
 }

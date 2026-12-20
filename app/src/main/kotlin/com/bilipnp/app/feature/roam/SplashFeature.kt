@@ -339,22 +339,26 @@ internal object SplashFeature {
                     .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, SplashPolicy.SITE, SplashPolicy.SIG_921_BITMAP))
                     .intercept { chain ->
-                        val mine = localSplashBitmap()
+                        if (!enabled()) return@intercept chain.proceed()
+                        // 预热没启动且图片开关开着：先启动预热；最多等 200ms（本地文件解码通常几十 ms）。
+                        if (warmState == WARM_IDLE && imageOn()) warmSplashBitmap()
+                        if (warmState == WARM_RUNNING) {
+                            runCatching { warmLatch?.await(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                        }
+                        // 预热进行中/失败时只读缓存，避免在宿主主线程上同步解码或下载。
+                        val mine = cachedSplash?.second
+                            ?: if (warmState == WARM_OK || warmState == WARM_IDLE) localSplashBitmap() else null
                         if (mine != null) {
                             Logger.i("roam", "splash: serving local bitmap " + mine.width + "x" + mine.height)
                         }
                         val original = chain.proceed()
                         val bitmap = original as? Bitmap
                         val dark = SplashPolicy.darkBackground(darkBackgroundOn(), isNightMode())
-                        // ★ 2026-12-20：配置了自定义启动图、但首帧还没解码完时，**不要**放行宿主原图
-                        //   （用户看到的就是「原来的启动图闪一下」）。返回一张 1×1 深色占位，
-                        //   下一帧 ours 就绪后再换成真图。
-                        val configured = Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL).isNotEmpty()
-                        val placeholder = if (mine == null && configured) placeholderBitmap() else null
+                        // ★ 2026-12-20：开关关闭、预热失败、或等待超时还没解出来，一律回落宿主原图，
+                        //   绝不让开屏变黑。预热完成后的真图走缓存，不依赖宿主再次调用 loader。
                         when {
                             mine != null && dark -> withDarkBackground(mine)
                             mine != null -> mine
-                            placeholder != null -> placeholder
                             bitmap == null || !dark -> original
                             else -> withDarkBackground(bitmap)
                         }
@@ -555,27 +559,31 @@ internal object SplashFeature {
     /** 解码缓存：j() 可能被多次调用，同一配置值只解一次。 */
     @Volatile private var cachedSplash: Pair<String, Bitmap>? = null
 
-    /** 1×1 深色占位（首帧本地图还没解码完时顶住，避免宿主原图闪现）。 */
-    @Volatile private var placeholderCache: Bitmap? = null
+    private const val WARM_IDLE = 0
+    private const val WARM_RUNNING = 1
+    private const val WARM_OK = 2
+    private const val WARM_FAILED = 3
 
-    private fun placeholderBitmap(): Bitmap {
-        placeholderCache?.let { return it }
-        val bmp = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-        bmp.eraseColor(android.graphics.Color.BLACK)
-        placeholderCache = bmp
-        return bmp
-    }
+    /** 预热状态：未开始 / 进行中 / 成功 / 失败（失败后下次调用可重试）。 */
+    @Volatile private var warmState = WARM_IDLE
+    @Volatile private var warmLatch: java.util.concurrent.CountDownLatch? = null
 
     /** 预热：安装时就解一次，避免开屏首帧还在解码（真机「原启动图闪一下」的根因）。 */
-    @Volatile private var warmStarted = false
     internal fun warmSplashBitmap() {
-        if (warmStarted) return
-        if (Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL).isEmpty()) return
-        warmStarted = true
+        if (!enabled() || !imageOn()) return
+        if (warmState == WARM_RUNNING || warmState == WARM_OK) return
+        val latch = java.util.concurrent.CountDownLatch(1)
+        warmLatch = latch
+        warmState = WARM_RUNNING
         Thread({
-            runCatching { localSplashBitmap() }
-                .onSuccess { Logger.i("roam", "splash: preloaded bitmap=" + (it != null)) }
-        }, "bilipnp-splash-warm").start()
+            try {
+                val bmp = runCatching { localSplashBitmap() }.getOrNull()
+                warmState = if (bmp != null) WARM_OK else WARM_FAILED
+                Logger.i("roam", "splash: preloaded bitmap=" + (bmp != null))
+            } finally {
+                latch.countDown()
+            }
+        }, "bilipnp-splash-warm").apply { isDaemon = true }.start()
     }
 
     /**
@@ -601,8 +609,9 @@ internal object SplashFeature {
     }.getOrNull()
 
     private fun localSplashBitmap(): Bitmap? {
+        // 开关关 ⇒ 即使 URL 还在也不生效（保留 URL 便于以后一键开回来）。
+        if (!imageOn()) return null
         val stored = Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL)
-        if (stored.isEmpty()) return null
         //   自愈是**异步**的：第一次冷启动时迁移线程还在下载，开屏已经画完了。
         //   这里在取图路径上**同步兜底**：文件不在就当场下载（本方法本来就在后台线程被调用）。
         // ★ 2026-12-06：把「键里是 http URL」也纳入同步兜底 —— 旧版本「本地启动图库 →
