@@ -29,6 +29,20 @@ internal object MiscMenu {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_LINK_CLICKABLE, "链接可直接点击"))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ADBLOCK_BLOCK_UPDATE, "禁止App检查更新"))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_PURIFY_SPLASH, "净化开屏页面"))
+            // 2026-12-20：离线缓存并发上限（从「视频详情页」迁来）。
+            val cacheLabels = arrayOf<CharSequence>("不改（跟随宿主）", "1", "2", "3", "4", "5")
+            val cacheValues = arrayOf<CharSequence>("0", "1", "2", "3", "4", "5")
+            it(
+                MenuKit.radioSubRow(
+                    ctx, cl, Prefs.K_ROAM_OFFLINE_MAX_CONCURRENT,
+                    "同时缓存数量",
+                    cacheLabels, cacheValues,
+                    read = { Prefs.string(Prefs.K_ROAM_OFFLINE_MAX_CONCURRENT, "0") },
+                    bodyTitle = "",
+                ) { picked -> Prefs.putLocal(Prefs.K_ROAM_OFFLINE_MAX_CONCURRENT, picked) },
+            )
+            // 2026-12-20：缓存视频导出（列表 + 导出方式 + 执行）。
+            it(MenuKit.nav(ctx, cl, "cache_export", "缓存视频导出", "", MenuKit.PAGE_CACHE_EXPORT))
         }
 
         //   最后一项搬走后「始终启用功能」组只剩一行说明（不够「分组 ≥2 项」），

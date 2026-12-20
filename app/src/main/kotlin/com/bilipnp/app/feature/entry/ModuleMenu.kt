@@ -8,6 +8,7 @@ import com.bilipnp.app.feature.roam.HomeRecommendTypePolicy
 import com.bilipnp.app.feature.entry.menu.BackupMenu
 import com.bilipnp.app.feature.entry.menu.BeautyMenu
 import com.bilipnp.app.feature.entry.menu.BeautySubMenus
+import com.bilipnp.app.feature.entry.menu.CacheExportMenu
 import com.bilipnp.app.feature.entry.menu.BottomBarMenu
 import com.bilipnp.app.feature.entry.menu.DynamicMenu
 import com.bilipnp.app.feature.entry.menu.HomeFilterKeywordMenu
@@ -130,6 +131,8 @@ internal object ModuleMenu {
             MenuKit.PAGE_SPACE -> block(MenuKit.PAGE_SPACE) { SpaceMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_SEARCH -> block(MenuKit.PAGE_SEARCH) { SearchMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_MISC -> block(MenuKit.PAGE_MISC) { MiscMenu.fill(screen, ctx, cl) }
+            MenuKit.PAGE_CACHE_EXPORT ->
+                block(MenuKit.PAGE_CACHE_EXPORT) { CacheExportMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_BACKUP -> block(MenuKit.PAGE_BACKUP) { BackupMenu.fill(screen, ctx, cl) }
             MenuKit.PAGE_SPONSOR -> block(MenuKit.PAGE_SPONSOR) { SponsorMenu.fill(screen, ctx, cl) }
             // 空降助手的四个分组子页

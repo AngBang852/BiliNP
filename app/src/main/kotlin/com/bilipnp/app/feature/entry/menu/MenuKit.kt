@@ -60,6 +60,9 @@ internal object MenuKit {
     const val PAGE_SEARCH = "search"
 
     const val PAGE_MISC = "misc"
+
+    /** 「杂项 → 缓存视频导出」子页（2026-12-20）。 */
+    const val PAGE_CACHE_EXPORT = "misc:cache_export"
     const val PAGE_BACKUP = "backup_category"
 
     /** 空降助手子页（历史 id，保持 `"sponsor"` 不变以兼容已存在的 Fragment extras）。 */
