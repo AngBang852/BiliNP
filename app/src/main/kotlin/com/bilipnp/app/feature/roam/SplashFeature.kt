@@ -346,9 +346,15 @@ internal object SplashFeature {
                         val original = chain.proceed()
                         val bitmap = original as? Bitmap
                         val dark = SplashPolicy.darkBackground(darkBackgroundOn(), isNightMode())
+                        // ★ 2026-12-20：配置了自定义启动图、但首帧还没解码完时，**不要**放行宿主原图
+                        //   （用户看到的就是「原来的启动图闪一下」）。返回一张 1×1 深色占位，
+                        //   下一帧 ours 就绪后再换成真图。
+                        val configured = Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL).isNotEmpty()
+                        val placeholder = if (mine == null && configured) placeholderBitmap() else null
                         when {
                             mine != null && dark -> withDarkBackground(mine)
                             mine != null -> mine
+                            placeholder != null -> placeholder
                             bitmap == null || !dark -> original
                             else -> withDarkBackground(bitmap)
                         }
@@ -548,6 +554,29 @@ internal object SplashFeature {
 
     /** 解码缓存：j() 可能被多次调用，同一配置值只解一次。 */
     @Volatile private var cachedSplash: Pair<String, Bitmap>? = null
+
+    /** 1×1 深色占位（首帧本地图还没解码完时顶住，避免宿主原图闪现）。 */
+    @Volatile private var placeholderCache: Bitmap? = null
+
+    private fun placeholderBitmap(): Bitmap {
+        placeholderCache?.let { return it }
+        val bmp = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.BLACK)
+        placeholderCache = bmp
+        return bmp
+    }
+
+    /** 预热：安装时就解一次，避免开屏首帧还在解码（真机「原启动图闪一下」的根因）。 */
+    @Volatile private var warmStarted = false
+    internal fun warmSplashBitmap() {
+        if (warmStarted) return
+        if (Prefs.string(Prefs.K_ROAM_SPLASH_IMAGE_URL).isEmpty()) return
+        warmStarted = true
+        Thread({
+            runCatching { localSplashBitmap() }
+                .onSuccess { Logger.i("roam", "splash: preloaded bitmap=" + (it != null)) }
+        }, "bilipnp-splash-warm").start()
+    }
 
     /**
      * 用户选的本地启动图（2026-11-08 v4 存储契约）：

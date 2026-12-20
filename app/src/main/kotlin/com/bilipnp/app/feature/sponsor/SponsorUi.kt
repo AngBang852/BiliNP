@@ -268,9 +268,18 @@ internal object SponsorUi {
                 if (hostDiag.compareAndSet(false, true)) dumpPlayerTree(views)
                 renderMarkers()
                 reposition921Manual(root)
-                place921Controls(activity, controls, views)
-                runCatching { ensure921Overlay(activity, root, views) }
-                    .onFailure { Logger.d("sponsor", "overlay: ${it.javaClass.simpleName}") }
+                // ★ 2026-12-20：**容器版优先**（它贴在宿主自己的控制栏里，位置正确）。
+                //   只有容器版插不进去（9.24 某些页面没有 control_container 且找不到 row）时
+                //   才退回浮层；两者同时存在就会出现「多一个按钮」。
+                val placed = runCatching { place921Controls(activity, controls, views) }.getOrDefault(false)
+                if (placed) {
+                    root.findViewWithTag<View>(GROUP_OVERLAY_TAG)?.let { v ->
+                        runCatching { (v.parent as? ViewGroup)?.removeView(v) }
+                    }
+                } else {
+                    runCatching { ensure921Overlay(activity, root, views) }
+                        .onFailure { Logger.d("sponsor", "overlay: ${it.javaClass.simpleName}") }
+                }
                 return@runCatching
             }
             val tracked = lastSeekHosts.isNotEmpty() && lastSeekHosts.all { it.get()?.isAttachedToWindow == true }
@@ -1127,8 +1136,8 @@ internal object SponsorUi {
     }
 
     /** Install once into the currently displayed Gemini layout; never pin a group to the player edge. */
-    private fun place921Controls(activity: Activity, root: ViewGroup, views: List<View>) {
-        if (!SponsorFeature.submissionAllowed()) { clear921Controls(); return }
+    private fun place921Controls(activity: Activity, root: ViewGroup, views: List<View>): Boolean {
+        if (!SponsorFeature.submissionAllowed()) { clear921Controls(); return false }
         val full = views.firstOrNull { it.resourceName() == "bottom_end_widget_group" && it.isShown && it is LinearLayout } as? LinearLayout
         val subtitle = full?.let { row -> (0 until row.childCount).map(row::getChildAt).firstOrNull {
             it.javaClass.simpleName == "SubtitleAndAiWidget" || it.resourceName() == "bbplayer_fullscreen_edit_subtitle"
@@ -1139,9 +1148,9 @@ internal object SponsorUi {
         val design = if (full != null) full else half?.takeIf { expand?.parent === it && it !== root }
         if (design == null) {
             if (controls921?.isAttachedToWindow == false) clear921Controls()
-            return
+            return false
         }
-        if (controls921?.parent === design) { refreshGroupButtons(); return }
+        if (controls921?.parent === design) { refreshGroupButtons(); return true }
         clear921Controls()
         val group = LinearLayout(activity).apply {
             id = View.generateViewId()
@@ -1160,12 +1169,12 @@ internal object SponsorUi {
             }
             full.addView(group, anchor?.let(full::indexOfChild)?.coerceAtLeast(0) ?: 0, rowParams(full))
         } else {
-            val clock = time ?: return
+            val clock = time ?: return false
             val edge = views.firstOrNull { it.resourceName() == "bbplayer_halfscreen_story" && it.parent === design && it.isShown && it.width > 0 }
-                ?: expand ?: return
-            val original = clock.layoutParams ?: return
+                ?: expand ?: return false
+            val original = clock.layoutParams ?: return false
             val type = original.javaClass
-            if (!type.name.contains("ConstraintLayout")) return
+            if (!type.name.contains("ConstraintLayout")) return false
             val rightToLeft = type.getField("rightToLeft")
             val endToStart = type.getField("endToStart")
             val right = rightToLeft.getInt(original)
@@ -1186,7 +1195,7 @@ internal object SponsorUi {
             else if (end > 0) link("endToStart", originalTarget)
             else {
                 // This variant lays out clock from the left. Only use the measured free slot.
-                if (edge.left - clock.right < btnSize * 3) return
+                if (edge.left - clock.right < btnSize * 3) return false
                 link("leftToRight", clock.id)
             }
             design.addView(group, layout)
@@ -1219,6 +1228,7 @@ internal object SponsorUi {
                     " parentVis=" + (group.parent as? android.view.View)?.visibility,
             )
         }
+        return true
     }
 
     /**
@@ -1274,12 +1284,12 @@ internal object SponsorUi {
         }
     }
 
-    private fun ensure921Overlay(activity: Activity, decor: ViewGroup, views: List<View>) {
+    private fun ensure921Overlay(activity: Activity, decor: ViewGroup, views: List<View>): Boolean {
         val existing = decor.findViewWithTag<LinearLayout>(GROUP_OVERLAY_TAG)
         val seek = views.firstOrNull { isSeekView(it) && it.isShown && it.width > 0 }
         if (!SponsorFeature.submissionAllowed() || seek == null) {
             existing?.let { runCatching { decor.removeView(it) } }
-            return
+            return false
         }
         val group = existing ?: LinearLayout(activity).apply {
             tag = GROUP_OVERLAY_TAG
@@ -1322,6 +1332,7 @@ internal object SponsorUi {
             group.layoutParams = lp
         }
         if (group.visibility != View.VISIBLE) group.visibility = View.VISIBLE
+        return true
     }
 
     private fun ensureSubmitButton(activity: Activity, views: List<View>) {
@@ -1890,7 +1901,10 @@ internal object SponsorUi {
      */
     private fun refreshGroupButtons() {
         val decor = currentDecor ?: return
-        val group = if (currentHost) controls921 ?: return else decor.findViewWithTag<ViewGroup>(GROUP_TAG) ?: return
+        // 浮层优先：9.24 起按钮组挂在 decor 上，容器版已不再插入。
+        val group = decor.findViewWithTag<ViewGroup>(GROUP_OVERLAY_TAG)
+            ?: (if (currentHost) controls921 else decor.findViewWithTag<ViewGroup>(GROUP_TAG))
+            ?: return
         group.findViewWithTag<View>("$GROUP_TAG:$BTN_UPLOAD")?.visibility =
             if (SegmentDraft.showUpload()) View.VISIBLE else View.GONE
         group.findViewWithTag<View>("$GROUP_TAG:$BTN_DELETE")?.visibility =

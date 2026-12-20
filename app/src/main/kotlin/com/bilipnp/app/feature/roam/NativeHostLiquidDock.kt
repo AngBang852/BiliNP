@@ -381,39 +381,80 @@ internal object NativeHostLiquidDock {
                 host.javaClass.getMethod("getTabs").invoke(host) as? List<*>
             }.getOrNull() ?: return
             if (tabs.isEmpty()) return
-            val key = tabs.joinToString("|") { t ->
-                runCatching {
-                    val c = t!!.javaClass
-                    val f = { n: String -> c.getField(n).get(t) as? String ?: "" }
-                    f("m") + "," + f("l") + "," + f("d") + "," + f("e")
-                }.getOrDefault("")
-            }
-            if (key == preloadedKey) return
-            preloadedKey = key
             val loader = host.javaClass.classLoader
-            val hCls = runCatching { Class.forName("com.bilibili.lib.homepage.widget.TabHost\$h", false, loader) }.getOrNull() ?: return
-            val svgaCls = runCatching { Class.forName("com.opensource.svgaplayer.SVGAImageView", false, loader) }.getOrNull() ?: return
-            val mMethod = runCatching {
-                host.javaClass.getMethod("m", android.widget.ImageView::class.java, hCls,
-                    Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            val hCls = runCatching {
+                Class.forName("com.bilibili.lib.homepage.widget.TabHost\$h", false, loader)
+            }.getOrNull() ?: runCatching {
+                Class.forName("com.bilibili.lib.homepage.widget.h", false, loader)
+            }.getOrNull() ?: return
+            val svgaCls = runCatching {
+                Class.forName("com.opensource.svgaplayer.SVGAImageView", false, loader)
+            }.getOrNull() ?: return
+            // 9.24 的 tab 模型字段名整体重排（9.21 的 m/l/d/e 不存在了），
+            // 不猜字段名：直接从 public String 字段里挑出图标 URL（.svga 或 hdslb 图床）。
+            fun iconUrls(tab: Any?): List<String> {
+                if (tab == null) return emptyList()
+                return runCatching {
+                    tab.javaClass.fields
+                        .filter { it.type == String::class.java }
+                        .mapNotNull { f -> runCatching { f.get(tab) as? String }.getOrNull() }
+                        .filter { it.contains(".svga", true) || (it.startsWith("http") && it.contains("hdslb")) }
+                        .distinct()
+                        .take(2)
+                }.getOrDefault(emptyList())
+            }
+            val key = tabs.joinToString("|") { t -> iconUrls(t).joinToString(",") }
+            if (key.isEmpty() || key == preloadedKey) return
+            preloadedKey = key
+
+            // PNG 面：9.21 叫 m(...)，9.24 改名 n(ImageView,h,boolean,int,int)
+            val imgMethod = listOf("m", "n").firstNotNullOfOrNull { name ->
+                runCatching {
+                    host.javaClass.getMethod(
+                        name, android.widget.ImageView::class.java, hCls,
+                        Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+                    )
+                }.getOrNull()
+            }
+            // SVGA 面：9.24 是 o(Context, SVGAImageView, String url, h, int)；9.21 是 o(SVGAImageView, boolean, int, h)
+            val oNew = runCatching {
+                host.javaClass.getMethod(
+                    "o", android.content.Context::class.java, svgaCls, String::class.java, hCls,
+                    Int::class.javaPrimitiveType,
+                )
             }.getOrNull()
-            val oMethod = runCatching {
-                host.javaClass.getMethod("o", svgaCls, Boolean::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType, hCls)
+            val oOld = runCatching {
+                host.javaClass.getMethod(
+                    "o", svgaCls, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, hCls,
+                )
             }.getOrNull()
-            if (mMethod == null && oMethod == null) return
+            if (imgMethod == null && oNew == null && oOld == null) return
             val ctx = host.context
             val normalImg = android.widget.ImageView(ctx).apply { isSelected = false }
             val selectedImg = android.widget.ImageView(ctx).apply { isSelected = true }
-            val normalSvga = runCatching { svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx) }.getOrNull()
-            val selectedSvga = runCatching { svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx) }.getOrNull()
             val color = com.bilipnp.app.ui.nativeui.UiTheme.primary(ctx)
             for ((i, t) in tabs.withIndex()) {
                 if (t == null) continue
-                runCatching { mMethod?.invoke(host, normalImg, t, false, i, color) }
-                runCatching { mMethod?.invoke(host, selectedImg, t, true, i, color) }
-                runCatching { oMethod?.invoke(host, normalSvga, false, i, t) }
-                runCatching { oMethod?.invoke(host, selectedSvga, true, i, t) }
+                runCatching { imgMethod?.invoke(host, normalImg, t, false, i, color) }
+                runCatching { imgMethod?.invoke(host, selectedImg, t, true, i, color) }
+                val urls = iconUrls(t)
+                if (oNew != null) {
+                    for (url in urls) {
+                        val tmp = runCatching {
+                            svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx)
+                        }.getOrNull() ?: break
+                        runCatching { oNew.invoke(host, ctx, tmp, url, t, i) }
+                    }
+                } else if (oOld != null) {
+                    val normalSvga = runCatching {
+                        svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx)
+                    }.getOrNull()
+                    val selectedSvga = runCatching {
+                        svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx)
+                    }.getOrNull()
+                    runCatching { oOld.invoke(host, normalSvga, false, i, t) }
+                    runCatching { oOld.invoke(host, selectedSvga, true, i, t) }
+                }
             }
             Logger.i("roam", "bottom liquid dock preloaded theme icons (${tabs.size} tabs)")
         }
