@@ -108,12 +108,17 @@ internal object PlayerExperience {
         )
         Logger.i("roam", "live_double_extra armed=$armed")
 
-        // 9.21 真正发点赞的入口：LiveDoubleClickLikeServiceImpl#Fd 与 UI 双击处理器 a#W(FF)。
+        // 9.21 真正发点赞的入口：LiveDoubleClickLikeServiceImpl#Fd(LikeTriggerSource, …)
+        // 与 UI 双击处理器 a#W(FF)。9.24 漂移为服务 #te(LikeTriggerSource, …) 与 UI #Y(FF)，
+        // 因此服务按首个参数类型找、UI 先按候选名再按 (float,float) 形状兜底。
         var likeArmed = 0
         val likeSig = "roam.live.double_pause(like sender)"
         runCatching {
             val cls = Class.forName(LIVE_LIKE_SERVICE, false, cl)
-            val fd = cls.declaredMethods.firstOrNull { it.name == "Fd" && it.parameterCount == 2 }
+            val fd = cls.declaredMethods.firstOrNull {
+                it.parameterCount == 2 && it.returnType == Void.TYPE &&
+                    it.parameterTypes[0].name == "com.bilibili.live.doubleclicklike.api.model.LikeTriggerSource"
+            } ?: cls.declaredMethods.firstOrNull { it.name == "Fd" && it.parameterCount == 2 }
             if (fd != null) {
                 xp.hook(fd)
                     .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
@@ -128,15 +133,24 @@ internal object PlayerExperience {
         }
         runCatching {
             val cls = Class.forName(LIVE_LIKE_UI, false, cl)
-            for (name in listOf("W", "T0")) {
-                val method = cls.declaredMethods.firstOrNull {
+            val candidates = listOf("Y", "W", "T0").mapNotNull { name ->
+                cls.declaredMethods.firstOrNull {
                     it.name == name && it.parameterCount >= 2 &&
                         it.parameterTypes[0] == java.lang.Float.TYPE &&
                         it.parameterTypes[1] == java.lang.Float.TYPE
-                } ?: continue
+                }
+            }
+            val methods = candidates.ifEmpty {
+                cls.declaredMethods.filter {
+                    it.parameterCount >= 2 && it.returnType == Void.TYPE &&
+                        it.parameterTypes[0] == java.lang.Float.TYPE &&
+                        it.parameterTypes[1] == java.lang.Float.TYPE
+                }
+            }
+            for (method in methods) {
                 xp.hook(method)
                     .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
-                    .setId(HookRegistry.makeId(F, 214, "$likeSig#$name"))
+                    .setId(HookRegistry.makeId(F, 214, "$likeSig#${method.name}"))
                     .intercept { chain ->
                         if (Prefs.bool(Prefs.K_MASTER) &&
                             Prefs.bool(Prefs.K_ROAM_LIVE_DOUBLE_PAUSE, false)

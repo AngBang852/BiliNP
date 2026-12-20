@@ -19,7 +19,8 @@ internal object P2pUpload921 {
         if (!installed.compareAndSet(false, true)) return
 
         // classes10.dex: IJK pre-init strategy checks and the legacy KMP config provider.
-        armBooleanGetter(xp, cl, "qmr0", "get")
+        // 9.24 的 R8 重排：qmr0 → oms0（同接口 IJKP2PSwitch$Flag、同字段/构造器/方法）。
+        armBooleanGetter(xp, cl, pick(cl, "oms0", "qmr0", "get", bool, false, String::class.java, bool), "get")
         armBooleanGetter(xp, cl, "com.bilibili.ijk.p2p.legacy.DeviceDecisionConfigProvider", "getBoolean")
         // The other IJK OnlineConfigProvider implementations delegate to this exact overload.
         armBooleanGetter(xp, cl, "com.bilibili.lib.dd.DeviceDecision", "getBoolean")
@@ -27,7 +28,27 @@ internal object P2pUpload921 {
         // classes19.dex: old LIVE Sisters loader. classes15.dex: Android-native Sisters runtime,
         // covering both live permission updates and cached permission replay after initialization.
         armUploadSetter(xp, cl, "com.bilibili.sistersplayer.p2p.SistersPlayerLoader", "setCanP2PUpload", false)
-        armUploadSetter(xp, cl, "ig91", "a", true)
+        // 9.24：ig91 → zja1（静态字段与 a/b/c/d 方法签名逐项一致）。
+        armUploadSetter(xp, cl, pick(cl, "zja1", "ig91", "a", Void.TYPE, true, bool), "a", true)
+    }
+
+    /** 优先用新版本类名，方法形状对不上时回退旧版本类名。 */
+    private fun pick(
+        cl: ClassLoader,
+        preferred: String,
+        fallback: String,
+        name: String,
+        returns: Class<*>,
+        static: Boolean,
+        vararg params: Class<*>,
+    ): String {
+        for (owner in listOf(preferred, fallback)) {
+            val ok = runCatching {
+                isTarget(Class.forName(owner, false, cl).getDeclaredMethod(name, *params), returns, static)
+            }.getOrDefault(false)
+            if (ok) return owner
+        }
+        return fallback
     }
 
     private fun enabled() = P2pUpload921Policy.enabled(

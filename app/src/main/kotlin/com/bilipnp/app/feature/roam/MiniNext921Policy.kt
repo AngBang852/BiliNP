@@ -5,7 +5,8 @@ import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 
 internal object MiniNext921Policy {
-    fun supports(version: HostVersion) = version == HostVersion.BILI_9_21_0
+    fun supports(version: HostVersion) =
+        version == HostVersion.BILI_9_21_0 || version == HostVersion.BILI_9_24_0
 
     // n(session, index, ..., Boolean auto, mask): bit 0x08 defaults auto to null.
     fun theseus2Automatic(auto: Boolean?, mask: Int) = auto == true && mask and 0x08 == 0

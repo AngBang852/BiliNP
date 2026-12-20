@@ -30,6 +30,30 @@ internal object LiveJson921Feature {
     /** 9.21 里读取这些字段的服务初始化入口（method_field_accesses 实证，二进制类名）。 */
     private val INIT_HOOKS = listOf("csd1", "dfb1", "job1", "mec1", "orb1", "p6c1")
 
+    /**
+     * 9.24 的服务初始化入口：同一批 o8b1 子类在 R8 重排后换了短名，入口方法从 `c` 变为 `d`。
+     * 这里收录 9.24 官方 64 位包中全部 137 个 `d(BiliLiveRoomInfo)` 实现类；
+     * 运行时按「方法名 c/d + 参数恰为 BiliLiveRoomInfo + 返回 void」校验，缺失的类自动跳过。
+     */
+    private val INIT_HOOKS_924 = listOf(
+        "b191", "f2d1", "fyd1", "gne1", "lyc1", "vxe1", "ffc1", "a2e1", "acc1", "adb1", "afd1",
+        "age1", "ape1", "bhe1", "bk61", "bpc1", "bvc1", "c7d1", "cad1", "ccd1", "ced1", "cg51",
+        "cjc1", "cl51",
+        "com.bilibili.bililive.room.biz.videoenhancement.LiveRoomVideoEnhancementData",
+        "com.bilibili.bililive.room.ui.roomv3.operating4.service.data.LiveRoomBigCardData",
+        "crc1", "ctb1", "cwc1", "d1f1", "d3e1", "d4d1", "d9e1", "ddd1", "dlc1", "ecd1", "efe1",
+        "ehc1", "f4e1", "fbb1", "fde1", "fge1", "fjc1", "fld1", "g9e1", "gkc1", "gmc1", "gwd1",
+        "gz31", "hed1", "hmu2", "i751", "ihe1", "ind1", "j4d1", "j4e1", "j8c1", "jfd1", "jne1",
+        "jqd1", "kgd1", "kod1", "l2d1", "l9c1", "lme1", "lnd1", "lsc1", "lvc1", "lwc1", "lye1",
+        "mkc1", "ml41", "mlc1", "mnc1", "moc1", "mpd1", "msd1", "mxe1", "n5e1", "n6d1", "nxc1",
+        "ooc1", "oyc1", "p261", "p651", "pda1", "pld1", "pod1", "qnd1", "r8c1", "rcb1", "rnd1",
+        "rt51", "rxe1", "ryd1", "ske1", "ss31", "ssc1", "t1g1", "tgc1", "tpc1", "tqd1", "tre1",
+        "tue1", "ume1", "uoc1", "uqd1", "uvg1", "uwc1", "uwe1", "uyd1", "v1d1", "v2e1", "va91",
+        "vda1", "vgc1", "vhb1", "vme1", "vqc1", "vqe1", "vte1", "vv31", "w8h1", "w9c1", "wdc1",
+        "wdf1", "wed1", "wid1", "wlc1", "x6d1", "xje1", "xsd1", "xzd1", "y7c1", "yqd1", "yqe1",
+        "yvd1",
+    )
+
     private val keysLogged = AtomicBoolean(false)
 
     internal fun install(xp: IHookBridge, cl: ClassLoader) {
@@ -39,15 +63,16 @@ internal object LiveJson921Feature {
             return
         }
         var armed = 0
-        for (className in INIT_HOOKS) {
+        for (className in INIT_HOOKS + INIT_HOOKS_924) {
             val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
             val method = cls.declaredMethods.firstOrNull {
-                it.name == "c" && it.parameterCount == 1 && it.parameterTypes[0] == infoCls
+                (it.name == "c" || it.name == "d") && it.parameterCount == 1 &&
+                    it.parameterTypes[0] == infoCls && it.returnType == Void.TYPE
             } ?: continue
             val ok = runCatching {
                 xp.hook(method)
                     .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
-                    .setId(HookRegistry.makeId(F, SITE, "$SIG#$className#c"))
+                    .setId(HookRegistry.makeId(F, SITE, "$SIG#$className#${method.name}"))
                     .intercept { chain ->
                         runCatching { patch(chain.getArg(0)) }
                         chain.proceed()

@@ -45,6 +45,8 @@ object SupportedVersions {
 
     private fun downloadUrl(versionName: String): String = when (versionName) {
         "9.21.0" -> APKMIRROR_9_21_0
+        // 9.24.0 的 APKMirror 归档页未做逐页实测，回退到 releases 列表（可在页面内选 arm64-v8a 变体）。
+        "9.24.0" -> APKMIRROR_RELEASES
         else -> APKMIRROR_RELEASES
     }
 

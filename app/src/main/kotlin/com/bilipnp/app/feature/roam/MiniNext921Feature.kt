@@ -33,13 +33,17 @@ internal object MiniNext921Feature {
 
     fun install(xp: IHookBridge, cl: ClassLoader, version: HostVersion) {
         if (!MiniNext921Policy.supports(version)) return
-        installTheseus2(xp, cl)
+        installTheseus2(xp, cl, version)
         installLegacy(xp, cl)
     }
 
     private fun enabled() = RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_DM_NO_AUTO_NEXT)
 
-    private fun installTheseus2(xp: IHookBridge, cl: ClassLoader) {
+    private fun installTheseus2(xp: IHookBridge, cl: ClassLoader, version: HostVersion) {
+        if (version == HostVersion.BILI_9_24_0) {
+            installTheseus2_924(xp, cl)
+            return
+        }
         arm(xp, "theseus2.related-mapper", {
             cl.type("l7n1").method("a", cl.type("w7q2"), true, cl.type("com.bapis.bilibili.app.view.v1.x2"), cl.type("w7q2"))
         }) { chain -> chain.proceed()?.also(modernItems::record) }
@@ -83,6 +87,58 @@ internal object MiniNext921Feature {
         }
     }
 
+    /**
+     * 9.24.0 的 theseus2 布局（R8 重排后与 9.21 不同）：
+     * - 映射器 `u2p1.a(Related, x2t2) -> x2t2`（参数顺序与 9.21 的 `l7n1.a(w7q2, Related)` 相反）；
+     * - 会话字段 `e0`=队列、`f0`=当前索引、`g`=连播模式、`h`=状态提供者；
+     * - 状态提供者 `kntr.common.dionysus.vod.common.l`，暂停方法是 `p()`（9.21 是 `r()`）；
+     * - 派发方法 `o(session, int, boolean, long, Boolean, int)`（9.21 是 `n`）。
+     */
+    private fun installTheseus2_924(xp: IHookBridge, cl: ClassLoader) {
+        arm(xp, "theseus2.related-mapper", {
+            cl.type("u2p1").method(
+                "a", cl.type("x2t2"), true,
+                cl.type("com.bapis.bilibili.app.view.v1.x2"), cl.type("x2t2"),
+            )
+        }) { chain -> chain.proceed()?.also(modernItems::record) }
+
+        var target: (Any, Int) -> Any? = { _, _ -> null }
+        var pause: (Any) -> Unit = {}
+        arm(xp, "theseus2.dispatch", {
+            val session = cl.type(SESSION)
+            val provider = cl.type("kntr.common.dionysus.vod.common.l")
+            val flow = cl.type(FLOW)
+            val queue = session.field("e0", flow)
+            val currentIndex = session.field("f0", flow)
+            val listenMode = session.field("g", Boolean::class.javaPrimitiveType!!)
+            val providerField = session.field("h", provider)
+            val getValue = flow.getMethod("getValue").also { check(it.returnType == Any::class.java) }
+            val pauseMethod = provider.method("p", Void.TYPE, false)
+            target = { owner, index ->
+                val current = getValue.invoke(currentIndex.get(owner)) as? Int
+                if (listenMode.getBoolean(owner) || !MiniNext921Policy.changesItem(current, index)) null
+                else (getValue.invoke(queue.get(owner)) as? List<*>)?.getOrNull(index)
+            }
+            pause = { owner -> pauseMethod.invoke(providerField.get(owner)) }
+            session.method(
+                "o", Void.TYPE, true, session, Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!,
+                Long::class.javaPrimitiveType!!, Boolean::class.javaObjectType, Int::class.javaPrimitiveType!!,
+            )
+        }) { chain ->
+            val blocked = runCatching {
+                val automatic = MiniNext921Policy.theseus2Automatic(chain.getArg(4) as? Boolean, chain.getArg(5) as Int)
+                val owner = chain.getArg(0) ?: return@runCatching false
+                val index = chain.getArg(1) as Int
+                if (!(enabled() && automatic)) return@runCatching false
+                val related = target(owner, index) in modernItems
+                if (!MiniNext921Policy.shouldSuppress(true, automatic, related)) return@runCatching false
+                pause(owner)
+                true
+            }.getOrDefault(false)
+            if (blocked) null else chain.proceed()
+        }
+    }
+
     private fun installLegacy(xp: IHookBridge, cl: ClassLoader) {
         for (owner in legacyMappers) {
             arm(xp, "$owner.related-mapper", {
@@ -116,8 +172,9 @@ internal object MiniNext921Feature {
         arm(xp, "legacy.dispatch", {
             val manager = cl.type(MANAGER)
             val queue = manager.field("a", List::class.java)
-            val sessionType = cl.type("ebn1")
-            val activeSession = manager.field("l", sessionType)
+            // 会话类型随 R8 漂移（9.21 = ebn1，9.24 = o6p1），直接从字段 l 的类型取。
+            val activeSession = manager.getDeclaredField("l").apply { isAccessible = true }
+            val sessionType = activeSession.type
             val intType = Int::class.javaPrimitiveType!!
             val boolType = Boolean::class.javaPrimitiveType!!
             val listenMode = sessionType.field("h", boolType)
