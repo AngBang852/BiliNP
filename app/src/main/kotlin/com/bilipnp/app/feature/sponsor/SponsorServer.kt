@@ -112,6 +112,8 @@ internal object SponsorServer {
         fun add(raw: String?) {
             val n = normalize(raw) ?: return
             if (n in disabled) return
+            // 已停服的节点：不再作为候选（否则 200 + "Service unavailable" 会把请求钉死在上面）
+            if (hostOf(n) in DEAD_HOSTS) return
             if (out.any { it.equals(n, ignoreCase = true) }) return
             out.add(n)
         }
@@ -120,6 +122,14 @@ internal object SponsorServer {
         add(custom)
         return out
     }
+
+    /**
+     * 已确认停服的节点（返回 200 + 纯文本，不再提供数据）。
+     *
+     * `bsbsb.top` 是 9.21 时代的主站，2026-12 起只回 `Service unavailable`；
+     * 它可能仍被用户配置成「自定义节点」或残留在 active 里，按 host 直接排除。
+     */
+    private val DEAD_HOSTS = setOf("bsbsb.top")
 
     /** 全清单（含被停用的，设置页要用它列出每一行）。 */
     fun all(custom: String?): List<String> {

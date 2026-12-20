@@ -215,8 +215,20 @@ object SponsorClient {
             val code = conn.responseCode
             when {
                 code == HttpURLConnection.HTTP_OK -> {
-                    noteFailure(null)
-                    readCapped(conn.inputStream)
+                    val body = readCapped(conn.inputStream)
+                    // ★ 9.24：已停服节点会返回 200 + 纯文本（实测 `Service unavailable`）。
+                    //   原来直接交给 parser → 解析成空列表、且不换节点，表现就是
+                    //   「片段永远是 0 条、标记/按钮都没有」。这里识别为非 JSON 即换节点。
+                    val head = body?.trimStart()?.firstOrNull()
+                    if (body != null && head != '[' && head != '{') {
+                        Logger.w("sponsor", "node returned non-json payload, failover")
+                        noteFailure("non-json body")
+                        lastFailoverWorthy = true
+                        null
+                    } else {
+                        noteFailure(null)
+                        body
+                    }
                 }
                 // 404 = 该视频没有标注；429 = 请求过快。两者都是正常语义，不是故障。
                 code == HttpURLConnection.HTTP_NOT_FOUND -> {

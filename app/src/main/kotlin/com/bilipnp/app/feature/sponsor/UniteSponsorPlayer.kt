@@ -12,6 +12,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object UniteSponsorPlayer {
     private const val F = HookRegistry.FEATURE_SPONSOR
     private const val PLAYER = "it02"
+    /**
+     * 当前宿主的播放器实现类。
+     *
+     * R8 每个版本都会重排短名：9.21 是 `cc02`，9.24 换成 `je22`
+     * （127/128 个方法签名与 9.21 的 cc02 一致，唯一差异是
+     * `getStartStreamIdSelector` 的返回类型改名）。按 `getMediaResource`
+     * 是否存在挑选，避免短名被复用后挂到别的类上。
+     */
+    private val CURRENT_HOST_PLAYERS = listOf("je22", "cc02")
     private const val RESOURCE = "com.bilibili.lib.media.resource.MediaResource"
     private const val EXTRA = "com.bilibili.lib.media.resource.ExtraInfo"
     private const val SOURCE = "$EXTRA\$SourceInfo"
@@ -63,7 +72,15 @@ internal object UniteSponsorPlayer {
 
     fun install(xp: IHookBridge, cl: ClassLoader, currentHost: Boolean = false): Boolean = runCatching {
         fun host(name: String) = Class.forName(name, false, cl)
-        val player = host(if (currentHost) "cc02" else PLAYER)
+        val player = host(
+            if (currentHost) {
+                CURRENT_HOST_PLAYERS.firstOrNull { name ->
+                    runCatching { host(name).getMethod("getMediaResource") }.isSuccess
+                } ?: "cc02"
+            } else {
+                PLAYER
+            },
+        )
         val resource = host(RESOURCE)
         val params = host(PARAMS)
         val fromResource = resource.getMethod("getExtraInfo")

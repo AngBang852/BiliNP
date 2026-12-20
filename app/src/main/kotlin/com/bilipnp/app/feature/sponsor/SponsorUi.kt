@@ -181,6 +181,7 @@ internal object SponsorUi {
         currentDecor?.let { root ->
             root.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
             root.findViewWithTag<View>(MANUAL_BTN_TAG)?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            root.findViewWithTag<View>(GROUP_OVERLAY_TAG)?.let { (it.parent as? ViewGroup)?.removeView(it) }
         }
         manualClick = null
         if (currentHost) SponsorManualSkip.clear921Manual()
@@ -242,18 +243,34 @@ internal object SponsorUi {
         null
     }.getOrNull()
 
+    /**
+     * 9.24 的 aapt 重排了资源 ID：9.21 的 `control_container` 是 0x7f090c86，
+     * 9.24 变成 0x7f090c92。按资源名解析，避免硬编码 ID 失效导致标记/按钮全都不渲染。
+     */
+    private fun controlContainer(root: View): View? {
+        val id = root.resources.getIdentifier("control_container", "id", root.context.packageName)
+        return if (id != 0) root.findViewById(id) else null
+    }
+
     private fun discoverAndRender() {
         val root = currentDecor ?: return
         val activity = currentActivity ?: return
+        if (idDiag.compareAndSet(false, true)) runCatching { dumpIds(root) }
         runCatching {
             if (currentHost) {
-                val controls = root.findViewById<ViewGroup>(0x7f090c86) ?: return@runCatching
+                // 9.24 的 UGC 详情页用 `video_area` / `video_area_float_layer_container` 这套布局，
+                // 根本没有 `control_container`。找不到时退化成「整棵 decor」，让 seek 条扫描
+                // 与浮层按钮组仍然工作（否则整段直接 return，按钮/标记全都没有）。
+                val controls = (controlContainer(root) as? ViewGroup) ?: root
                 val views = ArrayList<View>(100)
                 collect(controls, views)
                 lastSeekHosts = views.filter { isSeekView(it) && it.isShown && it.width > 0 }.map { WeakReference(it) }
+                if (hostDiag.compareAndSet(false, true)) dumpPlayerTree(views)
                 renderMarkers()
                 reposition921Manual(root)
                 place921Controls(activity, controls, views)
+                runCatching { ensure921Overlay(activity, root, views) }
+                    .onFailure { Logger.d("sponsor", "overlay: ${it.javaClass.simpleName}") }
                 return@runCatching
             }
             val tracked = lastSeekHosts.isNotEmpty() && lastSeekHosts.all { it.get()?.isAttachedToWindow == true }
@@ -279,9 +296,18 @@ internal object SponsorUi {
         }.onFailure { Logger.d("sponsor", "render: ${it.javaClass.simpleName}") }
     }
 
+    private val markerDiag = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun renderMarkers() {
         val snap = if (markersEnabled?.invoke() == true) snapshotProvider?.invoke() else null
         val segments = snap?.segments.orEmpty()
+        if (markerDiag.compareAndSet(false, true)) {
+            android.util.Log.e(
+                "BiliNP-DIAG",
+                "markers: hosts=" + lastSeekHosts.size + " segs=" + segments.size +
+                    " dur=" + (snap?.durationMs ?: -1L) + " enabled=" + (snap != null),
+            )
+        }
         if (segments.isEmpty() || snap == null || snap.durationMs <= 0L) {
             if (markers.isNotEmpty()) {
                 markers.forEach { (view, mark) -> view.overlay.remove(mark) }
@@ -880,6 +906,7 @@ internal object SponsorUi {
     // 命中手动片段时显示，点一下就跳。两者并存不冲突（宿主提示优先，失败才用这个）。
 
     private const val MANUAL_BTN_TAG = "bilipnp.sponsor.manual"
+    private const val GROUP_OVERLAY_TAG = "bilipnp.sponsor.group.overlay"
 
     /**
      * 同步「手动跳过」按钮的显隐。
@@ -905,7 +932,7 @@ internal object SponsorUi {
     private fun reposition921Manual(decor: ViewGroup) {
         val container = decor.findViewWithTag<FrameLayout>(MANUAL_BTN_TAG) ?: return
         val button = container.findViewWithTag<View>(MANUAL_BTN_TAG + ".btn") ?: return
-        val player = decor.findViewById<View>(0x7f090c86) ?: return
+        val player = controlContainer(decor) ?: return
         if (player.width == 0 || player.height == 0) return
         val origin = IntArray(2); val location = IntArray(2)
         decor.getLocationOnScreen(origin); player.getLocationOnScreen(location)
@@ -1151,7 +1178,9 @@ internal object SponsorUi {
             val layout = type.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                 .newInstance(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) as ViewGroup.LayoutParams
             fun link(name: String, value: Int) = type.getField(name).setInt(layout, value)
-            link("topToTop", clock.id)
+            // ★ 9.24：`topToTop + bottomToBottom` 双约束下 group 高度按 wrap（140px）算，
+            //   而 clock 在控制栏底部 ⇒ 140px 高的按钮组有 100 多像素被视频区裁掉，
+            //   表现就是「插进去了但看不见」。改成只对齐 clock 的底边（向上展开）。
             link("bottomToBottom", clock.id)
             if (right > 0) link("rightToLeft", originalTarget)
             else if (end > 0) link("endToStart", originalTarget)
@@ -1176,6 +1205,123 @@ internal object SponsorUi {
         controls921 = group
         refreshGroupButtons()
         Logger.i("sponsor", "9.21 segment tools mounted mode=${if (full == null) "half" else "full"}")
+        // 诊断（原生 Log，绕过 Logger 脱敏）：确认按钮组真的在屏内、宽高非 0。
+        group.post {
+            val r = android.graphics.Rect()
+            val vis = group.getGlobalVisibleRect(r)
+            android.util.Log.e(
+                "BiliNP-DIAG",
+                "submitGroup wh=" + group.width + "x" + group.height +
+                    " vis=" + group.visibility + " visible=" + vis + " rect=" + r +
+                    " parent=" + (group.parent as? android.view.View)?.javaClass?.simpleName +
+                    " parentWh=" + (group.parent as? android.view.View)?.width + "x" +
+                    (group.parent as? android.view.View)?.height +
+                    " parentVis=" + (group.parent as? android.view.View)?.visibility,
+            )
+        }
+    }
+
+    /**
+     * 9.24：**浮层版**空降按钮组。
+     *
+     * 为什么不再只靠插进宿主控制栏：9.24 的 `control_container` 里有两个层级不同的
+     * 控制栏（一个 alpha=0 的旧层 + 可见层），插进去的 View 虽然 `getGlobalVisibleRect`
+     * 为 true，但实际被视频层盖住 —— 用户看到的就是「按钮没有」。
+     * ⇒ 改成和「跳过」按钮同样的做法：挂到 decor 上，按**可见的 seek 条**定位，
+     *   始终压在视频上方；seek 条不在（控制栏收起）时整组隐藏，与宿主行为一致。
+     */
+    private val idDiag = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 一次性取证：遍历 decor，把所有带 id 的 View 打出来（定位 9.24 的播放器控制栏结构）。 */
+    private fun dumpIds(root: View) {
+        var n = 0
+        fun walk(v: View, d: Int) {
+            if (n >= 120 || d > 25) return
+            val name = runCatching { if (v.id == View.NO_ID) "" else v.resources.getResourceEntryName(v.id) }
+                .getOrDefault("")
+            if (name.isNotEmpty()) {
+                n++
+                android.util.Log.e(
+                    "BiliNP-DIAG",
+                    "id " + name + " cls=" + v.javaClass.simpleName + " vis=" + v.visibility +
+                        " wh=" + v.width + "x" + v.height + " shown=" + v.isShown + " depth=" + d,
+                )
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i), d + 1)
+        }
+        walk(root, 0)
+    }
+
+    private val hostDiag = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 一次性取证：把播放页里与进度条/控制栏相关的 View 打出来（id 名/类名/大小/可见性/alpha）。 */
+    private fun dumpPlayerTree(views: List<View>) {
+        runCatching {
+            for (v in views) {
+                val name = v.resourceName().orEmpty()
+                if (name.isEmpty()) continue
+                if (name.contains("seek") || name.contains("progress") || name.contains("control") ||
+                    name.contains("widget_group") || name.contains("expand") || name.contains("player")
+                ) {
+                    android.util.Log.e(
+                        "BiliNP-DIAG",
+                        "view " + name + " cls=" + v.javaClass.simpleName + " vis=" + v.visibility +
+                            " wh=" + v.width + "x" + v.height + " shown=" + v.isShown +
+                            " alpha=" + v.alpha + " parent=" + (v.parent as? View)?.javaClass?.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun ensure921Overlay(activity: Activity, decor: ViewGroup, views: List<View>) {
+        val existing = decor.findViewWithTag<LinearLayout>(GROUP_OVERLAY_TAG)
+        val seek = views.firstOrNull { isSeekView(it) && it.isShown && it.width > 0 }
+        if (!SponsorFeature.submissionAllowed() || seek == null) {
+            existing?.let { runCatching { decor.removeView(it) } }
+            return
+        }
+        val group = existing ?: LinearLayout(activity).apply {
+            tag = GROUP_OVERLAY_TAG
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            for (id in BUTTON_ORDER) addView(createIconButton(activity, id), buttonParams(activity))
+            decor.addView(this, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.TOP or Gravity.END })
+            wireButtons(activity, this)
+        }
+        // 状态同步（upload/delete/cancel 只在有待提交片段时出现）
+        group.findViewWithTag<View>("$GROUP_TAG:$BTN_UPLOAD")?.visibility =
+            if (SegmentDraft.showUpload()) View.VISIBLE else View.GONE
+        group.findViewWithTag<View>("$GROUP_TAG:$BTN_DELETE")?.visibility =
+            if (SegmentDraft.showDelete()) View.VISIBLE else View.GONE
+        group.findViewWithTag<View>("$GROUP_TAG:$BTN_CANCEL")?.visibility =
+            if (SegmentDraft.showCancel()) View.VISIBLE else View.GONE
+        group.findViewWithTag<View>("$GROUP_TAG:$BTN_START")?.let { v ->
+            val marking = SegmentDraft.isMarking()
+            (v as? SponsorIconView)?.setRole(
+                if (marking) SponsorIconView.ROLE_STOP else SponsorIconView.ROLE_START,
+            )
+            v.contentDescription = if (marking) "结束标记" else "开始标记"
+        }
+        // 贴到 seek 条上方、右对齐（与宿主控制栏同一视觉层级）
+        val loc = IntArray(2)
+        val origin = IntArray(2)
+        decor.getLocationOnScreen(origin)
+        seek.getLocationOnScreen(loc)
+        val density = decor.resources.displayMetrics.density
+        fun dp(v: Int) = (v * density + 0.5f).toInt()
+        val lp = group.layoutParams as FrameLayout.LayoutParams
+        val right = (decor.width - (loc[0] - origin[0] + seek.width) + dp(4)).coerceAtLeast(dp(4))
+        val top = (loc[1] - origin[1] - group.height - dp(6)).coerceAtLeast(dp(4))
+        if (lp.rightMargin != right || lp.topMargin != top) {
+            lp.rightMargin = right
+            lp.topMargin = top
+            group.layoutParams = lp
+        }
+        if (group.visibility != View.VISIBLE) group.visibility = View.VISIBLE
     }
 
     private fun ensureSubmitButton(activity: Activity, views: List<View>) {

@@ -242,6 +242,11 @@ object SponsorFeature {
             val (bvid, cid) = ticket.video
             val segments = runCatching { SponsorClient.fetchSegments(bvid, cid, ticket.durationMs) }
                 .getOrDefault(emptyList())
+            android.util.Log.e(
+                "BiliNP-DIAG",
+                "fetch segments bvid=" + bvid + " n=" + segments.size + " dur=" + ticket.durationMs +
+                    " fail=" + (SponsorClient.lastFailure ?: "none"),
+            )
             val failure = SponsorClient.lastFailure
             postOnPlaybackMain {
                 if (requests.finish(ticket) && enabled() && !whitelisted()) {
@@ -1313,7 +1318,9 @@ object SponsorFeature {
         // ⇒ 钩 `SearchMoss#searchAll/searchByType`（与去广告的搜索净化同一批锚点），
         //   从回包里把 (标题, bvid) 登记进「标题 → bvid」累积缓存，
         //   视图侧再用 `resolveBvidByTexts` 按标题反查。
-        val searchOk = !currentHost && SponsorSearchLabels.installSearchLabelData(xp, cl)
+        // 9.24 搜索页同样走 SearchMoss#searchAll/searchByType（异步版仍在），
+        // 不能再因 currentHost 跳过——否则搜索页封面标签没有标题→bvid 数据源。
+        val searchOk = SponsorSearchLabels.installSearchLabelData(xp, cl)
         Logger.i("sponsor", "thumb label search data armed=$searchOk")
 
         // ---- ①d 首页/热门 Adapter 绑定面（2026-11-03，最可靠的 bvid 来源）--------

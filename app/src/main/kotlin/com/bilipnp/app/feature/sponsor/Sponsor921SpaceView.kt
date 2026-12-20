@@ -80,7 +80,8 @@ internal object Sponsor921SpaceView {
         val fromRoot = visibleRoot?.let { root ->
             val activity = SponsorUi.currentActivityOrNull()
             if (activity?.javaClass?.name != ACTIVITY || activity.window.peekDecorView() !== root) return
-            root.findViewById<View>(0x7f0951b2)?.let { findWeb(it, 0) }
+            val webId = root.resources.getIdentifier("web_view", "id", root.context.packageName)
+            if (webId != 0) root.findViewById<View>(webId)?.let { findWeb(it, 0) } else null
         }
         if (visibleRoot != null && fromRoot == null) return
         if (fromRoot != null && fromRoot !== current?.get()) {
