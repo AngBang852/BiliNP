@@ -75,6 +75,10 @@ internal object VideoSpaceControls921 {
             }
         }
         // Capture data without altering other callers; use a no-content lambda rather than a null result.
+        // ★ 9.24：`biu2.a(t0o1)` / `tiu2.a(s0o1)` / `gju2.a(s0o1)` 三个 Compose/legacy 落点都被 R8
+        //   改掉了（类名仍在但方法签名全变）。`DetailReserveService#a(DetailReserveData)` 是
+        //   **未被混淆**的稳定入口（9.21/9.24 签名一致，返回 ComposableLambda），
+        //   直接在这里按数据判定并返回空 Composable 即可，不再依赖那三个已失效的门。
         arm("video921.reservation.leaf", {
             type("$INTRO.liveorder.DetailReserveService").getDeclaredMethod("a", type(reserveData))
         }) { chain ->
@@ -82,25 +86,11 @@ internal object VideoSpaceControls921 {
             val business = CompatReflect.getField(data, "b") as? String
             val title = CompatReflect.getField(data, "c") as? String
             val original = chain.proceed()
-            if (reservationRender.get() == true && VideoSpaceControlsPolicy.isVideoReservation(business, title)) {
-                runCatching {
-                    val factory = type("androidx.compose.runtime.internal.ComposableLambdaKt").getDeclaredMethod(
-                        "composableLambdaInstance", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Any::class.java,
-                    )
-                    val callback = Class.forName("kotlin.jvm.functions.Function2", false, cl)
-                    val hostUnit = Class.forName("kotlin.Unit", false, cl).getField("INSTANCE").get(null)
-                    val empty = java.lang.reflect.Proxy.newProxyInstance(cl, arrayOf(callback)) { self, m, args ->
-                        when (m.name) {
-                            "invoke" -> hostUnit
-                            "hashCode" -> System.identityHashCode(self)
-                            "equals" -> self === args?.firstOrNull()
-                            "toString" -> "BiliNP hidden reservation"
-                            else -> null
-                        }
-                    }
-                    factory.invoke(null, 0x66bc177, false, empty)
-                }.getOrNull() ?: original
-            } else original
+            val hit = hideBanner() && VideoSpaceControlsPolicy.isVideoReservation(business, title)
+            if (hit) {
+                android.util.Log.e("BiliNP-DIAG", "reservation suppress business=$business title=$title")
+            }
+            if (hit) emptyComposable(cl) ?: original else original
         }
         arm("video921.reservation.legacy", { type("tiu2").getDeclaredMethod("a", type("s0o1")) }) { chain ->
             if (!hideBanner()) chain.proceed() else {
@@ -205,6 +195,32 @@ internal object VideoSpaceControls921 {
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
         })
     }
+
+    /**
+     * 构造一个「什么都不画」的 ComposableLambda（`composableLambdaInstance(key, tracked, Function2)`）。
+     *
+     * 9.21 原来内联在 `video921.reservation.leaf` 里；9.24 的 Compose 落点改名后，
+     * 这里是唯一还能拿到 `DetailReserveData` 的稳定入口，抽出来复用。
+     */
+    private fun emptyComposable(cl: ClassLoader): Any? = runCatching {
+        val factory = Class.forName("androidx.compose.runtime.internal.ComposableLambdaKt", false, cl)
+            .getDeclaredMethod(
+                "composableLambdaInstance",
+                Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Any::class.java,
+            )
+        val callback = Class.forName("kotlin.jvm.functions.Function2", false, cl)
+        val hostUnit = Class.forName("kotlin.Unit", false, cl).getField("INSTANCE").get(null)
+        val empty = java.lang.reflect.Proxy.newProxyInstance(cl, arrayOf(callback)) { self, m, args ->
+            when (m.name) {
+                "invoke" -> hostUnit
+                "hashCode" -> System.identityHashCode(self)
+                "equals" -> self === args?.firstOrNull()
+                "toString" -> "BiliNP hidden reservation"
+                else -> null
+            }
+        }
+        factory.invoke(null, 0x66bc177, false, empty)
+    }.getOrNull()
 
     private val reservationRender = ThreadLocal<Boolean>()
     private fun filter(list: List<*>?, drop: (Any) -> Boolean): List<*>? {

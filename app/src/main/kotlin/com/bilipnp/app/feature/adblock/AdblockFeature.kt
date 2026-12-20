@@ -784,10 +784,14 @@ object AdblockFeature {
                     .getOrElse { moss.getDeclaredMethod(p.methodName, req) }
                 val getReplies = replyCls.getDeclaredMethod("getRepliesList")
                 val sig = "${p.methodName}(${p.reqType.substringAfterLast('.')})->${p.replyType.substringAfterLast('.')}"
+                val diag = java.util.concurrent.atomic.AtomicInteger(0)
                 xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, p.site, sig))
                     .intercept { chain ->
+                        if (diag.get() < 3) android.util.Log.e("BiliNP-DIAG", "replySync enter site=" + p.site)
                         val r = chain.proceed() ?: return@intercept null
+                        val before = runCatching { (getReplies.invoke(r) as? List<*>)?.size ?: -1 }
+                            .getOrDefault(-1)
                         var msg: Any = refilterProtoList(r, getReplies, "clearReplies", "addAllReplies", pred) ?: r
                         if (p.alsoTop) {
                             val getTop = runCatching { msg.javaClass.getDeclaredMethod("getTopRepliesList") }.getOrNull()
@@ -796,6 +800,23 @@ object AdblockFeature {
                             }
                         }
                         if (commentFeedback && p.alsoTop) clearFeedbackQoe(msg)
+                        if (diag.getAndIncrement() < 6) {
+                            val after = runCatching { (getReplies.invoke(msg) as? List<*>)?.size ?: -1 }
+                                .getOrDefault(-1)
+                            val atCount = runCatching {
+                                (getReplies.invoke(msg) as? List<*>)?.count { item ->
+                                    val t = runCatching {
+                                        getMessage.invoke(getContent.invoke(item)) as? String
+                                    }.getOrNull()
+                                    t != null && t.trimStart().startsWith("@")
+                                } ?: 0
+                            }.getOrDefault(0)
+                            android.util.Log.e(
+                                "BiliNP-DIAG",
+                                "comment site=" + p.site + " before=" + before + " after=" + after +
+                                    " atLeft=" + atCount + " onlyAt=" + onlyAt,
+                            )
+                        }
                         msg
                     }
                 HookRegistry.register(F, p.site, sig, resolved = true, armed = true,
@@ -804,6 +825,147 @@ object AdblockFeature {
                         (if (commentFeedback) ", comment_feedback=true" else "") + ")")
             }
             // ---- site 17：三个 (Req, MossResponseHandler) 异步重载（handler 代理过滤） --------
+            // 诊断（9.24）：确认评论列表到底走哪条入口。KReplyMoss.mainList 是协程包装，
+            // 若宿主改走它，sync/async 两条钩子都看不到 —— 先打点再决定落点。
+            runCatching {
+                val k = Class.forName("${REPLY_PKG}KReplyMoss", false, cl)
+                for (km in k.declaredMethods.filter {
+                    it.name in setOf("mainList", "dialogList", "previewList") &&
+                        it.parameterCount in setOf(2, 5)
+                }) {
+                    val label = "kmoss.${km.name}/${km.parameterCount}"
+                    runCatching {
+                        xp.hook(km).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
+                            .setId(HookRegistry.makeId(F, 17, label))
+                            .intercept { chain ->
+                                android.util.Log.e("BiliNP-DIAG", "KReplyMoss hit " + label)
+                                chain.proceed()
+                            }
+                    }.onFailure { Logger.d("adblock", "$label hook failed: ${it.javaClass.simpleName}") }
+                }
+            }.onFailure { Logger.d("adblock", "KReplyMoss probe: ${it.javaClass.simpleName}") }
+            // ---- 9.24：评论列表改走 KReplyMoss（kotlinx 协程封装，内部用 kf01 回调） ----
+            // 真机探针：`KReplyMoss hit kmoss.mainList/2|/5`，而 proto 的 executeMainList /
+            // mainList(Req,Handler) 一次都没进 —— 所以旧的两条链在 9.24 全是死钩子。
+            // 这里在 K 模型的回调边界过滤：KMainListReply.getReplies()/getTopReplies() 是可变 List，
+            // 直接原地删除命中项，不动其它字段（不重建 29 参数的 data class）。
+            var kArmed = 0
+            val kGetProbe = java.util.concurrent.atomic.AtomicInteger(0)
+            val kCbProbe = java.util.concurrent.atomic.AtomicInteger(0)
+            runCatching {
+                fun textOfK(item: Any?): String? = runCatching {
+                    val content = item!!.javaClass.getMethod("getContent").invoke(item)
+                    content?.javaClass?.getMethod("getMessage")?.invoke(content) as? String
+                }.getOrNull()
+
+                fun filterK(reply: Any?): Int {
+                    if (reply == null) return 0
+                    var dropped = 0
+                    for (getter in listOf("getReplies", "getTopReplies")) {
+                        val list = runCatching {
+                            reply.javaClass.getMethod(getter).invoke(reply) as? MutableList<Any?>
+                        }.getOrNull() ?: continue
+                        if (list.isEmpty()) continue
+                        val before = list.size
+                        val it = list.iterator()
+                        while (it.hasNext()) {
+                            val text = textOfK(it.next())
+                            // 只做 onlyAt：K 模型的带货字段与 proto 不同，避免误杀。
+                            if (onlyAt && CommentFilter.isOnlyAtMessage(text)) {
+                                it.remove()
+                                dropped++
+                            }
+                        }
+                        if (dropped > 0) {
+                            android.util.Log.e(
+                                "BiliNP-DIAG",
+                                "Kfilter $getter before=$before after=${list.size}",
+                            )
+                        }
+                    }
+                    return dropped
+                }
+
+                // ★ 兜底铁律：不管走 /2 直连回调还是 /5 协程回调，UI 最终都要调
+                //   `KMainListReply#getReplies()` / `getTopReplies()` 取列表 —— 在这两个 getter 上
+                //   返回**过滤后的新列表**，覆盖所有入口（含缓存重放），且不改宿主对象。
+                for (replyName in listOf("KMainListReply", "KDialogListReply", "KPreviewListReply")) {
+                    val rc = runCatching { Class.forName(REPLY_PKG + replyName, false, cl) }.getOrNull() ?: continue
+                    for (getter in listOf("getReplies", "getTopReplies")) {
+                        val gm = runCatching { rc.getDeclaredMethod(getter) }.getOrNull() ?: continue
+                        runCatching {
+                            gm.isAccessible = true
+                            xp.hook(gm).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
+                                .setId(HookRegistry.makeId(F, 17, "kget.$replyName.$getter"))
+                                .intercept { chain ->
+                                    val original = chain.proceed() as? List<*> ?: return@intercept chain.proceed()
+                                    if (kGetProbe.getAndIncrement() < 3) {
+                                        android.util.Log.e(
+                                            "BiliNP-DIAG",
+                                            "Kgetter call $replyName.$getter size=${original.size} onlyAt=$onlyAt",
+                                        )
+                                    }
+                                    if (!onlyAt || original.isEmpty()) return@intercept original
+                                    val kept = ArrayList<Any?>(original.size)
+                                    var dropped = 0
+                                    for (item in original) {
+                                        val text = textOfK(item)
+                                        if (CommentFilter.isOnlyAtMessage(text)) dropped++ else kept.add(item)
+                                    }
+                                    if (dropped == 0) original else {
+                                        android.util.Log.e(
+                                            "BiliNP-DIAG",
+                                            "Kgetter $replyName.$getter before=${original.size} after=${kept.size}",
+                                        )
+                                        kept
+                                    }
+                                }
+                            kArmed++
+                        }.onFailure { Logger.d("adblock", "kgetter $replyName.$getter: ${it.javaClass.simpleName}") }
+                    }
+                }
+
+                // 协程封装把回包交给这些内部匿名回调（`KReplyMoss$<method>$$inlined$suspendCall$N`），
+                // 它们的 `onNext(Object)` 就是唯一能同时看到「回包 + 后续消费」的位置。
+                for (method in listOf("mainList", "dialogList", "previewList")) {
+                    val d = '$'
+                    val variants = listOf(
+                        d + "inlined" + d + "suspendCall" + d + "1",
+                        d + "inlined" + d + "suspendCall" + d + "default" + d + "1",
+                    )
+                    for (variant in variants) {
+                        val name = REPLY_PKG + "KReplyMoss" + d + method + d + variant
+                        val cls = runCatching { Class.forName(name, false, cl) }.getOrNull() ?: continue
+                        val m = cls.declaredMethods.firstOrNull {
+                            it.name == "onNext" && it.parameterCount == 1
+                        } ?: continue
+                        runCatching {
+                            m.isAccessible = true
+                            xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
+                                .setId(HookRegistry.makeId(F, 17, "kmoss.onNext.$method"))
+                                .intercept { chain ->
+                                    if (kCbProbe.getAndIncrement() < 6) {
+                                        android.util.Log.e(
+                                            "BiliNP-DIAG",
+                                            "Kcallback $method payload=" +
+                                                (chain.getArg(0)?.javaClass?.simpleName ?: "null"),
+                                        )
+                                    }
+                                    runCatching { filterK(chain.getArg(0)) }
+                                    chain.proceed()
+                                }
+                            kArmed++
+                        }.onFailure { Logger.d("adblock", "kmoss.$method onNext hook failed: ${it.javaClass.simpleName}") }
+                    }
+                }
+            }.onFailure { Logger.d("adblock", "KReplyMoss filter install: ${it.javaClass.simpleName}") }
+            if (kArmed > 0) {
+                HookRegistry.register(
+                    F, 17, "kReplyMoss-filter", resolved = true, armed = true,
+                    reason = "K-model reply filter on $kArmed entry(s); onlyAt=$onlyAt",
+                )
+                Logger.i("adblock", "kReplyMoss filter armed=$kArmed")
+            }
             // 9.20 的同步入口改名 executeXxx 之后，宿主实际可能走异步重载（moss 流式回调）。
             // 这里按 [COMMENT_SITES] 逐个代理 handler：onNext 的载荷先过同一套 pred 再转发。
             runCatching {
