@@ -39,12 +39,22 @@ internal object BottomTabLiveAvatarFeature {
     internal const val SITE = 173
     internal const val SIG = "roam.bottom.badge_cover_strip(9.21 UpdateBottomTabBadgeAction)"
 
-    /** 9.21 的 action 类（默认包，真机 dex 实测）。 */
-    internal const val ACTION_CLASS = "q8w2"
-    internal const val COVER_CLASS = "tlp0"
-    internal const val BADGE_CLASS = "ldd"
+    /**
+     * 9.24 的 action 类（默认包，真机 dex 实测）：`r6z2`（实现 `sle`），
+     * 字段 `a`=key、`b`=hnd(BadgeData)、`c`=blq0(CoverState)，构造器
+     * `(String, hnd, blq0)`。9.21 的对应物是 `q8w2`/`ldd`/`tlp0`。
+     */
+    internal const val ACTION_CLASS = "r6z2"
+    internal const val COVER_CLASS = "blq0"
+    internal const val BADGE_CLASS = "hnd"
     internal const val VIEW_MODEL_CLASS = "tv.danmaku.bili.khome.vm.HomeFrameViewModel"
-    internal const val VIEW_MODEL_DISPATCH = "z1"
+    internal const val VIEW_MODEL_DISPATCH = "F1"
+
+    /** 9.21 回退候选。 */
+    private const val LEGACY_ACTION = "q8w2"
+    private const val LEGACY_COVER = "tlp0"
+    private const val LEGACY_BADGE = "ldd"
+    private const val LEGACY_DISPATCH = "z1"
 
     internal fun enabled(): Boolean = RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR)
 
@@ -63,13 +73,16 @@ internal object BottomTabLiveAvatarFeature {
         //   而且开关是运行时可切换的，装钩阶段就该无条件挂上，由拦截器逐次现查。
         val ctorArmed = installActionCtor(xp, cl)
         val dispatchArmed = installDispatch(xp, cl)
+        // ★ 9.24：底栏在某些状态下由 Compose/其它容器承载角标，`TabHost` 子树里扫不到。
+        //   直接从 `NumberBadgeView` 自身入手：只要它的祖先里有 `bottom_navigation`，就按开关隐藏。
+        val badgeArmed = installBadgeViewHook(xp, cl)
         //   真机 `mine_tree` 实证：9.21 的底栏是 **View 版 TabHost**
         //   （`TabHost#bottom_navigation` → `tab_icon_cover` / `bili_badge_view`），
         //   不读上面那个 Compose `q8w2` action ⇒ 那两条钩子在本机永远不命中。
         //   这里补一条 View 层剥离：挂 `TabHost#onAttachedToWindow`，之后每次全局布局
         //   都把这两个子 View 置 GONE（开关逐次现查）。
         val viewArmed = installViewStrip(xp, cl)
-        val armed = ctorArmed || dispatchArmed || viewArmed
+        val armed = ctorArmed || dispatchArmed || viewArmed || badgeArmed
         HookRegistry.register(
             F, SITE, SIG, resolved = true, armed = armed,
             reason = when {
@@ -121,14 +134,96 @@ internal object BottomTabLiveAvatarFeature {
         false
     }
 
+    /**
+     * 9.24 底栏角标兜底：钩 `NumberBadgeView#onAttachedToWindow`，
+     * 只有祖先链里出现 `bottom_navigation` 时才处理（不影响页面内的其它数字角标）。
+     */
+    private fun installBadgeViewHook(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
+        val cls = Class.forName("com.bilibili.lib.homepage.widget.badge.NumberBadgeView", false, cl)
+        val m = cls.getDeclaredMethod("onAttachedToWindow")
+        m.isAccessible = true
+        xp.hook(m)
+            .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
+            .setId(HookRegistry.makeId(F, SITE, "bottom_clean#badgeView"))
+            .intercept { chain ->
+                val ret = chain.proceed()
+                runCatching {
+                    val v = chain.thisObject as? android.view.View ?: return@runCatching
+                    if (!Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT)) return@runCatching
+                    var p: android.view.ViewParent? = v.parent
+                    var depth = 0
+                    while (p != null && depth < 12) {
+                        val pv = p as? android.view.View
+                        if (pv != null) {
+                            val name = runCatching {
+                                if (pv.id == android.view.View.NO_ID) "" else
+                                    pv.resources.getResourceEntryName(pv.id)
+                            }.getOrDefault("")
+                            if (name == "bottom_navigation") {
+                                if (v.visibility != android.view.View.GONE) {
+                                    v.visibility = android.view.View.GONE
+                                    android.util.Log.e(
+                                        "BiliNP-DIAG",
+                                        "bottom badge view hidden cls=" + v.javaClass.simpleName,
+                                    )
+                                }
+                                break
+                            }
+                        }
+                        p = p.parent
+                        depth++
+                    }
+                }
+                ret
+            }
+        true
+    }.getOrElse {
+        Logger.d("roam", "bottom_clean badgeView hook: ${it.javaClass.simpleName}")
+        false
+    }
+
     /** 给底栏容器挂一个全局布局监听：每次重排（含角标/头像出现）都重新剥一遍。 */
     private fun watch(host: android.view.View) {
         if (watched.put(host, true) != null) return
+        // 9.24：底栏子项是后挂的，attach 时 dump 只有壳 —— 分几个时间点再 dump，抓「红点在哪儿」。
+        for (delay in longArrayOf(3000L, 8000L, 15000L)) {
+            host.postDelayed({
+                if (dbgTree.getAndIncrement() < 3) runCatching { dumpTree(host, 0, intArrayOf(0)) }
+            }, delay)
+        }
         host.viewTreeObserver.addOnGlobalLayoutListener {
             runCatching { stripOnce(host) }
         }
+        // ★ 9.24：`bubble_icon` 由数据中心改显隐，可能不触发 layout —— 加一个低频轮询兜底，
+        //   只在「底栏净化红点/隐藏直播头像」任一开关打开时跑，宿主离线自动停。
+        val tick = object : Runnable {
+            override fun run() {
+                if (!host.isAttachedToWindow) return
+                runCatching { stripOnce(host) }
+                host.postDelayed(this, 700L)
+            }
+        }
+        host.postDelayed(tick, 700L)
         host.post { runCatching { stripOnce(host) } }
         Logger.i("roam", "bottom_clean: view watcher attached")
+    }
+
+    private val dbgTree = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 一次性取证：把底栏子树里的类名/资源名打出来（找 9.24 的角标载体）。 */
+    private fun dumpTree(v: android.view.View, depth: Int, budget: IntArray) {
+        if (depth > 6 || budget[0] >= 70) return
+        val name = runCatching {
+            if (v.id == android.view.View.NO_ID) "" else v.resources.getResourceEntryName(v.id)
+        }.getOrDefault("")
+        budget[0]++
+        android.util.Log.e(
+            "BiliNP-DIAG",
+            "tab d=$depth ${v.javaClass.simpleName} id=$name vis=${v.visibility}",
+        )
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) dumpTree(v.getChildAt(i), depth + 1, budget)
+        }
     }
 
     /**
@@ -145,26 +240,41 @@ internal object BottomTabLiveAvatarFeature {
         lastStrip = now
         val res = host.resources
         var hidden = 0
+        val dump = if (dbgView.get() < 3) StringBuilder() else null
         fun walk(v: android.view.View) {
             val id = v.id
+            var name = ""
             if (id != android.view.View.NO_ID) {
-                val name = idNames.getOrPut(id) {
+                name = idNames.getOrPut(id) {
                     runCatching { res.getResourceEntryName(id) }.getOrDefault("")
                 }
-                if (stripCover && name == ID_COVER && v.visibility != android.view.View.GONE) {
-                    v.visibility = android.view.View.GONE
-                    hidden++
+            }
+            if (stripCover && name == ID_COVER && v.visibility != android.view.View.GONE) {
+                v.visibility = android.view.View.GONE
+                hidden++
+            }
+            // ★ 9.24 真机 dump：底栏每个 tab 单元是
+            //   `TintFrameLayout → ConstraintLayout(normal_ll) → icon_layout / tab_text / tab_icon_cover / bubble_icon`。
+            //   **「关注」的未读红点是 `BiliImageView#bubble_icon`**（不是 NumberBadgeView，也不是 bili_badge_view）。
+            val looksBadge = name == ID_BADGE || name.contains("badge", true) ||
+                name == "bubble_icon" || name.contains("bubble", true) ||
+                v.javaClass.simpleName.contains("Badge")
+            if (stripDot && looksBadge && v.visibility != android.view.View.GONE) {
+                if (dump != null && dump.length < 300) {
+                    dump.append('[').append(v.javaClass.simpleName).append(':').append(name)
+                        .append(":vis=").append(v.visibility).append(']')
                 }
-                if (stripDot && name == ID_BADGE && v.visibility != android.view.View.GONE) {
-                    v.visibility = android.view.View.GONE
-                    hidden++
-                }
+                v.visibility = android.view.View.GONE
+                hidden++
             }
             if (v is android.view.ViewGroup) {
                 for (i in 0 until v.childCount) walk(v.getChildAt(i))
             }
         }
         walk(host)
+        if (dump != null && dump.isNotEmpty()) {
+            android.util.Log.e("BiliNP-DIAG", "bottom badges hidden: $dump")
+        }
         if (hidden > 0 && dbgView.incrementAndGet() <= 6) {
             Logger.i("roam", "bottom_clean: view stripped n=$hidden dot=$stripDot cover=$stripCover")
         }
@@ -179,21 +289,34 @@ internal object BottomTabLiveAvatarFeature {
      * 按**参数类型**定位而不是下标 —— 参数顺序被 R8 调整也不会误伤 key。
      */
     private fun installActionCtor(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
-        val actionCls = Class.forName(ACTION_CLASS, false, cl)
+        var actionName = ACTION_CLASS
+        var badgeName = BADGE_CLASS
+        var coverName = COVER_CLASS
+        var actionCls: Class<*>? = null
+        var ctor: java.lang.reflect.Constructor<*>? = null
+        for (cand in listOf(
+            Triple(ACTION_CLASS, BADGE_CLASS, COVER_CLASS),
+            Triple(LEGACY_ACTION, LEGACY_BADGE, LEGACY_COVER),
+        )) {
+            val cls = runCatching { Class.forName(cand.first, false, cl) }.getOrNull() ?: continue
+            val found = cls.declaredConstructors.firstOrNull { c ->
+                if (c.parameterCount != 3) return@firstOrNull false
+                val names = c.parameterTypes.map { it.name }
+                names.any { it == cand.second || it.endsWith(".${cand.second}") } &&
+                    names.any { it == cand.third || it.endsWith(".${cand.third}") }
+            } ?: continue
+            actionName = cand.first; badgeName = cand.second; coverName = cand.third
+            actionCls = cls; ctor = found
+            break
+        }
+        if (actionCls == null || ctor == null) return false
         val bagdeIdx = IntArray(1) { -1 }
         val coverIdx = IntArray(1) { -1 }
-        val ctor = actionCls.declaredConstructors.firstOrNull { c ->
-            // 3 参：String + ldd + tlp0（类型名匹配，宿主 ClassLoader 下别比较 Class 身份）
-            if (c.parameterCount != 3) return@firstOrNull false
-            val names = c.parameterTypes.map { it.name }
-            val hasBadge = names.any { it == BADGE_CLASS || it.endsWith(".$BADGE_CLASS") }
-            val hasCover = names.any { it == COVER_CLASS || it.endsWith(".$COVER_CLASS") }
-            if (hasBadge) bagdeIdx[0] = names.indexOfFirst { it == BADGE_CLASS || it.endsWith(".$BADGE_CLASS") }
-            if (hasCover) coverIdx[0] = names.indexOfFirst { it == COVER_CLASS || it.endsWith(".$COVER_CLASS") }
-            hasBadge || hasCover
-        } ?: return false
+        val names = ctor.parameterTypes.map { it.name }
+        bagdeIdx[0] = names.indexOfFirst { it == badgeName || it.endsWith(".$badgeName") }
+        coverIdx[0] = names.indexOfFirst { it == coverName || it.endsWith(".$coverName") }
         ctor.isAccessible = true
-        val id = HookRegistry.makeId(F, SITE, "bottom_clean#$ACTION_CLASS.<init>")
+        val id = HookRegistry.makeId(F, SITE, "bottom_clean#$actionName.<init>")
         xp.hook(ctor).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
             .intercept { chain ->
                 val stripRedDot = Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT)
@@ -241,11 +364,24 @@ internal object BottomTabLiveAvatarFeature {
      */
     private fun installDispatch(xp: IHookBridge, cl: ClassLoader): Boolean = runCatching {
         val vmCls = Class.forName(VIEW_MODEL_CLASS, false, cl)
-        val method = vmCls.methods.firstOrNull {
-            it.name == VIEW_MODEL_DISPATCH && it.parameterCount == 1 && !it.parameterTypes[0].isPrimitive
-        } ?: return false
+        // 9.24 = F1(sle)，9.21 = z1(kce)：参数都是接口，另一个 1 参方法（如 9.24 的 G1(o862$a)）不是。
+        var dispatchName = VIEW_MODEL_DISPATCH
+        var badgeName = BADGE_CLASS
+        var coverName = COVER_CLASS
+        var method = vmCls.methods.firstOrNull {
+            it.name == VIEW_MODEL_DISPATCH && it.parameterCount == 1 && it.parameterTypes[0].isInterface
+        }
+        if (method == null) {
+            method = vmCls.methods.firstOrNull {
+                it.name == LEGACY_DISPATCH && it.parameterCount == 1 && it.parameterTypes[0].isInterface
+            }
+            if (method != null) {
+                dispatchName = LEGACY_DISPATCH; badgeName = LEGACY_BADGE; coverName = LEGACY_COVER
+            }
+        }
+        if (method == null) return false
         method.isAccessible = true
-        val id = HookRegistry.makeId(F, SITE, "bottom_clean#${VIEW_MODEL_CLASS}.${VIEW_MODEL_DISPATCH}")
+        val id = HookRegistry.makeId(F, SITE, "bottom_clean#${VIEW_MODEL_CLASS}.$dispatchName")
         xp.hook(method).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE).setId(id)
             .intercept { chain ->
                 val arg = chain.args.getOrNull(0)
@@ -262,8 +398,8 @@ internal object BottomTabLiveAvatarFeature {
                         val stripCover = Prefs.bool(Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR)
                         if (stripRedDot || stripCover) {
                             var touched = false
-                            if (stripRedDot && clearFieldByType(arg, BADGE_CLASS) != null) touched = true
-                            if (stripCover && clearFieldByType(arg, COVER_CLASS) != null) touched = true
+                            if (stripRedDot && clearFieldByType(arg, badgeName) != null) touched = true
+                            if (stripCover && clearFieldByType(arg, coverName) != null) touched = true
                             if (touched) {
                                 Logger.i("roam", "bottom_clean: z1 stripped dispatched=${arg.javaClass.name}")
                             }

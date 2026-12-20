@@ -214,42 +214,44 @@ internal object MineV2Compat {
         val frag = runCatching {
             Class.forName("tv.danmaku.bili.ui.main2.mine.HomeUserCenterFragment", false, cl)
         }.getOrNull() ?: return
-        // 9.20 = sg(AccountMine)；9.21 = Uf(AccountMine)。两个名字都试，参数类型再兜一层。
-        val m = listOf("Uf", "sg").firstNotNullOfOrNull { name ->
-            frag.declaredMethods.firstOrNull {
-                it.name == name && it.parameterCount == 1 &&
-                    it.parameterTypes[0].name.endsWith("AccountMine")
-            }
-        } ?: frag.declaredMethods.firstOrNull {
-            it.parameterCount == 1 && it.parameterTypes[0].name.endsWith("AccountMine")
-        } ?: return
-        m.isAccessible = true
-        runCatching {
-            xp.hook(m)
-                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
-                .setId(com.bilipnp.app.core.framework.HookRegistry.makeId(
-                    com.bilipnp.app.core.framework.HookRegistry.FEATURE_ROAM, 158, "mine_old#sg",
-                ))
-                .intercept { chain ->
-                    val r = chain.proceed()
-                    runCatching {
-                        val frag = chain.thisObject
-                        filterLegacyGroups(frag)
-                        // Uf 重建数据后要在
-                        //   布局完成后重新跑一遍视图规则（adapter 列表是新的，之前那次规则只
-                        //   作用在旧列表上）；两次延迟覆盖首帧与异步图片/排版完成。
-                        val view = frag?.javaClass?.getMethod("getView")?.invoke(frag) as? android.view.View
-                        if (view != null) {
-                            // 先同步应用一次（Uf 末尾已 notify，adapter 是新列表）；
-                            // 再 post 一次兜住布局完成后的尺寸/异步填充，避免「先空白后出条目」。
-                            runCatching { applyMineViewRules(view) }
-                            view.post { runCatching { applyMineViewRules(view) } }
-                        }
-                    }.onFailure { Logger.w("roam", "mine_old filter failed: ${it.javaClass.simpleName}") }
-                    r
-                }
-            Logger.i("roam", "mine_old sg hooked")
-        }.onFailure { Logger.w("roam", "mine_old sg hook failed: ${it.javaClass.simpleName}") }
+        // 9.20 = sg(AccountMine)；9.21 = Uf(AccountMine)；9.24 = Ef/Gf/Jf/qf/zf 五个同形方法。
+        // ★ 只钩一个会让「真正的装配入口」漏网 ⇒ 首帧原样渲染、随后才被视图层规则改掉，
+        //   用户看到的就是「所有项目先闪一下再变成过滤后的样子」。这里全部挂上。
+        val candidates = frag.declaredMethods.filter {
+            !it.name.startsWith("<") && it.parameterCount == 1 &&
+                it.parameterTypes[0].name.endsWith("AccountMine") && it.returnType == Void.TYPE
+        }
+        if (candidates.isEmpty()) return
+        Logger.i("roam", "mine_old candidates=${candidates.joinToString(",") { it.name }}")
+        var armed = 0
+        for (m in candidates) {
+            m.isAccessible = true
+            val ok = runCatching {
+                xp.hook(m)
+                    .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
+                    .setId(com.bilipnp.app.core.framework.HookRegistry.makeId(
+                        com.bilipnp.app.core.framework.HookRegistry.FEATURE_ROAM, 158, "mine_old#${m.name}",
+                    ))
+                    .intercept { chain ->
+                        val r = chain.proceed()
+                        runCatching {
+                            val frag = chain.thisObject
+                            filterLegacyGroups(frag)
+                            // 数据重建后要在布局完成后重新跑一遍视图规则（adapter 列表是新的，
+                            // 之前那次规则只作用在旧列表上）；两次延迟覆盖首帧与异步填充。
+                            val view = frag?.javaClass?.getMethod("getView")?.invoke(frag) as? android.view.View
+                            if (view != null) {
+                                runCatching { applyMineViewRules(view) }
+                                view.post { runCatching { applyMineViewRules(view) } }
+                            }
+                        }.onFailure { Logger.w("roam", "mine_old filter failed: ${it.javaClass.simpleName}") }
+                        r
+                    }
+                true
+            }.getOrDefault(false)
+            if (ok) armed++
+        }
+        Logger.i("roam", "mine_old hooked armed=$armed/${candidates.size}")
     }
 
     /** 过滤旧页的分组列表（`HomeUserCenterFragment.a1`），只替换 UI 用的克隆对象。 */
@@ -260,8 +262,9 @@ internal object MineV2Compat {
         val styleMode = Prefs.string(Prefs.K_ROAM_DRAWER_STYLE)
         val styleValue = JsonHookFeature.drawerStyleValue(styleMode)
         if (hidden.isEmpty() && !tips && styleValue == null) return
-        // 9.20 字段是 a1；9.21 HomeUserCenterFragment 的同一份列表叫 f1（真机+dexsql 实测）。
-        val list = (field(frag, "f1") as? MutableList<Any?>)
+        // 9.20 字段是 a1；9.21 叫 f1；9.24 R8 重排后叫 g1。
+        val list = (field(frag, "g1") as? MutableList<Any?>)
+            ?: (field(frag, "f1") as? MutableList<Any?>)
             ?: (field(frag, "a1") as? MutableList<Any?>)
             ?: return
         val groups = list.toList()

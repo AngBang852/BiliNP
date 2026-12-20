@@ -350,7 +350,9 @@ internal object MineEntryFeature {
                 val hasContact = orig.any { readField(it, "title") == "联系客服" }
                 // 只认真正有内容的「更多服务」组：9.21 本地默认组可能叫「推荐服务」；
                 // 「其他设置」通常只有 1 条，不能插（否则同屏出现第二个入口）。
-                val hit = title == MORE_SERVICES_TITLE ||
+                // 9.24：用户把「更多服务」整组隐藏后，页面只剩本地装配的「其他设置」组
+                // （里面是受保护的「设置」条目），入口必须能落到这个存活组，否则入口消失。
+                val hit = title == MORE_SERVICES_TITLE || title == "其他设置" ||
                     ((hasSettings || hasContact) && orig.size >= 3)
                 if (!hit) return@intercept orig
                 // moduleType==2 的组（游戏中心）在 ViewModel 里会把 getItemList 的返回原地
@@ -440,7 +442,9 @@ internal object MineEntryFeature {
                         val r = chain.proceed()
                         runCatching {
                             val frag = chain.thisObject
-                            val f1 = readField(frag, "f1") as? MutableList<Any?>
+                            // 9.21 = f1；9.24 R8 重排后同一列表字段改名为 g1。
+                            val f1 = (readField(frag, "g1") as? MutableList<Any?>)
+                                ?: (readField(frag, "f1") as? MutableList<Any?>)
                             if (f1 != null) {
                                 dumpLegacyGroups(f1)
                                 injectLegacyGroups(f1, "f1")

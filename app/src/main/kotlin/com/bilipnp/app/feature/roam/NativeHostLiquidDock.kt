@@ -36,25 +36,54 @@ import com.bilipnp.app.core.hook.IHookBridge
 internal object NativeHostLiquidDock {
     private const val SITE = 176
     private const val SIG = "roam.bottom.liquid_dock(TabHost)"
-    private const val HOST_ID = 0x7f09070d // bottom_navigation
-    private const val ROW_ID = 0x7f090936 // container, under the divider's parent
-    private const val DIVIDER_ID = 0x7f090722
-    private const val CUSTOM_BG_ID = 0x7f0941e3 // tab_background：宿主底栏背景，主题模式下换成 tail_bg
-    private const val PUBLISH_ID = 0x7f091aa9
-    private const val NUMBER_BADGE_ID = 0x7f090513 // bili_badge_view on the native bottom cell
-    private const val CONTENT_ID = 0x7f090965 // direct sibling content hosts all five pages
-    private const val TEXT_ID = 0x7f094206 // tab_text（aapt2 核对；每个 tab 单元里的标题）
-    private const val BACKGROUND_ID = 0x7f0941e3 // tab_background：主题 tail_bg 的载体（TabHost.f）
-    private const val ICON_LAYOUT_ID = 0x7f091b28 // icon_layout：主题 tab_svg / tab_icon 的容器
-    private const val SVG_ID = 0x7f094205 // tab_svg：主题模式下真正画 tail_icon 的 SVGAImageView
-    private const val ICON_ID = 0x7f0941ed // tab_icon：默认模式下的 BiliImageView
+    // 9.24 的 aapt 重新分配了底栏相关资源 ID（bottom_navigation 0x7f09070d→0x7f09072c、
+    // tab_background 0x7f0941e3→0x7f094201 等）。不再硬编码 ID：attach 时按资源名解析一次。
+    private var HOST_ID = 0 // bottom_navigation
+    private var ROW_ID = 0 // container
+    private var DIVIDER_ID = 0 // bottom_tab_divider
+    private var CUSTOM_BG_ID = 0 // tab_background
+    private var PUBLISH_ID = 0 // home_publish_icon
+    private var NUMBER_BADGE_ID = 0 // bili_badge_view
+    private var CONTENT_ID = 0 // content
+    private var TEXT_ID = 0 // tab_text
+    private var BACKGROUND_ID = 0 // tab_background
+    private var ICON_LAYOUT_ID = 0 // icon_layout
+    private var SVG_ID = 0 // tab_svg
+    private var ICON_ID = 0 // tab_icon
+    private var MALL_ROOT_ID = 0 // mall_fragment_root_view
+    private var MALL_FEED_ID = 0 // id_feeds_list_view
+    private var STOCK_DOCK_HEIGHT_RES = 0 // dimen/bottom_navigation_height
+
+    private fun resolveIds(ctx: android.content.Context) {
+        if (HOST_ID != 0) return
+        val res = ctx.resources
+        val pkg = ctx.packageName
+        fun id(name: String) = res.getIdentifier(name, "id", pkg)
+        HOST_ID = id("bottom_navigation")
+        ROW_ID = id("container")
+        DIVIDER_ID = id("bottom_tab_divider")
+        CUSTOM_BG_ID = id("tab_background")
+        PUBLISH_ID = id("home_publish_icon")
+        NUMBER_BADGE_ID = id("bili_badge_view")
+        CONTENT_ID = id("content")
+        TEXT_ID = id("tab_text")
+        BACKGROUND_ID = id("tab_background")
+        ICON_LAYOUT_ID = id("icon_layout")
+        SVG_ID = id("tab_svg")
+        ICON_ID = id("tab_icon")
+        MALL_ROOT_ID = id("mall_fragment_root_view")
+        MALL_FEED_ID = id("id_feeds_list_view")
+        STOCK_DOCK_HEIGHT_RES = res.getIdentifier("bottom_navigation_height", "dimen", pkg)
+        Logger.i(
+            "roam",
+            "native liquid dock ids: host=$HOST_ID row=$ROW_ID div=$DIVIDER_ID bg=$CUSTOM_BG_ID " +
+                "text=$TEXT_ID svg=$SVG_ID icon=$ICON_ID height=$STOCK_DOCK_HEIGHT_RES",
+        )
+    }
     /** 底栏图标缩放比例：210×158 → 约 160×120（0.76），比原版略小、不再挤文字。 */
     private const val ICON_SCALE = 0.76f
     /** 图标与文字之间的间隙（dp）；图标+文字作为整体在胶囊内垂直居中。 */
     private const val ICON_TEXT_GAP = 1f
-    private const val MALL_ROOT_ID = 0x7f0928d7 // mall_fragment_root_view
-    private const val MALL_FEED_ID = 0x7f091bad // id_feeds_list_view
-    private const val STOCK_DOCK_HEIGHT_RES = 0x7f07017a // bottom_navigation_height
     private val bindings = WeakHashMap<View, WeakReference<Binding>>()
 
     /**
@@ -88,7 +117,10 @@ internal object NativeHostLiquidDock {
             .intercept { chain ->
                 val result = chain.proceed()
                 val host = chain.thisObject as? ViewGroup
-                if (host != null && host.id == HOST_ID) runCatching {
+                if (host != null) {
+                    runCatching { resolveIds(host.context) }
+                }
+                if (host != null && HOST_ID != 0 && host.id == HOST_ID) runCatching {
                     val row = host.findViewById<ViewGroup>(ROW_ID) ?: return@runCatching
                     val divider = host.findViewById<View>(DIVIDER_ID) ?: return@runCatching
                     val custom = host.findViewById<View>(CUSTOM_BG_ID) ?: return@runCatching
@@ -520,11 +552,25 @@ internal object NativeHostLiquidDock {
                 }
             }
             for (i in 0 until row.childCount) {
-                val badge = row.getChildAt(i).findViewById<View>(NUMBER_BADGE_ID) ?: continue
-                if (badge.javaClass.name != "com.bilibili.lib.homepage.widget.badge.NumberBadgeView" || badge.alpha == 0f) continue
+                val cell = row.getChildAt(i)
+                val badge = cell.findViewById<View>(NUMBER_BADGE_ID)
+                    ?: findBadgeView(cell)
+                    ?: continue
+                if (badge.alpha == 0f) continue
                 hiddenBadges[badge] = badge.alpha
                 badge.alpha = 0f
             }
+        }
+
+        /** 9.24 兜底：角标不一定挂在 `bili_badge_view` 上，按类名/资源名找。 */
+        private fun findBadgeView(cell: View): View? {
+            if (cell.javaClass.simpleName.contains("Badge")) return cell
+            if (cell is ViewGroup) {
+                for (i in 0 until cell.childCount) {
+                    findBadgeView(cell.getChildAt(i))?.let { return it }
+                }
+            }
+            return null
         }
 
         private fun restoreBadges() {

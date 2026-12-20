@@ -525,10 +525,14 @@ internal object CopyGuardFeature {
      * 交互为「长按 → 官方菜单 → 点复制 → 弹自由复制框」，所以改成只记账 + 放行。
      */
     private fun installCommentLongClickHook(xp: IHookBridge, cl: ClassLoader) {
-        val cls = runCatching { Class.forName(CLS_COMMENT_LONG, false, cl) }.getOrNull()
+        // 9.24：comment2 phoenix 的 listener 是 `j5w`（holds `CommentMessageWidget`），旧 `i` 已不存在。
+        val cls = listOf("j5w", CLS_COMMENT_LONG).firstNotNullOfOrNull { name ->
+            runCatching { Class.forName(name, false, cl) }.getOrNull()
+                ?.takeIf { View.OnLongClickListener::class.java.isAssignableFrom(it) }
+        }
         if (cls == null) {
             HookRegistry.register(F, SITE_COMMENT_LONG, SIG_COMMENT_LONG, false, false,
-                "$CLS_COMMENT_LONG not found on host（宿主改版？）")
+                "$CLS_COMMENT_LONG / j5w not found on host（宿主改版？）")
             return
         }
         val method = runCatching { cls.getDeclaredMethod("onLongClick", View::class.java) }.getOrNull()
@@ -574,10 +578,15 @@ internal object CopyGuardFeature {
      */
     private fun installCommentLongClick921(xp: IHookBridge, cl: ClassLoader) {
         val sig = SIG_COMMENT_LONG_921
-        val cls = runCatching { Class.forName(CLS_COMMENT_LONG_921, false, cl) }.getOrNull()
+        // 9.24：comment2 phoenix 的 listener 改名成 `j5w`（字段 `CommentMessageWidget`），
+        //   旧的 xiv 回退。
+        val cls = listOf("j5w", CLS_COMMENT_LONG_921).firstNotNullOfOrNull { name ->
+            runCatching { Class.forName(name, false, cl) }.getOrNull()
+                ?.takeIf { View.OnLongClickListener::class.java.isAssignableFrom(it) }
+        }
         if (cls == null) {
             HookRegistry.register(F, SITE_COMMENT_LONG_921, sig, false, false,
-                "$CLS_COMMENT_LONG_921 not found on host")
+                "$CLS_COMMENT_LONG_921 / j5w not found on host")
             return
         }
         val m = cls.declaredMethods.firstOrNull {
@@ -621,8 +630,12 @@ internal object CopyGuardFeature {
     private fun installComment3LongPress(xp: IHookBridge, cl: ClassLoader) {
         val sig = SIG_COMMENT3_LONG_PRESS
         var armed = 0
-        for (clsName in listOf("tuu", "vuu", "muu")) {
+        // 9.24：三个 listener 被 R8 改名为 igv / qgv / wgv（另有 etv 也实现 OnLongClick），
+        //   共同特征：字段里同时有 `CommentContentRichTextHandler` + `CommentItem`。
+        //   逐个试，命中就挂；旧名 tuu/vuu/muu 留作回退。
+        for (clsName in listOf("igv", "qgv", "wgv", "etv", "tuu", "vuu", "muu")) {
             val cls = runCatching { Class.forName(clsName, false, cl) }.getOrNull() ?: continue
+            if (!View.OnLongClickListener::class.java.isAssignableFrom(cls)) continue
             val m = cls.declaredMethods.firstOrNull {
                 it.name == "onLongClick" &&
                     it.parameterCount == 1 &&
