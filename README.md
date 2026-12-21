@@ -41,10 +41,10 @@
 
 ## 适配版本
 
-| 版本 | versionCode | 架构 |
-| --- | --- | --- |
-| 9.24.0 | 9240300 | arm64-v8a |
-| 9.21.0 | 9210300 | arm64-v8a |
+| 版本 | versionCode | 架构 | 下载 |
+| --- | --- | --- | --- |
+| 9.24.0 | 9240300 | arm64-v8a | [APKMirror 版本列表](https://www.apkmirror.com/apk/bilibili-inc/bilibili-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9/)（选 9.24.0） |
+| 9.21.0 | 9210300 | arm64-v8a | [APKMirror 归档页](https://www.apkmirror.com/apk/bilibili-inc/bilibili-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9/bilibili-all-your-fav-videos-%E5%93%94%E5%93%A9%E5%93%94%E5%93%A9-%E5%BC%B9%E5%B9%95%E5%8A%A8%E7%94%BB%E7%9B%B4%E6%92%AD%E9%AB%98%E6%B8%85%E8%A7%86%E9%A2%91-9-21-0-release/) |
 
 适配新的宿主版本时更新此表（模块 App 首页「版本支持」页列出当前构建实际支持的版本）。
 
