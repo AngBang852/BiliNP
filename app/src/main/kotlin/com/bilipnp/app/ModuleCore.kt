@@ -750,62 +750,9 @@ class ModuleCore(
             )
         }
 
-        // 2026-12-21：以下整段（原「非 entry-only 主路径」）目前不可达 —— V1_SUPPORTED 里
-        //   的版本全部 entryOnly=true，上面的分支必定 return。DexWarmUp.warmUp 已上移到
-        //   entryOnly 分支。这里保留作为将来放开非 entryOnly 宿主时的参考，不要在此重复装钩。
-        // ★ 2026-10-13 真机修正（必须保留）：装钩必须在 DexKit 就绪**之后**。
-        // 原实现是「warmUp() 后立刻 registerFeatures()」，实测日志顺序为
-        //   [sponsor] armed=1/3 ... - 1 MISSED : state anchor unresolved by DexKit
-        //   [resolve] resolve: dexkit ready            ← 晚于装钩
-        // 而站点判定是一次性的、之后不重试，于是 sponsor 的 seek/state、roam 的
-        // live_float 等依赖 DexKit 的站点被**永久**记成 MISSED，功能实际不可用。
-        // 修法：warmUp 仍在后台启动，但装钩整体挪到后台线程并先 awaitReady。
-        // 主线程不再承担 native 装载与结构查询（架构评审 A8 的线程预算要求）。
-        DexWarmUp.warmUp(ctx)
-
-        // ★ entry 不依赖 DexKit，且是用户直接可见的功能：**立刻在主线程装**。
-        // 实测把 entry 放在 DexKit feature 之后，会被它们的结构解析拖住数十秒，
-        // 用户此时点开设置就是「没有入口」。
-        val cl = hostCl
-        if (cl != null && HookRegistry.FEATURE_ENTRY in allowed) {
-            val t0 = System.currentTimeMillis()
-            runCatching { HostSettingsEntry.install(xp, cl, ctx) }
-                .onFailure { Logger.e("hook", "entry install failed", it) }
-            // 2026-12-17：宿主内公告 / 版本更新弹窗（打开 B 站时检查一次，每条只弹一次）。
-            if (proc == ProcessPolicy.Proc.MAIN) {
-                runCatching { com.bilipnp.app.feature.notice.NoticePopupFeature.install(xp, cl) }
-                    .onFailure { Logger.e("hook", "notice popup install failed", it) }
-            }
-            Logger.i("hook", "install done: entry in ${System.currentTimeMillis() - t0}ms (main thread)")
-        }
-        note("entry")
-
-        // ★★ 自动打开宿主设置页（模块菜单入口）：**只由用户开关控制**。
-        //
-        // 为什么需要它：模块菜单长在**宿主**的设置页里，而
-        // `com.bilibili.app.preferences.BiliPreferencesActivity` **不是 exported** ——
-        // `adb shell am start` 会被 `SecurityException: not exported from uid …` 拒掉，
-        // 只有宿主自己（或模块，因为跑在宿主进程里）能拉起。本机又没有 root、`uiautomator dump`
-        // 一律 Killed，没人点进设置页就取不到 `wire: rect` 坐标、也就没法自己驱动点击复验。
-        //
-        // 历史与）：早期没有开关时靠
-        // `files/bilipnp/autoopen` 标志文件 + `adb shell touch` 触发。真机上那个文件一旦
-        // touch 过就一直躺着，于是「开关明明是关的，每次启动照样自动跳」。
-        // 现在标志文件**不再是触发源**，只做一次性清理。
-        val legacyMarker = File(dir, "autoopen")
-        if (legacyMarker.exists()) {
-            runCatching { legacyMarker.delete() }
-                .onSuccess {
-                    Logger.i("entry", "removed legacy autoopen marker")
-                }
-                .onFailure {
-                    Logger.w("entry", "legacy autoopen marker delete failed: ${it.javaClass.simpleName}")
-                }
-        }
-        //   菜单入口删了，这条**运行时触发器一并退休** —— 否则旧配置里是 true 的机器
-        //   会永远自动跳菜单、而且再没有地方能关掉它。
-        //   键 `maint.auto_open_menu` 保留（备份/还原不炸），值不再被读取。
-        writeZygiskStatus(ctx, true, "运行正常")
+        // 2026-12-21：原「非 entry-only 主路径」整段已删除（V1_SUPPORTED 全部 entryOnly=true，永远走不到）。
+        //   warmUp 与 entry 安装在 entryOnly 分支内；将来若新增非 entryOnly 宿主，
+        //   在那边之外补一条「warmUp → 后台线程 awaitReady → registerFeatures」的装配链即可。
     }
 
     /**

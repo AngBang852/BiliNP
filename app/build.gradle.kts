@@ -222,3 +222,35 @@ configurations.all {
     resolutionStrategy.force("androidx.collection:collection:1.4.4")
 }
 
+// ★ 2026-12-21：Gradle test worker 在非 ASCII 工程路径（F:\文档\...\哔哩NP）下会读坏 @argfile 里的
+//   中文路径：worker 启动时 junit 的 RunListener 找不到（NoClassDefFoundError），test-classes 也加载不到。
+//   这里把测试类 / 主类 / 测试 jar 拷到 ASCII 临时目录，并让 Test 任务只用 ASCII 路径
+//   （Gradle 缓存本身在 C:\Users\... 是 ASCII，保留不动）。
+val asciiTestRoot = File(System.getProperty("java.io.tmpdir"), "bilinp-gradle-test-ascii")
+val stageTestInputs = tasks.register<Copy>("stageTestInputs") {
+    dependsOn(
+        "compileDebugKotlin", "compileDebugJavaWithJavac",
+        "compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac",
+    )
+    from(layout.buildDirectory.dir("tmp/kotlin-classes/debugUnitTest")) { into("test-classes") }
+    from(layout.buildDirectory.dir("tmp/kotlin-classes/debug")) { into("main-classes") }
+    from(layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes")) { into("main-java-classes") }
+    from(layout.projectDirectory.dir("libs")) {
+        include("junit-*.jar", "hamcrest-*.jar", "json-*.jar")
+        into("libs")
+    }
+    into(asciiTestRoot)
+}
+// AGP 会在自己的 afterEvaluate 里重设 Test 任务 classpath，所以这里必须放到 afterEvaluate 里覆盖。
+afterEvaluate {
+    tasks.withType<Test>().configureEach {
+        dependsOn(stageTestInputs)
+        val testClasses = File(asciiTestRoot, "test-classes")
+        val extraDirs = listOf("main-classes", "main-java-classes").map { File(asciiTestRoot, it) }.filter { it.exists() }
+        testClassesDirs = files(testClasses)
+        classpath = files(listOf(testClasses) + extraDirs) +
+            fileTree(File(asciiTestRoot, "libs")) { include("*.jar") } +
+            classpath.filter { f -> f.absolutePath.all { it.code < 128 } }
+    }
+}
+
