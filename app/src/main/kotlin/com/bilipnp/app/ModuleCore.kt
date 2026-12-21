@@ -515,6 +515,15 @@ class ModuleCore(
         // 入口先独立成一层，
         // 其余功能在后续轮次按 9.21 锚点逐个复核后再放开（HostVersion.entryOnly）。
         if (version.entryOnly) {
+            // ★ 2026-12-21：DexKit 预热必须在 entryOnly 分支内启动。
+            //   9.21 / 9.24 都是 entryOnly 宿主，本分支末尾必定 return，下面「非 entryOnly
+            //   主路径」的 DexWarmUp.warmUp(ctx) 永远不可达 ⇒ bridge 恒为 null，依赖
+            //   DexWarmUp.bridgeOrNull() 的锚点解析（底栏 JSON 类等）全部静默 MISS。
+            //   warmUp 只起后台线程、立即返回，不占主线程；真正要查 DexKit 的地方 awaitReady。
+            if (proc == ProcessPolicy.Proc.MAIN) {
+                runCatching { DexWarmUp.warmUp(ctx) }
+                    .onFailure { Logger.w("resolve", "dexkit warmup failed: ${it.javaClass.simpleName}") }
+            }
             val cl = hostCl
             if (cl != null && HookRegistry.FEATURE_ENTRY in allowed) {
                 val t0 = System.currentTimeMillis()
@@ -607,6 +616,10 @@ class ModuleCore(
                 if (proc == ProcessPolicy.Proc.MAIN) {
                 Thread(Runnable {
                     val d0 = System.currentTimeMillis()
+                    // ★ 2026-12-21：依赖 DexKit 的 feature 在下面装钩，先等 bridge 就绪
+                    //   （只允许后台线程等，最多 8s；超时按未就绪继续装，不阻塞主线程）。
+                    val dexReady = DexWarmUp.awaitReady(8000L)
+                    Logger.i("resolve", "entry-only deferred dexkit ready=$dexReady")
                     if (proc == ProcessPolicy.Proc.MAIN) {
                             if (HookRegistry.FEATURE_ROAM in allowed) {
                                 runCatching { com.bilipnp.app.feature.adblock.P2pUpload921.install(xp, cl) }
@@ -734,6 +747,9 @@ class ModuleCore(
             )
         }
 
+        // 2026-12-21：以下整段（原「非 entry-only 主路径」）目前不可达 —— V1_SUPPORTED 里
+        //   的版本全部 entryOnly=true，上面的分支必定 return。DexWarmUp.warmUp 已上移到
+        //   entryOnly 分支。这里保留作为将来放开非 entryOnly 宿主时的参考，不要在此重复装钩。
         // ★ 2026-10-13 真机修正（必须保留）：装钩必须在 DexKit 就绪**之后**。
         // 原实现是「warmUp() 后立刻 registerFeatures()」，实测日志顺序为
         //   [sponsor] armed=1/3 ... - 1 MISSED : state anchor unresolved by DexKit

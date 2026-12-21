@@ -130,7 +130,8 @@ class HookRegistryTest {
     @Test
     fun `string overload classifies armed vs raw`() {
         HookRegistry.register("adblock", 50, "sig", true, true, "plain")
-        HookRegistry.register("adblock", 51, "sig", false, false, "plain miss")
+        // 2026-12-21：未命中任何特征且 resolved=true 才归 RAW；resolved=false 归 MISS（classifyLegacy 口径）。
+        HookRegistry.register("adblock", 51, "sig", true, false, "plain miss")
 
         val byKind = HookRegistry.statsByKind()
         assertEquals(1, byKind[HookRegistry.ReasonKind.ARMED] ?: 0)

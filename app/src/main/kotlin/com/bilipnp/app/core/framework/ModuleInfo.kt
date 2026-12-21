@@ -3,12 +3,12 @@ package com.bilipnp.app.core.framework
 /**
  * 模块元信息（单一事实源）。
  *
- * 为什么不用 `BuildConfig`：AGP 8 默认关闭 `buildFeatures.buildConfig`，
- * 打开它会往产物里塞一份常量类；这个模块只需要一个版本号，不值得。
- * 改版本时**只改这里**，`app/build.gradle.kts` 的 versionName 需同步。
+ * ★ 2026-12-21：VERSION 改为直接取 `BuildConfig.VERSION_NAME`（app/build.gradle.kts 的
+ *   versionName 是唯一来源）。此前这里与 build.gradle.kts 各写一份 "1.6"，靠注释同步，
+ *   改版本时容易漏一边。`buildFeatures.buildConfig = true` 已在 app/build.gradle.kts 打开。
  */
 object ModuleInfo {
-    const val VERSION = "1.6"
+    val VERSION: String = com.bilipnp.app.BuildConfig.VERSION_NAME
 
     /**
      * 宿主版本闸门（**人类可读的展示串**）。

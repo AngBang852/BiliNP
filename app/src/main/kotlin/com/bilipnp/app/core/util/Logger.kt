@@ -272,42 +272,54 @@ object Logger {
         //
         // 注意用**小窗口表**而不是「只比上一行」：我的页那批日志是 A,B,C,A,B,C… 交错出现的，
         // 只比上一行一条都压不掉。
+        //
+        // ★ 2026-12-21：原实现只在「非重复」日志路径更新 lastFlushAt，而补记条件依赖
+        //   now - lastFlushAt > DEDUP_WINDOW_MS ⇒ 同一句持续刷屏时永远走不到补记分支，
+        //   计数随进程退出丢失；且 suppressed 在锁外读（HashMap 非线程安全）。
+        //   现在：每次入队（含被压制的行）都推进计时，窗口到期即把补记快照取出来，
+        //   在锁外入队；锁内只做表操作。
         val now = android.os.SystemClock.elapsedRealtime()
+        var notices: String? = null
+        var emit = false
         synchronized(recent) {
+            if (suppressed.isNotEmpty() && now - lastFlushAt > DEDUP_WINDOW_MS) {
+                val sb = StringBuilder()
+                suppressed.forEach { (text, n) ->
+                    // key 是 `tag: msg`，取 tag 段做前缀，别把整句正文重复一遍
+                    val tag = text.substringBefore(':')
+                    // ★ 2026-11-10 修「日志页出现 ? 号标识」：补记行必须带 `级别/时间` 前缀，
+                    //   否则日志页正则认不出（详见原注释）。
+                    sb.append("I/").append(stamp()).append(' ').append(tag)
+                        .append(": (suppressed ").append(n).append(" duplicate lines)\n")
+                }
+                suppressed.clear()
+                notices = sb.toString()
+            }
+            lastFlushAt = now
             val prevAt = recent[key]
             if (prevAt != null && now - prevAt < DEDUP_WINDOW_MS) {
                 recent[key] = now
                 suppressed.merge(key, 1, Int::plus)
-                return
-            }
-            recent[key] = now
-            // 顺手清掉过期条目，避免表无限长
-            if (recent.size > 256) {
-                val it = recent.entries.iterator()
-                while (it.hasNext()) {
-                    if (now - it.next().value >= DEDUP_WINDOW_MS) it.remove()
+            } else {
+                recent[key] = now
+                // 顺手清掉过期条目，避免表无限长
+                if (recent.size > 256) {
+                    val it = recent.entries.iterator()
+                    while (it.hasNext()) {
+                        if (now - it.next().value >= DEDUP_WINDOW_MS) it.remove()
+                    }
                 }
+                emit = true
             }
         }
-        // 上一轮压制过的行，窗口结束补一行统计
-        if (suppressed.isNotEmpty() && now - lastFlushAt > DEDUP_WINDOW_MS) {
-            synchronized(recent) {
-                suppressed.forEach { (text, n) ->
-                    // key 是 `tag: msg`，取 tag 段做前缀，别把整句正文重复一遍
-                    val tag = text.substringBefore(':')
-                    val notice = "$tag: (suppressed $n duplicate lines)"
-                    // ★ 2026-11-10 修「日志页出现 ? 号标识」：
-                    //   旧实现把这条**裸文本**直接塞进队列，没有 `L/日期 时间 tag: msg` 前缀，
-                    //   于是日志页的正则认不出来 —— 它要么被当成上一条的续行，
-                    //   要么在文件开头时变成一条「级别 ?、tag 空」的孤儿条目。
-                    //   现在补成与正常日志完全相同的格式（级别按 info）。
-                    val line = "I/" + stamp() + " " + notice
-                    if (!queue.offer(line)) droppedCount.incrementAndGet()
-                }
-                suppressed.clear()
-            }
+        notices?.let { text ->
+            for (l in text.lineSequence()) if (l.isNotEmpty()) offerLine(l)
         }
-        lastFlushAt = now
+        if (emit) offerLine(line)
+    }
+
+    /** 入队一行（满则丢弃并计数）；首次入队时惰性启动写线程。 */
+    private fun offerLine(line: String) {
         if (!queue.offer(line)) {
             droppedCount.incrementAndGet()
             return

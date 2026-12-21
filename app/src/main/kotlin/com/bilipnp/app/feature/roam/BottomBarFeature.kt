@@ -331,6 +331,8 @@ internal object BottomBarFeature {
         Thread({
             val anchor = BottomBarPolicy.JSON_CLASS_ANCHOR
             val method = runCatching {
+                // 2026-12-21：warmUp 在后台线程进行，这里等它就绪再查（最多 8s）。
+                if (!DexWarmUp.awaitReady(8000L)) return@runCatching null
                 val bridge = DexWarmUp.bridgeOrNull() ?: return@runCatching null
                 bridge.findMethod(
                     FindMethod.create().matcher(MethodMatcher.create().usingStrings(anchor)),

@@ -279,10 +279,14 @@ object ArtHookBridge {
             val prof = profiling
             val t = if (prof) System.nanoTime() else 0L
             try {
-                return if (receiverOffset == 0) {
-                    method.invoke(null, *rawArgs)
-                } else {
-                    method.invoke(rawArgs.getOrNull(0), *rawArgs.copyOfRange(1, rawArgs.size))
+                // 2026-12-21：实例方法 0/1/2 参走免拷贝快路径 —— onDraw/setText 这类每帧钩子
+                // 原来每次 invokeBackup 都要 copyOfRange 分配一个新数组。
+                return when {
+                    receiverOffset == 0 -> method.invoke(null, *rawArgs)
+                    rawArgs.size == 1 -> method.invoke(rawArgs[0])
+                    rawArgs.size == 2 -> method.invoke(rawArgs[0], rawArgs[1])
+                    rawArgs.size == 3 -> method.invoke(rawArgs[0], rawArgs[1], rawArgs[2])
+                    else -> method.invoke(rawArgs[0], *rawArgs.copyOfRange(1, rawArgs.size))
                 }
             } catch (e: java.lang.reflect.InvocationTargetException) {
                 // ★★ 2026-12-14 真机事故（`JSON.parseObject` 每次 0.87ms、日志里一堆

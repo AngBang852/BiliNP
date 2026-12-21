@@ -15,9 +15,10 @@ class BottomTabLiveAvatarTest {
     }
 
     @Test
-    fun `anchor names are the 9_21 dex verified ones`() {
-        assertTrue(BottomTabLiveAvatarFeature.ACTION_CLASS.endsWith("q8w2"))
-        assertTrue(BottomTabLiveAvatarFeature.COVER_CLASS.endsWith("tlp0"))
+    fun `anchor names are the 9_24 dex verified ones`() {
+        // 2026-12-21：9.24 的 R8 重排把底栏类改成 r6z2 / blq0（9.21 是 q8w2 / tlp0）。
+        assertTrue(BottomTabLiveAvatarFeature.ACTION_CLASS.endsWith("r6z2"))
+        assertTrue(BottomTabLiveAvatarFeature.COVER_CLASS.endsWith("blq0"))
         assertTrue(BottomTabLiveAvatarFeature.VIEW_MODEL_CLASS.endsWith("HomeFrameViewModel"))
     }
 }

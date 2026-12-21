@@ -36,9 +36,20 @@ object HostSignature {
     fun digest(ctx: Context): String? = runCatching {
         // 用当前宿主包名，而不是固定 HOST_PACKAGE：Zygisk 改名/共存宿主下固定查
         // 官方包会读到别的包签名（或读不到），让校验结果失真。
-        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
-        val raw = pi.signatures?.firstOrNull()?.toByteArray() ?: return null
-        MessageDigest.getInstance("SHA-256").digest(raw)
+        val pm = ctx.packageManager
+        // 2026-12-21：Android 9+ 走 GET_SIGNING_CERTIFICATES（GET_SIGNATURES 已弃用，
+        // 且对带密钥轮换/多签名者的包语义不完整）；API 27 保留旧接口。
+        val raw: ByteArray? = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+            info?.apkContentsSigners?.firstOrNull()?.toByteArray()
+                // signingCertificateHistory 按「最旧 → 最新」排列，当前签名者在末尾。
+                ?: info?.signingCertificateHistory?.lastOrNull()?.toByteArray()
+        } else {
+            pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
+                .signatures?.firstOrNull()?.toByteArray()
+        }
+        val bytes = raw ?: return null
+        MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
     }.getOrNull()
 

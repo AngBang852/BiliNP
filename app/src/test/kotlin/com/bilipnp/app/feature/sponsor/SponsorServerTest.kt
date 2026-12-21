@@ -77,8 +77,16 @@ class SponsorServerTest {
 
     @Test
     fun `custom deduplicated against official`() {
+        // 2026-12-21：官方主站已换成 bsb.prts.cc；填同一个地址只保留一条。
+        val list = SponsorServer.candidates(emptySet(), "https://bsb.prts.cc")
+        assertEquals(1, list.count { it == "https://bsb.prts.cc" })
+    }
+
+    @Test
+    fun `dead host is dropped even when set as custom`() {
+        // bsbsb.top 已停服（DEAD_HOSTS），即使写成自定义节点也不进候选。
         val list = SponsorServer.candidates(emptySet(), "https://bsbsb.top")
-        assertEquals(1, list.count { it == "https://bsbsb.top" })
+        assertEquals(0, list.count { it == "https://bsbsb.top" })
     }
 
     @Test

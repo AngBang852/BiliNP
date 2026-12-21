@@ -139,7 +139,8 @@ object AnchorCache {
         runCatching {
             val f = file(ctx)
             f.parentFile?.mkdirs()
-            val tmp = File(f.parentFile, "$FILE_NAME.tmp")
+            // 2026-12-21：临时名带线程 id + 纳秒 —— 主进程与 :web 并发写不会互踩同一个 tmp。
+            val tmp = File(f.parentFile, "$FILE_NAME.tmp-${Thread.currentThread().id}-${System.nanoTime()}")
             tmp.writeText(encode(s))
             if (!tmp.renameTo(f)) {
                 // 某些文件系统上 rename 目标已存在会失败：先删再 rename（仅缓存，可重建）

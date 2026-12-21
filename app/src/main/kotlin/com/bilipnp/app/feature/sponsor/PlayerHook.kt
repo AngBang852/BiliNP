@@ -104,6 +104,8 @@ object PlayerHook {
     }
 
     private fun doResolve(cl: ClassLoader) {
+        // 2026-12-21：等 DexKit 预热完成（warmUp 是异步的），最多 8s。
+        DexWarmUp.awaitReady(8000L)
         val bridge = DexWarmUp.bridgeOrNull() ?: run {
             Logger.w("sponsor", "dexkit bridge unavailable, player anchors unresolved")
             return

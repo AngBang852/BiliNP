@@ -99,12 +99,15 @@ class AssetProvider : ContentProvider() {
             context?.packageManager?.getPackagesForUid(uid)
         }.getOrNull() ?: return false
         // 允许：官方包名 / 本模块 / 改名共存版。
-        // 改名共存版包名可自定义（只要 15 字符等长且合法），不能只靠 "tv.danmaku.bil" 前缀判断：
-        // 打包器给每个改名宿主注入的 provider authority 是 "com.bilipnp.app.patchinit.<宿主包名>"，
-        // 用它反查「该包是不是本打包器产出的补丁/共存宿主」。
+        // 改名共存版包名可自定义（只要 15 字符等长且合法），打包器给每个改名宿主注入的
+        // provider authority 是 "com.bilipnp.app.patchinit.<宿主包名>"，用它反查
+        // 「该包是不是本打包器产出的补丁/共存宿主」。
+        // ★ 2026-12-21：去掉「任意 tv.danmaku.bil* 前缀都放行」的宽判定 —— 第三方包名
+        //   只要以该前缀开头就能读模块资源。官方宿主/未改名补丁宿主包名都精确等于
+        //   HOST_PACKAGE，共存版靠下面的 authority 反查。
         val pm = context?.packageManager
         return pkgs.any { pkg ->
-            pkg == HOST_PACKAGE || pkg == MODULE_PACKAGE || pkg.startsWith("tv.danmaku.bil") ||
+            pkg == HOST_PACKAGE || pkg == MODULE_PACKAGE ||
                 runCatching {
                     pm?.resolveContentProvider("com.bilipnp.app.patchinit.$pkg", 0)?.packageName == pkg
                 }.getOrDefault(false)

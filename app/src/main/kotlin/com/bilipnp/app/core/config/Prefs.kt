@@ -2302,11 +2302,18 @@ object Prefs {
      *   调用方（首页过滤）是每帧/每页都会进的路径，必须缓存。
      *   这里给一个单调递增的版本号，缓存方用它判失效；写入路径统一走 [write]。
      */
-    @Volatile
-    var generation: Long = 0L
-        private set
+    private val generationCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** 配置代次只读视图（缓存方按它判失效）。 */
+    val generation: Long get() = generationCounter.get()
+
+    /**
+     * ★ 2026-12-21：原 `@Volatile var generation` + `generation++` 是读-改-写，UI 点击、
+     *   广播 onReceive、后台 feature 写入并发时会丢自增 ⇒ 缓存方看不到变化、继续用旧值。
+     *   改为 AtomicLong.incrementAndGet()。
+     */
     fun bumpGeneration() {
-        generation++
+        generationCounter.incrementAndGet()
     }
     private fun write(key: String, value: Any?): Boolean {
         if (!withinDomain(value)) {

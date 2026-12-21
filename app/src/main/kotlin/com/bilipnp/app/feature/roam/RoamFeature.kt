@@ -1070,6 +1070,7 @@ object RoamFeature {
         Thread({
             val sig = "live.float.setWindow(Z)V"
             val method = runCatching {
+                DexWarmUp.awaitReady(8000L)
                 val bridge = DexWarmUp.bridgeOrNull()
                 if (bridge == null) {
                     Logger.w("roam", "dexkit bridge unavailable, live_float unresolved")
@@ -1138,6 +1139,7 @@ object RoamFeature {
             "player.player.full-more.speed.player",
         )
         Thread({
+            DexWarmUp.awaitReady(8000L)
             val bridge = DexWarmUp.bridgeOrNull()
             if (bridge == null) {
                 anchors.forEach { a ->

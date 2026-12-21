@@ -14,6 +14,7 @@
 //   4. 之后全部逻辑在 Kotlin：XposedInterface 垫片 + 现有 Module
 
 #include <jni.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -40,6 +41,8 @@ struct State {
     JNIEnv *env = nullptr;
     int module_dir_fd = -1;
     int apk_fd = -1;
+    /** 当前进程所属用户（uid / 100000）；companion 读模块 prefs 时优先该用户目录。 */
+    int user_id = 0;
     std::string process_name;
     std::string data_dir;
     bool target = false;
@@ -245,14 +248,26 @@ std::string read_file(const char *path) {
 // 两个 SP 文件都要带过来：功能开关在 bilipnp.xml，外观/主题在 bilipnp_ui.xml。
 std::string load_module_prefs(uint8_t op) {
     const char *name = op == kOpReadUiPrefs ? "bilipnp_ui.xml" : "bilipnp.xml";
-    const char *candidates[] = {
-        "/data/user/0/com.bilipnp.app/shared_prefs/",
-        "/data/data/com.bilipnp.app/shared_prefs/",
-        "/data/user/150/com.bilipnp.app/shared_prefs/",
-        "/data/user_de/0/com.bilipnp.app/shared_prefs/",
-    };
-    for (const char *dir : candidates) {
-        const std::string path = std::string(dir) + name;
+    // 2026-12-21：原实现只硬编码 /data/user/0、/data/user/150、/data/user_de/0 ——
+    // 第二用户 / 工作资料（user 10+）读不到模块配置。改为当前用户优先，再遍历 /data/user/*。
+    std::vector<std::string> dirs;
+    dirs.push_back("/data/user/" + std::to_string(g_state.user_id) + "/com.bilipnp.app/shared_prefs/");
+    if (DIR *d = opendir("/data/user")) {
+        struct dirent *ent = nullptr;
+        while ((ent = readdir(d)) != nullptr) {
+            if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+            dirs.push_back(std::string("/data/user/") + ent->d_name + "/com.bilipnp.app/shared_prefs/");
+        }
+        closedir(d);
+    }
+    dirs.push_back("/data/user/0/com.bilipnp.app/shared_prefs/");
+    dirs.push_back("/data/data/com.bilipnp.app/shared_prefs/");
+    dirs.push_back("/data/user_de/0/com.bilipnp.app/shared_prefs/");
+    std::vector<std::string> tried;
+    for (const auto &dir : dirs) {
+        if (std::find(tried.begin(), tried.end(), dir) != tried.end()) continue;
+        tried.push_back(dir);
+        const std::string path = dir + name;
         std::string data = read_file(path.c_str());
         if (!data.empty()) {
             LOGI("companion: %s -> %zu bytes", path.c_str(), data.size());
@@ -310,9 +325,13 @@ public:
         JNIEnv *env = g_state.env;
         g_state.process_name = jstring_to_std(env, args->nice_name);
         g_state.data_dir = jstring_to_std(env, args->app_data_dir);
-        // 只看包名前缀：主进程与 :xxx 子进程都注入，进程策略交给 Kotlin 侧 ProcessPolicy。
-        g_state.target =
-            g_state.process_name.compare(0, strlen(kHostPackage), kHostPackage) == 0;
+        // 2026-12-21：记录当前用户（多用户/工作资料），companion 读 prefs 时优先该用户目录。
+        g_state.user_id = args->uid >= 0 ? args->uid / 100000 : 0;
+        // 2026-12-21：原前缀比较过宽（tv.danmaku.bili2 等任意同前缀包也会被注入）。
+        // 只认精确包名，或「包名:」开头的子进程；:xxx 子进程仍由下面的 :web 过滤与 Kotlin 侧兜底。
+        const std::string host_prefix = std::string(kHostPackage) + ":";
+        g_state.target = g_state.process_name == kHostPackage ||
+                         g_state.process_name.compare(0, host_prefix.size(), host_prefix) == 0;
         // ★ 2026-12-14 性能修复：只注入主进程与 :web。
         //   ProcessPolicy 里只有 MAIN / WEB 会装业务钩子，其余子进程（:download、
         //   pushservice、:widgetProvider…）装了也全部 reject，却要付完整代价

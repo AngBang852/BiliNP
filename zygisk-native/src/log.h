@@ -2,11 +2,13 @@
 
 #include <android/log.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #ifndef BILINP_TAG
 #define BILINP_TAG "BiliNPZ"
@@ -49,7 +51,15 @@ inline void file_log(const char *fmt, ...) {
     const size_t len = static_cast<size_t>(n) < sizeof(buffer) ? static_cast<size_t>(n)
                                                                : sizeof(buffer) - 1;
 
-    const int fd = open(log_path(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0666);
+    // 2026-12-21：加 1MB 轮转（保留 .1 一份），文件权限收紧到 0600；
+    // 原来每次 open/append/close 且无上限，长期运行会无限膨胀。
+    const char *path = log_path();
+    struct stat st{};
+    if (stat(path, &st) == 0 && st.st_size > 1024 * 1024) {
+        const std::string rotated = std::string(path) + ".1";
+        (void)rename(path, rotated.c_str());
+    }
+    const int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     if (fd < 0) return;
     (void)write(fd, buffer, len);
     (void)write(fd, "\n", 1);
