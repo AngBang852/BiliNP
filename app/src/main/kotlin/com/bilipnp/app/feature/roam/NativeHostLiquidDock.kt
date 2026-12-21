@@ -87,6 +87,14 @@ internal object NativeHostLiquidDock {
     private val bindings = WeakHashMap<View, WeakReference<Binding>>()
 
     /**
+     * ★ 2026-12-21：宿主 `TabHost.setTabs()` 会 `((HashMap) this.m).clear()` 清空图标 drawable
+     *   缓存，但 tab URL 集合（preloadedKey）不变 ⇒ 旧逻辑直接 return，缓存空了也不再预热
+     *   → 之后切到「关注」页，选中态 SVGA 又要现场解析，慢一点就空白。
+     *   每次 setTabs 自增这里，Binding 据此重新预热主题图标。
+     */
+    private val tabEpoch = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
      * ★ 2026-12-16 性能第五轮：`MainActivityV2#dispatchTouchEvent` 钩子按 Activity 缓存绑定。
      *
      * 旧实现每个触摸事件（包括页面滚动时的每个 MOVE）都
@@ -129,6 +137,18 @@ internal object NativeHostLiquidDock {
                 }.onFailure { Logger.w("roam", "native liquid dock bind failed: ${it.javaClass.simpleName}") }
                 result
             }
+        // 2026-12-21：setTabs() 清图标缓存后重新触发主题图标预热（见 [tabEpoch]）。
+        runCatching {
+            val setTabs = type.getMethod("setTabs", java.util.List::class.java)
+            xp.hook(setTabs)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(HookRegistry.FEATURE_ROAM, SITE, "$SIG/setTabs"))
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    tabEpoch.incrementAndGet()
+                    result
+                }
+        }.onFailure { Logger.w("roam", "native liquid dock setTabs hook failed: ${it.javaClass.simpleName}") }
         runCatching {
             val main = Class.forName("tv.danmaku.bili.MainActivityV2", false, cl)
             val dispatch = main.getMethod("dispatchTouchEvent", MotionEvent::class.java)
@@ -371,11 +391,15 @@ internal object NativeHostLiquidDock {
          * 再出现。只有「选中态图标不是静态 PNG」的主题才会这样，所以用户看到「部分主题」。
          *
          * 这里在底栏绑定时用**离屏临时 View** 把每个 tab 的普通/选中图标都走一遍宿主的
-         * `m()`（PNG）/ `o()`（SVGA）加载，把 drawable 填进 `TabHost.m` 缓存；真正点击时
-         * `o()`/`m()` 直接命中缓存，瞬时切到选中态。
+         * `m()`/`n()`（PNG）与 `p()`/`o()`（SVGA 动画解析，9.24 叫 p、9.21 叫 o）加载，
+         * 把 drawable 填进 `TabHost.m` 缓存；真正点击时直接命中缓存，瞬时切到选中态。
          * 临时 View 的 `isSelected` 必须与请求的 `z` 一致，否则宿主回调会提前 return。
+         * ★ 2026-12-21：宿主 `setTabs()` 会清空该缓存，所以 [tabEpoch] 变化后要重新预热。
          */
         private var preloadedKey = ""
+        /** 已预热到的 [tabEpoch]；宿主 setTabs() 自增 epoch 后这里不等 ⇒ 重新预热。 */
+        private var preloadedEpoch = -1
+
         private fun preloadThemeIcons() {
             val tabs = runCatching {
                 host.javaClass.getMethod("getTabs").invoke(host) as? List<*>
@@ -391,8 +415,10 @@ internal object NativeHostLiquidDock {
                 Class.forName("com.opensource.svgaplayer.SVGAImageView", false, loader)
             }.getOrNull() ?: return
             // 9.24 的 tab 模型字段名整体重排（9.21 的 m/l/d/e 不存在了），
-            // 不猜字段名：直接从实例 String 字段里挑出图标 URL（.svga 或 hdslb 图床）。
-            fun iconUrls(tab: Any?): List<String> {
+            // 不猜字段名：从实例 String 字段里挑出图标来源（.svga / hdslb / file:// / http）。
+            // ★ 2026-12-21：旧实现只认 http(s) —— 9.24 的 SVGA 主题图标是本地 file:// 路径，
+            //   全被过滤掉，key 恒为空、SVGA 也从未预热。现在本地路径也算进 key。
+            fun iconSources(tab: Any?): List<String> {
                 if (tab == null) return emptyList()
                 return runCatching {
                     tab.javaClass.fields
@@ -402,17 +428,21 @@ internal object NativeHostLiquidDock {
                         .sortedBy { it.name }
                         .mapNotNull { f -> runCatching { f.get(tab) as? String }.getOrNull()?.trim() }
                         .filter {
-                            (it.startsWith("http", true) || it.startsWith("//")) &&
-                                (it.contains(".svga", true) || it.contains("hdslb", true))
+                            it.isNotEmpty() && (
+                                it.contains(".svga", true) || it.contains("hdslb", true) ||
+                                    it.startsWith("file:", true) || it.startsWith("http", true) ||
+                                    it.startsWith("//") || it.startsWith("/")
+                                )
                         }
                         .distinct()
                         .take(8)
                         .toList()
                 }.getOrDefault(emptyList())
             }
-            val urlsByTab = tabs.map { iconUrls(it) }
-            val key = urlsByTab.joinToString("|") { it.joinToString(",") }
-            if (key == preloadedKey) return
+            val sourcesByTab = tabs.map { iconSources(it) }
+            val key = sourcesByTab.joinToString("|") { it.joinToString(",") }
+            val epoch = tabEpoch.get()
+            if (key == preloadedKey && epoch == preloadedEpoch) return
 
             // PNG 面：9.21 叫 m(...)，9.24 改名 n(ImageView,h,boolean,int,int)
             val imgMethod = listOf("m", "n").firstNotNullOfOrNull { name ->
@@ -423,21 +453,24 @@ internal object NativeHostLiquidDock {
                     )
                 }.getOrNull()
             }
-            // SVGA 面：9.24 是 o(Context, SVGAImageView, String url, h, int)；9.21 是 o(SVGAImageView, boolean, int, h)
-            val oNew = runCatching {
-                host.javaClass.getMethod(
-                    "o", android.content.Context::class.java, svgaCls, String::class.java, hCls,
-                    Int::class.javaPrimitiveType,
-                )
-            }.getOrNull()
-            val oOld = runCatching {
-                host.javaClass.getMethod(
-                    "o", svgaCls, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, hCls,
-                )
-            }.getOrNull()
+            // ★ 2026-12-21：SVGA 面。9.24 的 o(Context, SVGAImageView, String, h, int) 只解
+            //   本地静态图（BitmapFactory.decodeFile），不解析动画；真正解析 SVGA 的是
+            //   p(SVGAImageView, boolean, int, h)（9.21 里叫 o）。旧预热只调 o(...) 且只挑
+            //   http URL ⇒ SVGA 主题图标（file://）从未被预热。这里改为直接调宿主自己的
+            //   p()（回退 o()），用临时 SVGAImageView 触发普通/选中态解析，完成后
+            //   SVGADrawable 进宿主 m 缓存，切到「关注」页即可命中。
+            val svgaPlay = listOf("p", "o").firstNotNullOfOrNull { name ->
+                runCatching {
+                    host.javaClass.getMethod(
+                        name, svgaCls, Boolean::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType, hCls,
+                    )
+                }.getOrNull()
+            }
             // 方法一个都没解析出来时不写 preloadedKey，下一轮还能重试。
-            if (imgMethod == null && oNew == null && oOld == null) return
+            if (imgMethod == null && svgaPlay == null) return
             preloadedKey = key
+            preloadedEpoch = epoch
             val ctx = host.context
             val normalImg = android.widget.ImageView(ctx).apply { isSelected = false }
             val selectedImg = android.widget.ImageView(ctx).apply { isSelected = true }
@@ -446,29 +479,32 @@ internal object NativeHostLiquidDock {
                 if (t == null) continue
                 runCatching { imgMethod?.invoke(host, normalImg, t, false, i, color) }
                 runCatching { imgMethod?.invoke(host, selectedImg, t, true, i, color) }
-                val urls = urlsByTab[i]
-                if (oNew != null) {
-                    for (url in urls) {
+                if (svgaPlay != null) {
+                    for (selected in booleanArrayOf(false, true)) {
                         val tmp = runCatching {
+                            // SVGAImageView 继承 ImageView；按 ImageView 持有才能调 clearAnimation/setImageDrawable
                             svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx)
-                        }.getOrNull() ?: break
-                        runCatching { oNew.invoke(host, ctx, tmp, url, t, i) }
+                                as? android.widget.ImageView
+                        }.getOrNull() ?: continue
+                        runCatching { svgaPlay.invoke(host, tmp, selected, i, t) }
+                        // 解析完成后宿主会在临时视图上 startAnimation()；它不在窗口里，
+                        // 留着会离屏空转。分几个时间点清掉动画/drawable（宿主 m 缓存里的
+                        // SVGADrawable 不受影响）。
+                        for (delay in longArrayOf(1200L, 2500L, 4000L, 6000L, 9000L)) {
+                            host.postDelayed({
+                                runCatching {
+                                    tmp.clearAnimation()
+                                    tmp.setImageDrawable(null)
+                                }
+                            }, delay)
+                        }
                     }
-                } else if (oOld != null) {
-                    val normalSvga = runCatching {
-                        svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx)
-                    }.getOrNull()
-                    val selectedSvga = runCatching {
-                        svgaCls.getConstructor(android.content.Context::class.java).newInstance(ctx)
-                    }.getOrNull()
-                    runCatching { oOld.invoke(host, normalSvga, false, i, t) }
-                    runCatching { oOld.invoke(host, selectedSvga, true, i, t) }
                 }
             }
             Logger.i(
                 "roam",
-                "bottom liquid dock preloaded theme icons (${tabs.size} tabs, " +
-                    "${urlsByTab.sumOf { it.size }} urls)",
+                "bottom liquid dock preloaded theme icons (${tabs.size} tabs, epoch=$epoch, " +
+                    "png=${imgMethod != null} svga=${svgaPlay != null})",
             )
         }
 
