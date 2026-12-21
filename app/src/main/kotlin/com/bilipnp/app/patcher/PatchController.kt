@@ -263,6 +263,7 @@ object PatchController {
         io.execute {
             try {
                 PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null) { step ->
+                    android.util.Log.i("BiliNP-Patch", "step ${step.percent}% ${step.message}")
                     update(state.copy(busy = true, progress = step.percent, status = step.message))
                 }
                 update(state.copy(busy = true, progress = 98, status = "保存到下载目录…"))
@@ -281,6 +282,10 @@ object PatchController {
                 )
             } catch (t: Throwable) {
                 runCatching { tmp.delete() }
+                // 2026-12-20：把完整异常链打进日志（状态栏只显示类名+message，
+                // 真机排查「Failed to sign using signer」这类外层包装异常时需要内层原因）。
+                com.bilipnp.app.core.util.Logger.e("patch", "打包失败", t)
+                android.util.Log.e("BiliNP-Patch", "patch failed", t)
                 update(
                     state.copy(
                         busy = false,

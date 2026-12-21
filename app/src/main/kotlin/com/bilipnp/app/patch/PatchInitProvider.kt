@@ -21,8 +21,9 @@ open class PatchInitProvider : ContentProvider() {
     override fun onCreate(): Boolean {
         val ctx = context ?: return false
         return try {
-            PatchRuntime.bootstrap(ctx)
-            true
+            // 2026-12-20：不再直接调 PatchRuntime —— 先经 PatchBootstrap 建「子优先类加载器」，
+            // 让模块自带的 kotlin/androidx 走自己的 dex，避免与宿主同名类/短名撞车。
+            PatchBootstrap.start(ctx)
         } catch (t: Throwable) {
             Log.e("BiliNP-Patch", "bootstrap failed", t)
             false

@@ -111,6 +111,15 @@ public final class ApkInjector {
             for (String name : remainingLibs) {
                 putStoredFile(zw, name, nativeLibs.get(name), 4096);
             }
+            // 2026-12-20：模块 dex 同时以 **assets 形式**再放一份。
+            //   patch 模式改用独立 DexClassLoader 加载这份拷贝（见 PatchBootstrap）：
+            //   如果继续只塞进 classesN.dex，DexClassLoader 在同一个 APK 里 findClass 会
+            //   先命中宿主自己的同名/同短名类，子优先形同虚设。
+            for (int i = 0; i < runtimeDexes.size(); i++) {
+                String assetName = i == 0 ? "assets/bilipnp/module.dex"
+                        : "assets/bilipnp/module" + (i + 1) + ".dex";
+                putStoredFile(zw, assetName, runtimeDexes.get(i), 4);
+            }
             for (int i = 0; i < runtimeDexes.size(); i++) {
                 putStoredFile(zw, dexNames.get(i), runtimeDexes.get(i), 4);
             }

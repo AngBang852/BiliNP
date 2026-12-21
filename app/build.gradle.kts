@@ -99,7 +99,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions {
+        jvmTarget = "17"
+        // ★ 2026-12-20：免 root 打包模式下模块 dex 与宿主共用 ClassLoader，
+        //   `kotlin.jvm.internal.Intrinsics` 会解析到**宿主自带的 Kotlin**（R8 裁过，
+        //   缺少 checkNotNullParameter 等新方法）→ NoSuchMethodError: bootstrap failed。
+        //   关掉参数/调用断言后不再生成这些调用，patch 模式即可启动。
+        freeCompilerArgs = freeCompilerArgs + listOf(
+            "-Xno-param-assertions",
+            "-Xno-call-assertions",
+        )
+    }
     // BUILD_TIME 走 buildConfigField，必须开 buildConfig（AGP 8 默认关闭）
     buildFeatures {
         buildConfig = true

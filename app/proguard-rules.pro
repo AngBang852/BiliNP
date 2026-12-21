@@ -29,3 +29,20 @@
 -keep class com.bilipnp.app.zygisk.ZygiskEntry { *; }
 -keep class com.bilipnp.app.zygisk.ArtHookBridge { *; }
 -keep class com.bilipnp.app.zygisk.ZygiskHookBridge { *; }
+
+
+# ---- 2026-12-20：patch 模式第三方库整体保名 ----
+# 模块 dex 在补丁版里由独立的子优先加载器加载；只要第三方库（androidx/material/kotlin）
+# 被 R8 **部分**改名，就会出现「同一个类一半改名一半没改」的自相矛盾：
+#   VerifyError: 'this' argument 'androidx.emoji2.text.b' not instance of 'i2.e'
+# 整体保名后模块 dex 内的继承关系一致，子加载器再把它们整体优先于宿主副本即可。
+-keep class androidx.** { *; }
+-keep class com.google.android.material.** { *; }
+-keep class com.google.android.flexbox.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class kotlin.** { *; }
+-keep class kotlinx.** { *; }
+-dontwarn androidx.**
+-dontwarn com.google.android.**
+-dontwarn kotlin.**
+-dontwarn kotlinx.**
