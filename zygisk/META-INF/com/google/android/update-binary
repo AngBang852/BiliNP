@@ -1,32 +1,39 @@
 #!/sbin/sh
-
-#################
-# Initialization
-#################
+#
+# 哔哩NP · 模块安装入口
+#
+# 同时兼容 Magisk 与 KernelSU / APatch：
+#   · Magisk：走 /data/adb/magisk/util_functions.sh 的 install_module（老逻辑）
+#   · KernelSU / APatch：安装器已经把整包解到 $MODPATH，并注入了 ui_print/abort/
+#     set_perm 等函数，这里**直接 source customize.sh**。
+#   ⚠️ 2026-12-21 真机事故：旧脚本无条件 require /data/adb/magisk/util_functions.sh，
+#     在 KernelSU 上不存在 → 直接 abort，用户看到的就是「刷写失败」。
 
 umask 022
-
-ui_print() { echo "$1"; }
-
-require_new_magisk() {
-  ui_print "*******************************"
-  ui_print " Please install Magisk v20.4+! "
-  ui_print "*******************************"
-  exit 1
-}
-
-#########################
-# Load util_functions.sh
-#########################
 
 OUTFD=$2
 ZIPFILE=$3
 
-mount /data 2>/dev/null
+ui_print() { echo "$1"; }
 
-[ -f /data/adb/magisk/util_functions.sh ] || require_new_magisk
-. /data/adb/magisk/util_functions.sh
-[ $MAGISK_VER_CODE -lt 20400 ] && require_new_magisk
+if [ -n "$KSU" ] || [ -n "$APATCH" ]; then
+  if [ -f "$MODPATH/customize.sh" ]; then
+    . "$MODPATH/customize.sh"
+    exit 0
+  fi
+  ui_print "! 安装器没有解压出 customize.sh（MODPATH=$MODPATH）"
+  exit 1
+fi
 
-install_module
-exit 0
+if [ -f /data/adb/magisk/util_functions.sh ]; then
+  . /data/adb/magisk/util_functions.sh
+  if [ "${MAGISK_VER_CODE:-0}" -lt 20400 ]; then
+    ui_print "! 需要 Magisk v20.4 及以上"
+    exit 1
+  fi
+  install_module
+  exit 0
+fi
+
+ui_print "! 未检测到 Magisk / KernelSU / APatch 安装环境"
+exit 1
