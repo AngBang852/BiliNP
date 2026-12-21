@@ -384,13 +384,12 @@ public:
     void postAppSpecialize(const zygisk::AppSpecializeArgs *) override {
         if (!g_state.target) return;
         JNIEnv *env = g_state.env;
-        // post 阶段是 app 权限，/data/local/tmp 写不了；改写到宿主外部存储，
-        // adb shell 直接可读，方便每次排查不必再连 logcat。
-        std::string package = g_state.process_name;
-        const size_t colon = package.find(':');
-        if (colon != std::string::npos) package = package.substr(0, colon);
-        std::string log_path = "/storage/emulated/0/Android/data/" + package +
-                               "/files/bilipnp_native.log";
+        // ★ 2026-12-21：native 日志从外部存储（/storage/emulated/0/Android/data/...）改为宿主
+        //   应用私有目录 files/bilipnp_native.log。
+        //   理由：外部存储那份虽然 adb 好读，但会出现在用户可见的 Android/data 里、且不受模块
+        //   调试开关控制；私有目录只有 app 自己（和 root）能读，配合 Java 侧日志目录口径一致。
+        //   排查时用 `adb shell run-as <pkg> cat files/bilipnp_native.log`（debug 包）或 root 读。
+        const std::string log_path = g_state.data_dir + "/files/bilipnp_native.log";
         bilinp::set_log_path(log_path.c_str());
         std::string err;
         if (!bilinp::payload::publish(g_state.apk_fd, g_state.data_dir, &g_state.published,
