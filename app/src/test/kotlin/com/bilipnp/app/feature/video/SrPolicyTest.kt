@@ -80,6 +80,16 @@ class SrPolicyTest {
     }
 
     @Test
+    fun `4k tier from the video rect stays 16 by 9`() {
+        // 竖屏播放时实际视频矩形是 mDisplayRect=1440x810，不是整窗 1440x2910；
+        // 按视频矩形算 4K 档应得到 3840x2160，而不是 1900x3840 的竖屏缓冲。
+        val t = SrPolicy.resolveTarget("2160", 1440, 810)
+        assertTrue("应产生中间缓冲", t != null)
+        assertEquals(3840, t!![0])
+        assertEquals(2160, t[1])
+    }
+
+    @Test
     fun `on a 1080p surface the 2k tier does supersample`() {
         // 1080p 屏幕长边 1920：2K(2560) 高于它 ⇒ 应产生 2560 宽的中间缓冲
         val t = SrPolicy.resolveTarget("1440", 1920, 1080)

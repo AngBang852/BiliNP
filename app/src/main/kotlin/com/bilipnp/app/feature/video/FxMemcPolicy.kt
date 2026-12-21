@@ -249,5 +249,50 @@ internal object FxMemcPolicy {
         else -> FrameDiff.NORMAL
     }
 
+    // ---- 静态帧休眠（2026-12-21）------------------------------------------------
+
+    /** 连续这么多帧静态后进入休眠。 */
+    const val STATIC_SLEEP_STREAK = 8
+
+    /** 休眠后每隔这么多帧探测一次帧差（其余帧连 glReadPixels 都不做，直接跳过插帧）。 */
+    const val STATIC_PROBE_EVERY = 8
+
+    /**
+     * 静态帧休眠状态机（纯逻辑，JVM 单测直接测）：
+     * - 连续 [STATIC_SLEEP_STREAK] 次实测为 STATIC → 进入休眠，每 [STATIC_PROBE_EVERY] 帧才探测一次；
+     * - 任意一次非 STATIC（NORMAL / CUT）→ 立即退出休眠、计数清零。
+     */
+    class StaticSleepGate {
+        var streak = 0
+            private set
+        var countdown = 0
+            private set
+
+        /** true = 本帧不测帧差、直接按静态跳过（休眠中）。 */
+        fun shouldSleep(): Boolean {
+            if (streak >= STATIC_SLEEP_STREAK && countdown > 0) {
+                countdown--
+                return true
+            }
+            return false
+        }
+
+        /** 喂入一次实测的帧差分类。 */
+        fun onMeasured(kind: FrameDiff) {
+            if (kind == FrameDiff.STATIC) {
+                streak++
+                countdown = if (streak >= STATIC_SLEEP_STREAK) STATIC_PROBE_EVERY - 1 else 0
+            } else {
+                streak = 0
+                countdown = 0
+            }
+        }
+
+        fun reset() {
+            streak = 0
+            countdown = 0
+        }
+    }
+
     internal const val LOG_TAG = TAG
 }

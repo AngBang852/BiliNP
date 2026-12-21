@@ -62,6 +62,22 @@ internal class FrameBlender {
     private var mvUTexel = -1
     private var mvUSearch = -1
     private var mvUBlock = -1
+    /** 精修 pass 采样粗搜索 MV 纹理。 */
+    private var mvUCoarse = -1
+
+    // 粗搜索 pass（2026-12-21 两级金字塔）：1/8 分辨率、±COARSE_RADIUS px、步长 COARSE_STEP px
+    private var coarseProgram = 0
+    private var cAPos = -1
+    private var cAUv = -1
+    private var cUPrev = -1
+    private var cUCur = -1
+    private var cUTexel = -1
+    private var cUSearch = -1
+    private var cUBlock = -1
+    private var mvCoarseTex = 0
+    private var mvCoarseFbo = 0
+    private var mvCoarseW = 0
+    private var mvCoarseH = 0
 
     // 运动场平滑 pass（2026-12-21）：3×3 置信度加权平均，去孤点、稳 MV
     private var smoothProgram = 0
@@ -69,8 +85,18 @@ internal class FrameBlender {
     private var smAUv = -1
     private var smUMv = -1
     private var smUTexel = -1
+    private var smUPrevMv = -1
+    private var smUTemporal = -1
     private var mvSmoothTex = 0
     private var mvSmoothFbo = 0
+    /** 上一帧平滑后的 MV（时域 EMA 用，ping-pong 与 mvSmooth 互换）。 */
+    private var mvPrevTex = 0
+    private var mvPrevFbo = 0
+    /** 时域 EMA 是否可用（硬切/静态唤醒后的第一帧置 false）。 */
+    private var temporalValid = false
+
+    /** MV 目标是否用 GL_RGBA16F（GLES3 + EXT_color_buffer_half_float）；false = RGBA8 兜底。 */
+    private var mvHalfFloat = true
 
     private var warpProgram = 0
     private var wAPos = -1
@@ -151,6 +177,15 @@ internal class FrameBlender {
     var skippedCut = 0L
         private set
 
+    /** 静态帧休眠状态机：连续静态后跳过帧差测量与插帧，省掉每帧 glReadPixels 同步回读。 */
+    private val sleepGate = FxMemcPolicy.StaticSleepGate()
+    var sleptFrames = 0L
+        private set
+
+    /** 每帧复用的 GL 状态缓冲（避免在渲染路径上分配数组）。 */
+    private val savedFbBuf = IntArray(1)
+    private val savedVpBuf = IntArray(4)
+
     private val quad: FloatBuffer = ByteBuffer
         .allocateDirect(QUAD.size * 4)
         .order(ByteOrder.nativeOrder())
@@ -172,7 +207,39 @@ internal class FrameBlender {
      * @param useFlow true = 走光流 warp；false = 纯帧混合
      * @return true = 本帧真的插了一帧
      */
+    /**
+     * 每帧耗时（ms，含 GPU）：前 119 帧只测 CPU 提交时间，第 120 帧前后各加一次 `glFinish`，
+     * 这样平均值能反映 GPU 实际跑完的时间。纯诊断用，不改行为。
+     */
+    var costMs = 0f
+        private set
+    private var costSumNs = 0L
+    private var costCount = 0
+
+    private fun recordCost(t0Ns: Long) {
+        val ns = System.nanoTime() - t0Ns
+        costSumNs += ns
+        costCount++
+        if (costCount >= COST_WINDOW) {
+            costMs = (costSumNs.toDouble() / costCount / 1_000_000.0).toFloat()
+            costSumNs = 0L
+            costCount = 0
+        }
+    }
+
     fun blend(alpha: Float, targetW: Int, targetH: Int, useFlow: Boolean, ptsUs: Long = 0L): Boolean {
+        val t0 = System.nanoTime()
+        // 每 COST_WINDOW 帧做一次真实同步测量（否则只量到 CPU 提交时间）
+        if (costCount == COST_WINDOW - 1) runCatching { GLES20.glFinish() }
+        try {
+            return blendInner(alpha, targetW, targetH, useFlow, ptsUs)
+        } finally {
+            if (costCount == COST_WINDOW - 1) runCatching { GLES20.glFinish() }
+            recordCost(t0)
+        }
+    }
+
+    private fun blendInner(alpha: Float, targetW: Int, targetH: Int, useFlow: Boolean, ptsUs: Long): Boolean {
         if (broken) { failReason = "broken"; return false }
         if (alpha <= 0f) { failReason = "alpha<=0"; return false }
         var width = targetW
@@ -187,8 +254,10 @@ internal class FrameBlender {
         // ★ 先排空宿主可能残留的 GL 错误，避免把宿主的错误误判成我们的。
         runCatching { repeat(4) { if (GLES20.glGetError() == GLES20.GL_NO_ERROR) return@repeat } }
 
-        val savedFb = IntArray(1)
-        val savedVp = IntArray(4)
+        // ★ 2026-12-21：每帧路径上的 IntArray 提到字段复用（原来每帧 new 两个小数组，
+        //   在 60fps 下是稳定的小对象分配压力）。
+        val savedFb = savedFbBuf
+        val savedVp = savedVpBuf
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFb, 0)
         GLES20.glGetIntegerv(GL_VIEWPORT, savedVp, 0)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -204,6 +273,21 @@ internal class FrameBlender {
 
         var applied = false
         if (primed) {
+            // 2026-12-21：静态帧休眠 —— 连续 STATIC_SLEEP_STREAK 帧静态后进入休眠，每
+            //   STATIC_PROBE_EVERY 帧才测一次帧差；其余帧连 glReadPixels 同步回读和 flow/blend 都省掉。
+            if (!diffBroken && sleepGate.shouldSleep()) {
+                swapTargets()
+                lastPath = "static-sleep"
+                lastSkip = "static"
+                skippedStatic++
+                sleptFrames++
+                prevFramePtsUs = ptsUs
+                realFrames++
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, savedFb[0])
+                GLES20.glViewport(savedVp[0], savedVp[1], savedVp[2], savedVp[3])
+                failReason = ""
+                return false
+            }
             // 2026-12-21：先测帧差。
             //   · 静态帧（几乎没变化）→ 跳过插帧：省电、避免重复帧带来的轻微抖动；
             //   · 场景切换（硬切）→ 跳过插帧：否则两段无关画面被 warp/blend 混成一帧鬼影。
@@ -214,6 +298,7 @@ internal class FrameBlender {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, width, height)
             val kind = if (diff >= 0f) FxMemcPolicy.classifyFrameDiff(diff, lastMaxDiff) else FxMemcPolicy.FrameDiff.NORMAL
+            sleepGate.onMeasured(kind)
             if (kind != FxMemcPolicy.FrameDiff.NORMAL) {
                 val isStatic = kind == FxMemcPolicy.FrameDiff.STATIC
                 // 窗口里仍是宿主画好的真帧（我们只做了快照，没覆盖），不额外 swap；
@@ -222,6 +307,9 @@ internal class FrameBlender {
                 lastPath = if (isStatic) "static-skip" else "cut-skip"
                 lastSkip = if (isStatic) "static" else "cut"
                 if (isStatic) skippedStatic++ else skippedCut++
+                // 跳过的帧没有更新 MV：硬切后旧 MV 与画面完全无关，静态唤醒后也可能已经换场景，
+                // 下一帧重新算 MV 时不做时域混合（避免拖影）。
+                temporalValid = false
                 prevFramePtsUs = ptsUs
                 realFrames++
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, savedFb[0])
@@ -294,7 +382,8 @@ internal class FrameBlender {
             " primed=" + primed + " tex=" + texW + "x" + texH +
             " prog=" + program + "/" + mvProgram + "/" + warpProgram +
             " diff=" + lastDiff + " skip=" + lastSkip.ifEmpty { "-" } +
-            " (static=" + skippedStatic + " cut=" + skippedCut + ")" +
+            " (static=" + skippedStatic + " cut=" + skippedCut + " slept=" + sleptFrames + ")" +
+            " cost=" + ((costMs * 10).toInt() / 10f) + "ms" +
             (if (diffNote.isNotEmpty()) " diffNote=" + diffNote else "") +
             (if (flowBroken) " flowBroken(" + flowNote + ")" else "")
 
@@ -303,17 +392,27 @@ internal class FrameBlender {
         if (mvProgram != 0) { runCatching { GLES20.glDeleteProgram(mvProgram) }; mvProgram = 0 }
         if (warpProgram != 0) { runCatching { GLES20.glDeleteProgram(warpProgram) }; warpProgram = 0 }
         if (smoothProgram != 0) { runCatching { GLES20.glDeleteProgram(smoothProgram) }; smoothProgram = 0 }
+        if (coarseProgram != 0) { runCatching { GLES20.glDeleteProgram(coarseProgram) }; coarseProgram = 0 }
         if (diffProgram != 0) { runCatching { GLES20.glDeleteProgram(diffProgram) }; diffProgram = 0 }
-        for (t in intArrayOf(texPrev, texCur, mvTex, mvSmoothTex, diffTex)) {
+        for (t in intArrayOf(texPrev, texCur, mvTex, mvSmoothTex, mvPrevTex, mvCoarseTex, diffTex)) {
             if (t != 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(t), 0) }
         }
         if (mvFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(mvFbo), 0) }
         if (mvSmoothFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(mvSmoothFbo), 0) }
+        if (mvPrevFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(mvPrevFbo), 0) }
+        if (mvCoarseFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(mvCoarseFbo), 0) }
         if (diffFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(diffFbo), 0) }
         mvFbo = 0
         mvTex = 0
         mvSmoothFbo = 0
         mvSmoothTex = 0
+        mvPrevFbo = 0
+        mvPrevTex = 0
+        temporalValid = false
+        mvCoarseFbo = 0
+        mvCoarseTex = 0
+        mvCoarseW = 0
+        mvCoarseH = 0
         diffFbo = 0
         diffTex = 0
         texPrev = 0
@@ -324,6 +423,8 @@ internal class FrameBlender {
         mvH = 0
         primed = false
         prevFramePtsUs = 0L
+        sleepGate.reset()
+        sleptFrames = 0L
     }
 
     // ---- 内部 ----------------------------------------------------------------
@@ -372,10 +473,29 @@ internal class FrameBlender {
         val texelX = 1f / width
         val texelY = 1f / height
 
-        // ---- pass 1：1/4 分辨率块匹配 ----
+        // ---- pass 1a：1/8 分辨率粗搜索（±COARSE_RADIUS 全分辨率像素，步长 COARSE_STEP）----
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, mvCoarseFbo)
+        GLES20.glViewport(0, 0, mvCoarseW, mvCoarseH)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glUseProgram(coarseProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texPrev)
+        GLES20.glUniform1i(cUPrev, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texCur)
+        GLES20.glUniform1i(cUCur, 1)
+        GLES20.glUniform2f(cUTexel, texelX, texelY)
+        GLES20.glUniform1f(cUSearch, COARSE_RADIUS)
+        GLES20.glUniform1f(cUBlock, COARSE_BLOCK)
+        bindQuad(cAPos, cAUv)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(cAPos)
+        GLES20.glDisableVertexAttribArray(cAUv)
+        GLES20.glUseProgram(0)
+
+        // ---- pass 1b：1/4 分辨率精修（以粗搜索 MV 为基准，再搜 ±REFINE_RADIUS）----
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, mvFbo)
         GLES20.glViewport(0, 0, mvW, mvH)
-        GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glUseProgram(mvProgram)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texPrev)
@@ -383,6 +503,9 @@ internal class FrameBlender {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texCur)
         GLES20.glUniform1i(mvUCur, 1)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mvCoarseTex)
+        GLES20.glUniform1i(mvUCoarse, 2)
         GLES20.glUniform2f(mvUTexel, texelX, texelY)
         GLES20.glUniform1f(mvUSearch, SEARCH_RADIUS)
         // 块 SAD 的采样间距：1 个 MV 纹素 = 4 个全分辨率像素
@@ -393,14 +516,19 @@ internal class FrameBlender {
         GLES20.glDisableVertexAttribArray(mvAUv)
         GLES20.glUseProgram(0)
 
-        // ---- pass 1b：3×3 置信度加权平滑（去孤点，避免单像素噪声带偏 warp）----
+        // ---- pass 1b：3×3 置信度加权平滑 + 时域 EMA（去孤点、稳 MV，避免逐帧抖动）----
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, mvSmoothFbo)
         GLES20.glViewport(0, 0, mvW, mvH)
         GLES20.glUseProgram(smoothProgram)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mvTex)
         GLES20.glUniform1i(smUMv, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mvPrevTex)
+        GLES20.glUniform1i(smUPrevMv, 1)
         GLES20.glUniform2f(smUTexel, 1f / mvW, 1f / mvH)
+        // 硬切/唤醒后的第一帧不混上一帧的 MV（画面已经换了，旧 MV 只会造成拖影）
+        GLES20.glUniform1f(smUTemporal, if (temporalValid) TEMPORAL_WEIGHT else 0f)
         bindQuad(smAPos, smAUv)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(smAPos)
@@ -434,6 +562,14 @@ internal class FrameBlender {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        // 本帧结果成为下一帧的「上一帧 MV」（ping-pong），并标记时域可用
+        val tmpTex = mvPrevTex
+        mvPrevTex = mvSmoothTex
+        mvSmoothTex = tmpTex
+        val tmpFbo = mvPrevFbo
+        mvPrevFbo = mvSmoothFbo
+        mvSmoothFbo = tmpFbo
+        temporalValid = true
         return true
     }
 
@@ -494,21 +630,24 @@ internal class FrameBlender {
     }
 
     private fun ensureFlowPrograms(): Boolean {
-        if (mvProgram != 0 && warpProgram != 0 && smoothProgram != 0) return true
+        if (mvProgram != 0 && warpProgram != 0 && smoothProgram != 0 && coarseProgram != 0) return true
         return runCatching {
             val mv = link(VERTEX_SHADER, MV_FRAGMENT)
             val wp = link(VERTEX_SHADER, WARP_FRAGMENT)
             val sm = link(VERTEX_SHADER, SMOOTH_FRAGMENT)
-            if (mv == 0 || wp == 0 || sm == 0) {
+            val cs = link(VERTEX_SHADER, COARSE_FRAGMENT)
+            if (mv == 0 || wp == 0 || sm == 0 || cs == 0) {
                 if (mv != 0) GLES20.glDeleteProgram(mv)
                 if (wp != 0) GLES20.glDeleteProgram(wp)
                 if (sm != 0) GLES20.glDeleteProgram(sm)
+                if (cs != 0) GLES20.glDeleteProgram(cs)
                 flowBroken = true
                 flowNote = when {
                     mv == 0 && wp == 0 -> "link-both"
                     mv == 0 -> "link-mv"
                     wp == 0 -> "link-warp"
-                    else -> "link-smooth"
+                    sm == 0 -> "link-smooth"
+                    else -> "link-coarse"
                 }
                 FxMemcFeature.noteFlowFailure(flowNote)
                 return@runCatching false
@@ -521,6 +660,16 @@ internal class FrameBlender {
             mvUTexel = GLES20.glGetUniformLocation(mv, "uTexel")
             mvUSearch = GLES20.glGetUniformLocation(mv, "uSearch")
             mvUBlock = GLES20.glGetUniformLocation(mv, "uBlock")
+            mvUCoarse = GLES20.glGetUniformLocation(mv, "uCoarse")
+
+            coarseProgram = cs
+            cAPos = GLES20.glGetAttribLocation(cs, "aPos")
+            cAUv = GLES20.glGetAttribLocation(cs, "aUv")
+            cUPrev = GLES20.glGetUniformLocation(cs, "uPrev")
+            cUCur = GLES20.glGetUniformLocation(cs, "uCur")
+            cUTexel = GLES20.glGetUniformLocation(cs, "uTexel")
+            cUSearch = GLES20.glGetUniformLocation(cs, "uSearch")
+            cUBlock = GLES20.glGetUniformLocation(cs, "uBlock")
 
             warpProgram = wp
             wAPos = GLES20.glGetAttribLocation(wp, "aPos")
@@ -537,18 +686,24 @@ internal class FrameBlender {
             smAUv = GLES20.glGetAttribLocation(sm, "aUv")
             smUMv = GLES20.glGetUniformLocation(sm, "uMv")
             smUTexel = GLES20.glGetUniformLocation(sm, "uTexel")
+            smUPrevMv = GLES20.glGetUniformLocation(sm, "uPrevMv")
+            smUTemporal = GLES20.glGetUniformLocation(sm, "uTemporal")
 
             val ok = mvAPos >= 0 && mvAUv >= 0 && mvUPrev >= 0 && mvUCur >= 0 &&
-                mvUTexel >= 0 && mvUSearch >= 0 && mvUBlock >= 0 && wAPos >= 0 && wAUv >= 0 &&
-                wUPrev >= 0 && wUCur >= 0 && wUMv >= 0 && wUTexel >= 0 &&
-                wUSearch >= 0 && wUAlpha >= 0 &&
-                smAPos >= 0 && smAUv >= 0 && smUMv >= 0 && smUTexel >= 0
+                mvUTexel >= 0 && mvUSearch >= 0 && mvUBlock >= 0 && mvUCoarse >= 0 &&
+                wAPos >= 0 && wAUv >= 0 && wUPrev >= 0 && wUCur >= 0 && wUMv >= 0 &&
+                wUTexel >= 0 && wUSearch >= 0 && wUAlpha >= 0 &&
+                smAPos >= 0 && smAUv >= 0 && smUMv >= 0 && smUTexel >= 0 &&
+                smUPrevMv >= 0 && smUTemporal >= 0 &&
+                cAPos >= 0 && cAUv >= 0 && cUPrev >= 0 && cUCur >= 0 &&
+                cUTexel >= 0 && cUSearch >= 0 && cUBlock >= 0
             if (!ok) {
                 flowBroken = true
                 flowNote = "uniform(a=" + mvAPos + "," + mvAUv + "," + mvUPrev + "," + mvUCur +
-                    "," + mvUTexel + "," + mvUSearch + "," + mvUBlock + " b=" + wAPos + "," + wAUv +
+                    "," + mvUTexel + "," + mvUSearch + "," + mvUBlock + "," + mvUCoarse + " b=" + wAPos + "," + wAUv +
                     "," + wUPrev + "," + wUCur + "," + wUMv + "," + wUTexel + "," + wUSearch + "," +
-                    wUAlpha + " s=" + smAPos + "," + smAUv + "," + smUMv + "," + smUTexel + ")"
+                    wUAlpha + " s=" + smAPos + "," + smAUv + "," + smUMv + "," + smUTexel + ")" +
+                    " c=" + cAPos + "," + cAUv + "," + cUPrev + "," + cUCur + "," + cUTexel + "," + cUSearch + "," + cUBlock
                 FxMemcFeature.noteFlowFailure(flowNote)
             }
             ok
@@ -745,40 +900,35 @@ internal class FrameBlender {
     }
 
     /** 运动场纹理 + FBO（1/4 分辨率）；另有平滑后的 MV 目标（同尺寸）。 */
-    private fun ensureMvTarget(width: Int, height: Int): Boolean {
-        val w = (width / 4).coerceAtLeast(1)
-        val h = (height / 4).coerceAtLeast(1)
-        if (mvTex != 0 && mvFbo != 0 && mvSmoothTex != 0 && mvSmoothFbo != 0 && mvW == w && mvH == h) return true
-        if (mvTex != 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(mvTex), 0) }
-        if (mvFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(mvFbo), 0) }
-        if (mvSmoothTex != 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(mvSmoothTex), 0) }
-        if (mvSmoothFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(mvSmoothFbo), 0) }
-        mvTex = 0
-        mvFbo = 0
-        mvSmoothTex = 0
-        mvSmoothFbo = 0
-        return runCatching {
+    /**
+     * 建一张可渲染的 MV 目标：优先 `GL_RGBA16F`（MV 精度从 0.25px/级提升到浮点级），
+     * FBO 不完整时自动降级到 `GL_RGBA8` 并记住（[mvHalfFloat]）。
+     *
+     * @return intArrayOf(tex, fbo, w, h) 或 null
+     */
+    private fun createMvTarget(w: Int, h: Int): IntArray? {
+        val attempts = if (mvHalfFloat) listOf(true, false) else listOf(false)
+        for (half in attempts) {
             val tex = IntArray(1)
+            val fbo = IntArray(1)
             GLES20.glGenTextures(1, tex, 0)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
-            GLES20.glTexImage2D(
-                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0,
-                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
-            )
-            GLES20.glTexParameteri(
-                GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR,
-            )
-            GLES20.glTexParameteri(
-                GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR,
-            )
-            GLES20.glTexParameteri(
-                GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE,
-            )
-            GLES20.glTexParameteri(
-                GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE,
-            )
-            val fbo = IntArray(1)
+            if (half) {
+                GLES20.glTexImage2D(
+                    GLES20.GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0,
+                    GLES20.GL_RGBA, GL_HALF_FLOAT, null,
+                )
+            } else {
+                GLES20.glTexImage2D(
+                    GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0,
+                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
+                )
+            }
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glGenFramebuffers(1, fbo, 0)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo[0])
             GLES20.glFramebufferTexture2D(
@@ -788,64 +938,96 @@ internal class FrameBlender {
             val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-            if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
-                GLES20.glDeleteFramebuffers(1, fbo, 0)
-                GLES20.glDeleteTextures(1, tex, 0)
-                flowBroken = true
-                return@runCatching false
+            if (status == GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                mvHalfFloat = half
+                return intArrayOf(tex[0], fbo[0])
             }
-            mvTex = tex[0]
-            mvFbo = fbo[0]
-            mvW = w
-            mvH = h
-            // 平滑后的 MV 目标（同尺寸）
-            val tex2 = IntArray(1)
-            GLES20.glGenTextures(1, tex2, 0)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex2[0])
-            GLES20.glTexImage2D(
-                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0,
-                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
-            )
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-            val fbo2 = IntArray(1)
-            GLES20.glGenFramebuffers(1, fbo2, 0)
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo2[0])
-            GLES20.glFramebufferTexture2D(
-                GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
-                GLES20.GL_TEXTURE_2D, tex2[0], 0,
-            )
-            val status2 = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
+            runCatching { GLES20.glDeleteFramebuffers(1, fbo, 0) }
+            runCatching { GLES20.glDeleteTextures(1, tex, 0) }
+            if (half) {
+                mvHalfFloat = false
+                flowNote = "mv-half-float-unsupported"
+            }
+        }
+        return null
+    }
+
+    private fun ensureMvTarget(width: Int, height: Int): Boolean {
+        val w = (width / 4).coerceAtLeast(1)
+        val h = (height / 4).coerceAtLeast(1)
+        val cw = (width / 8).coerceAtLeast(1)
+        val ch = (height / 8).coerceAtLeast(1)
+        if (mvTex != 0 && mvFbo != 0 && mvSmoothTex != 0 && mvSmoothFbo != 0 &&
+            mvCoarseTex != 0 && mvCoarseFbo != 0 && mvPrevTex != 0 && mvPrevFbo != 0 &&
+            mvW == w && mvH == h && mvCoarseW == cw && mvCoarseH == ch
+        ) return true
+        for (t in intArrayOf(mvTex, mvSmoothTex, mvPrevTex, mvCoarseTex)) {
+            if (t != 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(t), 0) }
+        }
+        for (f in intArrayOf(mvFbo, mvSmoothFbo, mvPrevFbo, mvCoarseFbo)) {
+            if (f != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(f), 0) }
+        }
+        mvTex = 0
+        mvFbo = 0
+        mvSmoothTex = 0
+        mvSmoothFbo = 0
+        mvPrevTex = 0
+        mvPrevFbo = 0
+        mvCoarseTex = 0
+        mvCoarseFbo = 0
+        return runCatching {
+            val a = createMvTarget(w, h) ?: run { flowBroken = true; return@runCatching false }
+            mvTex = a[0]; mvFbo = a[1]; mvW = w; mvH = h
+            val b = createMvTarget(w, h) ?: run { flowBroken = true; return@runCatching false }
+            mvSmoothTex = b[0]; mvSmoothFbo = b[1]
+            val c = createMvTarget(cw, ch) ?: run { flowBroken = true; return@runCatching false }
+            mvCoarseTex = c[0]; mvCoarseFbo = c[1]; mvCoarseW = cw; mvCoarseH = ch
+            val d = createMvTarget(w, h) ?: run { flowBroken = true; return@runCatching false }
+            mvPrevTex = d[0]; mvPrevFbo = d[1]
+            // 上一帧 MV 清成零位移（编码中点 0.5，置信度 0）
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, mvPrevFbo)
+            GLES20.glViewport(0, 0, w, h)
+            GLES20.glClearColor(0.5f, 0.5f, 0.0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-            if (status2 != GLES20.GL_FRAMEBUFFER_COMPLETE) {
-                GLES20.glDeleteFramebuffers(1, fbo2, 0)
-                GLES20.glDeleteTextures(1, tex2, 0)
-                flowBroken = true
-                return@runCatching false
-            }
-            mvSmoothTex = tex2[0]
-            mvSmoothFbo = fbo2[0]
+            temporalValid = false
             true
         }.getOrElse {
             flowBroken = true
             false
         }
     }
-
     private companion object {
 
         /** `GLES20` 未导出；GLES 规范里 GL_VIEWPORT = 0x0BA2。 */
         const val GL_VIEWPORT = 0x0BA2
 
-        /** 运动搜索半径（**全分辨率像素**，1/4 分辨率下即 ±2 采样点）。 */
-        const val SEARCH_RADIUS = 8f
+        /**
+         * 运动搜索总范围（**全分辨率像素**）。2026-12-21 两级金字塔：
+         * 粗搜索 1/8 分辨率 ±[COARSE_RADIUS]（步长 [COARSE_STEP]）→ 精修 1/4 分辨率在粗 MV 基础上
+         * 再搜 ±8px（步长 4px），总范围 ±32px。warp 用同一范围解码（64px / 255 级 ≈ 0.25px 精度，
+         * 平滑 pass 会再平均掉量化噪声）。
+         */
+        const val SEARCH_RADIUS = 32f
+
+        /** 粗搜索范围（全分辨率像素），步长 = COARSE_RADIUS/2 = 12px。 */
+        const val COARSE_RADIUS = 24f
+
+        /** 粗搜索块 SAD 的采样间距（全分辨率像素）。 */
+        const val COARSE_BLOCK = 8f
 
         /** 帧差均值放大倍数（R 通道编码）；阈值与分类在 [FxMemcPolicy.classifyFrameDiff]。 */
         const val DIFF_MEAN_SCALE = 4f
+
+        /** 帧耗时统计窗口（帧）。 */
+        const val COST_WINDOW = 120
+
+        /** GL_RGBA16F / GL_HALF_FLOAT（GLES3；`GLES20` 未导出这两个枚举）。 */
+        const val GL_RGBA16F = 0x881A
+        const val GL_HALF_FLOAT = 0x140B
+
+        /** 时域 EMA 权重（与上一帧平滑 MV 混合的比例）。 */
+        const val TEMPORAL_WEIGHT = 0.35f
 
         /**
          * 帧差 shader：8×8 = 64 个均匀采样点，比较 prev/cur 的亮度差。
@@ -901,16 +1083,56 @@ void main() {
 """
 
         /**
-         * 1/4 分辨率块匹配。
-         *
-         * 对每个输出像素（对应原图 4×4 区域）在 5×5 候选位移里找 prev/cur 的 SAD 最小者：
-         * 候选位移步长 = `uSearch / 2`（全分辨率像素），覆盖 ±`uSearch`。
-         *
-         * 输出 `RG` = 运动向量编码（`v / (2*uSearch) + 0.5`），`B` = 置信度（SAD 越小越高）。
-         * 编码进 8bit 纹理是有损的：`2*8px = 16px` 范围映射到 256 级 ⇒ 每级约 0.06px，
-         * 对 ±8px 的搜索窗足够（误差远小于 1 像素）。
+         * 精修 pass（1/4 分辨率，2026-12-21 两级金字塔）：以粗搜索 MV（uCoarse，RG 编码）为基准，
+         * 在 ±8px 内以 4px 步长做 5×5 候选 + 5 点十字块 SAD；输出总位移（基准 + 局部），
+         * 按总范围 [SEARCH_RADIUS]=32 编码（64px / 255 级 ≈ 0.25px，平滑 pass 会再平均掉量化噪声）。
          */
         const val MV_FRAGMENT = """
+precision mediump float;
+varying vec2 vUv;
+uniform sampler2D uPrev;
+uniform sampler2D uCur;
+uniform sampler2D uCoarse;
+uniform vec2 uTexel;
+uniform float uSearch;
+uniform float uBlock;
+
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+void main() {
+    // 粗 MV：coarse 用 uSearch=COARSE_RADIUS(24) 编码 ⇒ 像素位移 = (rg - 0.5) * 2 * 24
+    vec2 base = (texture2D(uCoarse, vUv).rg - 0.5) * 48.0;
+    vec2 best = base;
+    float bestSad = 1.0e9;
+    vec2 bs = vec2(uBlock) * uTexel;
+    for (int j = -2; j <= 2; j++) {
+        for (int i = -2; i <= 2; i++) {
+            vec2 delta = base + vec2(float(i), float(j)) * 4.0;
+            vec2 step = delta * uTexel;
+            // 5 点十字块 SAD（中心 + 上下左右各 1 个 MV 纹素 = 4 全分辨率像素）
+            float sad = 0.0;
+            sad += abs(luma(texture2D(uPrev, vUv + step).rgb) - luma(texture2D(uCur, vUv).rgb));
+            sad += abs(luma(texture2D(uPrev, vUv + step + vec2(bs.x, 0.0)).rgb) - luma(texture2D(uCur, vUv + vec2(bs.x, 0.0)).rgb));
+            sad += abs(luma(texture2D(uPrev, vUv + step - vec2(bs.x, 0.0)).rgb) - luma(texture2D(uCur, vUv - vec2(bs.x, 0.0)).rgb));
+            sad += abs(luma(texture2D(uPrev, vUv + step + vec2(0.0, bs.y)).rgb) - luma(texture2D(uCur, vUv + vec2(0.0, bs.y)).rgb));
+            sad += abs(luma(texture2D(uPrev, vUv + step - vec2(0.0, bs.y)).rgb) - luma(texture2D(uCur, vUv - vec2(0.0, bs.y)).rgb));
+            sad *= 0.2;
+            if (sad < bestSad) {
+                bestSad = sad;
+                best = delta;
+            }
+        }
+    }
+    float conf = clamp(1.0 - bestSad * 1.5, 0.0, 1.0);
+    gl_FragColor = vec4(best / (2.0 * uSearch) + 0.5, conf, 1.0);
+}
+"""
+
+        /**
+         * 粗搜索 pass（1/8 分辨率）：5×5 候选、步长 uSearch/2（=12px）、范围 ±uSearch（=24px），
+         * 5 点十字块 SAD（uBlock=8px）。输出 RG 按 uSearch 编码、B 置信度。
+         */
+        const val COARSE_FRAGMENT = """
 precision mediump float;
 varying vec2 vUv;
 uniform sampler2D uPrev;
@@ -929,8 +1151,6 @@ void main() {
         for (int i = -2; i <= 2; i++) {
             vec2 delta = vec2(float(i), float(j)) * (uSearch * 0.5);
             vec2 step = delta * uTexel;
-            // ★ 2026-12-21：5 点十字块 SAD（中心 + 上下左右各 1 个 MV 纹素 = 4 全分辨率像素），
-            //   替代单像素 SAD —— 抗压缩噪声、减少孔径歧义。
             float sad = 0.0;
             sad += abs(luma(texture2D(uPrev, vUv + step).rgb) - luma(texture2D(uCur, vUv).rgb));
             sad += abs(luma(texture2D(uPrev, vUv + step + vec2(bs.x, 0.0)).rgb) - luma(texture2D(uCur, vUv + vec2(bs.x, 0.0)).rgb));
@@ -957,7 +1177,9 @@ void main() {
 precision mediump float;
 varying vec2 vUv;
 uniform sampler2D uMv;
+uniform sampler2D uPrevMv;
 uniform vec2 uTexel;
+uniform float uTemporal;
 
 void main() {
     vec2 sum = vec2(0.0);
@@ -972,7 +1194,11 @@ void main() {
             confSum += m.b;
         }
     }
-    gl_FragColor = vec4(sum / max(wsum, 0.0001), confSum / 9.0, 1.0);
+    vec2 spatial = sum / max(wsum, 0.0001);
+    float conf = confSum / 9.0;
+    // 时域 EMA：和上一帧的平滑结果混合，压制逐帧跳动的错误 MV（uTemporal=0 时等价于纯空域平滑）
+    vec2 prev = texture2D(uPrevMv, vUv).rg;
+    gl_FragColor = vec4(mix(spatial, prev, uTemporal), conf, 1.0);
 }
 """
 
@@ -1002,11 +1228,21 @@ void main() {
     vec4 m = texture2D(uMv, vUv);
     vec2 mv = (m.rg - 0.5) * (2.0 * uSearch) * uTexel;
     float conf = m.b;
+    vec3 cur = texture2D(uCur, vUv).rgb;
 
     float t = 1.0 - uAlpha;
     vec3 p = texture2D(uPrev, vUv - mv * (t * conf)).rgb;
     vec3 c = texture2D(uCur, vUv + mv * ((1.0 - t) * conf)).rgb;
-    gl_FragColor = vec4(mix(p, c, t), 1.0);
+    vec3 warped = mix(p, c, t);
+
+    // ★ 2026-12-22 遮挡处理（前后向一致性）：把 prev/cur 各自按 MV 采样到的颜色相比，
+    //   一致 ⇒ 两边看到的是同一个运动物体，放心用 warp 结果；
+    //   不一致 ⇒ 多半有一侧被遮挡（采样落到了背景），按不一致程度向「当前真实帧」回退，
+    //   压掉快速运动/前景越过背景时的边缘拖影与鬼影。conf=0 时保持原行为（纯混合）。
+    float diff = abs(p.r - c.r) + abs(p.g - c.g) + abs(p.b - c.b);
+    float agree = clamp(1.0 - diff * 1.4, 0.0, 1.0);
+    float occluded = (1.0 - agree) * conf * 0.6;
+    gl_FragColor = vec4(mix(warped, cur, occluded), 1.0);
 }
 """
     }

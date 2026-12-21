@@ -133,13 +133,28 @@ internal object FxSrFeature {
         //   把源分辨率 OES 纹理抓进 SrRenderer，proceed 之后再从源帧重采样到窗口，
         //   不再对宿主已双线性放大的成品做补救。
         var captured = false
+        // ★ 2026-12-21：宿主自己开了画质增强/模糊/多渲染时，不要走「源帧直出」——
+        //   我们的源帧路径是把抓到的解码帧直接重画到视频矩形，会**覆盖**宿主滤镜链
+        //   （BiliEnhanceFilter / BiliGaussianFilter / BiliMultiRenderFilter）的成品。
+        //   这种情况下退回窗口快照路径（对宿主成品做重采样），画质增强仍然生效。
+        val hostFilters = self != null && hasHostFilters(self)
         val renderer: SrRenderer? = if (self != null && SrPolicy.enabled() && !isHdrChain(self)) {
             runCatching {
                 val texId = (chain.getArg(0) as? Int) ?: 0
                 val img = imageSizeOf(self)
                 if (texId > 0 && img[0] > 0 && img[1] > 0) {
                     val r = rendererOf(self)
-                    captured = r.captureOes(texId, img[0], img[1])
+                    if (hostFilters) {
+                        if (hostFiltersLogged.compareAndSet(false, true)) {
+                            Logger.i(
+                                SrPolicy.LOG_TAG,
+                                "host enhancement filters active; sr falls back to window snapshot " +
+                                    "(source-frame path would override host processing)",
+                            )
+                        }
+                    } else {
+                        captured = r.captureOes(texId, img[0], img[1])
+                    }
                     r
                 } else {
                     null
@@ -179,11 +194,15 @@ internal object FxSrFeature {
                 return@runCatching
             }
             val r = renderer ?: rendererOf(self)
-            val target = SrPolicy.resolveTarget(SrPolicy.target(), size[0], size[1])
-            // 源帧直出（aspect 不一致 / OES 抓取失败 / 无源帧时自动退回窗口快照路径）
             val rect = runCatching {
                 CompatReflect.getField(self, "mDisplayRect") as? android.graphics.Rect
             }.getOrNull()
+            // ★ 2026-12-21：目标分辨率按**实际视频矩形**（mDisplayRect，竖屏是 1440x810）算，
+            //   不能用 mSurfaceSize（整窗 1440x2910）—— 否则 4K 档会算出 1900x3840 的竖屏中间缓冲，
+            //   把 16:9 源帧画进去再降回 1440x810 会挤压变形，还白跑一个 7.3MP 的 pass。
+            val outW = rect?.width()?.takeIf { it > 0 } ?: size[0]
+            val outH = rect?.height()?.takeIf { it > 0 } ?: size[1]
+            val target = SrPolicy.resolveTarget(SrPolicy.target(), outW, outH)
             // 源帧直出（OES 抓取失败/无源帧时自动退回窗口快照路径）；目标区域用宿主的 mDisplayRect
             var ok = false
             if (captured) ok = r.draw(size[0], size[1], target, fromSource = true, destRect = rect)
@@ -217,6 +236,18 @@ internal object FxSrFeature {
         val w = (CompatReflect.callMethod(sz, "getWidth") as? Int) ?: 0
         val h = (CompatReflect.callMethod(sz, "getHeight") as? Int) ?: 0
         return if (w > 0 && h > 0) intArrayOf(w, h) else intArrayOf(0, 0)
+    }
+
+    /**
+     * 宿主是否在自己的滤镜链里做了画面处理（画质增强 / 模糊 / 多渲染）。
+     * 命中时源帧直出会覆盖宿主成品，因此退回窗口快照路径。
+     */
+    private fun hasHostFilters(self: Any): Boolean {
+        if (CompatReflect.getField(self, "mEnableEnhance") == true) return true
+        for (name in HOST_FILTER_FIELDS) {
+            if (CompatReflect.getField(self, name) != null) return true
+        }
+        return false
     }
 
     private fun isHdrChain(self: Any): Boolean {
@@ -266,4 +297,11 @@ internal object FxSrFeature {
     }
 
     private val HDR_FLAGS = arrayOf("isHDRRender", "isDolbyHDR", "isHdrVivid")
+
+    /** 宿主滤镜链字段（任一非 null = 宿主在画面处理，源帧直出会覆盖它）。 */
+    private val HOST_FILTER_FIELDS = arrayOf(
+        "mBlurFilter", "mEnhanceFilter", "mMultiRenderFilter",
+    )
+
+    private val hostFiltersLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 }

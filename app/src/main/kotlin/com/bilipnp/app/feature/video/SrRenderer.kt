@@ -58,6 +58,11 @@ internal class SrRenderer {
     private var srcFbo = 0
     private var captureBroken = false
 
+    /** 每帧复用的缓冲（避免在渲染路径上分配数组）。 */
+    private val dstBuf = IntArray(4)
+    private val savedFbBuf = IntArray(1)
+    private val savedVpBuf = IntArray(4)
+
     var broken = false
         private set
 
@@ -101,8 +106,9 @@ internal class SrRenderer {
             srcFbo = ids[0]
         }
         runCatching { repeat(4) { if (GLES20.glGetError() == GLES20.GL_NO_ERROR) return@repeat } }
-        val savedFb = IntArray(1)
-        val savedVp = IntArray(4)
+        // 复用缓冲：captureOes 与 draw 在同一条 GL 线程顺序调用，共用安全
+        val savedFb = savedFbBuf
+        val savedVp = savedVpBuf
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFb, 0)
         GLES20.glGetIntegerv(GL_VIEWPORT, savedVp, 0)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, srcFbo)
@@ -152,12 +158,42 @@ internal class SrRenderer {
      * @param fromSource true = [texSrc] 里已经是 [captureOes] 抓到的源分辨率帧（不再从窗口快照）
      * @return true = 真的画了
      */
+    /** 每帧耗时（ms，含 GPU）：每 [COST_WINDOW] 帧做一次 glFinish 同步测量。纯诊断用。 */
+    var costMs = 0f
+        private set
+    private var costSumNs = 0L
+    private var costCount = 0
+
     fun draw(
         surfaceWIn: Int,
         surfaceHIn: Int,
         target: IntArray?,
         fromSource: Boolean = false,
         destRect: android.graphics.Rect? = null,
+    ): Boolean {
+        val t0 = System.nanoTime()
+        if (costCount == COST_WINDOW - 1) runCatching { GLES20.glFinish() }
+        try {
+            return drawInner(surfaceWIn, surfaceHIn, target, fromSource, destRect)
+        } finally {
+            if (costCount == COST_WINDOW - 1) runCatching { GLES20.glFinish() }
+            val ns = System.nanoTime() - t0
+            costSumNs += ns
+            costCount++
+            if (costCount >= COST_WINDOW) {
+                costMs = (costSumNs.toDouble() / costCount / 1_000_000.0).toFloat()
+                costSumNs = 0L
+                costCount = 0
+            }
+        }
+    }
+
+    private fun drawInner(
+        surfaceWIn: Int,
+        surfaceHIn: Int,
+        target: IntArray?,
+        fromSource: Boolean,
+        destRect: android.graphics.Rect?,
     ): Boolean {
         if (broken) { failReason = "broken"; return false }
         // ★ 真尺寸以 EGL 绘制缓冲为准：宿主 mSurfaceSize 报的是**窗口**尺寸
@@ -171,7 +207,7 @@ internal class SrRenderer {
         if (!ensureProgram()) { failReason = "program"; return false }
         // 目标 viewport（GL 原点左下）：fromSource 时按宿主 mDisplayRect 只覆盖视频矩形
         // （竖屏 EGL 缓冲是整窗 1440x2910，视频只占顶部 1440x810）；拿不到 rect 就按宽高比居中适配。
-        val dst = IntArray(4)
+        val dst = dstBuf
         if (fromSource) {
             if (texSrc == 0 || srcW <= 0 || srcH <= 0) { failReason = "nosrc"; return false }
             if (destRect != null && destRect.width() > 0 && destRect.height() > 0) {
@@ -207,8 +243,9 @@ internal class SrRenderer {
         // 排空宿主残留错误，避免误判
         runCatching { repeat(4) { if (GLES20.glGetError() == GLES20.GL_NO_ERROR) return@repeat } }
 
-        val savedFb = IntArray(1)
-        val savedVp = IntArray(4)
+        // 每帧复用的状态缓冲（原来每帧 new 两个数组）
+        val savedFb = savedFbBuf
+        val savedVp = savedVpBuf
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFb, 0)
         GLES20.glGetIntegerv(GL_VIEWPORT, savedVp, 0)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -274,7 +311,8 @@ internal class SrRenderer {
             " src=" + srcW + "x" + srcH +
             // ★ 不能写 "mid="：Logger 的 ID_FIELD 正则把 mid= 当作「用户 mid」整条脱敏，
             //   实测 diag 全变成 <redacted len=117 sha=...>，什么问题都看不出来。
-            (if (midW > 0) " buf=" + midW + "x" + midH else "")
+            (if (midW > 0) " buf=" + midW + "x" + midH else "") +
+            " cost=" + ((costMs * 10).toInt() / 10f) + "ms"
 
     fun release() {
         if (program != 0) { runCatching { GLES20.glDeleteProgram(program) }; program = 0 }
@@ -475,6 +513,9 @@ internal class SrRenderer {
     private companion object {
         const val GL_VIEWPORT = 0x0BA2
 
+        /** 帧耗时统计窗口（帧）。 */
+        const val COST_WINDOW = 120
+
         /** GL_TEXTURE_EXTERNAL_OES（宿主 drawFrame 的入参纹理目标，见 IJKPlayerExternalRender.onSurfaceCreate）。 */
         const val TEXTURE_EXTERNAL_OES = 0x8D65
 
@@ -551,14 +592,24 @@ void main() {
 
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
+    // 同时统计 12 个抽样点的局部极值，用于抗振铃与 RCAS 限幅
+    vec3 mn = c;
+    vec3 mx = c;
     for (int i = 0; i < 12; i++) {
         // ★ 2026-12-21：保留 Lanczos2 的负瓣（原来 `if (w < 0.0) w = 0.0` 把它砍成了纯正权重核，
         //   等于放弃 Lanczos 的锐度，只剩模糊）。负瓣是 Lanczos 重建边缘的本质。
+        vec3 s = texture2D(uTex, vUv + offs[i] * t).rgb;
         float w = lanczos2(offs[i].x) * lanczos2(offs[i].y);
-        sum += texture2D(uTex, vUv + offs[i] * t).rgb * w;
+        sum += s * w;
         wsum += w;
+        mn = min(mn, s);
+        mx = max(mx, s);
     }
     vec3 recon = wsum > 0.0001 ? sum / wsum : c;
+
+    // ★ 2026-12-21 抗振铃：Lanczos 的负瓣在高对比边缘会产生过冲（白边/黑边），
+    //   把重建结果夹回 12 抽样点的局部极值范围（mpv 的 anti-ringing clamp 同一思路）。
+    recon = clamp(recon, mn, mx);
 
     // 3×3 box 作为 unsharp 的低通
     vec3 blur = c * 4.0;
@@ -568,13 +619,16 @@ void main() {
     blur += texture2D(uTex, vUv + vec2(0.0,  t.y)).rgb;
     blur /= 8.0;
 
-    // ★ 2026-12-21：自适应 USM —— 细节幅度低于 coring 阈值（约 3/255）的当噪声不放大，
-    //   并对放大后的细节做 ±0.08 限幅，抑制 halo 与过冲（原实现固定 ×1.2 无阈值、无上限）。
+    // ★ 2026-12-21：自适应 USM —— 细节幅度低于 coring 阈值（约 3/255）的当噪声不放大。
     vec3 detail = recon - blur;
     vec3 ad = abs(detail);
     vec3 gate = clamp((ad - 0.012) / max(ad, 1e-5), 0.0, 1.0);
-    vec3 boost = clamp(detail * gate * uSharpen, vec3(-0.08), vec3(0.08));
-    vec3 sharp = recon + boost;
+    vec3 boost = detail * gate * uSharpen;
+    // ★ 2026-12-21 RCAS 风格限幅：锐化结果限制在局部极值 ±4% 范围内（允许一点点过冲保持脆度），
+    //   替代原来固定的 ±0.08 —— 平坦区不会因为固定上限被推爆，高对比边缘也不会出白边。
+    vec3 lo = mn - 0.04 * (mx - mn);
+    vec3 hi = mx + 0.04 * (mx - mn);
+    vec3 sharp = clamp(recon + boost, lo, hi);
     gl_FragColor = vec4(clamp(sharp, 0.0, 1.0), 1.0);
 }
 """

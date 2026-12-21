@@ -40,4 +40,41 @@ class FxMemcFrameDiffTest {
         // 未测到（负值）按 NORMAL，不拦插帧
         assertEquals(FxMemcPolicy.FrameDiff.NORMAL, FxMemcPolicy.classifyFrameDiff(-1f, 0f))
     }
+
+    // ---- 静态帧休眠状态机（2026-12-21）--------------------------------------
+
+    @Test
+    fun `sleep starts only after a full static streak`() {
+        val g = FxMemcPolicy.StaticSleepGate()
+        repeat(FxMemcPolicy.STATIC_SLEEP_STREAK - 1) {
+            g.onMeasured(FxMemcPolicy.FrameDiff.STATIC)
+            assertEquals(false, g.shouldSleep())
+        }
+        g.onMeasured(FxMemcPolicy.FrameDiff.STATIC)
+        // 进入休眠：前 PROBE_EVERY-1 帧都直接睡，下一帧才探测
+        repeat(FxMemcPolicy.STATIC_PROBE_EVERY - 1) { assertEquals(true, g.shouldSleep()) }
+        assertEquals(false, g.shouldSleep())
+    }
+
+    @Test
+    fun `motion or cut wakes the gate immediately`() {
+        val g = FxMemcPolicy.StaticSleepGate()
+        repeat(FxMemcPolicy.STATIC_SLEEP_STREAK) { g.onMeasured(FxMemcPolicy.FrameDiff.STATIC) }
+        assertEquals(true, g.shouldSleep())
+        g.onMeasured(FxMemcPolicy.FrameDiff.NORMAL)
+        assertEquals(false, g.shouldSleep())
+        assertEquals(0, g.streak)
+        repeat(FxMemcPolicy.STATIC_SLEEP_STREAK) { g.onMeasured(FxMemcPolicy.FrameDiff.STATIC) }
+        g.onMeasured(FxMemcPolicy.FrameDiff.CUT)
+        assertEquals(false, g.shouldSleep())
+    }
+
+    @Test
+    fun `reset clears both streak and countdown`() {
+        val g = FxMemcPolicy.StaticSleepGate()
+        repeat(FxMemcPolicy.STATIC_SLEEP_STREAK) { g.onMeasured(FxMemcPolicy.FrameDiff.STATIC) }
+        g.reset()
+        assertEquals(false, g.shouldSleep())
+        assertEquals(0, g.countdown)
+    }
 }

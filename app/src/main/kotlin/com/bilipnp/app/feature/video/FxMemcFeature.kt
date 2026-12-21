@@ -198,6 +198,17 @@ internal object FxMemcFeature {
                     " roamGate=" + RoamFeature.enabled() + " alpha=" + FxMemcPolicy.alpha() +
                     " minFps=" + FxMemcPolicy.minFps(),
             )
+            // 一次性的 GL 环境信息：决定能不能用 half-float MV / GLES3 特性
+            runCatching {
+                val ver = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VERSION).orEmpty()
+                val ren = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER).orEmpty()
+                val ext = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_EXTENSIONS).orEmpty()
+                val halfFloat = ext.contains("color_buffer_half_float") || ext.contains("color_buffer_float")
+                Logger.i(
+                    FxMemcPolicy.LOG_TAG,
+                    "gl: version=$ver renderer=$ren halfFloatColorBuffer=$halfFloat",
+                )
+            }
         }
         if (!FxMemcPolicy.enabled()) {
             if (!offLogged) {
