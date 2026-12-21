@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="哔哩NP 模块图标" width="132" height="132">
+<img src="assets/readme-icon.png" alt="哔哩NP 模块图标" width="132" height="132">
 
 # 哔哩NP
 
@@ -8,7 +8,8 @@
 
 ![Android](https://img.shields.io/badge/Android-8.1%2B-3DDC84?logo=android&logoColor=white&style=flat-square)
 ![libxposed](https://img.shields.io/badge/libxposed-Modern%20API%20102-8E44AD?style=flat-square)
-![Host](https://img.shields.io/badge/%E5%AE%BF%E4%B8%BB-Bilibili%209.24.0%20%7C%209.21.0-FB7299?style=flat-square)
+[![Releases](https://img.shields.io/github/v/release/AngBang852/BiliNP?style=flat-square&label=Releases&color=2C3E50)](https://github.com/AngBang852/BiliNP/releases)
+[![Telegram](https://img.shields.io/badge/Telegram-BiliNP__APP-26A5E4?logo=telegram&logoColor=white&style=flat-square)](https://t.me/BiliNP_APP)
 ![License](https://img.shields.io/badge/License-MIT-2C3E50?style=flat-square)
 
 支持 **LSPosed / Zygisk / 免 root 打包** 三种注入方式
