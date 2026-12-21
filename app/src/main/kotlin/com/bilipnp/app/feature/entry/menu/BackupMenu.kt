@@ -18,7 +18,7 @@ internal object BackupMenu {
         }
     }
     private fun fromHost(ctx:Context, run:(Activity)->Unit):String {
-        val a=HostActivity.usable(HostActivity.unwrap(ctx))?.takeIf { it.packageName==HOST_PACKAGE }
+        val a=HostActivity.usable(HostActivity.unwrap(ctx))?.takeIf { it.packageName!=com.bilipnp.app.BuildConfig.APPLICATION_ID }
         if(a==null){MenuKit.toast(ctx,"请从哔哩哔哩设置打开配置菜单。");return "当前没有宿主设置页面"}
         run(a);return "请按系统或菜单提示继续"
     }
@@ -27,3 +27,4 @@ internal object BackupMenu {
     fun startImportUI(ctx:Context):String=fromHost(ctx){MenuBackupActions.requestImport(it)}
     fun startResetUI(ctx:Context):String=fromHost(ctx){MenuBackupActions.requestClear(it)}
 }
+

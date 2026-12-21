@@ -38,7 +38,9 @@ internal class AppearanceScreen(
     private val root = FadeHeaderScaffold(ctx, scroll, scroll, header(), statusInset)
     private fun header() = FeatureOverview.header(ctx, "设置", "", null, sharedActions)
     private val rows = SettingsRows(ctx)
-    private val hosted = ctx.packageName == HOST_PACKAGE
+    // ★ 2026-12-21：不能写死 `== HOST_PACKAGE`（tv.danmaku.bili）—— 共存版（tv.danmaku.bil2）
+    //   也是宿主内菜单，写死会让「调试」整段消失。判据改成「不是模块自己的包」。
+    private val hosted = ctx.packageName != BuildConfig.APPLICATION_ID
     private val hostVersion: String? by lazy { currentHostVersion() }
     private var popup: AnchoredLogMenu? = null
     private var status: TextView? = null

@@ -41,7 +41,7 @@ internal object MenuBackupActions {
     }
     @Volatile private var current:Session?=null
     private fun ui(block:()->Unit) { if(Looper.myLooper()==Looper.getMainLooper())block() else main.post { block() } }
-    private fun usable(a:Activity) = !a.isFinishing && !a.isDestroyed && a.packageName==HOST_PACKAGE
+    private fun usable(a:Activity) = !a.isFinishing && !a.isDestroyed && a.packageName!=com.bilipnp.app.BuildConfig.APPLICATION_ID
     private fun live(s:Session,a:Activity) = current===s && s.activity.get()===a && usable(a)
     private fun toast(a:Activity,msg:String){ if(usable(a)) Toast.makeText(a,msg,Toast.LENGTH_LONG).show() }
     private fun end(s:Session){ if(current===s)current=null;s.waiting=false;s.changed=null;val d=s.dialog;s.dialog=null;d?.dismiss() }
@@ -243,3 +243,4 @@ internal object MenuBackupActions {
         };return e.commit()
     }
 }
+
