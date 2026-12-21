@@ -53,20 +53,36 @@ internal class AppearanceScreen(
      */
     private var lastUpdate: UpdateCenter.State? = null
     private var awaitingManual = false
+    /** 整行点击触发的检查：拿到 AVAILABLE 后直接弹更新弹窗，而不是只 Toast。 */
+    private var manualDialogPending = false
     private var lastVersionLine: String? = null
     private val updateListener: (UpdateCenter.State) -> Unit = { s ->
         lastUpdate = s
         if (!closed) {
             if (awaitingManual && s.phase != UpdateCenter.Phase.CHECKING) {
                 awaitingManual = false
-                val msg = when (s.phase) {
-                    UpdateCenter.Phase.AVAILABLE -> "发现新版本 ${s.update?.versionName.orEmpty()}"
-                    UpdateCenter.Phase.UPTODATE -> s.message.ifBlank { "已是最新" }
-                    UpdateCenter.Phase.FAILED -> "检查失败：${s.message.ifBlank { "更新源不可达" }}"
-                    else -> ""
-                }
-                if (msg.isNotEmpty()) {
-                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                val u = s.update
+                val showDialog = manualDialogPending && s.phase == UpdateCenter.Phase.AVAILABLE && u != null
+                manualDialogPending = false
+                if (showDialog) {
+                    val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
+                    if (act != null) {
+                        com.bilipnp.app.feature.notice.NoticePopupFeature.showUpdateNow(act, u!!)
+                    } else {
+                        android.widget.Toast.makeText(
+                            ctx, "发现新版本 ${u!!.versionName}", android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                } else {
+                    val msg = when (s.phase) {
+                        UpdateCenter.Phase.AVAILABLE -> "发现新版本 ${s.update?.versionName.orEmpty()}"
+                        UpdateCenter.Phase.UPTODATE -> s.message.ifBlank { "已是最新" }
+                        UpdateCenter.Phase.FAILED -> "检查失败：${s.message.ifBlank { "更新源不可达" }}"
+                        else -> ""
+                    }
+                    if (msg.isNotEmpty()) {
+                        android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             val line = versionLineText(s)
@@ -210,17 +226,41 @@ internal class AppearanceScreen(
         // 有新版时版本行显示「当前 → 新版」（见 versionLineText）。
         val versionLine = versionLineText()
         lastVersionLine = versionLine
-        about += rows.link(
+        about += rows.linkSplit(
             "settings:check-update", "module",
             "版本",
             versionLine,
             "检查更新",
-        ) {
-            if (!closed) {
-                awaitingManual = true
-                if (onCheckUpdate != null) onCheckUpdate() else UpdateCenter.checkNow(ctx)
-            }
-        }
+            onTail = {
+                // 点尾部「检查更新」= 只查更新，结果用 Toast 汇报。
+                if (!closed) {
+                    manualDialogPending = false
+                    awaitingManual = true
+                    if (onCheckUpdate != null) onCheckUpdate() else UpdateCenter.checkNow(ctx)
+                }
+            },
+            onRow = {
+                // 点整行 = 打开更新弹窗（有新版看内容 + 前往下载；没有就先查一次再弹）。
+                if (!closed) {
+                    val st = UpdateCenter.current(ctx)
+                    val u = st.update
+                    if (st.hasUpdate && u != null) {
+                        val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
+                        if (act != null) {
+                            com.bilipnp.app.feature.notice.NoticePopupFeature.showUpdateNow(act, u)
+                        } else {
+                            manualDialogPending = true
+                            awaitingManual = true
+                            if (onCheckUpdate != null) onCheckUpdate() else UpdateCenter.checkNow(ctx)
+                        }
+                    } else {
+                        manualDialogPending = true
+                        awaitingManual = true
+                        if (onCheckUpdate != null) onCheckUpdate() else UpdateCenter.checkNow(ctx)
+                    }
+                }
+            },
+        )
         about += linkRow("telegram", "Telegram", "https://t.me/BiliNP_APP", "https://t.me/BiliNP_APP")
         about += linkRow("git", "GitHub", "https://github.com/AngBang852/BiliNP", "https://github.com/AngBang852/BiliNP")
         rows.section(column, "关于", about)
@@ -334,3 +374,4 @@ internal class AppearanceScreen(
         val DOCK_STYLES = listOf(StyleOptions.GLASS to "液态玻璃", StyleOptions.DOCKED to "贴底", StyleOptions.HIDDEN to "隐藏")
     }
 }
+

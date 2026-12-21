@@ -124,6 +124,29 @@ internal class SettingsRows(private val ctx: Context) {
         }
     }
 
+    /**
+     * 版本行（2026-12-21）：整行与尾部文字**分开响应**。
+     *
+     * - 点尾部「检查更新」→ 只做手动检查；
+     * - 点行其它区域 → 打开更新弹窗（看更新内容 / 跳转下载）。
+     *
+     * 旧实现整行都触发检查，用户点「版本」想看更新说明时只能干等一个 Toast。
+     */
+    fun linkSplit(key: String, symbol: String, title: String, summary: String, tail: String,
+                 onTail: () -> Unit, onRow: () -> Unit): View {
+        val mi = miuix
+        val end = NativeUi.text(ctx, tail, if (mi) 15f else 14f, NativeUi.Tone.ACCENT, true).apply {
+            isClickable = true
+            isFocusable = true
+            foreground = UiTheme.rowRipple(ctx)
+            setPadding(px(6), px(4), px(6), px(4))
+            setOnClickListener { onTail() }
+        }
+        return line(symbol, title, summary, end, showSummary = summary.isNotEmpty(), forceIcon = true).apply {
+            tag = key
+            action(this, "android.widget.Button", "$title，$summary，$tail", onRow)
+        }
+    }
     /** 带图标的信息行（forceIcon=true 时 MIUIX 风格也显示左侧图标；summary 非空照常显示小字）。 */
     fun infoWithIcon(symbol: String, title: String, summary: String = ""): View =
         line(symbol, title, summary, showSummary = summary.isNotEmpty(), forceIcon = true)
@@ -230,3 +253,4 @@ internal class SettingsRows(private val ctx: Context) {
         }
     }
 }
+

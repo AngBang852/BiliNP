@@ -161,6 +161,29 @@ internal object NoticePopupFeature {
         d?.setOnDismissListener { onClosed() }
     }
 
+    /**
+     * 手动打开更新弹窗（2026-12-21）：不走「本次版本已弹过」的去重，
+     * 供模块菜单「版本」行点击时展示更新内容 + 前往下载。
+     */
+    internal fun showUpdateNow(act: Activity, update: UpdateFeed.Update) {
+        val body = StringBuilder()
+        body.append("当前 ").append(BuildConfig.VERSION_NAME).append("（").append(BuildConfig.VERSION_CODE).append("）")
+        if (update.publishedAt.isNotEmpty()) body.append(" · ").append(update.publishedAt)
+        if (update.changes.isNotEmpty()) {
+            body.append("\n")
+            update.changes.take(MAX_CHANGES_IN_DIALOG).forEach { body.append("· ").append(it).append("\n") }
+            if (update.changes.size > MAX_CHANGES_IN_DIALOG) body.append("……")
+        }
+        com.bilipnp.app.ui.nativeui.NoticeDialog.show(
+            act,
+            "发现新版本 ${update.versionName}",
+            body.toString().trim(),
+            positive = "前往下载",
+            onPositive = { UpdateCenter.openDownload(act) },
+            negative = "知道了",
+        )
+    }
+
     private fun showUpdateDialog(act: Activity, update: UpdateFeed.Update) {
         if (promptedKey(act) == updateKey(update)) return
         setPromptedKey(act, updateKey(update))
