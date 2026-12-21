@@ -661,11 +661,14 @@ class ModuleCore(
                                     .onFailure { Logger.e("hook", "offline max concurrent install failed", it) }
                                 // ★ 2026-12-09：视频补帧（IJKPlayerExternalRender.drawFrame 后置帧混合）。
                                 //   常装钩、开关在拦截器里现查，所以这里不判 Prefs（装钩期它还没 init）。
-                                runCatching { com.bilipnp.app.feature.video.FxMemcFeature.install(xp, cl) }
-                                    .onFailure { Logger.e("hook", "fx memc install failed", it) }
+                                // ★ 2026-12-21：先装超分、后装补帧 —— 后装者在外层。补帧在外层时它自己
+                                //   swap 的中间帧来自「已经过超分的 prev/cur 快照」，中间帧和真帧画质一致；
+                                //   反过来（补帧在内层）时中间帧绕过超分，会交替出现清晰度差（闪）。
                                 // ★ 2026-12-09：视频超分（同一锚点 drawFrame 的后置重采样）。
                                 runCatching { com.bilipnp.app.feature.video.FxSrFeature.install(xp, cl) }
                                     .onFailure { Logger.e("hook", "fx sr install failed", it) }
+                                runCatching { com.bilipnp.app.feature.video.FxMemcFeature.install(xp, cl) }
+                                    .onFailure { Logger.e("hook", "fx memc install failed", it) }
                             }
                             if (HookRegistry.FEATURE_COMPAT in allowed) {
                                 runCatching { CompatFeature.installDecoder921(xp, cl) }

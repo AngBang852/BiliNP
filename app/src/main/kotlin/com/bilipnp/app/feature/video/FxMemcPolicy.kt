@@ -227,5 +227,27 @@ internal object FxMemcPolicy {
     /** 设置页状态行正文：把「装没装上 / 补了多少帧 / 为什么停」一次说清。 */
     fun statusText(): String = FxMemcFeature.statusLine()
 
+    // ---- 帧差闸门（2026-12-21）------------------------------------------------
+
+    /** 帧差分类：正常插帧 / 静态帧跳过 / 场景切换跳过。 */
+    enum class FrameDiff { NORMAL, STATIC, CUT }
+
+    /** 静态帧阈值（放大后的均值）：mean < 0.005（0.02/4）且 max < 0.06。 */
+    const val DIFF_STATIC_MEAN = 0.02f
+    const val DIFF_STATIC_MAX = 0.06f
+
+    /** 场景切换阈值（放大后的均值）：mean > 0.16（0.64/4）。 */
+    const val DIFF_CUT_MEAN = 0.64f
+
+    /**
+     * 输入为帧差 shader 的输出：`scaledMean` = 均值×4（R/255），`maxDiff` = 最大单点差（B/255）。
+     * 纯函数，JVM 单测直接喂参数。负值（未测到）一律按 NORMAL，不拦。
+     */
+    fun classifyFrameDiff(scaledMean: Float, maxDiff: Float): FrameDiff = when {
+        scaledMean >= DIFF_CUT_MEAN -> FrameDiff.CUT
+        scaledMean >= 0f && scaledMean < DIFF_STATIC_MEAN && maxDiff < DIFF_STATIC_MAX -> FrameDiff.STATIC
+        else -> FrameDiff.NORMAL
+    }
+
     internal const val LOG_TAG = TAG
 }

@@ -229,7 +229,7 @@ internal object FxMemcFeature {
                 return@runCatching
             }
             val size = surfaceSizeOf(self)
-            if (blender.blend(FxMemcPolicy.alpha(), size[0], size[1], FxMemcPolicy.useFlow())) {
+            if (blender.blend(FxMemcPolicy.alpha(), size[0], size[1], FxMemcPolicy.useFlow(), ptsUs)) {
                 blended = blender.insertedFrames
             }
         }.onFailure {

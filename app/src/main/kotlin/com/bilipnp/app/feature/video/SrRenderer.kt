@@ -50,6 +50,14 @@ internal class SrRenderer {
     private var midW = 0
     private var midH = 0
 
+    // ---- 源帧抓取（2026-12-21：超分挂点前移）--------------------------------
+    private var capProgram = 0
+    private var capAPos = -1
+    private var capAUv = -1
+    private var capUTex = -1
+    private var srcFbo = 0
+    private var captureBroken = false
+
     var broken = false
         private set
 
@@ -74,13 +82,83 @@ internal class SrRenderer {
         }
 
     /**
+     * ★ 2026-12-21：超分挂点前移 —— 在宿主 `drawFrame` 把解码帧双线性放大到窗口**之前**，
+     * 把 `drawFrame(int texture, long ptsUS)` 的入参（GL_TEXTURE_EXTERNAL_OES）按源分辨率
+     * （`mImageSize`）抓进 [texSrc]。之后 [draw] 用 `fromSource = true` 直接从源帧重采样到窗口，
+     * 而不是对宿主放大后的成品做补救。
+     *
+     * 只在源帧与输出宽高比一致时使用（见 [draw] 的 aspect 检查）；OES 扩展不可用 / 抓取出错
+     * 时 [captureBroken] = true，调用方退回原来的「窗口快照」路径。
+     */
+    fun captureOes(texId: Int, sw: Int, sh: Int): Boolean {
+        if (broken || captureBroken) return false
+        if (texId <= 0 || sw <= 0 || sh <= 0) return false
+        if (!ensureCaptureProgram()) return false
+        if (!ensureSrc(sw, sh)) return false
+        if (srcFbo == 0) {
+            val ids = IntArray(1)
+            GLES20.glGenFramebuffers(1, ids, 0)
+            srcFbo = ids[0]
+        }
+        runCatching { repeat(4) { if (GLES20.glGetError() == GLES20.GL_NO_ERROR) return@repeat } }
+        val savedFb = IntArray(1)
+        val savedVp = IntArray(4)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFb, 0)
+        GLES20.glGetIntegerv(GL_VIEWPORT, savedVp, 0)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, srcFbo)
+        GLES20.glFramebufferTexture2D(
+            GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, texSrc, 0,
+        )
+        if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, savedFb[0])
+            captureBroken = true
+            return false
+        }
+        GLES20.glViewport(0, 0, sw, sh)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glUseProgram(capProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(TEXTURE_EXTERNAL_OES, texId)
+        GLES20.glUniform1i(capUTex, 0)
+        quad.position(0)
+        GLES20.glVertexAttribPointer(capAPos, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glEnableVertexAttribArray(capAPos)
+        quad.position(2)
+        GLES20.glVertexAttribPointer(capAUv, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glEnableVertexAttribArray(capAUv)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(capAPos)
+        GLES20.glDisableVertexAttribArray(capAUv)
+        GLES20.glUseProgram(0)
+        GLES20.glBindTexture(TEXTURE_EXTERNAL_OES, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, savedFb[0])
+        GLES20.glViewport(savedVp[0], savedVp[1], savedVp[2], savedVp[3])
+        val err = GLES20.glGetError()
+        if (err != GLES20.GL_NO_ERROR) {
+            captureBroken = true
+            return false
+        }
+        return true
+    }
+
+    /**
      * 跑一帧超分。
      *
      * @param surfaceW/surfaceH 窗口 Surface 尺寸（上屏分辨率）
      * @param target 中间缓冲尺寸（null = 同尺寸重建）
+     * @param fromSource true = [texSrc] 里已经是 [captureOes] 抓到的源分辨率帧（不再从窗口快照）
      * @return true = 真的画了
      */
-    fun draw(surfaceWIn: Int, surfaceHIn: Int, target: IntArray?): Boolean {
+    fun draw(
+        surfaceWIn: Int,
+        surfaceHIn: Int,
+        target: IntArray?,
+        fromSource: Boolean = false,
+        destRect: android.graphics.Rect? = null,
+    ): Boolean {
         if (broken) { failReason = "broken"; return false }
         // ★ 真尺寸以 EGL 绘制缓冲为准：宿主 mSurfaceSize 报的是**窗口**尺寸
         //   （竖屏 1440x2910），而实际 GL 缓冲只有视频矩形那么大（1440x810）。
@@ -91,7 +169,40 @@ internal class SrRenderer {
         val surfaceH = if (eglSize[1] > 0) eglSize[1] else surfaceHIn
         if (surfaceW <= 0 || surfaceH <= 0) { failReason = "size"; return false }
         if (!ensureProgram()) { failReason = "program"; return false }
-        if (!ensureSrc(surfaceW, surfaceH)) { failReason = "src"; return false }
+        // 目标 viewport（GL 原点左下）：fromSource 时按宿主 mDisplayRect 只覆盖视频矩形
+        // （竖屏 EGL 缓冲是整窗 1440x2910，视频只占顶部 1440x810）；拿不到 rect 就按宽高比居中适配。
+        val dst = IntArray(4)
+        if (fromSource) {
+            if (texSrc == 0 || srcW <= 0 || srcH <= 0) { failReason = "nosrc"; return false }
+            if (destRect != null && destRect.width() > 0 && destRect.height() > 0) {
+                val l = destRect.left.coerceIn(0, surfaceW)
+                val r = destRect.right.coerceIn(l, surfaceW)
+                val t = destRect.top.coerceIn(0, surfaceH)
+                val b = destRect.bottom.coerceIn(t, surfaceH)
+                dst[0] = l
+                dst[1] = surfaceH - b
+                dst[2] = (r - l).coerceAtLeast(1)
+                dst[3] = (b - t).coerceAtLeast(1)
+            } else {
+                val sa = srcW.toFloat() / srcH.toFloat()
+                val da = surfaceW.toFloat() / surfaceH.toFloat()
+                var dw = surfaceW
+                var dh = surfaceH
+                if (sa > da) dh = (surfaceW / sa).toInt().coerceAtLeast(1) else dw = (surfaceH * sa).toInt().coerceAtLeast(1)
+                dst[0] = (surfaceW - dw) / 2
+                dst[1] = (surfaceH - dh) / 2
+                dst[2] = dw
+                dst[3] = dh
+            }
+        } else {
+            dst[0] = 0
+            dst[1] = 0
+            dst[2] = surfaceW
+            dst[3] = surfaceH
+            if (!ensureSrc(surfaceW, surfaceH)) { failReason = "src"; return false }
+        }
+        val srcTexW = if (fromSource) srcW else surfaceW
+        val srcTexH = if (fromSource) srcH else surfaceH
 
         // 排空宿主残留错误，避免误判
         runCatching { repeat(4) { if (GLES20.glGetError() == GLES20.GL_NO_ERROR) return@repeat } }
@@ -104,12 +215,14 @@ internal class SrRenderer {
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glDisable(GLES20.GL_BLEND)
 
-        // ① 快照（必须在绘制之前，否则会读到自己的输出）
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        GLES20.glViewport(0, 0, surfaceW, surfaceH)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texSrc)
-        GLES20.glCopyTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, 0, 0, surfaceW, surfaceH)
+        // ① 快照（必须在绘制之前，否则会读到自己的输出）；fromSource 时 texSrc 已是源帧
+        if (!fromSource) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glViewport(0, 0, surfaceW, surfaceH)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texSrc)
+            GLES20.glCopyTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, 0, 0, surfaceW, surfaceH)
+        }
 
         var ok = true
         if (target != null && target[0] > surfaceW && target[1] > surfaceH) {
@@ -117,25 +230,25 @@ internal class SrRenderer {
             if (ensureMid(target[0], target[1])) {
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, midFbo)
                 GLES20.glViewport(0, 0, midW, midH)
-                drawQuad(texSrc, surfaceW, surfaceH)
-                // ②b 降回窗口
+                drawQuad(texSrc, srcTexW, srcTexH)
+                // ②b 降回窗口（只覆盖视频矩形 dst）
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-                GLES20.glViewport(0, 0, surfaceW, surfaceH)
+                GLES20.glViewport(dst[0], dst[1], dst[2], dst[3])
                 drawQuad(midTex, midW, midH)
-                lastPath = "ssaa"
+                lastPath = if (fromSource) "src-ssaa" else "ssaa"
             } else {
                 // 中间缓冲建不起来 ⇒ 退回同尺寸重建，不整条功能下线
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-                GLES20.glViewport(0, 0, surfaceW, surfaceH)
-                drawQuad(texSrc, surfaceW, surfaceH)
-                lastPath = "native"
+                GLES20.glViewport(dst[0], dst[1], dst[2], dst[3])
+                drawQuad(texSrc, srcTexW, srcTexH)
+                lastPath = if (fromSource) "src-native" else "native"
             }
         } else {
             // ② 同尺寸重建 + 锐化
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-            GLES20.glViewport(0, 0, surfaceW, surfaceH)
-            drawQuad(texSrc, surfaceW, surfaceH)
-            lastPath = "native"
+            GLES20.glViewport(dst[0], dst[1], dst[2], dst[3])
+            drawQuad(texSrc, srcTexW, srcTexH)
+            lastPath = if (fromSource) "src-native" else "native"
         }
 
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
@@ -155,7 +268,9 @@ internal class SrRenderer {
     }
 
     fun diag(): String =
-        "srFail=" + failReason.ifEmpty { "none" } + " path=" + lastPath +
+        // ★ 2026-12-21：字段名不能写 "path=" —— Logger.ID_FIELD 会把 `path=...` 当标识字段整条脱敏，
+        //   diag 在 logcat 里只剩 <redacted len=.. sha=..>，看不到到底走的是 src-native 还是回退路径。
+        "srFail=" + failReason.ifEmpty { "none" } + " via=" + lastPath +
             " src=" + srcW + "x" + srcH +
             // ★ 不能写 "mid="：Logger 的 ID_FIELD 正则把 mid= 当作「用户 mid」整条脱敏，
             //   实测 diag 全变成 <redacted len=117 sha=...>，什么问题都看不出来。
@@ -163,13 +278,16 @@ internal class SrRenderer {
 
     fun release() {
         if (program != 0) { runCatching { GLES20.glDeleteProgram(program) }; program = 0 }
+        if (capProgram != 0) { runCatching { GLES20.glDeleteProgram(capProgram) }; capProgram = 0 }
         for (t in intArrayOf(texSrc, midTex)) {
             if (t != 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(t), 0) }
         }
         if (midFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(midFbo), 0) }
+        if (srcFbo != 0) runCatching { GLES20.glDeleteFramebuffers(1, intArrayOf(srcFbo), 0) }
         texSrc = 0
         midTex = 0
         midFbo = 0
+        srcFbo = 0
         srcW = 0
         srcH = 0
         midW = 0
@@ -226,6 +344,22 @@ internal class SrRenderer {
             broken = true
             false
         }
+    }
+
+    private fun ensureCaptureProgram(): Boolean {
+        if (capProgram != 0) return true
+        if (captureBroken) return false
+        return runCatching {
+            val p = link(VERTEX_SHADER, CAPTURE_FRAGMENT)
+            if (p == 0) { captureBroken = true; return@runCatching false }
+            capProgram = p
+            capAPos = GLES20.glGetAttribLocation(p, "aPos")
+            capAUv = GLES20.glGetAttribLocation(p, "aUv")
+            capUTex = GLES20.glGetUniformLocation(p, "uTex")
+            val ok = capAPos >= 0 && capAUv >= 0 && capUTex >= 0
+            if (!ok) captureBroken = true
+            ok
+        }.getOrElse { captureBroken = true; false }
     }
 
     private fun ensureSrc(w: Int, h: Int): Boolean {
@@ -341,6 +475,22 @@ internal class SrRenderer {
     private companion object {
         const val GL_VIEWPORT = 0x0BA2
 
+        /** GL_TEXTURE_EXTERNAL_OES（宿主 drawFrame 的入参纹理目标，见 IJKPlayerExternalRender.onSurfaceCreate）。 */
+        const val TEXTURE_EXTERNAL_OES = 0x8D65
+
+        /** 源帧抓取：把 OES 外部纹理按源分辨率读进 texSrc（GLES2 扩展，失败则退回窗口快照路径）。 */
+        const val CAPTURE_FRAGMENT = """
+#extension GL_OES_EGL_image_external : require
+precision highp float;
+varying vec2 vUv;
+uniform samplerExternalOES uTex;
+void main() {
+    // ★ 2026-12-21：OES 纹理首行在顶部（SurfaceTexture 约定），直接按 vUv 抓进 FBO 会上下颠倒
+    //   （真机实测：画面倒着）。抓取时翻转 Y，让 texSrc 与普通 GL 纹理朝向一致。
+    gl_FragColor = vec4(texture2D(uTex, vec2(vUv.x, 1.0 - vUv.y)).rgb, 1.0);
+}
+"""
+
         val QUAD = floatArrayOf(
             -1f, -1f, 0f, 0f,
             1f, -1f, 1f, 0f,
@@ -402,8 +552,9 @@ void main() {
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
     for (int i = 0; i < 12; i++) {
+        // ★ 2026-12-21：保留 Lanczos2 的负瓣（原来 `if (w < 0.0) w = 0.0` 把它砍成了纯正权重核，
+        //   等于放弃 Lanczos 的锐度，只剩模糊）。负瓣是 Lanczos 重建边缘的本质。
         float w = lanczos2(offs[i].x) * lanczos2(offs[i].y);
-        if (w < 0.0) w = 0.0;
         sum += texture2D(uTex, vUv + offs[i] * t).rgb * w;
         wsum += w;
     }
@@ -417,7 +568,13 @@ void main() {
     blur += texture2D(uTex, vUv + vec2(0.0,  t.y)).rgb;
     blur /= 8.0;
 
-    vec3 sharp = recon + (recon - blur) * uSharpen;
+    // ★ 2026-12-21：自适应 USM —— 细节幅度低于 coring 阈值（约 3/255）的当噪声不放大，
+    //   并对放大后的细节做 ±0.08 限幅，抑制 halo 与过冲（原实现固定 ×1.2 无阈值、无上限）。
+    vec3 detail = recon - blur;
+    vec3 ad = abs(detail);
+    vec3 gate = clamp((ad - 0.012) / max(ad, 1e-5), 0.0, 1.0);
+    vec3 boost = clamp(detail * gate * uSharpen, vec3(-0.08), vec3(0.08));
+    vec3 sharp = recon + boost;
     gl_FragColor = vec4(clamp(sharp, 0.0, 1.0), 1.0);
 }
 """

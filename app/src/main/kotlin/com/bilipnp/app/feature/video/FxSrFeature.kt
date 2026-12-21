@@ -11,14 +11,17 @@ import java.util.WeakHashMap
 /**
  * 视频超分的运行期半边（site240 / site241）。
  *
- * ## 钩点
+ * ## 钩点（2026-12-21 挂点前移）
  *
- * 与补帧同一个锚点：`IJKPlayerExternalRender.drawFrame(I,J)Z`，都在
- * `chain.proceed()` **之后**读窗口帧缓冲 —— 此刻宿主已经把 1080p 的解码帧
- * 双线性放大到了屏幕尺寸，画质已经定了；我们做的是「重新采样 + 锐化」的补救。
+ * `IJKPlayerExternalRender.drawFrame(I,J)Z`：宿主在方法里只把 OES 纹理登记到
+ * `mInputOESFramebuffer` 再 `newFrameReady` 驱动滤镜链（IJKPlayerExternalRender.java:286-307），
+ * 真正的放大发生在随后的滤镜链/终端渲染里。所以现在：
+ *   1. `chain.proceed()` **之前**：把入参 OES 纹理按源分辨率（`mImageSize`）抓进 SrRenderer；
+ *   2. `chain.proceed()`：宿主照常画它自己的（双线性放大后的）画面；
+ *   3. 用抓到的**源分辨率帧**做 Lanczos2 + 自适应锐化重采样到窗口（覆盖宿主成品）。
+ * 源帧与输出宽高比不一致（旋转/裁剪/竖屏）或 OES 抓取失败时，自动退回旧的「窗口快照」路径。
  *
- * 两个功能可以同时开：补帧负责多出一帧，超分负责把每一帧重新采样。
- * 谁后装谁在外层，跑的是同一块窗口缓冲，互不破坏（都会先快照再重画）。
+ * 两个功能可以同时开：补帧在外层（后装），它快照到的窗口帧就是超分后的帧。
  *
  * ## 失败面
  *
@@ -124,12 +127,37 @@ internal object FxSrFeature {
     }
 
     private fun onDrawFrame(chain: IHookBridge.Chain): Any? {
+        val self = chain.thisObject
+        // ★ 2026-12-21：超分挂点前移 —— 宿主 drawFrame 只是把 OES 纹理登记到 mInputOESFramebuffer
+        //   再 newFrameReady 驱动滤镜链（IJKPlayerExternalRender.java:286-307）。在 proceed 之前
+        //   把源分辨率 OES 纹理抓进 SrRenderer，proceed 之后再从源帧重采样到窗口，
+        //   不再对宿主已双线性放大的成品做补救。
+        var captured = false
+        val renderer: SrRenderer? = if (self != null && SrPolicy.enabled() && !isHdrChain(self)) {
+            runCatching {
+                val texId = (chain.getArg(0) as? Int) ?: 0
+                val img = imageSizeOf(self)
+                if (texId > 0 && img[0] > 0 && img[1] > 0) {
+                    val r = rendererOf(self)
+                    captured = r.captureOes(texId, img[0], img[1])
+                    r
+                } else {
+                    null
+                }
+            }.onFailure {
+                Logger.w(SrPolicy.LOG_TAG, "sr capture failed: ${it.javaClass.simpleName}")
+                null
+            }.getOrNull()
+        } else {
+            null
+        }
         val result = chain.proceed()
         if (firstCall.compareAndSet(false, true)) {
             Logger.i(
                 SrPolicy.LOG_TAG,
                 "drawFrame reached (first time this process); switch=" + Prefs.bool(Prefs.K_ROAM_SR_ON) +
-                    " roamGate=" + RoamFeature.enabled() + " target=" + SrPolicy.target(),
+                    " roamGate=" + RoamFeature.enabled() + " target=" + SrPolicy.target() +
+                    " srcCapture=" + captured,
             )
         }
         if (!SrPolicy.enabled()) {
@@ -142,7 +170,7 @@ internal object FxSrFeature {
             }
             return result
         }
-        val self = chain.thisObject ?: return result
+        if (self == null) return result
         runCatching {
             val size = surfaceSizeOf(self)
             val gate = SrPolicy.gate(true, isHdrChain(self), size[0], size[1])
@@ -150,12 +178,18 @@ internal object FxSrFeature {
                 logOnce(gate)
                 return@runCatching
             }
-            val renderer = rendererOf(self)
+            val r = renderer ?: rendererOf(self)
             val target = SrPolicy.resolveTarget(SrPolicy.target(), size[0], size[1])
-            if (renderer.draw(size[0], size[1], target)) {
-                frames = renderer.frames
-            }
-            diagTick(size, target, renderer)
+            // 源帧直出（aspect 不一致 / OES 抓取失败 / 无源帧时自动退回窗口快照路径）
+            val rect = runCatching {
+                CompatReflect.getField(self, "mDisplayRect") as? android.graphics.Rect
+            }.getOrNull()
+            // 源帧直出（OES 抓取失败/无源帧时自动退回窗口快照路径）；目标区域用宿主的 mDisplayRect
+            var ok = false
+            if (captured) ok = r.draw(size[0], size[1], target, fromSource = true, destRect = rect)
+            if (!ok) ok = r.draw(size[0], size[1], target)
+            if (ok) frames = r.frames
+            diagTick(size, target, r, rect)
         }.onFailure {
             Logger.w(SrPolicy.LOG_TAG, "sr failed: ${it.javaClass.simpleName}: ${it.message}")
         }
@@ -177,6 +211,14 @@ internal object FxSrFeature {
         return intArrayOf(0, 0)
     }
 
+    /** 解码帧（源）分辨率：`mImageSize`（宿主 onImageSizeChange 写入）。 */
+    private fun imageSizeOf(self: Any): IntArray {
+        val sz = CompatReflect.getField(self, "mImageSize") ?: return intArrayOf(0, 0)
+        val w = (CompatReflect.callMethod(sz, "getWidth") as? Int) ?: 0
+        val h = (CompatReflect.callMethod(sz, "getHeight") as? Int) ?: 0
+        return if (w > 0 && h > 0) intArrayOf(w, h) else intArrayOf(0, 0)
+    }
+
     private fun isHdrChain(self: Any): Boolean {
         if (CompatReflect.getField(self, "mDolbyModel") == true) return true
         val retrieval = CompatReflect.getField(self, SrPolicy.FIELD_OES_RETRIEVAL) ?: return false
@@ -186,14 +228,15 @@ internal object FxSrFeature {
         return false
     }
 
-    private fun diagTick(size: IntArray, target: IntArray?, renderer: SrRenderer) {
+    private fun diagTick(size: IntArray, target: IntArray?, renderer: SrRenderer, rect: android.graphics.Rect?) {
         diagCounter++
         if (diagCounter % 120 != 1) return
         Logger.i(
             SrPolicy.LOG_TAG,
             "diag #" + diagCounter + " surface=" + size[0] + "x" + size[1] +
                 " target=" + (target?.let { it[0].toString() + "x" + it[1] } ?: "native") +
-                " frames=" + frames + " " + renderer.diag() +
+                " frames=" + frames + " rect=" + (rect?.let { it.left.toString() + "," + it.top + "," + it.right + "," + it.bottom } ?: "none") +
+                " " + renderer.diag() +
                 " glNote=" + glNote.ifEmpty { "none" },
         )
     }
