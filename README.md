@@ -1,6 +1,32 @@
+<div align="center">
+
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="哔哩NP 模块图标" width="132" height="132">
+
 # 哔哩NP
 
-哔哩哔哩 Android 客户端的增强模块，提供 **LSPosed / Zygisk / 免 root 打包** 三种注入方式。
+**哔哩哔哩 Android 客户端增强模块**
+
+![Android](https://img.shields.io/badge/Android-8.1%2B-3DDC84?logo=android&logoColor=white&style=flat-square)
+![libxposed](https://img.shields.io/badge/libxposed-Modern%20API%20102-8E44AD?style=flat-square)
+![Host](https://img.shields.io/badge/%E5%AE%BF%E4%B8%BB-Bilibili%209.24.0%20%7C%209.21.0-FB7299?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-2C3E50?style=flat-square)
+
+支持 **LSPosed / Zygisk / 免 root 打包** 三种注入方式
+
+</div>
+
+---
+
+## 特性一览
+
+| 分类 | 能力 |
+| --- | --- |
+| 视频播放 | 视频超分（从解码源帧重采样）、视频补帧（光流 / 帧混合） |
+| 界面净化 | 去广告、首页过滤、我的页净化、底栏红点与直播头像清理、液态底栏 |
+| 播放增强 | 空降助手（跳过赞助片段）、启动图替换、长按自由复制、缓存视频导出（原样导出 / 合成 MP4） |
+| 音乐播放器 | 全屏音乐播放器：多源歌词、收藏夹歌单、封面缓存 |
+| 模块 App | 原生设置页、状态总览、备份恢复、在线更新（安装包 SHA-256 校验） |
+| 注入方式 | 同一套业务代码支持 LSPosed、Zygisk 与免 root 重打包（含共存版） |
 
 ## 状态
 
@@ -30,8 +56,9 @@
 | Zygisk | 将 `out/bilipnp-zygisk.apk` 改后缀为 `.zip`，用 KernelSU 刷入 → 重启 | 是 |
 | 免 root 打包 | 模块 App「功能」页 → 选择受支持的官方 APK → 开始打包 → 安装补丁版 | 否 |
 
-> 同一台设备**不要同时启用多种注入方式**。使用 LSPosed 时先移除模块作用域再刷 Zygisk 包；
-> 安装打包版前需卸载官方客户端（签名不同）。
+> **注意**
+> - 同一台设备**不要同时启用多种注入方式**。使用 LSPosed 时先移除模块作用域再刷 Zygisk 包。
+> - 安装打包版前需卸载官方客户端（签名不同）。
 
 ### 免 root 打包流程
 
@@ -41,9 +68,14 @@
 
 免 root 打包模式复用同一套 `IHookBridge` / `ArtHookBridge`，业务代码保持一致。
 
+## 模块入口
+
+- **宿主内**：哔哩哔哩「我的」页与设置页中的「哔哩NP」入口。
+- **模块 App**：主页（状态与设备信息）、功能（注入设置与版本支持）、设置（外观与备份恢复）。
+
 ## 构建
 
-环境要求：JDK 17+、Android SDK（compileSdk 36）。
+**环境要求**：JDK 17+、Android SDK（compileSdk 36）。
 
 ```powershell
 Copy-Item local.properties.example local.properties
@@ -52,13 +84,13 @@ Copy-Item local.properties.example local.properties
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`
 
-运行 JVM 单元测试：
+**运行 JVM 单元测试：**
 
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest
 ```
 
-Zygisk 模块包（含双格式产物）：
+**Zygisk 模块包（含双格式产物）：**
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
@@ -69,10 +101,9 @@ powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
 | `out/bilipnp-zygisk.apk` | 改后缀为 `.zip`，用 KernelSU 刷入后重启 |
 | `out/bilipnp-zygisk.zip` | 已打包好的刷写包，也可用 KernelSU 直接刷入 |
 
-构建脚本保持纯 ASCII（PowerShell 5.1 按 ANSI 读取无 BOM 的 `.ps1`）。
-
-- `-SkipApk` 仅用于纯 native 改动（loader 与 `module.apk` 需同批构建）。
-- `-SkipNative` 复用已有 `.so`，仅 Kotlin 改动时使用。
+- `-SkipApk`：仅用于纯 native 改动（loader 与 `module.apk` 需同批构建）。
+- `-SkipNative`：复用已有 `.so`，仅 Kotlin 改动时使用。
+- 构建脚本保持纯 ASCII（PowerShell 5.1 按 ANSI 读取无 BOM 的 `.ps1`）。
 
 ## 目录结构
 
@@ -88,11 +119,6 @@ anchors/             宿主版本锚点数据
 data/                本地装扮/收藏集数据与索引
 patches/             原生 Hook 补丁源码
 ```
-
-## 模块入口
-
-- 宿主内：哔哩哔哩「我的」页与设置页中的「哔哩NP」入口。
-- 模块 App：主页（状态与设备信息）、功能（注入设置与版本支持）、设置（外观与备份恢复）。
 
 ## 许可
 
