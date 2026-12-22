@@ -1,8 +1,8 @@
 package com.bilipnp.app.feature.music
 
+import com.bilipnp.app.core.util.Logger
 import android.content.Context
 import android.util.Base64
-import android.util.Log
 import com.bilipnp.app.core.config.Prefs
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -47,7 +47,7 @@ internal object LyricRepo {
                 MusicStore.saveLyric(app, track.bvid, doc)
                 return doc
             }
-            Log.w(TAG, "chosen lyric failed key=${chosen.source}")
+            Logger.d("music", "chosen lyric failed key=${chosen.source}")
             return null
         }
 
@@ -87,7 +87,7 @@ internal object LyricRepo {
                 return doc
             }
         }
-        Log.i(TAG, "lyric none for bvid=${track.bvid} candidates=${cands.size}")
+        Logger.d("music", "lyric none for bvid=${track.bvid} candidates=${cands.size}")
         return null
     }
 
@@ -267,7 +267,7 @@ internal object LyricRepo {
         val offset = deltas[deltas.size / 2]
         // 偏移过大（>30s）说明匹配到了错的句子，宁可不改
         if (kotlin.math.abs(offset) > 30_000L) return null
-        Log.i(TAG, "align by subtitle: samples=${deltas.size} offset=${offset}ms")
+        Logger.d("music", "align by subtitle: samples=${deltas.size} offset=${offset}ms")
         return offset
     }
 
@@ -338,9 +338,9 @@ internal object LyricRepo {
         if (!body.contains("<tt", ignoreCase = true)) return@runCatching null
         val doc = LyricParser.parseTtml(body, "AMLL TTML")
         if (doc.lines.isEmpty()) return@runCatching null
-        Log.i(TAG, "amll hit id=$id lines=${doc.lines.size} trans=${doc.translations.size}")
+        Logger.d("music", "amll hit id=$id lines=${doc.lines.size} trans=${doc.translations.size}")
         doc.copy(songTitle = songTitle, songArtist = songArtist, key = key)
-    }.onFailure { Log.w(TAG, "amll failed ${it.javaClass.simpleName}") }.getOrNull()
+    }.onFailure { Logger.d("music", "amll failed ${it.javaClass.simpleName}") }.getOrNull()
 
     /** 探测某个平台 id 在 AMLL 库里有没有 TTML。 */
     private fun amllAvailable(platform: String, songId: String): Boolean = runCatching {
@@ -530,22 +530,22 @@ internal object LyricRepo {
             "https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$access&fmt=krc&charset=utf8",
             mapOf("Referer" to "https://www.kugou.com/"),
         ) ?: run {
-            Log.w(TAG, "kugou download no text")
+            Logger.d("music", "kugou download no text")
             return@runCatching null
         }
         val root = JSONObject(txt)
         val b64 = root.optString("content")
-        Log.i(TAG, "kugou download status=${root.optInt("status")} contentLen=${b64.length} fmt=${root.optString("fmt")}")
+        Logger.d("music", "kugou download status=${root.optInt("status")} contentLen=${b64.length} fmt=${root.optString("fmt")}")
         if (b64.isBlank()) return@runCatching null
         val plain = decodeKrc(b64) ?: run {
-            Log.w(TAG, "kugou decode failed")
+            Logger.d("music", "kugou decode failed")
             return@runCatching null
         }
-        Log.i(TAG, "kugou decoded len=${plain.length} head=${plain.take(8).replace("\n", " ")}")
+        Logger.d("music", "kugou decoded len=${plain.length} head=${plain.take(8).replace("\n", " ")}")
         val doc = LyricParser.parseKrc(plain, "酷狗")
         if (doc.lines.isEmpty()) return@runCatching null
         doc.copy(songTitle = songTitle, songArtist = songArtist, key = key)
-    }.onFailure { Log.w(TAG, "kugou failed ${it.javaClass.simpleName}") }.getOrNull()
+    }.onFailure { Logger.d("music", "kugou failed ${it.javaClass.simpleName}") }.getOrNull()
 
     /** 酷狗 KRC：base64 → 跳过 "krc1" 魔数后逐字节 XOR(KRC_KEY) → zlib inflate。 */
     internal fun decodeKrc(base64: String): String? = runCatching {

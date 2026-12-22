@@ -1,5 +1,6 @@
 package com.bilipnp.app.feature.music
 
+import com.bilipnp.app.core.util.Logger
 import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -25,7 +26,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -116,7 +116,7 @@ internal object MusicPlayback {
         initialized = true
         app = appCtx
         main.post {
-            runCatching { setupMain(appCtx) }.onFailure { Log.w(TAG, "init failed ${it.javaClass.simpleName}") }
+            runCatching { setupMain(appCtx) }.onFailure { Logger.d("music", "init failed ${it.javaClass.simpleName}") }
         }
     }
 
@@ -137,7 +137,7 @@ internal object MusicPlayback {
                 st?.mode?.let { name -> PlayMode.values().firstOrNull { it.name == name }?.let { mode = it } }
             }
         }
-        Log.i(TAG, "playback init queue=${queue.size} index=$index mode=${mode.name}")
+        Logger.d("music", "playback init queue=${queue.size} index=$index mode=${mode.name}")
         listeners.forEach { runCatching { it.onQueueChanged() } }
         listeners.forEach { runCatching { it.onTrackChanged() } }
         listeners.forEach { runCatching { it.onStateChanged() } }
@@ -163,7 +163,7 @@ internal object MusicPlayback {
             if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(rcv, filter, Context.RECEIVER_NOT_EXPORTED)
             else ctx.registerReceiver(rcv, filter)
             receiver = rcv
-        }.onFailure { Log.w(TAG, "registerReceiver failed ${it.javaClass.simpleName}") }
+        }.onFailure { Logger.d("music", "registerReceiver failed ${it.javaClass.simpleName}") }
     }
 
     fun addListener(l: Listener) {
@@ -414,18 +414,18 @@ internal object MusicPlayback {
             }
         }
         val pu = BiliMusicApi.playUrl(t.bvid, t.cid) ?: run {
-            Log.w(TAG, "playurl failed bvid=${t.bvid} cid=${t.cid}")
+            Logger.d("music", "playurl failed bvid=${t.bvid} cid=${t.cid}")
             return null
         }
         val stream = pickStream(pu.streams) ?: run {
-            Log.w(TAG, "playurl no stream bvid=${t.bvid} n=${pu.streams.size}")
+            Logger.d("music", "playurl no stream bvid=${t.bvid} n=${pu.streams.size}")
             return null
         }
         val q = stream.url.substringAfter('?', "").split('&').associate {
             it.substringBefore('=') to it.substringAfter('=', "")
         }
         val dl = q["deadline"]?.toLongOrNull() ?: 0L
-        Log.i(TAG, "resolved bvid=${t.bvid} cid=${t.cid} streams=${pu.streams.size} id=${stream.id} bw=${stream.bandwidth} scheme=${stream.url.substringBefore("://")} platform=${q["platform"]} os=${q["os"]} uipk=${q["uipk"]} mid=${q["mid"]} deadline=${dl} now=${System.currentTimeMillis() / 1000L}")
+        Logger.d("music", "resolved bvid=${t.bvid} cid=${t.cid} streams=${pu.streams.size} id=${stream.id} bw=${stream.bandwidth} scheme=${stream.url.substringBefore("://")} platform=${q["platform"]} os=${q["os"]} uipk=${q["uipk"]} mid=${q["mid"]} deadline=${dl} now=${System.currentTimeMillis() / 1000L}")
         return Resolved(t, stream.url, if (pu.durationMs > 0L) pu.durationMs else t.durationMs, stream.backups)
     }
 
@@ -594,13 +594,13 @@ internal object MusicPlayback {
             val httpCode = invalid?.responseCode
             val host = runCatching { java.net.URI(currentUrl).host }.getOrNull()
             val body = invalid?.responseBody?.let { runCatching { String(it, Charsets.UTF_8).take(120) }.getOrNull() }
-            Log.w(TAG, "player error code=${error.errorCodeName} http=$httpCode host=$host cause=${cause?.javaClass?.simpleName} body=${body?.replace('\n', ' ')}")
+            Logger.d("music", "player error code=${error.errorCodeName} http=$httpCode host=$host cause=${cause?.javaClass?.simpleName} body=${body?.replace('\n', ' ')}")
             // ① 同一档位的备用 CDN（backupUrl）逐个尝试
             if (candidateIdx + 1 < candidates.size) {
                 val nextIdx = candidateIdx + 1
                 val r = lastResolved
                 if (r != null) {
-                    Log.i(TAG, "try backup host=${hostOf(candidates[nextIdx])} idx=$nextIdx/${candidates.size}")
+                    Logger.d("music", "try backup host=${hostOf(candidates[nextIdx])} idx=$nextIdx/${candidates.size}")
                     startStream(r, nextIdx)
                     return
                 }
@@ -767,7 +767,7 @@ internal object MusicPlayback {
                 Notification.MediaStyle().setMediaSession(s.sessionToken).setShowActionsInCompactView(0, 1, 2),
             )
             nm.notify(NOTIF_ID, builder.build())
-        }.onFailure { Log.w(TAG, "notify failed ${it.javaClass.simpleName}") }
+        }.onFailure { Logger.d("music", "notify failed ${it.javaClass.simpleName}") }
     }
 
     private fun contentIntent(ctx: Context): PendingIntent? {
@@ -843,9 +843,9 @@ internal object MusicPlayback {
         if (ok) {
             serviceStarted = true
             main.postDelayed({ updateNotification() }, 600L)
-            Log.i(TAG, "host foreground service requested")
+            Logger.d("music", "host foreground service requested")
         } else {
-            Log.w(TAG, "host foreground service unavailable")
+            Logger.d("music", "host foreground service unavailable")
         }
     }
 

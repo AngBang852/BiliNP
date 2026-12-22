@@ -88,7 +88,7 @@ internal object VideoSpaceControls921 {
             val original = chain.proceed()
             val hit = hideBanner() && VideoSpaceControlsPolicy.isVideoReservation(business, title)
             if (hit) {
-                android.util.Log.e("BiliNP-DIAG", "reservation suppress business=$business title=$title")
+                Logger.d("ui", "reservation suppress business=$business title=$title")
             }
             if (hit) emptyComposable(cl) ?: original else original
         }

@@ -1,6 +1,6 @@
 package com.bilipnp.app.feature.music
 
-import android.util.Log
+import com.bilipnp.app.core.util.Logger
 import android.webkit.CookieManager
 import com.bilipnp.app.core.util.HttpText
 import org.json.JSONObject
@@ -116,7 +116,7 @@ internal object BiliMusicApi {
     fun nav(): NavInfo? {
         val txt = getText("$API/x/web-interface/nav") ?: return null
         val n = BiliJson.parseNav(txt)
-        Log.i(TAG, "nav login=${n?.isLogin} mid=${n?.mid} len=${txt.length} cookieLen=${headers()["Cookie"]?.length ?: 0}")
+        Logger.d("music", "nav login=${n?.isLogin} mid=${n?.mid} len=${txt.length} cookieLen=${headers()["Cookie"]?.length ?: 0}")
         return n
     }
 
@@ -186,7 +186,7 @@ internal object BiliMusicApi {
                 out.addAll(BiliJson.parseSubtitleUrls(it))
             }
         }
-        if (out.isEmpty()) Log.i(TAG, "subtitle none bvid=$bvid cid=$cid")
+        if (out.isEmpty()) Logger.d("music", "subtitle none bvid=$bvid cid=$cid")
         return out.toList()
     }
 
@@ -225,7 +225,7 @@ internal object BiliMusicApi {
         val root = runCatching { JSONObject(txt) }.getOrNull() ?: return false to "返回解析失败"
         val code = root.optInt("code", -1)
         val msg = root.optString("message").ifBlank { root.optString("msg") }
-        Log.i(TAG, "favDeal aid=$aid add=$addIds del=$delIds code=$code msg=$msg csrfLen=${csrf.length}")
+        Logger.d("music", "favDeal aid=$aid add=$addIds del=$delIds code=$code msg=$msg csrfLen=${csrf.length}")
         return (code == 0) to if (code == 0) "成功" else "code=$code ${msg.take(40)}"
     }
 
@@ -243,7 +243,7 @@ internal object BiliMusicApi {
         aids.firstOrNull()?.let { aid ->
             val (ok, msg) = favDeal(aid, listOf(folderId), emptyList())
             if (ok) return true to "已加入"
-            Log.i(TAG, "favAdd deal failed($msg), fallback batch/add")
+            Logger.d("music", "favAdd deal failed($msg), fallback batch/add")
         }
         val csrf = csrf()
         if (csrf.isBlank()) return false to "缺少 bili_jct，请在宿主重新登录"
@@ -261,7 +261,7 @@ internal object BiliMusicApi {
         val root = runCatching { JSONObject(txt) }.getOrNull() ?: return false to "返回解析失败"
         val code = root.optInt("code", -1)
         val msg = root.optString("message").ifBlank { root.optString("msg") }
-        Log.i(TAG, "favAdd folder=$folderId n=${aids.size} code=$code msg=$msg csrfLen=${csrf.length}")
+        Logger.d("music", "favAdd folder=$folderId n=${aids.size} code=$code msg=$msg csrfLen=${csrf.length}")
         return (code == 0) to if (code == 0) "已加入" else "失败 code=$code ${msg.take(40)}"
     }
 
@@ -273,7 +273,7 @@ internal object BiliMusicApi {
         aids.firstOrNull()?.let { aid ->
             val (ok, msg) = favDeal(aid, emptyList(), listOf(folderId))
             if (ok) return true to "已移除"
-            Log.i(TAG, "favDel deal failed($msg), fallback batch/del")
+            Logger.d("music", "favDel deal failed($msg), fallback batch/del")
         }
         val csrf = csrf()
         if (csrf.isBlank()) return false to "缺少 bili_jct（未登录？）"
@@ -292,7 +292,7 @@ internal object BiliMusicApi {
         val root = runCatching { JSONObject(txt) }.getOrNull() ?: return false to "返回解析失败"
         val code = root.optInt("code", -1)
         val msg = root.optString("message").ifBlank { root.optString("msg") }
-        Log.i(TAG, "favDel folder=$folderId n=${aids.size} code=$code msg=$msg")
+        Logger.d("music", "favDel folder=$folderId n=${aids.size} code=$code msg=$msg")
         return (code == 0) to if (code == 0) "已移除" else "失败 code=$code ${msg.take(40)}"
     }
 
@@ -322,7 +322,7 @@ internal object BiliMusicApi {
         } finally {
             conn.disconnect()
         }
-    }.onFailure { Log.w(TAG, "fetchBytes failed ${it.javaClass.simpleName}") }.getOrNull()
+    }.onFailure { Logger.d("music", "fetchBytes failed ${it.javaClass.simpleName}") }.getOrNull()
 }
 
 /** JSON 解析（纯逻辑，JVM 单测守护）。 */

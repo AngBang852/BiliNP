@@ -1119,9 +1119,7 @@ internal object PendantFeature {
                 .intercept { chain ->
                     val n = commentProbe.incrementAndGet()
                     if (n <= 20) {
-                        android.util.Log.e(
-                            "BiliNP-DIAG",
-                            "commentWidget t0 #" + n + " param=" +
+                        Logger.d("ui", "commentWidget t0 #" + n + " param=" +
                                 (chain.getArg(0)?.javaClass?.name ?: "null"),
                         )
                     }
@@ -1129,9 +1127,7 @@ internal object PendantFeature {
                     if (enabled()) {
                         runCatching { patchCommentModel(chain.getArg(0)) }
                             .onFailure {
-                                android.util.Log.e(
-                                    "BiliNP-DIAG",
-                                    "commentWidget patch fail " + it.javaClass.simpleName,
+                                Logger.d("ui", "commentWidget patch fail " + it.javaClass.simpleName,
                                 )
                             }
                     }
@@ -1182,11 +1178,11 @@ internal object PendantFeature {
             depth++
         }
         if (gdb == null) {
-            android.util.Log.e("BiliNP-DIAG", "commentWidget no gdb found")
+            Logger.d("ui", "commentWidget no gdb found")
             return
         }
         val changed = replacePendantLayerUrl(gdb)
-        android.util.Log.e("BiliNP-DIAG", "commentWidget gdb pendant replaced=" + changed)
+        Logger.d("ui", "commentWidget gdb pendant replaced=" + changed)
     }
 
     /**
@@ -1423,9 +1419,7 @@ internal object PendantFeature {
                     val n = drawHookProbe.incrementAndGet()
                     if (n <= 40) {
                         // ★ 2026-12-07：`Logger` 会去重/脱敏，诊断走原生 Log。
-                        android.util.Log.e(
-                            "BiliNP-DIAG",
-                            "onDraw #" + n + " mine=" + mine +
+                        Logger.d("ui", "onDraw #" + n + " mine=" + mine +
                                 " cls=" + (view?.javaClass?.name ?: "null") +
                                 " size=" + (view?.width ?: -1) + "x" + (view?.height ?: -1),
                         )

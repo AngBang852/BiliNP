@@ -504,9 +504,7 @@ internal object SponsorFeedIngest {
                                         HomeFeedLabels.rememberTitle(title, bvid)
                                         // 2026-12-13 诊断：关注页到底解析出多少条（`hit=0` 时用它定位）。
                                         if (followingParsed++ < 20) {
-                                            android.util.Log.i(
-                                                "BiliNP-Diag",
-                                                "following hit bvid=" + bvid +
+                                            Logger.d("ui", "following hit bvid=" + bvid +
                                                     " title=" + title.take(12),
                                             )
                                         }
@@ -550,7 +548,7 @@ internal object SponsorFeedIngest {
                         (p.contains("feed", true) || p.contains("follow", true))
                     ) {
                         followingProbe++
-                        android.util.Log.i("BiliNP-Diag", "feed path=$p")
+                        Logger.d("ui", "feed path=$p")
                     }
                     p != null && (p.contains("/x/v2/feed") || p.contains("/x/feed/index"))
                 },

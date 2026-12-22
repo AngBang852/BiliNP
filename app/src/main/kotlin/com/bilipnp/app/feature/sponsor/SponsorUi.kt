@@ -311,9 +311,7 @@ internal object SponsorUi {
         val snap = if (markersEnabled?.invoke() == true) snapshotProvider?.invoke() else null
         val segments = snap?.segments.orEmpty()
         if (markerDiag.compareAndSet(false, true)) {
-            android.util.Log.e(
-                "BiliNP-DIAG",
-                "markers: hosts=" + lastSeekHosts.size + " segs=" + segments.size +
+            Logger.d("ui", "markers: hosts=" + lastSeekHosts.size + " segs=" + segments.size +
                     " dur=" + (snap?.durationMs ?: -1L) + " enabled=" + (snap != null),
             )
         }
@@ -1218,9 +1216,7 @@ internal object SponsorUi {
         group.post {
             val r = android.graphics.Rect()
             val vis = group.getGlobalVisibleRect(r)
-            android.util.Log.e(
-                "BiliNP-DIAG",
-                "submitGroup wh=" + group.width + "x" + group.height +
+            Logger.d("ui", "submitGroup wh=" + group.width + "x" + group.height +
                     " vis=" + group.visibility + " visible=" + vis + " rect=" + r +
                     " parent=" + (group.parent as? android.view.View)?.javaClass?.simpleName +
                     " parentWh=" + (group.parent as? android.view.View)?.width + "x" +
@@ -1250,9 +1246,7 @@ internal object SponsorUi {
                 .getOrDefault("")
             if (name.isNotEmpty()) {
                 n++
-                android.util.Log.e(
-                    "BiliNP-DIAG",
-                    "id " + name + " cls=" + v.javaClass.simpleName + " vis=" + v.visibility +
+                Logger.d("ui", "id " + name + " cls=" + v.javaClass.simpleName + " vis=" + v.visibility +
                         " wh=" + v.width + "x" + v.height + " shown=" + v.isShown + " depth=" + d,
                 )
             }
@@ -1272,9 +1266,7 @@ internal object SponsorUi {
                 if (name.contains("seek") || name.contains("progress") || name.contains("control") ||
                     name.contains("widget_group") || name.contains("expand") || name.contains("player")
                 ) {
-                    android.util.Log.e(
-                        "BiliNP-DIAG",
-                        "view " + name + " cls=" + v.javaClass.simpleName + " vis=" + v.visibility +
+                    Logger.d("ui", "view " + name + " cls=" + v.javaClass.simpleName + " vis=" + v.visibility +
                             " wh=" + v.width + "x" + v.height + " shown=" + v.isShown +
                             " alpha=" + v.alpha + " parent=" + (v.parent as? View)?.javaClass?.simpleName,
                     )

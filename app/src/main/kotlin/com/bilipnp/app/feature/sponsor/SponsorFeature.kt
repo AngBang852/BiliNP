@@ -242,9 +242,7 @@ object SponsorFeature {
             val (bvid, cid) = ticket.video
             val segments = runCatching { SponsorClient.fetchSegments(bvid, cid, ticket.durationMs) }
                 .getOrDefault(emptyList())
-            android.util.Log.e(
-                "BiliNP-DIAG",
-                "fetch segments bvid=" + bvid + " n=" + segments.size + " dur=" + ticket.durationMs +
+            Logger.d("ui", "fetch segments bvid=" + bvid + " n=" + segments.size + " dur=" + ticket.durationMs +
                     " fail=" + (SponsorClient.lastFailure ?: "none"),
             )
             val failure = SponsorClient.lastFailure

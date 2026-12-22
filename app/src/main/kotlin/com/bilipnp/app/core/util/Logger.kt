@@ -54,6 +54,9 @@ object Logger {
         "fx sr",
         // 2026-12-17 版本更新检测：只记「源域名 / 阶段 / 版本号比较」，不含下载链接与用户数据。
         "update",
+        // 2026-12-22 音乐播放器：原 android.util.Log.i("BiliNP-Music", …) 直打 logcat，
+        // 改走 Logger.d("music", …)（仅调试模式输出；含 bvid/mid 的行仍被下面 ID_FIELD 整条脱敏）。
+        "music",
     )
 
     /** ≥15 位连续数字：疑似 UID / cid / 手机号 / 时间戳串，禁止明文。 */

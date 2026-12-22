@@ -202,9 +202,7 @@ internal object SponsorThumbScan {
             // 2026-12-13 诊断：这是首页**真正**的贴标入口（`scanThumbnails`/`annotateThumb` 那条路
             // 首页走不到）。打印「解析出的 bvid + 缓存里的分类」，区分「没解析出 bvid」与「没拉到分类」。
             if (thumbDiag++ < 12) {
-                android.util.Log.i(
-                    "BiliNP-Diag",
-                    "label pos=" + i + " bvid=" + bvid +
+                Logger.d("ui", "label pos=" + i + " bvid=" + bvid +
                         " cat=" + (VideoLabelCache.cachedOnly(bvid) ?: "none") +
                         " cover=" + (coverHint != null),
                 )
@@ -1057,9 +1055,7 @@ internal object SponsorThumbScan {
         //   任一跳 miss 都会静默不贴，所以这里把**输入与每一跳的输出**打出来。
         //   用 `android.util.Log` 是为了绕开 Logger 的 bvid 脱敏（本地日志、仅前 12 条）。
         if (thumbDiag++ < 12) {
-            android.util.Log.i(
-                "BiliNP-Diag",
-                "thumb pos=" + position + " space=" + isSpace +
+            Logger.d("ui", "thumb pos=" + position + " space=" + isSpace +
                     " title=" + (title?.take(18) ?: "null") +
                     " bvid=" + (bvid ?: "null") +
                     " cat=" + (if (bvid.isNullOrEmpty()) "-" else VideoLabelCache.cachedOnly(bvid) ?: "none"),

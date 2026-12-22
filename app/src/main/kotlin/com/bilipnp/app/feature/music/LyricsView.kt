@@ -1,5 +1,6 @@
 package com.bilipnp.app.feature.music
 
+import com.bilipnp.app.core.util.Logger
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -107,9 +108,7 @@ internal class LyricsView(ctx: Context) : View(ctx) {
         this.snapNext = true
         this.scroll = 0f
         this.dragOffset = 0f
-        android.util.Log.i(
-            "BiliNP-Music",
-            "lyric view source=${doc?.source} lines=${doc?.lines?.size ?: 0} " +
+        Logger.d("music", "lyric view source=${doc?.source} lines=${doc?.lines?.size ?: 0} " +
                 "words=${doc?.lines?.count { it.words.isNotEmpty() } ?: 0} " +
                 "trans=${doc?.translations?.size ?: 0} roman=${doc?.roman?.size ?: 0}",
         )

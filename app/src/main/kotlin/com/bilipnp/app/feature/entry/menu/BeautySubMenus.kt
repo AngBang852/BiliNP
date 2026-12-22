@@ -261,7 +261,7 @@ internal object BeautySubMenus {
             }
             runCatching { Prefs.putLocal("roam.migrated.card_split.v6", true) }
         }
-        android.util.Log.i("BiliNP-DIAG", "itemHome cat=" + cat)
+        Logger.d("ui", "itemHome cat=" + cat)
         val label = CAT_LABEL[cat] ?: cat
         val nodes = ArrayList<UiNode>()
         // 2026-11-10：一行式开关行在 WebUI 上还没跑通，开关先放子页第一行
@@ -538,7 +538,7 @@ internal object BeautySubMenus {
                 )
             }
         }
-        android.util.Log.i("BiliNP-DIAG", "itemHome nodes=" + nodes.size + " types=" + nodes.joinToString("|") { it.javaClass.simpleName })
+        Logger.d("ui", "itemHome nodes=" + nodes.size + " types=" + nodes.joinToString("|") { it.javaClass.simpleName })
         return nodes
     }
 

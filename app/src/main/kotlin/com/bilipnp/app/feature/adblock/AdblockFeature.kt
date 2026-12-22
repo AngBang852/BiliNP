@@ -788,7 +788,7 @@ object AdblockFeature {
                 xp.hook(m).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                     .setId(HookRegistry.makeId(F, p.site, sig))
                     .intercept { chain ->
-                        if (diag.get() < 3) android.util.Log.e("BiliNP-DIAG", "replySync enter site=" + p.site)
+                        if (diag.get() < 3) Logger.d("ui", "replySync enter site=" + p.site)
                         val r = chain.proceed() ?: return@intercept null
                         val before = runCatching { (getReplies.invoke(r) as? List<*>)?.size ?: -1 }
                             .getOrDefault(-1)
@@ -811,9 +811,7 @@ object AdblockFeature {
                                     t != null && t.trimStart().startsWith("@")
                                 } ?: 0
                             }.getOrDefault(0)
-                            android.util.Log.e(
-                                "BiliNP-DIAG",
-                                "comment site=" + p.site + " before=" + before + " after=" + after +
+                            Logger.d("ui", "comment site=" + p.site + " before=" + before + " after=" + after +
                                     " atLeft=" + atCount + " onlyAt=" + onlyAt,
                             )
                         }
@@ -838,7 +836,7 @@ object AdblockFeature {
                         xp.hook(km).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                             .setId(HookRegistry.makeId(F, 17, label))
                             .intercept { chain ->
-                                android.util.Log.e("BiliNP-DIAG", "KReplyMoss hit " + label)
+                                Logger.d("ui", "KReplyMoss hit " + label)
                                 chain.proceed()
                             }
                     }.onFailure { Logger.d("adblock", "$label hook failed: ${it.javaClass.simpleName}") }
@@ -877,9 +875,7 @@ object AdblockFeature {
                             }
                         }
                         if (dropped > 0) {
-                            android.util.Log.e(
-                                "BiliNP-DIAG",
-                                "Kfilter $getter before=$before after=${list.size}",
+                            Logger.d("ui", "Kfilter $getter before=$before after=${list.size}",
                             )
                         }
                     }
@@ -900,9 +896,7 @@ object AdblockFeature {
                                 .intercept { chain ->
                                     val original = chain.proceed() as? List<*> ?: return@intercept chain.proceed()
                                     if (kGetProbe.getAndIncrement() < 3) {
-                                        android.util.Log.e(
-                                            "BiliNP-DIAG",
-                                            "Kgetter call $replyName.$getter size=${original.size} onlyAt=$onlyAt",
+                                        Logger.d("ui", "Kgetter call $replyName.$getter size=${original.size} onlyAt=$onlyAt",
                                         )
                                     }
                                     if (!onlyAt || original.isEmpty()) return@intercept original
@@ -913,9 +907,7 @@ object AdblockFeature {
                                         if (CommentFilter.isOnlyAtMessage(text)) dropped++ else kept.add(item)
                                     }
                                     if (dropped == 0) original else {
-                                        android.util.Log.e(
-                                            "BiliNP-DIAG",
-                                            "Kgetter $replyName.$getter before=${original.size} after=${kept.size}",
+                                        Logger.d("ui", "Kgetter $replyName.$getter before=${original.size} after=${kept.size}",
                                         )
                                         kept
                                     }
@@ -945,9 +937,7 @@ object AdblockFeature {
                                 .setId(HookRegistry.makeId(F, 17, "kmoss.onNext.$method"))
                                 .intercept { chain ->
                                     if (kCbProbe.getAndIncrement() < 6) {
-                                        android.util.Log.e(
-                                            "BiliNP-DIAG",
-                                            "Kcallback $method payload=" +
+                                        Logger.d("ui", "Kcallback $method payload=" +
                                                 (chain.getArg(0)?.javaClass?.simpleName ?: "null"),
                                         )
                                     }
