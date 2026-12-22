@@ -2,6 +2,7 @@ package com.bilipnp.app.feature.roam
 
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.util.DebugMode
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Field
@@ -162,10 +163,9 @@ internal object BottomTabLiveAvatarFeature {
                             if (name == "bottom_navigation") {
                                 if (v.visibility != android.view.View.GONE) {
                                     v.visibility = android.view.View.GONE
-                                    android.util.Log.e(
-                                        "BiliNP-DIAG",
-                                        "bottom badge view hidden cls=" + v.javaClass.simpleName,
-                                    )
+                                    // 2026-12-22：原来直接 Log.e("BiliNP-DIAG")，绕过 Logger 的
+                                    // 脱敏与 DebugMode 总闸；改成受控 DEBUG 日志。
+                                    Logger.d("roam", "bottom badge view hidden cls=" + v.javaClass.simpleName)
                                 }
                                 break
                             }
@@ -186,28 +186,46 @@ internal object BottomTabLiveAvatarFeature {
     private fun watch(host: android.view.View) {
         if (watched.put(host, true) != null) return
         // 9.24：底栏子项是后挂的，attach 时 dump 只有壳 —— 分几个时间点再 dump，抓「红点在哪儿」。
-        for (delay in longArrayOf(3000L, 8000L, 15000L)) {
-            host.postDelayed({
-                if (dbgTree.getAndIncrement() < 3) runCatching { dumpTree(host, 0, intArrayOf(0)) }
-            }, delay)
-        }
-        host.viewTreeObserver.addOnGlobalLayoutListener {
-            runCatching { stripOnce(host) }
-        }
-        // ★ 9.24：`bubble_icon` 由数据中心改显隐，可能不触发 layout —— 加一个低频轮询兜底，
-        //   只在「底栏净化红点/隐藏直播头像」任一开关打开时跑，宿主离线自动停。
-        val tick = object : Runnable {
-            override fun run() {
-                if (!host.isAttachedToWindow) return
-                runCatching { stripOnce(host) }
-                host.postDelayed(this, 700L)
+        // 2026-12-22：只在调试模式下做这三次转储（原来无条件跑，属于调试残留）。
+        if (DebugMode.on) {
+            for (delay in longArrayOf(3000L, 8000L, 15000L)) {
+                host.postDelayed({
+                    if (dbgTree.getAndIncrement() < 3) runCatching { dumpTree(host, 0, intArrayOf(0)) }
+                }, delay)
             }
         }
-        host.postDelayed(tick, 700L)
+        val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            runCatching { stripOnce(host) }
+        }
+        host.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+
+        // ★ 9.24：`bubble_icon` 由数据中心改显隐，可能不触发 layout —— 加一个低频轮询兜底。
+        //   2026-12-22 修两处：
+        //   ① 轮询按开关门控（原实现无条件每 700ms 唤醒一次，即使两个开关全关）；
+        //   ② 视图 detach 时把「布局监听 + 轮询」一起摘掉（原来只靠 isAttachedToWindow 停轮询，
+        //      监听会一直挂在 viewTreeObserver 上）。WeakReference 避免 tick 持有底栏。
+        val hostRef = java.lang.ref.WeakReference(host)
+        val tick = object : Runnable {
+            override fun run() {
+                val h = hostRef.get() ?: return
+                if (!h.isAttachedToWindow) return
+                val on = Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT) ||
+                    Prefs.bool(Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR)
+                if (on) runCatching { stripOnce(h) }
+                h.postDelayed(this, if (on) POLL_MS else IDLE_POLL_MS)
+            }
+        }
+        host.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) = Unit
+            override fun onViewDetachedFromWindow(v: android.view.View) {
+                runCatching { v.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener) }
+                v.removeCallbacks(tick)
+            }
+        })
+        host.postDelayed(tick, POLL_MS)
         host.post { runCatching { stripOnce(host) } }
         Logger.i("roam", "bottom_clean: view watcher attached")
     }
-
     private val dbgTree = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** 一次性取证：把底栏子树里的类名/资源名打出来（找 9.24 的角标载体）。 */
@@ -217,8 +235,8 @@ internal object BottomTabLiveAvatarFeature {
             if (v.id == android.view.View.NO_ID) "" else v.resources.getResourceEntryName(v.id)
         }.getOrDefault("")
         budget[0]++
-        android.util.Log.e(
-            "BiliNP-DIAG",
+        Logger.d(
+            "roam",
             "tab d=$depth ${v.javaClass.simpleName} id=$name vis=${v.visibility}",
         )
         if (v is android.view.ViewGroup) {
@@ -273,7 +291,7 @@ internal object BottomTabLiveAvatarFeature {
         }
         walk(host)
         if (dump != null && dump.isNotEmpty()) {
-            android.util.Log.e("BiliNP-DIAG", "bottom badges hidden: $dump")
+            Logger.d("roam", "bottom badges hidden: $dump")
         }
         if (hidden > 0 && dbgView.incrementAndGet() <= 6) {
             Logger.i("roam", "bottom_clean: view stripped n=$hidden dot=$stripDot cover=$stripCover")
@@ -446,4 +464,8 @@ internal object BottomTabLiveAvatarFeature {
         }.getOrNull()
 
     private const val F = HookRegistry.FEATURE_ROAM
+
+    /** 底栏净化轮询间隔：开关打开时 1s（stripOnce 内还有 250ms 节流）；全关时空转间隔 2s。 */
+    private const val POLL_MS = 1000L
+    private const val IDLE_POLL_MS = 2000L
 }
