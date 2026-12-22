@@ -99,7 +99,12 @@ docs/phone-status.xml
 README.MODEL.md
 
 # 2026-12-15：Zygisk 构建产物（由 build_zygisk.ps1 生成，可重建）
-app/src/main/jniLibs/
+# 2026-12-22：改为只忽略中间文件，.so 本体入库 —— 否则 GitHub Actions 拉不到原生库，
+#             assembleDebug 出来的 APK 是残的（Zygisk / patch 功能全废）。
+#             arm64-v8a 下 4 个 .so 共约 7.1 MB。
+app/src/main/jniLibs/*
+!app/src/main/jniLibs/arm64-v8a/
+!app/src/main/jniLibs/arm64-v8a/*.so
 
 # 本地分发待办（含本机路径/Telegram 消息 id，不入库）
 TODO-分发.md
