@@ -187,6 +187,11 @@ dependencies {
     // 2026-12-16：webkit 全项目 0 处引用（原「跨窗模糊 / WebMessageListener」注释已过期），删除。
     implementation("com.google.android.material:material:1.12.0")
 
+    // 2026-12-23：Material 3 Expressive LoadingIndicator（Android 16 波浪/扭动形状加载动画）。
+    // 只引官方形状库（与 material3 1.5.0 依赖的同一版本），动画在原生 View 上复刻；
+    // 不引 Compose，避免把整套 runtime/ui/foundation 打进模块 dex（patch 模式会被注入宿主）。
+    implementation("androidx.graphics:graphics-shapes:1.0.1")
+
     // ★ 2026-12-16 删除整条 Compose 依赖链（activity-compose / ui / foundation / material3）。
     //   证据：全项目 `@Composable` 0 处、`setContent` 0 处（`dialog.setContentView` 与
     //   宿主类名字符串不算）；原生菜单全是 View/LinearLayout 手写。

@@ -150,7 +150,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         root.addView(bar, dockLp)
         // 拉取数据的进度条：挂在 dock 上方，跨页面可见（点它打开进度面板）
         syncBar = SyncStatusBar(ctx).also { sb ->
-            val lp = FrameLayout.LayoutParams(px(320), px(42), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            val lp = FrameLayout.LayoutParams(px(320), px(56), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             syncBarLp = lp
             root.addView(sb, lp)
             SyncStatusBar.attach(sb)

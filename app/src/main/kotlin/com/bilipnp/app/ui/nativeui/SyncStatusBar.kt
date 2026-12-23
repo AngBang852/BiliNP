@@ -51,21 +51,21 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
     }
 
     private val miniBar = SyncProgressView(ctx).apply {
-        barHeightDp = 3
+        barHeightDp = 14
     }
 
     private val collapsed = LinearLayout(ctx).apply {
         orientation = VERTICAL
         gravity = Gravity.CENTER_VERTICAL
         addView(label, LayoutParams(-1, -2))
-        addView(miniBar, LayoutParams(-1, dp(3)).apply { topMargin = dp(4) })
+        addView(miniBar, LayoutParams(-1, dp(14)).apply { topMargin = dp(2) })
         setOnClickListener { toggle() }
     }
 
     // ---- 展开态 -------------------------------------------------------------
 
     private val title = NativeUi.text(ctx, "", 14f, NativeUi.Tone.MAIN, bold = true)
-    private val bigBar = SyncProgressView(ctx).apply { barHeightDp = 8 }
+    private val bigBar = SyncProgressView(ctx).apply { barHeightDp = 24 }
     private val stats = NativeUi.text(ctx, "", 12f, NativeUi.Tone.MAIN)
     private val speed = NativeUi.text(ctx, "", 11f, NativeUi.Tone.MUTED)
     private val current = NativeUi.text(ctx, "", 11f, NativeUi.Tone.MUTED).apply {
@@ -82,7 +82,7 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
         orientation = VERTICAL
         visibility = GONE
         addView(title)
-        addView(bigBar, LayoutParams(-1, dp(8)).apply { topMargin = dp(8) })
+        addView(bigBar, LayoutParams(-1, dp(24)).apply { topMargin = dp(4) })
         addView(stats, LayoutParams(-1, -2).apply { topMargin = dp(8) })
         addView(speed, LayoutParams(-1, -2).apply { topMargin = dp(3) })
         addView(current, LayoutParams(-1, -2).apply { topMargin = dp(3) })
@@ -160,9 +160,8 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
         if (expandedNow || animating) return
         expandedNow = true
         visibility = VISIBLE
-        if (collapsedHeightPx <= 0) {
-            collapsedHeightPx = if (collapsed.height > 0) collapsed.height else dp(34)
-        }
+        // 收起态高度按当前内容实测（波浪条比旧 3dp 细条高，不能用旧写死值）
+        collapsedHeightPx = collapsedHeight()
         // ★ 收起态和展开态是**互斥**的：同时显示会叠字、两条进度条重叠
         collapsed.visibility = GONE
         expanded.visibility = VISIBLE
@@ -171,7 +170,7 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
         post {
             if (!expandedNow) return@post
             val target = expandedHeight()
-            animateHeight(layoutParams?.height ?: dp(42), target)
+            animateHeight(layoutParams?.height ?: dp(56), target)
             expanded.animate().alpha(1f).setDuration(200L).start()
         }
     }
@@ -181,7 +180,7 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
         expandedNow = false
         background = pillBackground()
         expanded.animate().alpha(0f).setDuration(140L).start()
-        val target = if (collapsedHeightPx > 0) collapsedHeightPx else dp(34)
+        val target = collapsedHeight()
         animateHeight(layoutParams?.height ?: expandedHeight(), target) {
             if (!expandedNow) {
                 expanded.visibility = GONE
@@ -197,6 +196,16 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
         )
         return paddingTop + paddingBottom + expanded.measuredHeight + dp(2)
+    }
+
+    /** 收起态总高度（含本 View 上下 padding）。collapsed 处于 GONE 时也能通过手动 measure 得到。 */
+    private fun collapsedHeight(): Int {
+        val width = (width - paddingLeft - paddingRight).coerceAtLeast(dp(240))
+        collapsed.measure(
+            MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        return paddingTop + paddingBottom + collapsed.measuredHeight + dp(2)
     }
 
     private fun animateHeight(from: Int, to: Int, end: (() -> Unit)? = null) {
@@ -227,12 +236,13 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
 
     private fun render() {
         val s = SyncEngine.snapshot()
-        // 阶段切换时给一次明确提示：完成/停止/失败不能「无预兆消失」
+        // 阶段切换时给一次明确提示：完成/停止/回滚/失败都要有文字反馈
         if (s.phase != lastPhase) {
-            if (s.phase.finished && s.phase != SyncPhase.CANCELLED) {
+            if (s.phase.finished) {
                 val msg = when (s.phase) {
                     SyncPhase.DONE -> "拉取完成：新增 " + s.added + " · 更新 " + s.updated + " · 空壳 " + s.empty
-                    SyncPhase.STOPPED -> "已停止：完成 " + s.done + "/" + s.total
+                    SyncPhase.STOPPED -> "已停止，已完成部分已保存"
+                    SyncPhase.CANCELLED -> "已取消并回滚"
                     SyncPhase.FAILED -> "拉取失败：" + s.message.ifBlank { "任务异常结束" }
                     else -> ""
                 }
@@ -242,18 +252,39 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
         }
         if (!s.active) {
             val at = SyncEngine.finishedAt()
-            // 完成态：用户手动展开的面板保留 30 秒再自动收起；
-            // 不能 2.5 秒就收 —— 用户点了状态条，面板一闪就没了，看起来像「没反应」。
-            if (expandedNow && at > 0L && System.currentTimeMillis() - at > 30_000L) {
+            val nowMs = System.currentTimeMillis()
+            val age = if (at > 0L) nowMs - at else 0L
+            val stoppedLike = s.phase == SyncPhase.STOPPED || s.phase == SyncPhase.CANCELLED
+            // 停止 / 取消并回滚实测都很快（回滚约 0.1s、停止约 0.04~0.7s）：
+            // 不做进度动画，显示最终文字约 1.2 秒后自动关闭卡片。
+            if (stoppedLike) {
+                if (age >= STOP_CLOSE_DELAY_MS) {
+                    expandedNow = false
+                    expanded.visibility = GONE
+                    collapsed.visibility = VISIBLE
+                    visibility = GONE
+                    background = pillBackground()
+                    return
+                }
+            } else if (expandedNow && at > 0L && age > 30_000L) {
+                // 完成态：用户手动展开的面板保留 30 秒再自动收起；
+                // 不能 2.5 秒就收 —— 用户点了状态条，面板一闪就没了，看起来像「没反应」。
                 collapse()
             }
-            // 完成态只留 8 秒：够看到 Toast 和结果，又不长期占着 dock 上方
-            val fresh = at > 0L && System.currentTimeMillis() - at < 8_000L
+            // 完成/失败态只留 8 秒：够看到 Toast 和结果，又不长期占着 dock 上方
+            val fresh = at > 0L && age < 8_000L
             if (!fresh || !s.phase.finished) {
                 if (!expandedNow) visibility = GONE
                 return
             }
             visibility = VISIBLE
+            val finalTitle = when (s.phase) {
+                SyncPhase.DONE -> "完成"
+                SyncPhase.STOPPED -> "已停止"
+                SyncPhase.CANCELLED -> "已取消并回滚"
+                SyncPhase.FAILED -> "失败"
+                else -> s.phase.label
+            }
             label.text = when (s.phase) {
                 SyncPhase.DONE -> s.message.ifBlank {
                     "完成 · 新增 " + s.added + " · 更新 " + s.updated + " · 空壳 " + s.empty
@@ -263,7 +294,8 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
                 SyncPhase.CANCELLED -> "已取消并回滚"
                 else -> ""
             }
-            label.setTextColor(if (s.phase == SyncPhase.FAILED) AMBER else UiTheme.textDim(context))
+            val finalTint = if (s.phase == SyncPhase.FAILED || stoppedLike) AMBER else 0
+            label.setTextColor(if (finalTint != 0) AMBER else UiTheme.textDim(context))
             miniBar.setProgress(
                 s.percent,
                 active = false,
@@ -271,7 +303,34 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
                 done = s.phase == SyncPhase.DONE,
                 indeterminate = false,
             )
-            miniBar.progressTint = if (s.phase == SyncPhase.FAILED) AMBER else 0
+            miniBar.progressTint = finalTint
+            if (expandedNow) {
+                // 展开态也要更新成最终结果，不能停留在最后一帧「拉取中」
+                title.text = "拉取" + kindLabel(s.kind) + " · " + finalTitle
+                title.setTextColor(UiTheme.text(context))
+                bigBar.setProgress(
+                    s.percent,
+                    active = false,
+                    paused = false,
+                    done = s.phase == SyncPhase.DONE,
+                    indeterminate = false,
+                )
+                bigBar.progressTint = finalTint
+                stats.text = when (s.phase) {
+                    SyncPhase.CANCELLED -> "已取消，索引已恢复到任务开始前"
+                    SyncPhase.STOPPED -> "已停止，已完成部分已保存 · 完成 " + s.done + "/" + s.total
+                    else -> "完成 " + s.done + " / " + s.total +
+                        " · 成功 " + s.ok + " · 空壳 " + s.empty + " · 失败 " + s.failed +
+                        (if (s.added + s.updated > 0) "\n新增 " + s.added + " · 更新 " + s.updated else "")
+                }
+                stats.setTextColor(UiTheme.text(context))
+                speed.text = if (stoppedLike) "" else s.message
+                current.text = ""
+                btnPause.isEnabled = false
+                btnStop.isEnabled = false
+                btnCancel.isEnabled = false
+                styleButtons()
+            }
             background = pillBackground()
             return
         }
@@ -366,7 +425,9 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
                 "暂停" -> b.setOnClickListener { togglePause() }
                 "停止" -> b.setOnClickListener {
                     SyncEngine.stop()
-                    MenuKit.toast(context, "正在停止：已完成的会保留")
+                    title.text = "正在停止，正在保存已完成部分…"
+                    btnStop.isEnabled = false
+                    btnCancel.isEnabled = false
                 }
                 "取消并回滚" -> b.setOnClickListener { confirmCancel() }
             }
@@ -422,7 +483,14 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
                 setOnClickListener { run() }
             }
         row.addView(b("继续拉取", false) { dlg.dismiss() }, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
-        row.addView(b("回滚", true) { dlg.dismiss(); SyncEngine.cancel() })
+        row.addView(b("回滚", true) {
+            dlg.dismiss()
+            SyncEngine.cancel()
+            title.text = "正在回滚…"
+            btnPause.isEnabled = false
+            btnStop.isEnabled = false
+            btnCancel.isEnabled = false
+        })
         col.addView(row)
         dlg.show()
     }
@@ -475,5 +543,7 @@ internal class SyncStatusBar(ctx: Context) : LinearLayout(ctx) {
         }
 
         private const val AMBER = 0xFFFFB300.toInt()
+        /** 停止 / 取消回滚后的卡片停留时间：先让用户看到最终文字，再自动关闭。 */
+        private const val STOP_CLOSE_DELAY_MS = 1_200L
     }
 }

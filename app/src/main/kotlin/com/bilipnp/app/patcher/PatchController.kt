@@ -41,6 +41,8 @@ object PatchController {
         val selectedName: String? = null,
         val info: ApkProbe.Info? = null,
         val busy: Boolean = false,
+        /** busy 期间有效：true=正在重打包/签名（打包阶段），false=选包/校验阶段。UI 据此切换加载动画。 */
+        val packaging: Boolean = false,
         val progress: Int = -1,
         val status: String = "选择官方哔哩哔哩 APK",
         /** 用户可读路径：`Download/BiliNP/xxx.apk`（2026-12-15 起不再是应用私有目录）。 */
@@ -112,12 +114,12 @@ object PatchController {
         if (cur.target == target) return
         val file = cur.info?.file
         if (file == null || !file.isFile) {
-            update(cur.copy(target = target, info = null, status = "选择官方哔哩哔哩 APK", outputPath = null, outputUri = null))
+            update(cur.copy(target = target, info = null, status = "选择官方哔哩哔哩 APK", outputPath = null, outputUri = null, packaging = false))
             return
         }
         update(
             cur.copy(
-                target = target, busy = true, progress = 0, status = "校验中…", outputPath = null, outputUri = null,
+                target = target, busy = true, packaging = false, progress = 0, status = "校验中…", outputPath = null, outputUri = null,
             )
         )
         io.execute {
@@ -130,6 +132,7 @@ object PatchController {
                         target = target,
                         info = info,
                         busy = false,
+                        packaging = false,
                         status = statusFor(info),
                         outputPath = null,
                         outputUri = null,
@@ -141,6 +144,7 @@ object PatchController {
                         target = target,
                         info = null,
                         busy = false,
+                        packaging = false,
                         status = "校验失败：${t.javaClass.simpleName}",
                         outputPath = null,
                         outputUri = null,
@@ -185,6 +189,7 @@ object PatchController {
         update(
             base.copy(
                 busy = true,
+                packaging = false,
                 status = "读取并校验 APK…",
                 progress = 0,
                 selectedName = displayName,
@@ -209,6 +214,7 @@ object PatchController {
                         selectedName = displayName,
                         info = info,
                         busy = false,
+                        packaging = false,
                         status = statusFor(info),
                         outputPath = null,
                         outputUri = null,
@@ -223,6 +229,7 @@ object PatchController {
                         selectedName = displayName,
                         info = null,
                         busy = false,
+                        packaging = false,
                         status = "读取失败：${t.javaClass.simpleName} ${t.message ?: ""}",
                         outputPath = null,
                         outputUri = null,
@@ -259,7 +266,7 @@ object PatchController {
         val name = "bilibili-${target.versionName}-${target.abi}-" +
             (if (coexist) "coexist-$coexistPkg" else "bilipnp") + ".apk"
         val tmp = File(File(ctx.cacheDir, "bilipnp-patch/out"), name)
-        update(state.copy(busy = true, progress = 0, status = "开始打包…", outputPath = null, outputUri = null))
+        update(state.copy(busy = true, packaging = true, progress = 0, status = "开始打包…", outputPath = null, outputUri = null))
         io.execute {
             try {
                 PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null) { step ->
@@ -274,6 +281,7 @@ object PatchController {
                 update(
                     state.copy(
                         busy = false,
+                        packaging = false,
                         progress = 100,
                         status = "打包完成（$mb MB）",
                         outputPath = artifact.displayPath,
@@ -289,6 +297,7 @@ object PatchController {
                 update(
                     state.copy(
                         busy = false,
+                        packaging = false,
                         progress = -1,
                         status = "打包失败：${t.javaClass.simpleName} ${t.message ?: ""}",
                     )

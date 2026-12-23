@@ -47,6 +47,22 @@ internal class PatchFeatureScreen(
     private val infoView: TextView = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MAIN)
     private val statusView: TextView = NativeUi.text(ctx, "", 12f, NativeUi.Tone.MUTED)
     private val progressView: TextView = NativeUi.text(ctx, "", 12f, NativeUi.Tone.ACCENT)
+    /** 校验 APK 阶段（busy 且未开始打包）的 Material 3 Expressive LoadingIndicator（形状扭动）。 */
+    private val waveView = PatchWaveView(ctx).apply {
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = NativeUi.px(ctx, 12) }
+    }
+    /** 打包阶段（重打包/签名）的 Material 3 Expressive 线性波浪进度条（LinearWavyProgressIndicator）。 */
+    private val wavyView = PatchWavyLineView(ctx).apply {
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = NativeUi.px(ctx, 6) }
+    }
     private val pickButton = NativeUi.button(ctx, "选择 APK", false) {
         hostActivity()?.let { PatchController.requestPick(it) }
     }
@@ -94,7 +110,9 @@ internal class PatchFeatureScreen(
         card.addView(buttons)
         card.addView(infoView.apply { setPadding(0, NativeUi.px(ctx, 10), 0, 0) })
         card.addView(statusView.apply { setPadding(0, NativeUi.px(ctx, 6), 0, 0) })
-        card.addView(progressView.apply { setPadding(0, NativeUi.px(ctx, 4), 0, 0) })
+        card.addView(waveView)
+        card.addView(wavyView)
+        card.addView(progressView.apply { setPadding(0, NativeUi.px(ctx, 6), 0, 0) })
         column.addView(card)
 
         val outCard = NativeUi.card(ctx, "产物")
@@ -102,7 +120,7 @@ internal class PatchFeatureScreen(
         outCard.addView(
             NativeUi.note(
                 ctx,
-                "输出到下载目录的 BiliNP/ 文件夹（Download/BiliNP/）；点「安装补丁版」会拉起系统安装器。",
+                "保存到 Download/BiliNP/，点上方按钮安装。",
             )
         )
         column.addView(outCard)
@@ -246,6 +264,18 @@ internal class PatchFeatureScreen(
             }
         }
         statusView.text = s.status
+        // 校验阶段：形状扭动 LoadingIndicator；打包阶段：线性波浪进度条（随打包进度起伏推进）
+        val verifying = s.busy && !s.packaging
+        val packaging = s.busy && s.packaging
+        waveView.visibility = if (verifying) View.VISIBLE else View.GONE
+        waveView.setRunning(verifying)
+        if (verifying) waveView.contentDescription = "正在校验 APK"
+        wavyView.visibility = if (packaging) View.VISIBLE else View.GONE
+        wavyView.setRunning(packaging)
+        if (packaging) {
+            wavyView.setProgress(s.progress.coerceAtLeast(0))
+            wavyView.contentDescription = "打包进度 ${s.progress.coerceIn(0, 100)}%"
+        }
         progressView.text = if (s.progress in 0..100) "进度 ${s.progress}%" else ""
         patchButton.isEnabled = s.canPatch
         patchButton.alpha = if (s.canPatch) 1f else 0.5f
