@@ -6,7 +6,7 @@
   "publishedAt": "2026-12-24",
   "notes": "1.7 (14) 适配哔哩哔哩 9.25.0，模块底栏新增 Expressive 悬浮胶囊样式，打包与预览动画升级为 Material 3 Expressive，并带来视频补帧/超分改进、启动加速与多项修复。",
   "changes": [
-    "适配哔哩哔哩 9.25.0（9250300，arm64-v8a 64 位），保留 9.24.0 / 9.21.0",
+    "适配哔哩哔哩 9.25.0（9250300，arm64-v8a 64 位）",
     "模块底栏新增 Expressive 样式：悬浮胶囊 + 滑动药丸，颜色跟随主题与深浅色",
     "免 root 打包校验/重打包改用 Material 3 Expressive LoadingIndicator 与波浪进度条",
     "启动图、空间头图、装扮详情空间背景的大图预览：加载时显示 LoadingIndicator，到位后淡入",
