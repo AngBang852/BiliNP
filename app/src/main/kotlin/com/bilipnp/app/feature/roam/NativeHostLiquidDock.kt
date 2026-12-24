@@ -269,8 +269,6 @@ internal object NativeHostLiquidDock {
         private var cleanBadges = false
         private val hiddenBadges = IdentityHashMap<View, Float>()
         private var material: NativeDockOptics? = null
-        /** 实验性：宿主底栏的 Expressive 样式（文字只显示在选中项 + 胶囊/药丸）。 */
-        private var expressive: HostExpressiveDock? = null
         private var glass: Drawable? = null
         private var originalBg: Drawable? = null
         private var lens: Drawable? = null
@@ -740,28 +738,6 @@ internal object NativeHostLiquidDock {
         }
 
         private fun updateMaterial() {
-            // 实验性 Expressive 样式：拦在最前面，不装光学层。开关走 Prefs 字符串键，默认 glass。
-            if (Prefs.string("roam.bottom.dock.style", "glass") == "expressive") {
-                if (expressive == null) {
-                    HostExpressiveDock.TEXT_ID = TEXT_ID
-                    val dock = HostExpressiveDock(row, divider)
-                    dock.setColors(
-                        com.bilipnp.app.ui.nativeui.UiTheme.secondaryContainer(row.context),
-                        com.bilipnp.app.ui.nativeui.UiTheme.primary(row.context),
-                        com.bilipnp.app.ui.nativeui.UiTheme.withAlpha(
-                            com.bilipnp.app.ui.nativeui.UiTheme.textDim(row.context), 0x26,
-                        ),
-                    )
-                    dock.attach()
-                    expressive = dock
-                    Logger.i("roam", "bottom dock expressive applied")
-                }
-                expressive?.refresh()
-                return
-            } else if (expressive != null) {
-                expressive?.detach()
-                expressive = null
-            }
             val live = material
             if (live != null) {
                 // 9.21 TabHost.r() reapplies the default theme color, including on page/garb changes.
@@ -810,7 +786,6 @@ internal object NativeHostLiquidDock {
 
         private fun updateSelection() {
             val optics = material ?: return
-            expressive?.refresh()
             // Both TabHost.a.onClick and TabHost.w commit getCurrentItem(). A reused child may
             // still have a stale isSelected flag after setTabs; the committed index is authoritative.
             val current = runCatching(currentItem).getOrNull() ?: return
@@ -983,7 +958,6 @@ internal object NativeHostLiquidDock {
 
         private fun restore() {
             restoreMallFeedEdge()
-            expressive?.detach(); expressive = null
             finishDrag()
             sampling?.close()
             sampling = null

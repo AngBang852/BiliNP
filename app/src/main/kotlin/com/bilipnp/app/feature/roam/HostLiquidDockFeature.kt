@@ -187,7 +187,7 @@ internal object HostLiquidDockFeature {
     private class Binding(val owner: View, val state: Any, private val stateSet: Method) : View.OnAttachStateChangeListener {
         private val store = Prefs.checkedBackupStore()
         private val prefChange = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == Prefs.K_ROAM_BOTTOM_LIQUID_DOCK || key == Prefs.K_MASTER || key == Prefs.K_FEAT_ROAM || key == "roam.bottom.dock.style") refreshSwitch()
+            if (key == null || key == Prefs.K_ROAM_BOTTOM_LIQUID_DOCK || key == Prefs.K_MASTER || key == Prefs.K_FEAT_ROAM) refreshSwitch()
         }
         private val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> position() }
         private var lastPill: HostLiquidDockLayout.Indicator? = null
