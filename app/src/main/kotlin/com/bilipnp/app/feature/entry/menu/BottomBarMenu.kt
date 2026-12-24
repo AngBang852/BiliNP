@@ -24,6 +24,24 @@ internal object BottomBarMenu {
         )
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT, "净化红点"))
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_LIQUID_DOCK, "液态玻璃底栏"))
+        // 2026-12-24：底栏样式二选一（glass = 液态玻璃；expressive = 胶囊 + 滑动药丸 + 只在选中项显示文字）
+        MenuKit.add(
+            screen,
+            com.bilipnp.app.ui.nativeui.UiNode.MenuButtons(
+                title = "",
+                key = "bottom:dock_style",
+                items = listOf(
+                    com.bilipnp.app.ui.nativeui.UiNode.MenuButtons.Item(
+                        label = "底栏样式",
+                        current = Prefs.string("roam.bottom.dock.style", "glass"),
+                        options = listOf("glass" to "液态玻璃", "expressive" to "Expressive"),
+                        onPick = { v ->
+                            Prefs.putLocal("roam.bottom.dock.style", v)
+                        },
+                    ),
+                ),
+            ),
+        )
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR, "隐藏直播头像"))
     }
 
