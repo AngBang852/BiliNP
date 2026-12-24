@@ -28,9 +28,8 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
     private var pageSource: java.lang.ref.WeakReference<View>? = null
     private var sampling: DockPageStrip? = null
     private var materialMode = "glass"
-    /** Expressive 模式改用官方 Compose 的 HorizontalFloatingToolbar（见 [ExpressiveComposeDock]）。 */
-    private var composeDock: ExpressiveComposeDock? = null
-    private var composeView: View? = null
+    /** Expressive 模式用自绘悬浮底栏（见 [ExpressiveDockView]）。 */
+    private var expressiveDock: ExpressiveDockView? = null
     private fun expressiveMode() = StyleOptions.dockMode(ctx) == StyleOptions.EXPRESSIVE
     private var selected = tabs.first()
     private var appearanceKey = ""
@@ -88,7 +87,7 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
             selected = tab
             for (i in 0 until row.childCount) row.getChildAt(i).isSelected = row.getChildAt(i).tag == tab
             if (expressiveMode()) {
-                composeDock?.setSelected(tabs.indexOf(tab))
+                expressiveDock?.setSelected(tabs.indexOf(tab))
             } else {
                 styles()
                 position(true) // persistent lens follows selection; native buttons keep one ink colour and no ripple
@@ -127,11 +126,10 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
         indicator.visibility = if (mode == StyleOptions.GLASS) View.VISIBLE else View.GONE
         row.visibility = if (expressive) View.GONE else View.VISIBLE
         if (expressive) {
-            attachComposeDock()
-            // 主题色 / 深浅色换了要让 Compose 重新取色（State 更新会触发重组）
-            composeDock?.updateColors()
+            attachExpressiveDock()
+            expressiveDock?.refresh()
         } else {
-            composeView?.visibility = View.GONE
+            expressiveDock?.visibility = View.GONE
         }
         if (mode != materialMode) {
             materialMode = mode; indicator.mode(mode)
@@ -142,20 +140,19 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
         if (appearanceKey != key) { appearanceKey = key; styles(); row.requestLayout() }
         host.invalidate(); indicator.invalidate()
     }
-
-    /** Expressive：懒创建官方 Compose 底栏并挂到 host 上（其它模式隐藏它，原生行照常工作）。 */
-    private fun attachComposeDock() {
+    /** Expressive：懒创建自绘底栏并挂到 host（其它模式隐藏，原生行照常工作）。 */
+    private fun attachExpressiveDock() {
         if (closed) return
-        val dock = composeDock ?: ExpressiveComposeDock(
+        val dock = expressiveDock ?: ExpressiveDockView(
             ctx, tabs, { selected }, { tab -> select(tab); onPick(tab) },
-        ).also { composeDock = it }
-        val view = composeView ?: dock.build().also {
-            composeView = it
+        ).also {
+            expressiveDock = it
             host.addView(it, FrameLayout.LayoutParams(-2, px(UiTheme.DOCK_HEIGHT), Gravity.CENTER))
         }
-        view.visibility = View.VISIBLE
+        dock.visibility = View.VISIBLE
         dock.setSelected(tabs.indexOf(selected))
     }
+
     private fun buildTab(tab: Tabs.Tab): View = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         isClickable = true; isFocusable = true; contentDescription = label(tab); tag = tab
@@ -225,7 +222,7 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
         if (closed) return
         closed = true
         if (::host.isInitialized) host.removeCallbacks(atlasUpdate)
-        composeDock?.close(); composeDock = null; composeView = null
+        expressiveDock?.close(); expressiveDock = null
         sampling?.close(); sampling=null; pageSource=null
         if (::indicator.isInitialized) indicator.release()
         if (::row.isInitialized) for (i in 0 until row.childCount) row.getChildAt(i).apply {
@@ -301,7 +298,7 @@ internal class TabIconView(ctx: Context, private val tab: Tabs.Tab) : View(ctx) 
 }
 
 /** Our existing four 24-unit vector symbols, reused by the real controls and the local ink atlas. */
-private class DockSymbol {
+internal class DockSymbol {
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style=Paint.Style.STROKE;strokeWidth=2f;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
     }
