@@ -43,7 +43,7 @@ internal class HostExpressiveDock(
     private var index = -1
     private var progress = 1f
     private var anim: ValueAnimator? = null
-    private var originalForeground: Drawable? = null
+    private var originalBackground: Drawable? = null
     private var attached = false
 
     private var containerColor = Color.argb(38, 255, 255, 255)
@@ -61,8 +61,9 @@ internal class HostExpressiveDock(
     fun attach() {
         if (attached) return
         attached = true
-        originalForeground = row.foreground
-        row.foreground = overlay
+        originalBackground = row.background
+        // 必须挂在 background：胶囊与药丸是**不透明**的，若放 foreground 会盖住宿主图标文字。
+        row.background = overlay
         divider?.let { dividerAlpha = it.alpha; it.alpha = 0f }
         index = currentIndex()
         applyTextAlpha(1f)
@@ -73,7 +74,7 @@ internal class HostExpressiveDock(
         if (!attached) return
         attached = false
         anim?.cancel(); anim = null
-        row.foreground = originalForeground
+        row.background = originalBackground
         divider?.alpha = dividerAlpha
         for (i in 0 until row.childCount) textOf(row.getChildAt(i))?.alpha = 1f
     }
