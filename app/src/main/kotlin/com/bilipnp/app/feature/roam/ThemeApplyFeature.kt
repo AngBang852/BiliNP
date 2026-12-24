@@ -518,13 +518,25 @@ internal object ThemeApplyFeature {
             val v = data.optString(key)
             return if (v.startsWith("http")) v else ""
         }
+        // ★ 2026-12-24：新版装扮（226510101 / 314236601 等）的资源包里只有 head_myself_bg.*，
+        //   没有 head_myself_squared_bg.*；properties 里又只给了 squared 的远程 URL。
+        //   宿主我的页背景读的是 headMineSquaredBgPath，远程 URL 在 garb 里加载不出来 →
+        //   新主题「我的页没有主题背景」。这里本地 squared 缺失时用本地 head_myself_bg 顶上。
+        fun localMine(key: String): String = local[key]?.let { "file://" + it.absolutePath }.orEmpty()
+        fun remoteMine(key: String): String = data.optString(key).let { if (it.startsWith("http")) it else "" }
+        val mineBgLocal = localMine("head_myself_bg")
+        val mineSquaredLocal = localMine("head_myself_squared_bg")
+        val mineBg = mineBgLocal.ifEmpty { mineSquaredLocal }
+            .ifEmpty { remoteMine("head_myself_bg") }.ifEmpty { remoteMine("head_myself_squared_bg") }
+        val mineSquared = mineSquaredLocal.ifEmpty { mineBgLocal }
+            .ifEmpty { remoteMine("head_myself_squared_bg") }.ifEmpty { remoteMine("head_myself_bg") }
         garb.put("headBgPath", url("head_bg"))
         garb.put("headTabBgPath", url("head_tab_bg"))
         garb.put("sideBgPath", url("side_bg"))
         garb.put("sideBottomBgPath", url("side_bg_bottom"))
         garb.put("tailBgPath", url("tail_bg"))
-        garb.put("headMineBgPath", url("head_myself_bg"))
-        garb.put("headMineSquaredBgPath", url("head_myself_squared_bg"))
+        garb.put("headMineBgPath", mineBg)
+        garb.put("headMineSquaredBgPath", mineSquared)
         garb.put("headMineBgAnimatorPath", url("head_myself_mp4_bg"))
         garb.put("btnIconPath", url("tail_icon_pub_btn_bg"))
         garb.put("btnIconSelectedPath", url("tail_icon_selected_pub_btn_bg"))
@@ -600,13 +612,23 @@ internal object ThemeApplyFeature {
             val v = data?.optString(key).orEmpty()
             return if (v.startsWith("http")) v else ""
         }
+        // ★ 2026-12-24：同 buildGarbFromProps —— 新版装扮 zip 里只有 head_myself_bg.*，
+        //   properties 里却只有 head_myself_squared_bg 的远程 URL；宿主我的页背景读
+        //   headMineSquaredBgPath，远程 URL 加载不出来。本地 squared 缺失时用本地 head_myself_bg 顶上。
+        fun remoteMine(key: String): String = data?.optString(key).orEmpty().let { if (it.startsWith("http")) it else "" }
+        val mineBgLocal = paths["head_myself_bg"].orEmpty()
+        val mineSquaredLocal = paths["head_myself_squared_bg"].orEmpty()
+        val mineBg = mineBgLocal.ifEmpty { mineSquaredLocal }
+            .ifEmpty { remoteMine("head_myself_bg") }.ifEmpty { remoteMine("head_myself_squared_bg") }
+        val mineSquared = mineSquaredLocal.ifEmpty { mineBgLocal }
+            .ifEmpty { remoteMine("head_myself_squared_bg") }.ifEmpty { remoteMine("head_myself_bg") }
         garb.put("headBgPath", url("head_bg"))
         garb.put("headTabBgPath", url("head_tab_bg"))
         garb.put("sideBgPath", url("side_bg"))
         garb.put("sideBottomBgPath", url("side_bg_bottom"))
         garb.put("tailBgPath", url("tail_bg"))
-        garb.put("headMineBgPath", url("head_myself_bg"))
-        garb.put("headMineSquaredBgPath", url("head_myself_squared_bg"))
+        garb.put("headMineBgPath", mineBg)
+        garb.put("headMineSquaredBgPath", mineSquared)
         garb.put("headMineBgAnimatorPath", url("head_myself_mp4_bg"))
         garb.put("btnIconPath", url("tail_icon_pub_btn_bg"))
         garb.put("btnIconSelectedPath", url("tail_icon_selected_pub_btn_bg"))

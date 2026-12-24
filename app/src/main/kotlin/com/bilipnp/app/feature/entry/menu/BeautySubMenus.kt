@@ -2045,12 +2045,26 @@ internal object BeautySubMenus {
         // ---- 当前应用的皮肤 ----
         val currentThumb = currentSkinThumb(ctx, items, currentName)
         if (currentThumb.second.isNotBlank() || currentName.isNotBlank()) {
+            // ★ 2026-12-24：当前主题也标动态/静态，点缩略图可看大图（动态主题播动图）。
+            val curItem = items.firstOrNull { it.name == currentName }
+            val curMotion = curItem?.let { themeMotionOf(it.json) }.orEmpty()
+            val curDynamic = curItem?.let { themeDynamicOf(it.json) } ?: runCatching {
+                val g = org.json.JSONObject(Prefs.string(com.bilipnp.app.feature.roam.ThemeApplyFeature.K_ROAM_THEME_GARB))
+                val v = g.optString("headMineBgAnimatorPath").trim()
+                v.startsWith("http") || v.startsWith("file:")
+            }.getOrDefault(false)
             nodes.add(
                 UiNode.Thumb(
                     title = "当前主题皮肤",
                     key = "beauty:skin_current",
-                    summary = currentName.ifBlank { "未命名" },
+                    summary = currentName.ifBlank { "未命名" } + " · " + (if (curDynamic) "动态主题" else "静态主题"),
                     url = currentThumb.second,
+                    preview = {
+                        previewMedia(
+                            ctx, currentName.ifBlank { "当前主题皮肤" },
+                            currentThumb.second.ifBlank { curMotion }, curMotion,
+                        )
+                    },
                     items = emptyList(),
                 ),
             )
@@ -2061,14 +2075,23 @@ internal object BeautySubMenus {
         } else {
             nodes.add(UiNode.Note("本地主题库（" + items.size + "）"))
             for (item in items) {
+                // ★ 2026-12-24：本地主题库同样区分动态 / 静态主题，点缩略图看大图（动态主题播动图）。
+                val thumbUrl = item.thumb.ifBlank { skinThumbOf(item.json) }
+                val motion = themeMotionOf(item.json)
+                val dynamic = themeDynamicOf(item.json)
+                val summary = listOf(
+                    if (item.name == currentName) "当前应用" else "",
+                    if (dynamic) "动态主题" else "静态主题",
+                ).filter { it.isNotEmpty() }.joinToString(" · ")
                 nodes.add(
                     UiNode.Thumb(
                         title = item.name,
                         key = "beauty:skin_row:" + item.name.hashCode(),
-                        summary = if (item.name == currentName) "当前应用" else "",
+                        summary = summary,
                         // ★ 2026-12-06：优先用入库时算好的 thumb（Garb 形态也能取到图），
                         //   再退回按 JSON 现算。
-                        url = item.thumb.ifBlank { skinThumbOf(item.json) },
+                        url = thumbUrl,
+                        preview = { previewMedia(ctx, item.name, thumbUrl.ifBlank { motion }, motion) },
                         items = listOf(
                             UiNode.Buttons.Item(label = "应用") { applySkin(ctx, item) },
                             UiNode.Buttons.Item(label = "删除", danger = true) {
@@ -3098,8 +3121,9 @@ internal object BeautySubMenus {
                         //   保存**只管下载**，不进本地表情库、不算「已应用」。
                         //   （表情入库 / 上表情面板的唯一入口是「应用」。）
                     },
-                    previewable = cat == "space_bg",
+                    previewable = cat == "space_bg" || cat == "skin",
                     motion = entry.motion,
+                    tag = if (cat == "skin") (if (entry.dynamic) "动态主题" else "静态主题") else "",
                 ),
             )
         }
@@ -3107,9 +3131,58 @@ internal object BeautySubMenus {
         return nodes
     }
 
+    // ---- 主题皮肤：动态 / 静态判定（2026-12-24） ---------------------------------
+
+    /** 主题皮肤 properties 的动图地址：优先 `head_myself_mp4_bg`，否则取 `head_myself_mp4_bg_list`（JSON 字符串数组）里第一条 http。 */
+    private fun skinMotionOfProps(props: org.json.JSONObject?): String {
+        if (props == null) return ""
+        val direct = props.optString("head_myself_mp4_bg").trim()
+        if (direct.startsWith("http") || direct.startsWith("file:")) return direct
+        val list = props.optString("head_myself_mp4_bg_list").trim()
+        if (list.startsWith("[")) {
+            val arr = runCatching { org.json.JSONArray(list) }.getOrNull() ?: return ""
+            for (i in 0 until arr.length()) {
+                val u = arr.optString(i).trim()
+                if (u.startsWith("http")) return u
+            }
+        }
+        return ""
+    }
+
+    /** 主题皮肤是否动态：我的页背景有 mp4，或底栏图标有动画（`tail_icon_ani=true`）。 */
+    private fun skinDynamicOfProps(props: org.json.JSONObject?): Boolean =
+        props != null && (skinMotionOfProps(props).isNotEmpty() || props.optBoolean("tail_icon_ani", false))
+
+    /** 主题库条目 JSON（`user_equip` 形态或 Garb 形态）里取 properties；Garb 形态返回 null。 */
+    private fun themePropsOf(json: String): org.json.JSONObject? = runCatching {
+        val root = org.json.JSONObject(json)
+        val eq = root.optJSONObject("user_equip") ?: root
+        eq.optJSONObject("properties") ?: eq.optJSONObject("data")
+    }.getOrNull()
+
+    /** 主题库条目 JSON 的动图地址；Garb 形态退回 `headMineBgAnimatorPath`。 */
+    private fun themeMotionOf(json: String): String {
+        val props = themePropsOf(json)
+        if (props != null) return skinMotionOfProps(props)
+        return runCatching {
+            val root = org.json.JSONObject(json)
+            val eq = root.optJSONObject("user_equip") ?: root
+            val v = eq.optString("headMineBgAnimatorPath").trim()
+            if (v.startsWith("http") || v.startsWith("file:")) v else ""
+        }.getOrDefault("")
+    }
+
+    /** 主题库条目是否动态主题（Garb 形态没有 tail_icon_ani，只看动图地址）。 */
+    private fun themeDynamicOf(json: String): Boolean {
+        val props = themePropsOf(json)
+        if (props != null) return skinDynamicOfProps(props)
+        return themeMotionOf(json).isNotEmpty()
+    }
+
     /** 缩略图行（2026-11-10）：有图给缩略图，没图也保留一行文字 + 按钮。
      *  2026-12-24：[previewable] = true 时点缩略图看大图（走 [previewMedia]，与启动图/空间头图页同一套，
-     *  含加载动画）；[motion] 非空则预览动图。目前只有装扮详情的「空间背景」开这个开关。 */
+     *  含加载动画）；[motion] 非空则预览动图。装扮详情的「空间背景」与「主题皮肤」开这个开关；
+     *  [tag] 为附加摘要标签（主题皮肤用「动态主题 / 静态主题」）。 */
     private fun thumbRow(
         ctx: Context,
         title: String,
@@ -3120,6 +3193,7 @@ internal object BeautySubMenus {
         onSave: () -> Unit,
         previewable: Boolean = false,
         motion: String = "",
+        tag: String = "",
     ): UiNode {
         val items = ArrayList<UiNode.Buttons.Item>()
         if (canApply) items.add(UiNode.Buttons.Item(label = "应用") { onApply() })
@@ -3127,6 +3201,7 @@ internal object BeautySubMenus {
         val tags = ArrayList<String>()
         if (canApply) tags.add("可应用")
         if (canSave) tags.add("可保存")
+        if (tag.isNotBlank()) tags.add(tag)
         val canPreview = previewable && (url.isNotBlank() || motion.isNotBlank())
         return UiNode.Thumb(
             title = title,
@@ -3247,13 +3322,18 @@ internal object BeautySubMenus {
     private fun spaceBgCount(props: org.json.JSONObject): Int =
         com.bilipnp.app.feature.roam.GarbImageKeys.spacePairs(props).size
 
-    /** 一个「可展示条目」：标题 + 缩略图 + 应用/保存要用的载荷。[motion] = 该条目的动图 mp4（空间背景才有，可为空）。 */
+    /**
+     * 一个「可展示条目」：标题 + 缩略图 + 应用/保存要用的载荷。
+     * [motion] = 该条目的动图 mp4（空间背景或动态主题皮肤，可为空）；
+     * [dynamic] = 主题皮肤是否为动态主题（我的页背景 mp4 或底栏图标动画）。
+     */
     private class Entry(
         val title: String,
         val thumb: String,
         val saveUrls: List<String>,
         val onApply: () -> Unit,
         val motion: String = "",
+        val dynamic: Boolean = false,
     )
 
     /**
@@ -3322,6 +3402,10 @@ internal object BeautySubMenus {
             }
             val emoteCount =
                 if (cat == "emoji_package") saveUrls.size else 0
+            // ★ 2026-12-24：主题皮肤区分动态/静态 —— 我的页背景 mp4（head_myself_mp4_bg / _list）
+            //   或底栏图标动画（tail_icon_ani=true）即动态主题；其余为静态主题。
+            val skinMotion = if (cat == "skin") skinMotionOfProps(props) else ""
+            val skinDynamic = cat == "skin" && skinDynamicOfProps(props)
             out.add(
                 Entry(
                     title = if (emoteCount > 0) nameWithIndex + " · " + emoteCount + " 个表情" else nameWithIndex,
@@ -3330,6 +3414,8 @@ internal object BeautySubMenus {
                         .cover(cat, props),
                     saveUrls = saveUrls,
                     onApply = { applyOne(ctx, id, cat, props, item, 0) },
+                    motion = skinMotion,
+                    dynamic = skinDynamic,
                 ),
             )
         }
