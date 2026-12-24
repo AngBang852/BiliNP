@@ -51,6 +51,15 @@ internal object BottomTabLiveAvatarFeature {
     internal const val VIEW_MODEL_CLASS = "tv.danmaku.bili.khome.vm.HomeFrameViewModel"
     internal const val VIEW_MODEL_DISPATCH = "F1"
 
+    /**
+     * 9.25 的 action 类（9.24 的 r6z2/hnd/blq0 短名在 9.25 被 R8 复用到别的类）：
+     * `ty03`（实现 `gbf`，HomeFrameViewModel#F1 的入参接口），字段 `a`=String、`b`=ube(BadgeData)、
+     * `c`=flr0(CoverState)，构造器 `(String, ube, flr0)`；ube/flr0 的方法表与 9.24 的 hnd/blq0 逐项一致。
+     */
+    internal const val ACTION_925 = "ty03"
+    internal const val BADGE_925 = "ube"
+    internal const val COVER_925 = "flr0"
+
     /** 9.21 回退候选。 */
     private const val LEGACY_ACTION = "q8w2"
     private const val LEGACY_COVER = "tlp0"
@@ -313,6 +322,7 @@ internal object BottomTabLiveAvatarFeature {
         var actionCls: Class<*>? = null
         var ctor: java.lang.reflect.Constructor<*>? = null
         for (cand in listOf(
+            Triple(ACTION_925, BADGE_925, COVER_925),
             Triple(ACTION_CLASS, BADGE_CLASS, COVER_CLASS),
             Triple(LEGACY_ACTION, LEGACY_BADGE, LEGACY_COVER),
         )) {
@@ -388,6 +398,13 @@ internal object BottomTabLiveAvatarFeature {
         var coverName = COVER_CLASS
         var method = vmCls.methods.firstOrNull {
             it.name == VIEW_MODEL_DISPATCH && it.parameterCount == 1 && it.parameterTypes[0].isInterface
+        }
+        if (method != null) {
+            // 9.25 的 F1 入参是 gbf（9.24 = sle，9.21 = kce）：按接口名换 badge/cover 类型名。
+            when (method.parameterTypes[0].name) {
+                "gbf" -> { badgeName = BADGE_925; coverName = COVER_925 }
+                "sle" -> { badgeName = BADGE_CLASS; coverName = COVER_CLASS }
+            }
         }
         if (method == null) {
             method = vmCls.methods.firstOrNull {

@@ -57,6 +57,10 @@ internal class ExpressiveDockView(
     private var from = index
     private var progress = 1f
     private var anim: ValueAnimator? = null
+    /** 动画中途改道时的当前药丸矩形（从当前帧位置继续滑，而不是跳回某个格子）。 */
+    private var morphFrom: RectF? = null
+    private var startPending = false
+    private val startRunnable = Runnable { startAnim() }
 
     private val labels = Array(tabs.size) { label(tabs[it]) }
     private val labelWidth = IntArray(tabs.size)
@@ -89,36 +93,69 @@ internal class ExpressiveDockView(
 
     fun setSelected(i: Int) {
         if (i < 0 || i == index) return
-        from = index
-        index = i
-        animateTo()
+        transitionTo(i)
     }
 
-    private fun animateTo() {
-        anim?.cancel()
-        if (!UiPrefs.motionOn()) {
-            from = index
-            progress = 1f
-            requestLayout(); invalidate(); return
-        }
+    /**
+     * 开始一次选中切换。动画不在触摸/回调栈里立刻 start：先记下状态并 post，
+     * 等本次消息里的页面构建（设置页 AppearanceScreen 最重）跑完再真正启动 ValueAnimator。
+     * 否则主线程被页面构建占住，420ms 的动画等不到第一帧就被时间追到终点 —— 看起来就是「没滑动」。
+     */
+    private fun transitionTo(i: Int) {
+        val h = barHeight + capsulePad * 2
+        val inFlight = anim != null || startPending
+        val snapshot = if (inFlight) RectF(currentPillRect(h)) else null
+        // 先摘引用再 cancel：onAnimationEnd 的归属校验会忽略这次取消，不会把 from/progress 写成终点。
+        val old = anim
+        anim = null
+        old?.cancel()
+        removeCallbacks(startRunnable)
+        startPending = false
+        morphFrom = snapshot
+        from = index
+        index = i
         progress = 0f
-        anim = ValueAnimator.ofFloat(0f, 1f).apply {
+        if (!UiPrefs.motionOn()) {
+            morphFrom = null
+            progress = 1f
+            from = index
+            requestLayout()
+            invalidate()
+            return
+        }
+        startPending = true
+        requestLayout()
+        invalidate()
+        post(startRunnable)
+    }
+
+    private fun startAnim() {
+        startPending = false
+        if (progress >= 1f) return
+        val a = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 420L
             interpolator = UiTokens.SPRING
-            addUpdateListener { a ->
-                progress = a.animatedValue as Float
-                requestLayout()
-                invalidate()
+            addUpdateListener { va ->
+                if (anim === va) {
+                    progress = va.animatedValue as Float
+                    requestLayout()
+                    invalidate()
+                }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (anim !== animation) return
+                    anim = null
                     progress = 1f
                     from = index
-                    requestLayout(); invalidate()
+                    morphFrom = null
+                    requestLayout()
+                    invalidate()
                 }
             })
-            start()
         }
+        anim = a
+        a.start()
     }
 
     private fun labelFactor(i: Int): Float = when (i) {
@@ -127,8 +164,8 @@ internal class ExpressiveDockView(
         else -> 0f
     }
 
-    /** 某一格当前宽度（图标 + 按进度展开的标签）。 */
-    private fun cellWidth(i: Int): Float = baseWidth + labelWidth[i] * labelFactor(i)
+    /** 某一格当前宽度（图标 + 图标与文字间距 + 按进度展开的标签）。 */
+    private fun cellWidth(i: Int): Float = baseWidth + (labelGap + labelWidth[i]) * labelFactor(i)
 
     /** 内容总宽（不含容器左右内距）。 */
     private fun contentWidth(): Float {
@@ -141,17 +178,19 @@ internal class ExpressiveDockView(
     private fun pillRectFor(sel: Int, h: Float): RectF {
         // 未选中的格子只显示图标（标签宽度为 0），只有目标格是展开的 —— 之前把前面各格的
         // 标签宽也算进去，药丸整体被推向右侧，导致与图标/文字对不上。
+        // 药丸宽度 = 左内距 padH + 图标 + 图文间距 labelGap + 文字 + 右内距 padH：
+        // 之前漏了 labelGap，右边只剩 padH - labelGap = 6dp，而左边是 14dp，两边不对称。
         var x = capsulePad
         for (i in 0 until sel) x += baseWidth + gap
-        return RectF(x, capsulePad, x + baseWidth + labelWidth[sel], h - capsulePad)
+        return RectF(x, capsulePad, x + baseWidth + labelGap + labelWidth[sel], h - capsulePad)
     }
 
     /** 当前帧药丸矩形：起点 → 终点线性插值，这才是「滑过去」。 */
     private fun currentPillRect(h: Float): RectF {
-        val start = pillRectFor(from, h)
         val end = pillRectFor(index, h)
         if (progress >= 1f) return end
-        if (progress <= 0f) return start
+        val start = morphFrom ?: pillRectFor(from, h)
+        if (progress <= 0f) return RectF(start)
         return RectF(
             start.left + (end.left - start.left) * progress,
             start.top + (end.top - start.top) * progress,
@@ -225,9 +264,7 @@ internal class ExpressiveDockView(
                 if (abs(e.x - downX) <= UiTheme.dp(context, 12f)) {
                     val hit = indexAt(e.x)
                     if (hit != index) {
-                        from = index
-                        index = hit
-                        animateTo()
+                        transitionTo(hit)
                         onPick(tabs[hit])
                     }
                 }
@@ -259,6 +296,11 @@ internal class ExpressiveDockView(
     }
 
     fun close() {
-        anim?.cancel(); anim = null
+        removeCallbacks(startRunnable)
+        startPending = false
+        val old = anim
+        anim = null
+        old?.cancel()
+        morphFrom = null
     }
 }

@@ -101,7 +101,14 @@
           "className": "com.bilibili.ship.theseus2.ugc.ad.AndroidUnderPlayerAdService",
           "method": "showAdContainer",
           "paramCount": 0,
-          "note": "9.21：播放器下方广告容器开关；返回 void，拦截后容器不显示"
+          "note": "9.21/9.24：播放器下方广告容器开关；返回 void，拦截后容器不显示"
+        },
+        {
+          "className": "com.bilibili.ship.theseus.ugc.ad.DetailAdService",
+          "method": "showAdContainer",
+          "paramCount": 0,
+          "returnType": "void",
+          "note": "9.25：AndroidUnderPlayerAdService 主类被 R8 改名/重构（9.25 该类不再实现 en8、无 showAdContainer），实际实现类为 DetailAdService（implements AdUpperBridge），showAdContainer() = 容器 setVisibility(VISIBLE)，拦截返回 null 即不显示"
         }
       ]
     },
@@ -113,9 +120,16 @@
       "candidates": [
         {
           "className": "com.bilibili.ship.theseus.united.page.pausedpage.PausedPageService",
+          "method": "i0",
+          "paramCount": 1,
+          "returnType": "void",
+          "note": "9.25：暂停页流程入口 startPausedPageFlow(PauseTriggerSource)；9.24 的 h0 位移到 i0，9.25 的 h0 是同名 boolean(byte[]) 干扰项"
+        },
+        {
+          "className": "com.bilibili.ship.theseus.united.page.pausedpage.PausedPageService",
           "method": "h0",
           "paramCount": 1,
-          "note": "9.21：暂停页流程入口；返回类型原代码未校验，锚点也不声明"
+          "note": "9.21/9.24：暂停页流程入口；返回类型原代码未校验，锚点也不声明"
         }
       ]
     },
@@ -127,10 +141,17 @@
       "candidates": [
         {
           "className": "com.bilibili.ship.theseus.united.page.pausedpage.PausedPageService",
+          "method": "f0",
+          "paramCount": 1,
+          "returnType": "boolean",
+          "note": "9.25：暂停页展示判定（static boolean f0(b)）；9.24 的 e0 位移到 f0"
+        },
+        {
+          "className": "com.bilibili.ship.theseus.united.page.pausedpage.PausedPageService",
           "method": "e0",
           "paramCount": 1,
           "returnType": "boolean",
-          "note": "9.21：暂停页展示判定；拦截后返回 false"
+          "note": "9.21/9.24：暂停页展示判定；拦截后返回 false"
         }
       ],
       "critical": true

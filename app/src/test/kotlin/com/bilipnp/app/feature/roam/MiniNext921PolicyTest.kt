@@ -7,10 +7,12 @@ import org.junit.Test
 
 class MiniNext921PolicyTest {
     @Test
-    fun `921 and 924 opt into the new adapter`() {
+    fun `921 924 and 925 opt into the new adapter`() {
         for (version in HostVersion.entries) {
             val supported = MiniNext921Policy.supports(version)
-            if (version == HostVersion.BILI_9_21_0 || version == HostVersion.BILI_9_24_0) {
+            if (version == HostVersion.BILI_9_21_0 || version == HostVersion.BILI_9_24_0 ||
+                version == HostVersion.BILI_9_25_0
+            ) {
                 assertTrue(supported)
             } else {
                 assertFalse(supported)

@@ -34,12 +34,16 @@ internal object MiniNext921Feature {
     fun install(xp: IHookBridge, cl: ClassLoader, version: HostVersion) {
         if (!MiniNext921Policy.supports(version)) return
         installTheseus2(xp, cl, version)
-        installLegacy(xp, cl)
+        installLegacy(xp, cl, version)
     }
 
     private fun enabled() = RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_DM_NO_AUTO_NEXT)
 
     private fun installTheseus2(xp: IHookBridge, cl: ClassLoader, version: HostVersion) {
+        if (version == HostVersion.BILI_9_25_0) {
+            installTheseus2_925(xp, cl)
+            return
+        }
         if (version == HostVersion.BILI_9_24_0) {
             installTheseus2_924(xp, cl)
             return
@@ -139,7 +143,66 @@ internal object MiniNext921Feature {
         }
     }
 
-    private fun installLegacy(xp: IHookBridge, cl: ClassLoader) {
+    /**
+     * 9.25.0 的 theseus2 布局（R8 重排后与 9.24 不同）：
+     * - 映射器 `iiq1.a(Related, wqu2) -> wqu2`（9.24 = u2p1.a(x2, x2t2)）；
+     * - 会话字段 `m0`=队列、`n0`=当前索引、`g`=连播模式、`h`=状态提供者；
+     * - 状态提供者 `kntr.common.dionysus.vod.common.d`（9.24 = ...common.l），暂停方法仍是 `p()`；
+     * - 派发方法 `u(session, int, boolean, long, Boolean, int)`（9.24 = o）。
+     * 依据：9.25 classes18.dex 反编译 MiniPlayerPlaybackSession.u(...) 与 ...common.d.p()。
+     */
+    private fun installTheseus2_925(xp: IHookBridge, cl: ClassLoader) {
+        arm(xp, "theseus2.related-mapper", {
+            cl.type("iiq1").method(
+                "a", cl.type("wqu2"), true,
+                cl.type("com.bapis.bilibili.app.view.v1.x2"), cl.type("wqu2"),
+            )
+        }) { chain -> chain.proceed()?.also(modernItems::record) }
+
+        var target: (Any, Int) -> Any? = { _, _ -> null }
+        var pause: (Any) -> Unit = {}
+        arm(xp, "theseus2.dispatch", {
+            val session = cl.type(SESSION)
+            val provider = cl.type("kntr.common.dionysus.vod.common.d")
+            val flow = cl.type(FLOW)
+            val queue = session.field("m0", flow)
+            val currentIndex = session.field("n0", flow)
+            val listenMode = session.field("g", Boolean::class.javaPrimitiveType!!)
+            val providerField = session.field("h", provider)
+            val getValue = flow.getMethod("getValue").also { check(it.returnType == Any::class.java) }
+            val pauseMethod = provider.method("p", Void.TYPE, false)
+            target = { owner, index ->
+                val current = getValue.invoke(currentIndex.get(owner)) as? Int
+                if (listenMode.getBoolean(owner) || !MiniNext921Policy.changesItem(current, index)) null
+                else (getValue.invoke(queue.get(owner)) as? List<*>)?.getOrNull(index)
+            }
+            pause = { owner -> pauseMethod.invoke(providerField.get(owner)) }
+            session.method(
+                "u", Void.TYPE, true, session, Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!,
+                Long::class.javaPrimitiveType!!, Boolean::class.javaObjectType, Int::class.javaPrimitiveType!!,
+            )
+        }) { chain ->
+            val blocked = runCatching {
+                val automatic = MiniNext921Policy.theseus2Automatic(chain.getArg(4) as? Boolean, chain.getArg(5) as Int)
+                val owner = chain.getArg(0) ?: return@runCatching false
+                val index = chain.getArg(1) as Int
+                if (!(enabled() && automatic)) return@runCatching false
+                val related = target(owner, index) in modernItems
+                if (!MiniNext921Policy.shouldSuppress(true, automatic, related)) return@runCatching false
+                pause(owner)
+                true
+            }.getOrDefault(false)
+            if (blocked) null else chain.proceed()
+        }
+    }
+
+    private fun installLegacy(xp: IHookBridge, cl: ClassLoader, version: HostVersion) {
+        // 9.25 把 9.24 的混淆名 a 还原成可读名 DefaultMiniPlayerBizManager（方法表仅 n 的返回类型被 R8 重命名）。
+        val managerName = if (version == HostVersion.BILI_9_25_0) {
+            "com.bilibili.mini.player.biz.DefaultMiniPlayerBizManager"
+        } else {
+            MANAGER
+        }
         for (owner in legacyMappers) {
             arm(xp, "$owner.related-mapper", {
                 cl.type(owner).method("b", cl.type(GEMINI_PARAMS), true, cl.type(RELATED_PROTO), cl.type(PLAYABLE))
@@ -150,8 +213,8 @@ internal object MiniNext921Feature {
         // UI/media next calls p() directly, and use the same queue without this scope.
         var managerOf: (Any) -> Any? = { null }
         arm(xp, "legacy.completion", {
-            val listener = cl.type("$MANAGER\$c")
-            val managerField = listener.field("a", cl.type(MANAGER))
+            val listener = cl.type("$managerName\$c")
+            val managerField = listener.field("a", cl.type(managerName))
             managerOf = { managerField.get(it) }
             listener.method("onCompleted", Void.TYPE, false, cl.type(CARD_CONTEXT))
         }) { chain ->
@@ -170,7 +233,7 @@ internal object MiniNext921Feature {
         var target: (Any, Int) -> Any? = { _, _ -> null }
         var fromAutoPlay: (Any) -> Int? = { null }
         arm(xp, "legacy.dispatch", {
-            val manager = cl.type(MANAGER)
+            val manager = cl.type(managerName)
             val queue = manager.field("a", List::class.java)
             // 会话类型随 R8 漂移（9.21 = ebn1，9.24 = o6p1），直接从字段 l 的类型取。
             val activeSession = manager.getDeclaredField("l").apply { isAccessible = true }

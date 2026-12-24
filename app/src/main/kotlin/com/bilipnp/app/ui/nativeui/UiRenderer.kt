@@ -71,7 +71,7 @@ internal object UiRenderer {
 
         val batch = ArrayList<UiNode>()
         var section: UiNode.Section? = null
-        /** 当前这一批来自「空标题分组」→ 行之间连成一张卡（2026-12-12 ）。 */
+        /** 当前这一批来自「空标题分组」。是否真的并成一张卡见 flush() 里的 joined。 */
         var flatGroup = false
         // flush 的落点：有 Pinned 时**先**落固定区，遇到 Pinned 后切回滚动区。
         // （上一版写反了：Pinned 之后仍落 fixedBar，结果整页都挤进固定区、ScrollView 高度 0。）
@@ -82,15 +82,20 @@ internal object UiRenderer {
             if (label != null && label.title.isNotBlank()) {
                 sink.addView(FeatureOverview.section(ctx, label.title).apply { tag = label.key })
             }
-            // 空标题 = 这一页不要分组小标题；同时**不补 8dp 间隔**，让这些行连成一张卡
+            // 空标题 = 这一页不要分组小标题。
+            // ★ 2026-12-24：只有 MIUIX 风格把空标题分组的行并成一张卡（行间分隔线）；
+            //   Material 风格恢复原来的「每行一张独立圆角卡片 + 2dp 间距」——
+            //   19eedcd（2026-12-12）把 joined 无条件打开后，Material 功能页整页变成一整块，
+            //   用户反馈「原来都是分开的」。FeatureOverview.segments 在 mi=false 且 joined=false
+            //   时本来就会给每行收角、加 topMargin，这里只负责按风格门控。
             FeatureOverview.segments(
                 sink, batch,
                 toupperTop = hasPinned && sink === list,
                 toupperBottom = hasPinned && sink === fixedBar,
                 // 固定区内部不许有接缝/分隔线：搜索框、按钮行、统计、翻页条是**一整块**工具区
                 flatInner = hasPinned && sink === fixedBar,
-                // 空标题分组的行连成一张卡：中间行不收圆角、不留缝
-                joined = flatGroup,
+                // 空标题分组：MIUIX 并成一张卡；Material 保持独立行卡片
+                joined = flatGroup && UiTheme.isMiuix(ctx),
             ) { node -> item(ctx, node, rootFeature, onNav, onChanged) }
             batch.clear(); section = null
         }

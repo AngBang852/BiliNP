@@ -54,6 +54,30 @@ internal object LiveJson921Feature {
         "yvd1",
     )
 
+    /**
+     * 9.25 的服务初始化入口：9.24 的 137 个类名在 9.25 几乎全部被 R8 重排（仅 2 个非混淆长名 + 1 个短名重合），
+     * 入口方法名回到 `c`（`c(BiliLiveRoomInfo) -> void`）。本表由 9.25 classes*.dex 全量扫描
+     * `c/d(BiliLiveRoomInfo) -> void` 得到，共 137 个类；运行时仍按「方法名 c/d + 参数恰为
+     * BiliLiveRoomInfo + 返回 void」校验，缺失的类自动跳过。
+     */
+    private val INIT_HOOKS_925 = listOf(
+        "a6g1", "a8e1", "aod1", "atd1", "awe1", "b251", "b2e1", "b4d1", "b5e1", "b9e1", "bee1", "bhe1",
+        "bke1", "bne1", "bpb1", "bwd1", "c1e1", "cbe1", "ccg1",
+        "com.bilibili.bililive.room.biz.videoenhancement.LiveRoomVideoEnhancementData",
+        "com.bilibili.bililive.room.ui.roomv3.operating4.service.data.LiveRoomBigCardData",
+        "cse1", "ctd1", "cvf1",
+        "cyd1", "cz41", "d271", "ddg1", "dhf1", "ds61", "e5g1", "ebw2", "ecf1", "enf1", "epe1", "eqe1",
+        "ere1", "fae1", "fkd1", "fn61", "goi1", "gpe1", "h1g1", "h3e1", "h5g1", "hbg1", "hcg1", "hnf1",
+        "hse1", "hwd1", "hxd1", "i8g1", "i9g1", "igf1", "ihf1", "ild1", "j4f1", "joc1", "k1g1", "k4f1",
+        "k9e1", "ktc1", "kuf1", "kvf1", "l3g1", "lrd1", "lre1", "ltf1", "m0g1", "m1e1", "mcg1", "mrf1",
+        "ms71", "msg1", "mye1", "n3f1", "naa1", "nb71", "nje1", "ntd1", "o4f1", "oe61", "okd1", "p551",
+        "p6f1", "pif1", "pmc1", "pse1", "puf1", "q7e1", "q8e1", "qee1", "qxd1", "r0f1", "r9f1", "rcf1",
+        "rgh1", "rte1", "s1f1", "s4e1", "sob1", "sud1", "tif1", "tjd1", "toc1", "tzd1", "u0f1", "u0g1",
+        "ubi1", "ucf1", "ufg1", "uld1", "uyf1", "v0e1", "v0g1", "v2f1", "vje1", "vr51", "vud1", "wwd1",
+        "x0e1", "x0f1", "x1f1", "xd61", "xdf1", "xee1", "y0f1", "y5f1", "yge1", "ypd1", "yye1", "z2e1",
+        "z9f1", "zae1", "zja1", "zjf1", "zxf1",
+    )
+
     private val keysLogged = AtomicBoolean(false)
 
     internal fun install(xp: IHookBridge, cl: ClassLoader) {
@@ -63,7 +87,7 @@ internal object LiveJson921Feature {
             return
         }
         var armed = 0
-        for (className in INIT_HOOKS + INIT_HOOKS_924) {
+        for (className in INIT_HOOKS + INIT_HOOKS_924 + INIT_HOOKS_925) {
             val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
             val method = cls.declaredMethods.firstOrNull {
                 (it.name == "c" || it.name == "d") && it.parameterCount == 1 &&

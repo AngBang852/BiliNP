@@ -526,7 +526,8 @@ internal object CopyGuardFeature {
      */
     private fun installCommentLongClickHook(xp: IHookBridge, cl: ClassLoader) {
         // 9.24：comment2 phoenix 的 listener 是 `j5w`（holds `CommentMessageWidget`），旧 `i` 已不存在。
-        val cls = listOf("j5w", CLS_COMMENT_LONG).firstNotNullOfOrNull { name ->
+        // 9.25：同一 listener 改名为 `ruw`（字段 b=CommentMessageWidget，构造器 (ql62, CommentMessageWidget)）。
+        val cls = listOf("ruw", "j5w", CLS_COMMENT_LONG).firstNotNullOfOrNull { name ->
             runCatching { Class.forName(name, false, cl) }.getOrNull()
                 ?.takeIf { View.OnLongClickListener::class.java.isAssignableFrom(it) }
         }
@@ -579,8 +580,8 @@ internal object CopyGuardFeature {
     private fun installCommentLongClick921(xp: IHookBridge, cl: ClassLoader) {
         val sig = SIG_COMMENT_LONG_921
         // 9.24：comment2 phoenix 的 listener 改名成 `j5w`（字段 `CommentMessageWidget`），
-        //   旧的 xiv 回退。
-        val cls = listOf("j5w", CLS_COMMENT_LONG_921).firstNotNullOfOrNull { name ->
+        //   旧的 xiv 回退。9.25：j5w → ruw（字段 b=CommentMessageWidget）。
+        val cls = listOf("ruw", "j5w", CLS_COMMENT_LONG_921).firstNotNullOfOrNull { name ->
             runCatching { Class.forName(name, false, cl) }.getOrNull()
                 ?.takeIf { View.OnLongClickListener::class.java.isAssignableFrom(it) }
         }
@@ -632,8 +633,9 @@ internal object CopyGuardFeature {
         var armed = 0
         // 9.24：三个 listener 被 R8 改名为 igv / qgv / wgv（另有 etv 也实现 OnLongClick），
         //   共同特征：字段里同时有 `CommentContentRichTextHandler` + `CommentItem`。
-        //   逐个试，命中就挂；旧名 tuu/vuu/muu 留作回退。
-        for (clsName in listOf("igv", "qgv", "wgv", "etv", "tuu", "vuu", "muu")) {
+        // 9.25：三个 listener 改名为 e6w / k6w / q6w（同样的 5 字段结构；etv 已不在），
+        //   逐个试，命中就挂；旧名留作回退。
+        for (clsName in listOf("e6w", "k6w", "q6w", "igv", "qgv", "wgv", "etv", "tuu", "vuu", "muu")) {
             val cls = runCatching { Class.forName(clsName, false, cl) }.getOrNull() ?: continue
             if (!View.OnLongClickListener::class.java.isAssignableFrom(cls)) continue
             val m = cls.declaredMethods.firstOrNull {

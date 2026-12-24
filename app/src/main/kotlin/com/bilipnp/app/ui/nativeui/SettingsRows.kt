@@ -199,6 +199,73 @@ internal class SettingsRows(private val ctx: Context) {
         return wrap
     }
 
+    /**
+     * 可展开的滑杆行（2026-12-24，设置页「字体大小」用）。
+     *
+     * 平时收起：只显示标题 + 尾部当前值（带展开箭头），不占拖动条的高度；
+     * 点整行（含尾部数值）展开出 SeekBar，再点收起。展开状态由调用方保存并回传（[onToggle]），
+     * 整页 repaint 重建后仍保持。拖动/松手的提交时机与 [slider] 完全一致。
+     */
+    fun expandableSlider(key: String, symbol: String, title: String, detail: String, limits: IntRange, unit: String,
+                         current: Int, expanded: Boolean, onToggle: (Boolean) -> Unit,
+                         change: (Int, Boolean) -> Unit, released: () -> Unit): View {
+        val mi = miuix
+        val wrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val value = NativeUi.text(ctx, "$current$unit", if (mi) 15f else 14f, NativeUi.Tone.MUTED).apply {
+            gravity = Gravity.END; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val chevron = (if (mi) FeatureOverview.glyph(ctx, "next") else Symbol(ctx, "down")).apply {
+            rotation = if (expanded) 180f else 0f
+        }
+        val tail = NativeUi.row(ctx).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        tail.addView(value, LinearLayout.LayoutParams(-2, -2))
+        tail.addView(chevron, LinearLayout.LayoutParams(px(16), px(16)).apply { marginStart = px(4) })
+        val header = line(symbol, title, detail, tail, showSummary = !mi)
+        val normalBottom = header.paddingBottom
+        var tracking = false
+        val seek = SeekBar(UiTheme.controlContext(ctx)).apply {
+            tag = key; min = limits.first; max = limits.last; progress = current; minimumHeight = px(48)
+            setPaddingRelative(px(16), 0, px(16), 0); FeatureOverview.tintSlider(this, ctx)
+            fun describe(n: Int) {
+                contentDescription = if (Build.VERSION.SDK_INT >= 30) "$title，$detail" else "$title，$n$unit，$detail"
+                if (Build.VERSION.SDK_INT >= 30) stateDescription = "$n$unit"
+            }
+            describe(current)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, n: Int, fromUser: Boolean) {
+                    if (fromUser) { value.text = "$n$unit"; describe(n); change(n, !tracking) }
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) { tracking = true; bar.parent?.requestDisallowInterceptTouchEvent(true) }
+                override fun onStopTrackingTouch(bar: SeekBar) { tracking = false; bar.parent?.requestDisallowInterceptTouchEvent(false); released() }
+            })
+        }
+        var open = expanded
+        fun apply(animate: Boolean) {
+            seek.visibility = if (open) View.VISIBLE else View.GONE
+            val target = if (open) 180f else 0f
+            if (animate && UiPrefs.motionOn()) chevron.animate().rotation(target).setDuration(180L).start()
+            else { chevron.animate().cancel(); chevron.rotation = target }
+            // 收起时恢复行自身的下内距；展开时和普通 slider 一样只留 1px，让拖动条贴近标题行。
+            header.setPaddingRelative(header.paddingStart, header.paddingTop, header.paddingEnd, if (open) px(1) else normalBottom)
+            header.contentDescription = "$title，${value.text}，${if (open) "已展开，点按收起" else "点按展开调整"}"
+        }
+        header.apply {
+            isClickable = true; isFocusable = true
+            foreground = UiTheme.rowRipple(ctx)
+            setOnClickListener {
+                open = !open
+                apply(true)
+                onToggle(open)
+            }
+        }
+        wrap.addView(header, LinearLayout.LayoutParams(-1, -2))
+        wrap.addView(seek, LinearLayout.LayoutParams(-1, px(48)).apply { marginStart = px(if (mi) 4 else 40); marginEnd = px(8); bottomMargin = px(2) })
+        apply(false)
+        return wrap
+    }
+
     private class Symbol(ctx: Context, private val key: String) : View(ctx) {
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = UiTheme.textDim(ctx); style = Paint.Style.STROKE; strokeWidth = 1.7f

@@ -262,8 +262,9 @@ internal object MineV2Compat {
         val styleMode = Prefs.string(Prefs.K_ROAM_DRAWER_STYLE)
         val styleValue = JsonHookFeature.drawerStyleValue(styleMode)
         if (hidden.isEmpty() && !tips && styleValue == null) return
-        // 9.20 字段是 a1；9.21 叫 f1；9.24 R8 重排后叫 g1。
-        val list = (field(frag, "g1") as? MutableList<Any?>)
+        // 9.20 字段是 a1；9.21 叫 f1；9.24 R8 重排后叫 g1；9.25 叫 j1（List<MenuGroup>，d0 是另一份标志位列表）。
+        val list = (field(frag, "j1") as? MutableList<Any?>)
+            ?: (field(frag, "g1") as? MutableList<Any?>)
             ?: (field(frag, "f1") as? MutableList<Any?>)
             ?: (field(frag, "a1") as? MutableList<Any?>)
             ?: return

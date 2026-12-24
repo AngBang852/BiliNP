@@ -442,14 +442,16 @@ internal object MineEntryFeature {
                         val r = chain.proceed()
                         runCatching {
                             val frag = chain.thisObject
-                            // 9.21 = f1；9.24 R8 重排后同一列表字段改名为 g1。
-                            val f1 = (readField(frag, "g1") as? MutableList<Any?>)
+                            // 9.21 = f1；9.24 R8 重排后同一列表字段改名为 g1；9.25 叫 j1（List<MenuGroup>）。
+                            val f1 = (readField(frag, "j1") as? MutableList<Any?>)
+                                ?: (readField(frag, "g1") as? MutableList<Any?>)
                                 ?: (readField(frag, "f1") as? MutableList<Any?>)
                             if (f1 != null) {
                                 dumpLegacyGroups(f1)
                                 injectLegacyGroups(f1, "f1")
                             }
-                            val adapter = readField(frag, "e1")
+                            // 9.24 的 RecyclerView 字段是 e1；9.25 重排为 h1（adapter 由 i1 持有）。
+                            val adapter = readField(frag, "h1") ?: readField(frag, "e1")
                             val adapterList = readField(adapter, "a") as? MutableList<Any?>
                             if (adapterList != null && adapterList !== f1) {
                                 injectLegacyGroups(adapterList, "adapter")

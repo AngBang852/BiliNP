@@ -46,6 +46,8 @@ internal class AppearanceScreen(
     private var status: TextView? = null
     private var closed = false
     private var previewing = false
+    /** 「字体大小」滑杆是否展开（2026-12-24）：默认收起，点行尾数值展开；整页 repaint 后保持当前状态。 */
+    private var fontSliderOpen = false
 
     /**
      * 更新提示（2026-12-17）：设置页**不显示更新卡片**；有新版时用弹窗提示
@@ -209,7 +211,8 @@ internal class AppearanceScreen(
             StyleOptions.setPredictiveBack(ctx, on); repaint("settings:predictive-back")
         }
         ui += choice("dock-mode", "dock", "底部导航栏模式", "底栏的显示效果", dock, DOCK_STYLES) { StyleOptions.setDockMode(ctx, it) }
-        ui += slider("font", "type", "字体大小", "在系统字号基础上缩放模块文字", 85..140, "%", v.fontPercent) { a, n -> a.copy(fontPercent = n) }
+        ui += expandableSlider("font", "type", "字体大小", "在系统字号基础上缩放模块文字", 85..140, "%", v.fontPercent,
+            expanded = fontSliderOpen, onToggle = { fontSliderOpen = it }) { a, n -> a.copy(fontPercent = n) }
         rows.section(column, "界面", ui)
 
         renderConfig()
@@ -336,6 +339,20 @@ internal class AppearanceScreen(
     private fun slider(key: String, icon: String, title: String, detail: String, limits: IntRange, unit: String,
                        value: Int, set: (AppearanceValues, Int) -> AppearanceValues): View =
         rows.slider("settings:$key", icon, title, detail, limits, unit, value, change = { n, commit ->
+            if (!closed) {
+                UiPrefs.update(persist = commit) { set(it, n) }; previewing = !commit
+                if (key == "font") NativeUi.refreshText(root)
+                onVisualChange(); updateStatus()
+            }
+        }, released = {
+            if (!closed) { previewing = false; UiPrefs.save(); updateStatus() }
+        })
+
+    /** 可展开滑杆（2026-12-24）：「字体大小」平时收起，只显示行尾数值 + 展开箭头，点一下展开拖动条。 */
+    private fun expandableSlider(key: String, icon: String, title: String, detail: String, limits: IntRange, unit: String,
+                                 value: Int, expanded: Boolean, onToggle: (Boolean) -> Unit,
+                                 set: (AppearanceValues, Int) -> AppearanceValues): View =
+        rows.expandableSlider("settings:$key", icon, title, detail, limits, unit, value, expanded, onToggle, change = { n, commit ->
             if (!closed) {
                 UiPrefs.update(persist = commit) { set(it, n) }; previewing = !commit
                 if (key == "font") NativeUi.refreshText(root)

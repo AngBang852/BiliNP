@@ -16,6 +16,7 @@ import com.bilipnp.app.feature.roam.ThemeApplyFeature
 import com.bilipnp.app.feature.roam.ThemeImportPolicy
 import com.bilipnp.app.feature.roam.ThemeRepoAction
 import com.bilipnp.app.feature.roam.sync.SyncEngine
+import com.bilipnp.app.ui.nativeui.PatchWaveView
 import com.bilipnp.app.ui.nativeui.SyncPanel
 import com.bilipnp.app.ui.nativeui.UiNode
 
@@ -1270,20 +1271,40 @@ internal object BeautySubMenus {
             showVideoPreview(ctx, title, still, motionUrl)
             return
         }
-        Thread {
-            val cache = java.io.File(
-                ctx.cacheDir,
-                "preview_motion_" + Integer.toHexString(motionUrl.hashCode()) + ".mp4",
-            )
-            if (!cache.isFile || cache.length() < 4096L) {
-                val bytes = fetchBytes(motionUrl, 60_000, MAX_MOTION_BYTES)
-                if (bytes == null || bytes.size < 4096) {
-                    MenuKit.toast(ctx, "动图下载失败（签名可能已过期），只显示首帧；重开收藏集刷新签名")
-                    showStillPreview(ctx, title, still)
-                    return@Thread
+        val cache = java.io.File(
+            ctx.cacheDir,
+            "preview_motion_" + Integer.toHexString(motionUrl.hashCode()) + ".mp4",
+        )
+        if (cache.isFile && cache.length() >= 4096L) {
+            showVideoPreview(ctx, title, still, "file://" + cache.absolutePath)
+            return
+        }
+        // ★ 2026-12-24：需要下载动图时先弹出预览框显示 M3 Expressive LoadingIndicator，
+        //   下载完再切到播放（之前下载期间没有任何反馈，像点了没反应）。
+        val act0 = com.bilipnp.app.core.util.HostActivity.resolve(ctx)
+        val loadingDlg = java.util.concurrent.atomic.AtomicReference<CompactDialog?>(null)
+        if (act0 != null) {
+            val shown = java.util.concurrent.CountDownLatch(1)
+            act0.runOnUiThread {
+                runCatching {
+                    val dlg = compactDialog(act0, title)
+                    addExpressiveLoading(act0, dlg.body)
+                    dlg.show()
+                    loadingDlg.set(dlg)
                 }
-                runCatching { cache.writeBytes(bytes) }
+                shown.countDown()
             }
+            runCatching { shown.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        }
+        Thread {
+            val bytes = fetchBytes(motionUrl, 60_000, MAX_MOTION_BYTES)
+            loadingDlg.get()?.let { d -> act0?.runOnUiThread { runCatching { d.dismiss() } } }
+            if (bytes == null || bytes.size < 4096) {
+                MenuKit.toast(ctx, "动图下载失败（签名可能已过期），只显示首帧；重开收藏集刷新签名")
+                showStillPreview(ctx, title, still)
+                return@Thread
+            }
+            runCatching { cache.writeBytes(bytes) }
             if (cache.isFile && cache.length() >= 4096L) {
                 showVideoPreview(ctx, title, still, "file://" + cache.absolutePath)
             } else {
@@ -1322,10 +1343,12 @@ internal object BeautySubMenus {
                 //   TextureView/VideoView 拿不到 Surface，MediaPlayer 直接 what=1。
                 //   这里给视频一个明确的封顶高度（与 compactDialog 的 62% 上限一致）。
                 val videoH = (act.resources.displayMetrics.heightPixels * 0.62f).toInt()
-                dlg.body.addView(
-                    tv,
-                    android.widget.FrameLayout.LayoutParams(-1, videoH),
-                )
+                // ★ 2026-12-24：缓冲/准备期间显示打包同款 M3 Expressive LoadingIndicator，首帧就绪后淡入画面。
+                val stage = android.widget.FrameLayout(act)
+                tv.alpha = 0f
+                stage.addView(tv, android.widget.FrameLayout.LayoutParams(-1, -1))
+                dlg.body.addView(stage, android.widget.FrameLayout.LayoutParams(-1, videoH))
+                val loading = addExpressiveLoading(act, stage, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                 val mp = android.media.MediaPlayer()
                 val released = java.util.concurrent.atomic.AtomicBoolean(false)
                 fun release() {
@@ -1338,6 +1361,7 @@ internal object BeautySubMenus {
                     Logger.w("roam", "preview video error what=$what")
                     if (fellBack) return
                     fellBack = true
+                    loading.wave.setRunning(false)
                     tv.visibility = android.view.View.GONE
                     MenuKit.toast(ctx, "动图播放失败，已切换到首帧（可重开收藏集刷新签名）")
                     showImageIn(dlg, still)
@@ -1362,6 +1386,12 @@ internal object BeautySubMenus {
                             mp.setVolume(0f, 0f)
                             mp.setOnPreparedListener { p ->
                                 runCatching { p.start() }
+                                loading.wave.setRunning(false)
+                                loading.box.visibility = android.view.View.GONE
+                                if (com.bilipnp.app.ui.nativeui.UiPrefs.motionOn()) {
+                                    tv.animate().alpha(1f).setDuration(240L)
+                                        .setInterpolator(android.view.animation.PathInterpolator(0.05f, 0.7f, 0.1f, 1f)).start()
+                                } else tv.alpha = 1f
                             }
                             mp.setOnErrorListener { _, what, extra ->
                                 Logger.w("roam", "preview video error what=$what extra=$extra")
@@ -1382,13 +1412,14 @@ internal object BeautySubMenus {
                     ) = Unit
 
                     override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
+                        loading.wave.setRunning(false)
                         release()
                         return true
                     }
 
                     override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) = Unit
                 }
-                dlg.dialog.setOnDismissListener { release() }
+                dlg.dialog.setOnDismissListener { loading.wave.setRunning(false); release() }
                 dlg.show()
             }.onFailure {
                 previewImage(ctx, still)
@@ -1458,24 +1489,80 @@ internal object BeautySubMenus {
         return CompactDialog(dialog, body)
     }
 
-    /** 在预览框里放一张静态图（异步解码）。 */
+    /** 预览框加载态持有者：占位容器 + 打包同款 M3 Expressive LoadingIndicator。 */
+    private class LoadingHolder(val box: android.widget.FrameLayout, val wave: PatchWaveView)
+
+    /**
+     * 预览框加载态（2026-12-24）：复用「打包」页的 [PatchWaveView]（Material 3 Expressive
+     * LoadingIndicator：7 形状弹簧 morph + 匀速旋转，颜色跟 UiTheme.primary），居中显示。
+     * [heightPx] 默认 120dp 占位；视频舞台传 MATCH_PARENT 时铺满舞台、形状仍居中。
+     */
+    private fun addExpressiveLoading(
+        ctx: Context,
+        parent: android.view.ViewGroup,
+        heightPx: Int = (120 * ctx.resources.displayMetrics.density).toInt(),
+    ): LoadingHolder {
+        val box = android.widget.FrameLayout(ctx)
+        val wave = PatchWaveView(ctx).apply {
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER,
+            )
+        }
+        box.addView(wave)
+        parent.addView(box, android.widget.FrameLayout.LayoutParams(-1, heightPx))
+        wave.setRunning(true)
+        return LoadingHolder(box, wave)
+    }
+
+    /**
+     * 在预览框里放一张静态图（异步解码）：加载期间显示 [PatchWaveView]（与打包页同一个
+     * M3 Expressive LoadingIndicator），图到位后停掉动画、图片做一次淡入 + 轻微放大的
+     * Expressive 过渡；解码失败则停动画并提示「图片加载失败」，不会一直转圈。
+     */
     private fun showImageIn(dlg: CompactDialog, url: String) {
         if (url.isBlank()) return
         val act = dlg.dialog.context
         dlg.body.removeAllViews()
+        val loading = addExpressiveLoading(act, dlg.body)
         val iv = android.widget.ImageView(act).apply {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             adjustViewBounds = true
+            visibility = android.view.View.GONE
         }
         dlg.body.addView(iv, android.widget.FrameLayout.LayoutParams(-1, -2))
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
         Thread {
             val bmp = runCatching {
                 val bytes = fetchBytes(url, 10_000, MAX_IMAGE_BYTES) ?: return@runCatching null
                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }.getOrNull()
-            if (bmp != null) {
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    runCatching { iv.setImageBitmap(bmp) }
+            main.post {
+                if (iv.parent == null) return@post // 已被新的预览替换
+                runCatching {
+                    loading.wave.setRunning(false)
+                    if (bmp != null) {
+                        iv.setImageBitmap(bmp)
+                        iv.visibility = android.view.View.VISIBLE
+                        loading.box.visibility = android.view.View.GONE
+                        if (com.bilipnp.app.ui.nativeui.UiPrefs.motionOn()) {
+                            iv.alpha = 0f; iv.scaleX = 0.92f; iv.scaleY = 0.92f
+                            iv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(280L)
+                                .setInterpolator(android.view.animation.PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                                .start()
+                        } else {
+                            iv.alpha = 1f; iv.scaleX = 1f; iv.scaleY = 1f
+                        }
+                    } else {
+                        loading.box.removeAllViews()
+                        loading.box.addView(
+                            com.bilipnp.app.ui.nativeui.NativeUi.text(
+                                act, "图片加载失败", 14f, com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED,
+                            ),
+                            android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER),
+                        )
+                    }
                 }
             }
         }.apply { isDaemon = true }.start()
@@ -3011,6 +3098,8 @@ internal object BeautySubMenus {
                         //   保存**只管下载**，不进本地表情库、不算「已应用」。
                         //   （表情入库 / 上表情面板的唯一入口是「应用」。）
                     },
+                    previewable = cat == "space_bg",
+                    motion = entry.motion,
                 ),
             )
         }
@@ -3018,7 +3107,9 @@ internal object BeautySubMenus {
         return nodes
     }
 
-    /** 缩略图行（2026-11-10）：有图给缩略图，没图也保留一行文字 + 按钮。 */
+    /** 缩略图行（2026-11-10）：有图给缩略图，没图也保留一行文字 + 按钮。
+     *  2026-12-24：[previewable] = true 时点缩略图看大图（走 [previewMedia]，与启动图/空间头图页同一套，
+     *  含加载动画）；[motion] 非空则预览动图。目前只有装扮详情的「空间背景」开这个开关。 */
     private fun thumbRow(
         ctx: Context,
         title: String,
@@ -3027,6 +3118,8 @@ internal object BeautySubMenus {
         canSave: Boolean,
         onApply: () -> Unit,
         onSave: () -> Unit,
+        previewable: Boolean = false,
+        motion: String = "",
     ): UiNode {
         val items = ArrayList<UiNode.Buttons.Item>()
         if (canApply) items.add(UiNode.Buttons.Item(label = "应用") { onApply() })
@@ -3034,11 +3127,13 @@ internal object BeautySubMenus {
         val tags = ArrayList<String>()
         if (canApply) tags.add("可应用")
         if (canSave) tags.add("可保存")
+        val canPreview = previewable && (url.isNotBlank() || motion.isNotBlank())
         return UiNode.Thumb(
             title = title,
             key = "beauty:cat_thumb:" + title,
             summary = tags.joinToString("/"),
             url = url,
+            preview = if (canPreview) ({ previewMedia(ctx, title, url.ifBlank { motion }, motion) }) else null,
             items = items,
         )
     }
@@ -3152,12 +3247,13 @@ internal object BeautySubMenus {
     private fun spaceBgCount(props: org.json.JSONObject): Int =
         com.bilipnp.app.feature.roam.GarbImageKeys.spacePairs(props).size
 
-    /** 一个「可展示条目」：标题 + 缩略图 + 应用/保存要用的载荷。 */
+    /** 一个「可展示条目」：标题 + 缩略图 + 应用/保存要用的载荷。[motion] = 该条目的动图 mp4（空间背景才有，可为空）。 */
     private class Entry(
         val title: String,
         val thumb: String,
         val saveUrls: List<String>,
         val onApply: () -> Unit,
+        val motion: String = "",
     )
 
     /**
@@ -3187,12 +3283,21 @@ internal object BeautySubMenus {
                 for (k in 0 until n) {
                     val (land, port) = spaceBgPair(props, k)
                     val urls = listOf(land, port).filter { it.startsWith("http") }
+                    // ★ 2026-12-24：空间背景的属性里除了 imageN_landscape/portrait 静图，还有
+                    //   space_N_mp4_horizontal / space_N_mp4_vertical（动图 mp4）。
+                    //   实测 20 份缓存详情（58 组）里这两个字段全是空串，所以目前只有静图可看；
+                    //   有值时预览走 previewMedia 的动图分支（下载缓存 → 播放）。
+                    val motion = listOf(
+                        "space_${k + 1}_mp4_horizontal", "space_${k + 1}_mp4_vertical",
+                    ).map { com.bilipnp.app.feature.roam.GarbImageKeys.normalize(props.optString(it)) }
+                        .firstOrNull { it.startsWith("http") }.orEmpty()
                     out.add(
                         Entry(
                             title = nameWithIndex + " · 第 " + (k + 1) + "/" + n + " 组",
                             thumb = land,
                             saveUrls = urls,
                             onApply = { applyOne(ctx, id, cat, props, item, k) },
+                            motion = motion,
                         ),
                     )
                 }

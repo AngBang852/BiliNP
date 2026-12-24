@@ -1161,7 +1161,7 @@ internal object PendantFeature {
                 if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
                 runCatching { f.isAccessible = true }
                 val v = runCatching { f.get(cur) }.getOrNull() ?: continue
-                if (v.javaClass.simpleName == "tmb" || v.javaClass.simpleName == "gdb") {
+                if (v.javaClass.simpleName == "ecc" || v.javaClass.simpleName == "tmb" || v.javaClass.simpleName == "gdb") {
                     gdb = v
                     break
                 }
@@ -1496,7 +1496,7 @@ internal object PendantFeature {
             } else {
                 val found = cls.declaredFields.firstOrNull {
                     !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                        (it.type.simpleName == "tmb" || it.type.simpleName == "gdb")
+                        (it.type.simpleName == "ecc" || it.type.simpleName == "tmb" || it.type.simpleName == "gdb")
                 }?.also { runCatching { it.isAccessible = true } }
                 modelFieldCache[cls] = found
                 found
@@ -1724,7 +1724,7 @@ internal object PendantFeature {
                 if (layer == null) continue
                 val rvField = layer.javaClass.declaredFields.firstOrNull {
                     !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                        (it.type.simpleName == "kv11" || it.type.simpleName == "rv01")
+                        (it.type.simpleName == "uv21" || it.type.simpleName == "kv11" || it.type.simpleName == "rv01")
                 }?.also { it.isAccessible = true } ?: continue
                 val rv = rvField.get(layer) ?: continue
                 if (!layerIsPendant(rv)) continue
@@ -1802,7 +1802,7 @@ internal object PendantFeature {
                     if (layer == null) continue
                     val rvField = layer.javaClass.declaredFields.firstOrNull {
                         !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                            (it.type.simpleName == "kv11" || it.type.simpleName == "rv01")
+                            (it.type.simpleName == "uv21" || it.type.simpleName == "kv11" || it.type.simpleName == "rv01")
                     }?.also { it.isAccessible = true } ?: continue
                     val rv = rvField.get(layer) ?: continue
                     if (!layerIsPendant(rv)) continue
@@ -2002,7 +2002,7 @@ internal object PendantFeature {
         }?.also { runCatching { it.isAccessible = true } }
         val fallbackField = gdbCls.declaredFields.firstOrNull {
             !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                (it.type.simpleName == "dnb" || it.type.simpleName == "zv01")
+                (it.type.simpleName == "cw21" || it.type.simpleName == "dnb" || it.type.simpleName == "zv01")
         }?.also { runCatching { it.isAccessible = true } }
 
         var groups = 0
@@ -2056,7 +2056,7 @@ internal object PendantFeature {
         // rv01：config 字段类型是 tv01（LinkedHashMap 的 tags 是 Map）
         val configField = rvCls.declaredFields.firstOrNull {
             !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                (it.type.simpleName == "nv11" || it.type.simpleName == "tv01")
+                (it.type.simpleName == "wv21" || it.type.simpleName == "nv11" || it.type.simpleName == "tv01")
         }?.also { runCatching { it.isAccessible = true } } ?: return false
         val tv01 = runCatching { configField.get(layer) }.getOrNull() ?: return false
         // tv01：tags 字段是 Map
