@@ -139,8 +139,10 @@ internal class ExpressiveDockView(
 
     /** 第 [sel] 格完全展开时，药丸相对容器左侧的矩形。 */
     private fun pillRectFor(sel: Int, h: Float): RectF {
+        // 未选中的格子只显示图标（标签宽度为 0），只有目标格是展开的 —— 之前把前面各格的
+        // 标签宽也算进去，药丸整体被推向右侧，导致与图标/文字对不上。
         var x = capsulePad
-        for (i in 0 until sel) x += (baseWidth + labelWidth[i]) + gap
+        for (i in 0 until sel) x += baseWidth + gap
         return RectF(x, capsulePad, x + baseWidth + labelWidth[sel], h - capsulePad)
     }
 
