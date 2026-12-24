@@ -126,7 +126,13 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
         host.elevation = if (mode == StyleOptions.DOCKED) 0f else UiTheme.dp(ctx, 3f)
         indicator.visibility = if (mode == StyleOptions.GLASS) View.VISIBLE else View.GONE
         row.visibility = if (expressive) View.GONE else View.VISIBLE
-        if (expressive) attachComposeDock() else composeView?.visibility = View.GONE
+        if (expressive) {
+            attachComposeDock()
+            // 主题色 / 深浅色换了要让 Compose 重新取色（State 更新会触发重组）
+            composeDock?.updateColors()
+        } else {
+            composeView?.visibility = View.GONE
+        }
         if (mode != materialMode) {
             materialMode = mode; indicator.mode(mode)
             sampling?.source(if (mode == StyleOptions.GLASS) pageSource?.get() else null)

@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,10 +76,7 @@ internal class ExpressiveComposeDock(
             (root as View).setViewTreeLifecycleOwner(owner)
             (root as View).setViewTreeSavedStateRegistryOwner(owner)
         }
-        ComposeDockColors.primary = Color(UiTheme.primary(ctx))
-        ComposeDockColors.onPrimary = Color(UiTheme.onPrimary(ctx))
-        ComposeDockColors.container = Color(UiTheme.secondaryContainer(ctx))
-        ComposeDockColors.idle = Color(UiTheme.withAlpha(UiTheme.textDim(ctx), 0xB4))
+        updateColors()
         setContent {
             val scheme = if (UiTheme.isDark(ctx)) {
                 androidx.compose.material3.darkColorScheme(
@@ -109,6 +107,14 @@ internal class ExpressiveComposeDock(
                 )
             }
         }
+    }
+
+    /** 主题色/深浅色变化后由 DockBar 调一次：更新 State 会触发 Compose 重组。 */
+    fun updateColors() {
+        ComposeDockColors.primary = Color(UiTheme.primary(ctx))
+        ComposeDockColors.onPrimary = Color(UiTheme.onPrimary(ctx))
+        ComposeDockColors.container = Color(UiTheme.secondaryContainer(ctx))
+        ComposeDockColors.idle = Color(UiTheme.withAlpha(UiTheme.textDim(ctx), 0xB4))
     }
 
     /** 外部切换 tab 时同步高亮。 */
@@ -278,12 +284,12 @@ private fun TabGlyph(tab: Tabs.Tab, color: Color, size: Dp) {
     }
 }
 
-/** Compose 侧用到的颜色，值来自 [UiTheme]。 */
+/** Compose 侧用到的颜色。用 Compose State 保存：主题色/深浅色一变就自动重组，底栏颜色实时跟随。 */
 private object ComposeDockColors {
-    var primary: Color = Color(0xFF007AFF)
-    var onPrimary: Color = Color.White
-    var container: Color = Color(0xFFE8E8ED)
-    var idle: Color = Color(0xFF8E8E93)
+    var primary by androidx.compose.runtime.mutableStateOf(Color(0xFF007AFF))
+    var onPrimary by androidx.compose.runtime.mutableStateOf(Color.White)
+    var container by androidx.compose.runtime.mutableStateOf(Color(0xFFE8E8ED))
+    var idle by androidx.compose.runtime.mutableStateOf(Color(0xFF8E8E93))
 }
 
 /** ComposeView 放进普通 View 树需要手动提供的两个 owner。 */
