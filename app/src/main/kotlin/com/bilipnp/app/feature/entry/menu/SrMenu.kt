@@ -35,6 +35,7 @@ internal object SrMenu {
                     SrPolicy.TARGET_LABELS,
                     SrPolicy.TARGET_VALUES,
                     { Prefs.string(Prefs.K_ROAM_SR_TARGET, SrPolicy.DEFAULT_TARGET) },
+                    bodyTitle = "",
                 ) { picked -> Prefs.putLocal(Prefs.K_ROAM_SR_TARGET, picked) },
             )
         }

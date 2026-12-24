@@ -39,6 +39,7 @@ internal object FxMemcMenu {
                     FxMemcPolicy.MODE_LABELS,
                     FxMemcPolicy.MODE_VALUES,
                     { Prefs.string(Prefs.K_ROAM_MEMC_MODE, FxMemcPolicy.DEFAULT_MODE) },
+                    bodyTitle = "",
                 ) { picked -> Prefs.putLocal(Prefs.K_ROAM_MEMC_MODE, picked) },
             )
             it(
@@ -49,6 +50,7 @@ internal object FxMemcMenu {
                     FxMemcPolicy.ALPHA_LABELS,
                     FxMemcPolicy.ALPHA_VALUES,
                     { Prefs.string(Prefs.K_ROAM_MEMC_ALPHA, FxMemcPolicy.DEFAULT_ALPHA) },
+                    bodyTitle = "",
                 ) { picked -> Prefs.putLocal(Prefs.K_ROAM_MEMC_ALPHA, picked) },
             )
             it(
@@ -59,6 +61,7 @@ internal object FxMemcMenu {
                     FxMemcPolicy.FPS_LABELS,
                     FxMemcPolicy.FPS_VALUES,
                     { Prefs.string(Prefs.K_ROAM_MEMC_FPS, FxMemcPolicy.DEFAULT_FPS) },
+                    bodyTitle = "",
                 ) { picked -> Prefs.putLocal(Prefs.K_ROAM_MEMC_FPS, picked) },
             )
         }
