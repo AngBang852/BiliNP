@@ -1,13 +1,19 @@
 pluginManagement {
-    repositories { gradlePluginPortal(); google(); mavenCentral() }
+    repositories {
+        maven("https://maven.aliyun.com/repository/gradle-plugin")
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/public")
+        gradlePluginPortal(); google(); mavenCentral()
+    }
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { google(); mavenCentral(); maven("https://api.xposed.info/"); maven("https://jitpack.io") }
+    repositories {
+        // 2026-12-24：Compose 1.12 / material3 1.5.0 及 Kotlin 2.2 依赖走国内镜像，google()/central() 作兜底。
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/public")
+        google(); mavenCentral(); maven("https://api.xposed.info/"); maven("https://jitpack.io")
+    }
 }
 rootProject.name = "BiliNP"
 include(":app")
-// 2026-12-04: include(":testhost") 已移除（目录改名为 testhost.removed-20261204）。
-// testhost 的 MainActivity 引用的 UnlockPlayerActivity / PlayerCommandReceiver 早在
-// 2026-11-08 就删了（包名也还是旧的 io.github.angbang852），整个模块编译不过 ——
-// 留着会让 :app 之外的任何构建命令直接失败。

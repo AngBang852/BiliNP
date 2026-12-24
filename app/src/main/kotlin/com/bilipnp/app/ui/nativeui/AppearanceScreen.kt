@@ -292,7 +292,7 @@ internal class AppearanceScreen(
             val debug = mutableListOf<View>()
             debug += rows.toggle(
                 "settings:debug-mode", "log", "调试模式",
-                "输出DEBUG详细日志并启用计量与诊断探针",
+                "输出详细日志与诊断信息",
                 Prefs.bool(Prefs.K_MAINT_DEBUG),
             ) { on ->
                 if (!closed) Prefs.putLocal(Prefs.K_MAINT_DEBUG, on)
@@ -371,7 +371,12 @@ internal class AppearanceScreen(
         val UI_STYLES = listOf(StyleOptions.MATERIAL to "Material", StyleOptions.MIUIX to "MIUIX")
         val THEMES = listOf(UiPrefs.THEME_SYSTEM to "跟随系统", UiPrefs.THEME_LIGHT to "浅色模式", UiPrefs.THEME_DARK to "深色模式")
         val PAGE_STYLES = listOf(StyleOptions.AOSP to "AOSP", StyleOptions.MIUIX to "MIUIX")
-        val DOCK_STYLES = listOf(StyleOptions.GLASS to "液态玻璃", StyleOptions.DOCKED to "贴底", StyleOptions.HIDDEN to "隐藏")
+        val DOCK_STYLES = listOf(
+            StyleOptions.GLASS to "液态玻璃",
+            StyleOptions.EXPRESSIVE to "Expressive",
+            StyleOptions.DOCKED to "贴底",
+            StyleOptions.HIDDEN to "隐藏",
+        )
     }
 }
 

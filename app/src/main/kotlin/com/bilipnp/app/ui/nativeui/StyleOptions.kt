@@ -10,6 +10,8 @@ internal object StyleOptions {
     const val GLASS = "glass"
     const val DOCKED = "docked"
     const val HIDDEN = "hidden"
+    /** 2026-12-23：Material 3 Expressive 悬浮工具栏式底栏（胶囊容器 + 弹性药丸指示器）。 */
+    const val EXPRESSIVE = "expressive"
     // Kept only to migrate/read values written by earlier builds.
     private const val LEGACY_BLUR = "blur"
     private const val LEGACY_PLAIN = "plain"
@@ -58,6 +60,7 @@ internal object StyleOptions {
     fun dockMode(ctx: Context): String = cacheDock ?: when (read(ctx, DOCK_MODE)) {
         DOCKED, LEGACY_BLUR -> DOCKED // blur was the previous floating, non-refractive mode
         HIDDEN, LEGACY_PLAIN -> HIDDEN // plain was effectively the old "no effect" mode
+        EXPRESSIVE -> EXPRESSIVE
         else -> GLASS
     }.also { cacheDock = it }
 
@@ -68,7 +71,7 @@ internal object StyleOptions {
     }
 
     fun setDockMode(ctx: Context, value: String) {
-        require(value == GLASS || value == DOCKED || value == HIDDEN)
+        require(value == GLASS || value == DOCKED || value == HIDDEN || value == EXPRESSIVE)
         prefs(ctx).edit().putString(DOCK_MODE, value).apply()
         cacheDock = value
     }

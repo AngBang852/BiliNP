@@ -6,6 +6,8 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    // 2026-12-24：底栏改用官方 Compose 组件（HorizontalFloatingToolbar），恢复 Compose 编译。
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -113,6 +115,7 @@ android {
     // BUILD_TIME 走 buildConfigField，必须开 buildConfig（AGP 8 默认关闭）
     buildFeatures {
         buildConfig = true
+        compose = true
         // 2026-12-16：关闭 Compose。全项目 @Composable 0 处、setContent 0 处（那些命中都是
     // Dialog#setContentView 与宿主类名字符串），Compose 依赖纯属死重量。
     }
@@ -192,6 +195,17 @@ dependencies {
     // 不引 Compose，避免把整套 runtime/ui/foundation 打进模块 dex（patch 模式会被注入宿主）。
     implementation("androidx.graphics:graphics-shapes:1.0.1")
 
+    // 2026-12-24：官方 Material3 Expressive 底栏（HorizontalFloatingToolbar）。
+    // material3 1.4.0-alpha10 已含该组件，且只依赖 compose 1.7.5（AGP 8.x / Kotlin 2.1 可用）。
+    implementation("androidx.compose.runtime:runtime:1.7.6")
+    implementation("androidx.compose.ui:ui:1.7.6")
+    implementation("androidx.compose.foundation:foundation:1.7.6")
+    implementation("androidx.compose.animation:animation:1.7.6")
+    implementation("androidx.compose.material3:material3:1.4.0-alpha10")
+    // ComposeView 放在普通 Activity/宿主 View 里需要的手动生命周期注入
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.savedstate:savedstate-ktx:1.2.1")
+
     // ★ 2026-12-16 删除整条 Compose 依赖链（activity-compose / ui / foundation / material3）。
     //   证据：全项目 `@Composable` 0 处、`setContent` 0 处（`dialog.setContentView` 与
     //   宿主类名字符串不算）；原生菜单全是 View/LinearLayout 手写。
@@ -258,4 +272,6 @@ afterEvaluate {
             classpath.filter { f -> f.absolutePath.all { it.code < 128 } }
     }
 }
+
+
 

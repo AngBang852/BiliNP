@@ -171,8 +171,18 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             }
             val dockMode = StyleOptions.dockMode(ctx)
             bar.visibility = if (dockMode == StyleOptions.HIDDEN) View.GONE else View.VISIBLE
-            val dockBottom = if (dockMode == StyleOptions.DOCKED) bottom else bottom + px(12)
-            val dockWidth = if (dockMode == StyleOptions.DOCKED) width else pane
+            // 官方 FloatingToolbar 的离屏外部间距是 Space200 = 16dp，Expressive 按这个来；其它模式沿用 12dp。
+            val dockBottom = when (dockMode) {
+                StyleOptions.DOCKED -> bottom
+                StyleOptions.EXPRESSIVE -> bottom + px(16)
+                else -> bottom + px(12)
+            }
+            val dockWidth = when (dockMode) {
+                StyleOptions.DOCKED -> width
+                // Expressive 的悬浮胶囊贴内容宽度，药丸到容器边只留 4dp，不会被撑出大块空白。
+                StyleOptions.EXPRESSIVE -> FrameLayout.LayoutParams.WRAP_CONTENT
+                else -> pane
+            }
             if (dockLp.width != dockWidth || dockLp.bottomMargin != dockBottom) {
                 dockLp.width = dockWidth; dockLp.bottomMargin = dockBottom; bar.layoutParams = dockLp
             }

@@ -187,10 +187,20 @@ class SettingsActivity : Activity() {
             if (body.paddingBottom != bottom) body.setPadding(0, 0, 0, bottom)
             val mode = StyleOptions.dockMode(this)
             // ★ 2026-12-13：液态玻璃模式壳宽贴内容（tab 少时不再撑满 84%）。
-            val w = if (mode == StyleOptions.DOCKED) root.width
-                else minOf(dock.contentWidthPx(), (root.width * .84f).toInt().coerceAtMost(NativeUi.px(this, 400)))
+            val w = when (mode) {
+                StyleOptions.DOCKED -> root.width
+                // Expressive 悬浮胶囊贴内容宽（药丸到容器边只留 4dp）
+                StyleOptions.EXPRESSIVE -> FrameLayout.LayoutParams.WRAP_CONTENT
+                else -> minOf(dock.contentWidthPx(), (root.width * .84f).toInt().coerceAtMost(NativeUi.px(this, 400)))
+            }
             bar.visibility = if (mode == StyleOptions.HIDDEN) View.GONE else View.VISIBLE
-            val margin = if (mode == StyleOptions.DOCKED) bottom else bottom + NativeUi.px(this, 12)
+            val margin = when (mode) {
+                StyleOptions.DOCKED -> bottom
+                // 官方 FloatingToolbar 外部间距 Space200 = 16dp
+                StyleOptions.EXPRESSIVE -> bottom + NativeUi.px(this, 16)
+                else -> bottom + NativeUi.px(this, 12)
+            }
+            // 胶囊宽度脉冲期间不要重置 LayoutParams，否则动画每帧被打回 wrap_content。
             if (lp.width != w || lp.bottomMargin != margin) {
                 lp.width = w; lp.bottomMargin = margin; bar.layoutParams = lp
             }
