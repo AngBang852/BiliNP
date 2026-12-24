@@ -11,19 +11,19 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Expressive 悬浮底栏（原生自绘，2026-12-24 重做）。
+ * Expressive 悬浮底栏（原生自绘，2026-12-24）。
  *
- * 为什么不用 Compose：模块作为 Xposed 模块运行在**宿主进程**里，LSPosed 模式下模块资源没有并进
- * 宿主的 Resources —— 官方 `HorizontalFloatingToolbar` 会去读 Material3 的字符串资源，
- * 在宿主里直接抛 `NotFoundException`（实测崩在 `Strings_androidKt.getString`）。
+ * 为什么不用 Compose：模块作为 Xposed 模块运行在宿主进程，LSPosed 模式下模块资源没有并进宿主的
+ * Resources —— 官方 `HorizontalFloatingToolbar` 会读 Material3 字符串资源，在宿主里直接抛
+ * `NotFoundException`（实测崩在 `Strings_androidKt.getString`）。自绘没有资源依赖。
  *
- * 所以这里用单个自绘 View 复刻同一套视觉与动效，不存在资源依赖，也不会有子 View 被
- * FrameLayout 重新测量导致的裁切/跳位：
+ * 视觉（对齐官方 FloatingToolbar token）：
+ * - 容器：`secondaryContainer` 底 + 1px 描边，圆角 = 高/2，高 64dp，左右内距 8dp
+ * - 药丸：`primary` 色，宽度 = 选中格（图标 + 展开的文字）
+ * - 图标 24dp、标签 18sp，**图标与文字都在容器竖直中线上居中**
  *
- * - 胶囊容器：`secondaryContainer` 底色 + 1px 描边，圆角=高/2，高度 64dp（官方 token）
- * - 药丸：`primary` 色，选中项整格宽度（图标 + 展开的文字），位置与宽度都按下标插值
- * - 切换：`progress` 0→1 用弹性插值跑 420ms，旧格文字收、新格文字展、药丸滑过去
- * - 触控：点按命中最近格；拖动时不跟手（官方 FloatingToolbar 无此行为）
+ * 动效：切换时 progress 0→1（420ms，`UiTokens.SPRING`），药丸矩形从旧格位置**线性插值滑到**
+ * 新格位置，同时旧格文字收回、新格文字展开。
  */
 internal class ExpressiveDockView(
     ctx: Context,
@@ -43,7 +43,7 @@ internal class ExpressiveDockView(
         typeface = UiTheme.bodyTypeface()
     }
     private val glyph = DockSymbol()
-    private val rect = RectF()
+    private val capsuleRect = RectF()
 
     private val padH = UiTheme.dp(ctx, 14f)
     private val iconSize = UiTheme.dp(ctx, 24f)
@@ -110,37 +110,62 @@ internal class ExpressiveDockView(
                 requestLayout()
                 invalidate()
             }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    progress = 1f
+                    from = index
+                    requestLayout(); invalidate()
+                }
+            })
             start()
         }
     }
 
-    /** 各项当前宽度：选中项按 progress 展开文字，上一项同步收回。 */
-    private fun widths(): IntArray {
-        val w = IntArray(tabs.size)
-        for (i in w.indices) {
-            val factor = when (i) {
-                index -> progress
-                from -> 1f - progress
-                else -> 0f
-            }
-            w[i] = baseWidth.roundToInt() + (labelWidth[i] * factor).roundToInt()
-        }
-        return w
+    private fun labelFactor(i: Int): Float = when (i) {
+        index -> progress
+        from -> 1f - progress
+        else -> 0f
     }
 
-    private fun contentWidth(): Int {
-        val w = widths()
-        var total = 0
-        for (v in w) total += v
-        return total + gap.roundToInt() * (tabs.size - 1)
+    /** 某一格当前宽度（图标 + 按进度展开的标签）。 */
+    private fun cellWidth(i: Int): Float = baseWidth + labelWidth[i] * labelFactor(i)
+
+    /** 内容总宽（不含容器左右内距）。 */
+    private fun contentWidth(): Float {
+        var total = 0f
+        for (i in tabs.indices) total += cellWidth(i)
+        return total + gap * (tabs.size - 1)
+    }
+
+    /** 第 [sel] 格完全展开时，药丸相对容器左侧的矩形。 */
+    private fun pillRectFor(sel: Int, h: Float): RectF {
+        var x = capsulePad
+        for (i in 0 until sel) x += (baseWidth + labelWidth[i]) + gap
+        return RectF(x, capsulePad, x + baseWidth + labelWidth[sel], h - capsulePad)
+    }
+
+    /** 当前帧药丸矩形：起点 → 终点线性插值，这才是「滑过去」。 */
+    private fun currentPillRect(h: Float): RectF {
+        val start = pillRectFor(from, h)
+        val end = pillRectFor(index, h)
+        if (progress >= 1f) return end
+        if (progress <= 0f) return start
+        return RectF(
+            start.left + (end.left - start.left) * progress,
+            start.top + (end.top - start.top) * progress,
+            start.right + (end.right - start.right) * progress,
+            start.bottom + (end.bottom - start.bottom) * progress,
+        )
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredW = contentWidth() + capsulePad.roundToInt() * 2
-        val desiredH = barHeight.roundToInt() + capsulePad.roundToInt() * 2
+        val h = barHeight + capsulePad * 2
+        val pill = currentPillRect(h)
+        val contentW = contentWidth() + capsulePad * 2
+        val desiredW = maxOf(contentW, pill.right + capsulePad).roundToInt()
         setMeasuredDimension(
             resolveSize(desiredW, widthMeasureSpec),
-            resolveSize(desiredH, heightMeasureSpec),
+            resolveSize(h.roundToInt(), heightMeasureSpec),
         )
     }
 
@@ -151,48 +176,40 @@ internal class ExpressiveDockView(
         val r = h / 2f
 
         // 胶囊容器
-        rect.set(0f, 0f, w, h)
+        capsuleRect.set(0f, 0f, w, h)
         capsulePaint.color = containerColor
-        canvas.drawRoundRect(rect, r, r, capsulePaint)
+        canvas.drawRoundRect(capsuleRect, r, r, capsulePaint)
         edgePaint.color = edgeColor
-        canvas.drawRoundRect(rect, r, r, edgePaint)
+        canvas.drawRoundRect(capsuleRect, r, r, edgePaint)
 
-        val ws = widths()
         // 药丸
-        var x = capsulePad
-        for (i in 0 until index) x += ws[i] + gap
-        val pillRect = RectF(
-            x.toFloat(), capsulePad.toFloat(),
-            (x + ws[index]).toFloat(), (h - capsulePad),
-        )
+        val pill = currentPillRect(h)
         pillPaint.color = pillColor
-        canvas.drawRoundRect(pillRect, pillRect.height() / 2f, pillRect.height() / 2f, pillPaint)
+        canvas.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, pillPaint)
 
-        // 图标 + 文字
+        // 图标 + 文字：两者都按容器中线竖直居中
         var cellX = capsulePad
         val cy = h / 2f
         for (i in tabs.indices) {
             val on = i == index
             val tint = if (on) onPillColor else idleColor
-            val iconLeft = (cellX + padH).toFloat()
+            val iconLeft = cellX + padH
             canvas.save()
             canvas.translate(iconLeft, cy - iconSize / 2f)
-            glyph.paint(canvas, tabs[i], iconSize.toFloat(), iconSize.toFloat(), tint)
+            glyph.paint(canvas, tabs[i], iconSize, iconSize, tint)
             canvas.restore()
 
-            val textW = ws[i] - baseWidth
-            if (textW > 0) {
+            val textW = labelWidth[i] * labelFactor(i)
+            if (textW > 1f) {
+                val textLeft = iconLeft + iconSize + labelGap
                 canvas.save()
-                canvas.clipRect(
-                    iconLeft + iconSize + labelGap, 0f,
-                    iconLeft + iconSize + labelGap + textW, h,
-                )
+                canvas.clipRect(textLeft, 0f, textLeft + textW, h)
                 textPaint.color = onPillColor
                 val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText(labels[i], iconLeft + iconSize + labelGap, baseline, textPaint)
+                canvas.drawText(labels[i], textLeft, baseline, textPaint)
                 canvas.restore()
             }
-            cellX += ws[i] + gap
+            cellX += cellWidth(i) + gap
         }
     }
 
@@ -226,15 +243,15 @@ internal class ExpressiveDockView(
     }
 
     private fun indexAt(x: Float): Int {
-        val ws = widths()
-        var start = capsulePad.toFloat()
+        var start = capsulePad
         var best = 0
         var bestDist = Float.MAX_VALUE
         for (i in tabs.indices) {
-            val center = start + ws[i] / 2f
+            val w = cellWidth(i)
+            val center = start + w / 2f
             val d = abs(x - center)
             if (d < bestDist) { bestDist = d; best = i }
-            start += ws[i] + gap
+            start += w + gap
         }
         return best
     }
