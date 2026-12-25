@@ -946,6 +946,27 @@ object Prefs {
     const val K_ROAM_PLAYBACK_SPEED_VALUE = "roam.playback_speed.value"
 
     /**
+     * 2026-12-24 · 播放器页两个倍速档位（「默认倍速」「长按加速倍速」）。
+     *
+     * 都是字符串档位，与「清晰度 / 超分目标」同一形态：
+     * - `"0"` 或空 = 关闭（不改宿主行为）
+     * - 其它 = 倍速数值（`"1.25"` / `"2.0"` …）
+     *
+     * [K_ROAM_PLAYER_DEFAULT_SPEED]：进入播放器后的初始倍速；
+     * [K_ROAM_PLAYER_LONG_PRESS_SPEED]：长按屏幕加速时的倍率（宿主默认 2x / 3x）。
+     *
+     * 运行期由 `feature/roam/PlaybackSpeedFeature` 生效：
+     * - 默认倍速：钩 `PlaySpeedManagerImpl.<init>()`，把常驻倍速 StateFlow `a` 写成档位；
+     * - 长按加速倍速：钩 `PlaySpeedManagerImpl#b(F, Continuation)`（retainTemporarySpeed）。
+     * 见该类的判定规则与边界说明。
+     */
+    const val K_ROAM_PLAYER_DEFAULT_SPEED = "roam.player.speed_default"
+    const val K_ROAM_PLAYER_LONG_PRESS_SPEED = "roam.player.speed_longpress"
+    // 注：原想用 roam.player.default_speed / long_press_speed，真机发现宿主 SP 里
+    //   还留着已删除的旧 LongPressSpeedPolicy 的同名键（3.0 / 0.5），会直接串值。
+    //   所以另起两个干净的新键名（都不存在，默认落回 "0" = 关闭）。
+
+    /**
      * 批次8 · C 区「UPOS / CDN」四项（2026-10-15 第八段）。
      *
      * 但**不做任何网络代理、不引入自建服务器**：改写全部发生在**本机**的 playurl 响应对象上。
@@ -1800,32 +1821,33 @@ object Prefs {
     /** Only the in-process module settings store. SAF portability additionally checks the declared key/type. */
     internal fun checkedBackupStore(): SharedPreferences = checkNotNull(sp) { "Module preferences not initialized" }
     internal fun declaredBackupSwitch(key: String) = DEFAULTS[key] is Boolean && isAllowedKey(key)
+    /** 重启杀进程前把尚在队列里的 apply() 写盘同步刷完（commit 会等待先前排队的写盘完成）。 */
+    internal fun flushForRestart(): Boolean = runCatching { sp?.edit()?.commit() ?: true }.getOrDefault(false)
     private val writeCount = AtomicInteger(0)
     private var windowStart = 0L
+    @Synchronized
     fun init(ctx: Context) {
-        // ★ 2026-12-12 回退：remote 优先会导致宿主原有配置（空间头图/挂件/底栏等）
-        //   全部读不到 ⇒ 现有功能失效。恢复"模块 Context 优先、失败回落宿主"的老逻辑。
-        // ★★★ 2026-11-16 22:35 **十几个小时「改了没效果」的终极根因**：
-        //   这里直接用传入的 ctx 取 SharedPreferences —— 而模块代码在两个进程里都会跑：
-        //   · 注入宿主时 ctx = 宿主 → 配置写进**宿主**的 `shared_prefs/bilipnp.xml`
-        //   · 模块菜单打开时 ctx = 模块 → 读的是**模块**的 `shared_prefs/bilipnp.xml`
-        //   两份文件互不相干 ⇒ 应用写 A、菜单读 B，永远对不上。
-        //   实测证据：模块的 bilipnp.xml 修改时间停在 2026-11-11 05:43，
-        //   而最近所有写入（roam.list.comment_bg 等）全都没出现在里面。
-        //   修法：统一用**模块自己的 Context**，两个进程读写同一份文件。
-        // 2026-12-15 共存版修复：补丁/改名宿主进程里 createPackageContext(MODULE_PKG) 可能「成功」
-        //   （如 tv.danmaku.bil2 实测成功，而 tv.danmaku.bili 失败）→ 会选到模块 App 的 SP：
-        //   宿主 uid 写不了模块的数据目录，菜单读到的又是空模块 SP ⇒ 设置不生效、重启恢复原状。
-        //   只要运行在注入宿主进程（RuntimeEnv.active：patch/zygisk），一律用宿主自己的 SP。
-        val target = if (com.bilipnp.app.zygisk.RuntimeEnv.active) ctx else runCatching {
-            ctx.createPackageContext(MODULE_PKG, 0)
-        }.getOrNull() ?: ctx
+        // 权威存储 = 当前进程自己包名下的 bilipnp.xml（在宿主进程里就是宿主的 SP，见文件内
+        // 「功能开关的权威存储一直是宿主进程自己的 SharedPreferences，LSPosed 模式也写这里」的约定）。
+        // ★ 2026-12-25 LSPosed「重启后配置全部恢复默认」修复：
+        //   旧代码在 !RuntimeEnv.active（LSPosed）时仍尝试 createPackageContext(MODULE_PKG)，
+        //   一旦包可见性放行（LSPosed 2.x 对作用域应用放开模块可见性）就会选到模块 App 的 SP。
+        //   而 /data/data/<模块包名> 权限为 0700、属主是模块 uid，宿主 uid 根本读不了也写不了
+        //   其中的 shared_prefs：本进程内 apply() 只改内存 map（看起来生效），重启后磁盘读回空表
+        //   ⇒ 全部配置变默认。与 2026-12-15 共存版（tv.danmaku.bil2）修过的现象完全同源，
+        //   只是当时只 gate 了 RuntimeEnv.active，漏掉了 LSPosed 分支。
+        //   修法：任何进程都用自己的 local SP（宿主进程 = 宿主 SP；模块 App 进程 = 模块 SP），
+        //   且整个进程只初始化一次（BottomBarFeature.ensureGate 等处会重复调用，不再重绑覆盖）。
+        if (sp != null) {
+            if (appContext == null) appContext = ctx.applicationContext ?: ctx
+            return
+        }
+        val target = ctx.applicationContext ?: ctx
         val opened = target.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
         sp = opened
-        // 配置存储可以用模块 Context（LSPosed 下统一 SP），但 appContext 是业务侧的
-        // “当前宿主 Context”：space/splash 等文件目录、PackageManager、BiliAccounts
-        // 都必须指向被注入的宿主，不能跟着 target 跑到模块 App 目录。
-        appContext = ctx.applicationContext ?: ctx
+        // appContext 始终是当前宿主/模块进程自身的 Application Context：
+        // space/splash 等文件目录、PackageManager、BiliAccounts 都必须指向被注入的宿主。
+        appContext = target
         // 2026-12-16：调试模式总闸 —— 必须在下面的 prefs keys 转储 / probe 文件等
         // 原本 BuildConfig.DEBUG 的探针之前同步，探针改由 DebugMode.on 控制。
         syncDebugSwitch()
@@ -1833,7 +1855,7 @@ object Prefs {
         //   之前所有「配置不生效」的判断都缺这一条，只能靠猜。
         runCatching {
             val keys = opened.all.size
-            val from = if (target === ctx) "host" else "module"
+            val from = if (target.packageName == MODULE_PKG) "module" else "host"
             com.bilipnp.app.core.util.Logger.i(
                 "config", "prefs init from=$from pkg=${target.packageName} keys=$keys " +
                     "zygisk=${com.bilipnp.app.zygisk.RuntimeEnv.active}",

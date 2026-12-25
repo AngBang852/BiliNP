@@ -2,6 +2,7 @@ package com.bilipnp.app.feature.entry.menu
 
 import android.content.Context
 import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.feature.roam.PlaybackSpeedPolicy
 
 /**
  * 「播放器」页 —— 2026-12-02 第三轮：
@@ -9,6 +10,9 @@ import com.bilipnp.app.core.config.Prefs
  * - 删除「默认清晰度」「禁止直播及视频P2P上传」「解码方式」三项（菜单入口下线，
  *   底层功能保持原样，已有配置仍生效）；
  * - 剩余三项小字全部留空。
+ *
+ * 2026-12-24：新增「默认倍速」「长按加速倍速」两项圆点单选子页。
+ * 2026-12-25：两项并入本页同一张卡（不再单独起「倍速」分区）。
  */
 internal object PlayerMenu {
     fun fill(screen: Any, ctx: Context, cl: ClassLoader) {
@@ -43,6 +47,31 @@ internal object PlayerMenu {
                     "",
                     MenuKit.PAGE_FX_SR,
                 ),
+            )
+            // 2026-12-24：「在播放器页增加默认倍速选项」+「新增长按加速倍速项目」。
+            //   两项都是圆点单选子页（与清晰度 / 超分目标同一形态），默认「关闭」= 完全不动宿主。
+            // 2026-12-25：不再另起「倍速」分区，直接排在本页同一张卡里。
+            it(
+                MenuKit.radioSubRow(
+                    ctx, cl,
+                    Prefs.K_ROAM_PLAYER_DEFAULT_SPEED,
+                    "默认倍速",
+                    PlaybackSpeedPolicy.LABELS,
+                    PlaybackSpeedPolicy.VALUES,
+                    { Prefs.string(Prefs.K_ROAM_PLAYER_DEFAULT_SPEED, PlaybackSpeedPolicy.OFF) },
+                    bodyTitle = "进入播放器后自动套用；「关闭」= 保持宿主原值",
+                ) { picked -> Prefs.putLocal(Prefs.K_ROAM_PLAYER_DEFAULT_SPEED, picked) },
+            )
+            it(
+                MenuKit.radioSubRow(
+                    ctx, cl,
+                    Prefs.K_ROAM_PLAYER_LONG_PRESS_SPEED,
+                    "长按加速倍速",
+                    PlaybackSpeedPolicy.LABELS,
+                    PlaybackSpeedPolicy.VALUES,
+                    { Prefs.string(Prefs.K_ROAM_PLAYER_LONG_PRESS_SPEED, PlaybackSpeedPolicy.OFF) },
+                    bodyTitle = "长按屏幕加速时的倍率；「关闭」= 跟随宿主（2x / 3x）",
+                ) { picked -> Prefs.putLocal(Prefs.K_ROAM_PLAYER_LONG_PRESS_SPEED, picked) },
             )
         }
     }

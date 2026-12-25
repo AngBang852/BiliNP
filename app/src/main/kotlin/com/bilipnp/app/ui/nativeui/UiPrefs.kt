@@ -50,22 +50,10 @@ internal object UiPrefs {
             values = AppearanceValues.fromMap(store.all)
             return
         }
-        // A package context can have no Application. Use it directly, and keep the host-local
-        // store as a fallback if Android denies access to the module's preferences.
-        // 2026-12-15 共存版修复：注入宿主进程（RuntimeEnv.active）里 createPackageContext 可能成功，
-        //   选到模块 SP 会写不进去（宿主 uid 无法写模块数据目录）→ 外观设置不生效/重启丢失。
-        //   与 Prefs.init 同口径：注入宿主进程一律用宿主本地 SP。
-        if (ctx.packageName != MODULE_PKG && !com.bilipnp.app.zygisk.RuntimeEnv.active) {
-            val module = runCatching {
-                val store = ctx.createPackageContext(MODULE_PKG, 0).getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
-                store to AppearanceValues.fromMap(store.all)
-            }.getOrNull()
-            if (module != null) {
-                sp = module.first
-                values = module.second
-                return
-            }
-        }
+        // 宿主进程里一律用宿主本地 SP（2026-12-25 修复，去掉 LSPosed 下 createPackageContext 分支）：
+        //   模块私有目录 /data/data/<模块包名> 为 0700、属主是模块 uid，宿主 uid 读写不了里面的
+        //   shared_prefs；一旦 createPackageContext 成功就会选到模块 SP，本进程内只改内存 map、
+        //   重启后读回空表（外观全部复原）。与 Prefs.init 同口径：本进程 SP 才可靠落盘。
         val store = local.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
         values = AppearanceValues.fromMap(store.all)
         sp = store
@@ -105,6 +93,9 @@ internal object UiPrefs {
     }
 
     fun reset() { values = AppearanceValues(); save() }
+
+    /** 重启杀进程前同步刷盘（commit 等待排队的 apply() 写盘完成）。 */
+    internal fun flushSync(): Boolean = runCatching { save(); sp?.edit()?.commit() ?: true }.getOrDefault(false)
 
     /**
      * 通用 UI 数值读写（与外观设置同库，**不进**模块配置/备份）。

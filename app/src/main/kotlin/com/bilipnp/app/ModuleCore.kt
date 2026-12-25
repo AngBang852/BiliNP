@@ -255,6 +255,13 @@ class ModuleCore(
             //   开关在 onMainCreated 里现查（此刻 Prefs 可能还没 init）。
             runCatching { com.bilipnp.app.feature.roam.SplashOverlayFeature.install(xp, cl) }
                 .onFailure { Logger.w("lifecycle", "early splash_overlay failed: ${it.javaClass.simpleName}") }
+            // ★ 2026-12-25：默认倍速 / 长按加速倍速。只用 Class.forName + 反射、零 DexKit 依赖；
+            //   提前到 onPackageLoaded 早装，避免冷启动首个播放页在 registerFeatures 的 DexWarmUp
+            //   等待期内创建而漏套默认倍速（2026-12-25 实测：冷启动直接 deep link 进播放页时，
+            //   该页的 PlaySpeedManagerImpl 构造早于晚装时刻，没吃到默认值）。
+            //   档位在拦截器里现查（此刻 Prefs 可能还没 init，读不到 = 不改）；feature 内有幂等守卫。
+            runCatching { com.bilipnp.app.feature.roam.PlaybackSpeedFeature.install(xp, cl) }
+                .onFailure { Logger.w("lifecycle", "early playback_speed failed: ${it.javaClass.simpleName}") }
         }
 
         if (HookRegistry.FEATURE_ADBLOCK in earlyAllowed) {
@@ -628,6 +635,11 @@ class ModuleCore(
                 // ★ 2026-12-03：杂项保留项（青少年弹窗 / 长按自由复制）也要在 9.21 entryOnly 装上。
                 runCatching { com.bilipnp.app.feature.roam.RoamFeature.installMiscOnly(xp, cl) }
                     .onFailure { Logger.e("hook", "misc install failed", it) }
+                // ★ 2026-12-25：默认倍速 / 长按加速倍速。只用 Class.forName + 反射、零 DexKit 依赖，
+                //   放在首帧前的主线程装（比后台 deferred 线程早 ~1.5s），避免冷启动直接进播放页时
+                //   PlaySpeedManagerImpl 先于钩子构造而漏套默认倍速。feature 内有幂等守卫，deferred 再调安全。
+                runCatching { com.bilipnp.app.feature.roam.PlaybackSpeedFeature.install(xp, cl) }
+                    .onFailure { Logger.w("lifecycle", "early playback_speed failed: ${it.javaClass.simpleName}") }
                 }
                 note("entry-first")
                 val firstMs = System.currentTimeMillis() - t0
@@ -692,6 +704,12 @@ class ModuleCore(
                                     .onFailure { Logger.e("hook", "fx sr install failed", it) }
                                 runCatching { timed("FxMemcFeature") { com.bilipnp.app.feature.video.FxMemcFeature.install(xp, cl) } }
                                     .onFailure { Logger.e("hook", "fx memc install failed", it) }
+                                // ★ 2026-12-24：默认倍速 + 长按加速倍速。
+                                //   默认倍速钩 PlaySpeedManagerImpl.<init>()（写常驻 StateFlow a）；
+                                //   长按加速钩 PlaySpeedManagerImpl.b(F,Continuation)（retainTemporarySpeed）。
+                                //   两项都是「开关在菜单、装钩常驻、拦截器现查配置」，装钩期 Prefs 还没 init 也不影响。
+                                runCatching { timed("PlaybackSpeedFeature") { com.bilipnp.app.feature.roam.PlaybackSpeedFeature.install(xp, cl) } }
+                                    .onFailure { Logger.e("hook", "playback speed install failed", it) }
                     }
 
                     val dexReady = DexWarmUp.awaitReady(8000L)

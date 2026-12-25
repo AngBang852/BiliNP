@@ -11,117 +11,158 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.widget.Toast
+import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.util.Logger
+
+/**
+ * 重启方案纯策略（不触碰 Android 类静态初始化，便于 JVM 单元测试）。
+ *
+ * 2026-12-25 真机实证要点：
+ * 1. 无 `SCHEDULE_EXACT_ALARM` 权限时，`setExact*` 与 `setAlarmClock` 都会抛 SecurityException；
+ *    非精确的 `set` / `setWindow` 不需要该权限。
+ * 2. `PendingIntent.getActivity` 的目标包名是宿主自己（不是模块 App），属于**同包拉起**，
+ *    不会触发厂商「跨应用跳转拦截」（实测 Samsung `AppJumpBlockTool` 只对 `tv.danmaku.bili -> com.bilipnp.app`
+ *    这类跨包跳转弹确认框拦截，同包 PendingIntent 不会）。
+ * 3. `PendingIntentRecord.sendInner` 从 `key.options` 读取创建者侧的
+ *    `pendingIntentCreatorBackgroundActivityStartMode`。
+ *    `MODE_BACKGROUND_ACTIVITY_START_ALLOWED`(1) 在 AOSP 已标 @Deprecated，**不授**特权
+ *    `START_ACTIVITIES_FROM_BACKGROUND`；进程被杀后宿主无可见窗口，普通闹钟拉起会被 Android 16/17 BAL 拦截。
+ *    API 36+ 改用 `MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS`(3)。
+ */
+internal object HostRestartPolicy {
+    const val SDK_CREATOR_BAL_OPTION = 34
+    const val SDK_BAL_ALLOW_ALWAYS = 36
+
+    const val BAL_MODE_ALLOWED_LEGACY = 1
+    const val BAL_MODE_ALLOW_ALWAYS = 3
+
+    const val ALARM_TRIGGER_DELAY_MS = 1_400L
+    const val KILL_DELAY_MS = 650L
+
+    /** 无精确闹钟权限时用 setWindow 的小窗口宽度（ms），缩小系统批量合并窗口。 */
+    const val NONEXACT_WINDOW_MS = 200L
+
+    fun creatorBalMode(sdkInt: Int): Int? = when {
+        sdkInt >= SDK_BAL_ALLOW_ALWAYS -> BAL_MODE_ALLOW_ALWAYS
+        sdkInt >= SDK_CREATOR_BAL_OPTION -> BAL_MODE_ALLOWED_LEGACY
+        else -> null
+    }
+
+    enum class Path {
+        EXACT_ALARM,
+        NONEXACT_WINDOW_ALARM,
+        SOFT_RELAUNCH,
+    }
+
+    fun pathFor(sdkInt: Int, canScheduleExact: Boolean, hasAlarm: Boolean, patchMode: Boolean): Path = when {
+        patchMode || !hasAlarm -> Path.SOFT_RELAUNCH
+        sdkInt < 31 || canScheduleExact -> Path.EXACT_ALARM
+        else -> Path.NONEXACT_WINDOW_ALARM
+    }
+}
 
 /**
  * 宿主重启（模块菜单「重启」/ 确认弹窗「重新打开」共用）。
  *
- * 2026-12-15 共存版修复：Android 14+ 默认拒绝 SCHEDULE_EXACT_ALARM，
- * [AlarmManager.canScheduleExactAlarms] 为 false 时只能排**非精确**闹钟，
- * 系统可能把它批处理到很久以后才触发；我们 500ms 后已经 killProcess ⇒
- * 共存版（改名包）表现为「点重启只退出、不回来」。
- *
- * 2026-12-16 回归：12-15 的修复把「精确闹钟不可用」的**所有模式**都退成了软重启
- * （只 startActivity，不杀进程），结果 LSPosed 模式也从冷重启变成了热重启 ——
- * 静态单例、已装钩子、Prefs 缓存都在，一部分设置改完不生效。
- * 现在按注入方式分开：
- *
- *  - 精确闹钟可用（Android <12 或用户授予了闹钟权限）→ 精确闹钟 + 杀进程；
- *  - 免 root 打包（PatchRuntime.active）→ 软重启（清任务栈重开首页，进程保留），
- *    12-15 实测这条路在改名包上冷重启拉不回来；
- *  - LSPosed / Zygisk（官方包名）→ 沿用 12-15 之前验证过的老路：
- *    `AlarmManager.set`（非精确，900ms 后拉起）+ 300ms 后 killProcess。
- *    官方包在前台活跃状态下非精确闹钟会按时触发 ⇒ 进程重建，真·冷启动。
+ * 冷重启路径（LSPosed / Zygisk）：
+ * 1. 杀进程前同步把已排队的 apply() 写盘刷完（commit 会等待先前排队的写盘完成）；
+ * 2. 排一个**同包**拉起宿主的闹钟（精确权限可用用 setExactAndAllowWhileIdle，不可用则用 setWindow 小窗口），
+ *    并带创建者 BAL 授权（API 36+ 用 ALLOW_ALWAYS=3）；
+ * 3. 650ms 后自杀（早于闹钟触发 750ms），闹钟到点由系统 PendingIntent 拉起干净任务栈首页 → 真冷启动。
+ * 打包/共存版（PatchRuntime.active）保留软重启，避免进程被杀后重打包环境丢注入状态。
  */
-internal object HostRestart {
+object HostRestart {
+
     private const val TAG = "entry"
 
+    @Volatile
+    private var restartScheduled = false
+
     fun restart(ctx: Context, activity: Activity? = null) {
+        synchronized(this) {
+            if (restartScheduled) {
+                Logger.i(TAG, "restart ignored: already scheduled")
+                return
+            }
+            restartScheduled = true
+        }
         val app = ctx.applicationContext ?: ctx
-        val launch = runCatching { app.packageManager.getLaunchIntentForPackage(app.packageName) }
-            .getOrNull()
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
         if (launch == null) {
+            synchronized(this) { restartScheduled = false }
             Logger.w(TAG, "restart unavailable: launch intent missing pkg=${ctx.packageName}")
             toast(ctx, "重启失败：找不到启动入口，请手动重新打开")
             return
         }
-        val alarm = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        val exact = alarm != null && (Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms())
-        if (alarm != null && exact) {
-            // Android 14+ 限制后台启动 Activity；Android 15+ 要求 PendingIntent 创建者显式授权。
-            val options = ActivityOptions.makeBasic()
-            if (Build.VERSION.SDK_INT >= 35) {
-                options.setPendingIntentCreatorBackgroundActivityStartMode(
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
-                )
-            }
-            val pi = PendingIntent.getActivity(
-                app, 0x4E58, launch,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                options.toBundle(),
-            )
-            val triggerAt = SystemClock.elapsedRealtime() + 1_200L
-            val ok = runCatching {
-                alarm.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-            }.onFailure {
-                Logger.w(TAG, "restart schedule failed: ${it.javaClass.simpleName}")
-            }.isSuccess
-            if (ok) {
-                Logger.i(TAG, "restart scheduled exact=true")
-                toast(ctx, "正在重启哔哩哔哩…")
-                Handler(Looper.getMainLooper()).postDelayed({
-                    runCatching { Process.killProcess(Process.myPid()) }
-                }, 500L)
-                return
-            }
-        }
+
+        runCatching { UiPrefs.flushSync() }
+        runCatching { Prefs.flushForRestart() }
+
         val patchMode = runCatching { com.bilipnp.app.patch.PatchRuntime.active }.getOrDefault(false)
-        if (!patchMode && alarm != null) {
-            // LSPosed / Zygisk：非精确闹钟 + 杀进程（12-15 之前 LSPosed 验证可用的路径）。
-            // ★ Android 15+ 的 PendingIntent 后台启动 Activity 必须由创建者显式授权，
-            //   否则闹钟按时响了、Activity 也被 BAL 拦掉 —— 表现同样是「只退出不回来」。
-            //   精确闹钟分支一直带着这个 options，非精确分支之前漏了。
+        val alarm = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val sdk = Build.VERSION.SDK_INT
+        val canExact = alarm != null && (sdk < 31 || runCatching { alarm.canScheduleExactAlarms() }.getOrDefault(false))
+        val path = HostRestartPolicy.pathFor(sdk, canExact, alarm != null, patchMode)
+
+        if (path != HostRestartPolicy.Path.SOFT_RELAUNCH && alarm != null) {
             val options = ActivityOptions.makeBasic()
-            if (Build.VERSION.SDK_INT >= 35) {
-                options.setPendingIntentCreatorBackgroundActivityStartMode(
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
-                )
+            val balMode = HostRestartPolicy.creatorBalMode(sdk)
+            if (balMode != null) {
+                options.setPendingIntentCreatorBackgroundActivityStartMode(balMode)
             }
             val pi = PendingIntent.getActivity(
                 app, 0x4E58, launch,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 options.toBundle(),
             )
-            val triggerAt = SystemClock.elapsedRealtime() + 900L
+            val triggerAt = SystemClock.elapsedRealtime() + HostRestartPolicy.ALARM_TRIGGER_DELAY_MS
             val ok = runCatching {
-                alarm.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                if (path == HostRestartPolicy.Path.EXACT_ALARM) {
+                    alarm.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                } else {
+                    alarm.setWindow(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        HostRestartPolicy.NONEXACT_WINDOW_MS,
+                        pi,
+                    )
+                }
             }.onFailure {
-                Logger.w(TAG, "restart inexact schedule failed: ${it.javaClass.simpleName}")
+                Logger.w(TAG, "restart schedule failed ($path): ${it.javaClass.simpleName}")
+                android.util.Log.w("BiliNPRestart", "schedule failed $path", it)
             }.isSuccess
+
             if (ok) {
-                Logger.i(TAG, "restart scheduled exact=false (inexact alarm + killProcess)")
+                val msg = "restart scheduled path=$path balMode=$balMode pid=${Process.myPid()}"
+                Logger.i(TAG, msg)
+                android.util.Log.i("BiliNPRestart", msg)
                 toast(ctx, "正在重启哔哩哔哩…")
                 Handler(Looper.getMainLooper()).postDelayed({
-                    runCatching { Process.killProcess(Process.myPid()) }
-                }, 300L)
+                    Thread({
+                        runCatching { UiPrefs.flushSync() }
+                        runCatching { Prefs.flushForRestart() }
+                        Process.killProcess(Process.myPid())
+                    }, "bilipnp-restart-kill").start()
+                }, HostRestartPolicy.KILL_DELAY_MS)
                 return
             }
         }
+
         // 打包版 / 闹钟排不上 → 软重启：清任务栈重新打开首页（进程保留）
-        Logger.i(TAG, "restart soft relaunch (patch=" + patchMode + ")")
-        val soft = launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        val starter = activity ?: app
-        runCatching { starter.startActivity(soft) }
-            .onFailure {
-                Logger.w(TAG, "soft relaunch failed: ${it.javaClass.simpleName}")
-                toast(ctx, "重启失败，请手动重新打开")
-            }
+        synchronized(this) { restartScheduled = false }
+        val msg = "restart soft relaunch (patch=$patchMode path=$path)"
+        Logger.i(TAG, msg)
+        android.util.Log.i("BiliNPRestart", msg)
+        runCatching { (activity ?: app).startActivity(launch) }.onFailure {
+            Logger.w(TAG, "restart soft relaunch failed: ${it.javaClass.simpleName}")
+            toast(ctx, "重启失败，请手动重新打开")
+        }
     }
 
-    private fun toast(ctx: Context, msg: String) {
-        runCatching {
-            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
-        }
+    private fun toast(ctx: Context, text: String) {
+        runCatching { Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show() }
     }
 }
