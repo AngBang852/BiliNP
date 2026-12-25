@@ -39,7 +39,7 @@ object PatchController {
         /** 共存版目标包名：必须与 tv.danmaku.bili 等长（15 个 ASCII 字符）——目前改名是等长原地替换。 */
         val coexistPackage: String = CoexistSupport.COEXIST_PACKAGE,
         /** 纯净图标：把补丁版桌面图标换成自绘图标（默认开，便于与官方版区分）。 */
-        val cleanIcon: Boolean = true,
+        val hideLauncher: Boolean = true,
         val selectedName: String? = null,
         val info: ApkProbe.Info? = null,
         val busy: Boolean = false,
@@ -106,10 +106,29 @@ object PatchController {
         update(state.copy(coexistPackage = pkg))
     }
 
-    /** 纯净图标：重打包时把桌面图标换成自绘的干净图标（便于与官方版区分）。 */
-    fun setCleanIcon(enabled: Boolean) {
-        if (state.busy || state.cleanIcon == enabled) return
-        update(state.copy(cleanIcon = enabled))
+    /**
+     * 上次成功打包出来的包名（模块 App 进程自己的私有文件）。
+     *
+     * 用途：补丁版可以「去掉桌面图标」，桌面点不到；模块 App 首页的「打开哔哩哔哩」
+     * 需要知道该拉起哪个包（官方包名，还是共存版的 tv.danmaku.bil2 之类）。
+     */
+    fun lastPatchedPackage(ctx: Context): String = runCatching {
+        File(ctx.filesDir, "patch/last-package.txt").readText().trim()
+    }.getOrDefault("")
+
+    private fun rememberPatchedPackage(ctx: Context, pkg: String) {
+        if (pkg.isBlank()) return
+        runCatching {
+            val f = File(ctx.filesDir, "patch/last-package.txt")
+            f.parentFile?.mkdirs()
+            f.writeText(pkg)
+        }
+    }
+
+    /** 去掉桌面图标：补丁版不在桌面出现（摘掉 LAUNCHER category），图标资源保持官方原版。 */
+    fun setHideLauncher(enabled: Boolean) {
+        if (state.busy || state.hideLauncher == enabled) return
+        update(state.copy(hideLauncher = enabled))
     }
 
     /** 下拉菜单切换适配目标；已选过 APK 就按新目标重新校验一次。 */
@@ -277,7 +296,7 @@ object PatchController {
         update(state.copy(busy = true, packaging = true, progress = 0, status = "开始打包…", outputPath = null, outputUri = null))
         io.execute {
             try {
-                PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null, state.cleanIcon) { step ->
+                PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null, state.hideLauncher) { step ->
                     android.util.Log.i("BiliNP-Patch", "step ${step.percent}% ${step.message}")
                     update(state.copy(busy = true, progress = step.percent, status = step.message))
                 }
@@ -285,6 +304,7 @@ object PatchController {
                 val size = tmp.length()
                 val artifact = PatchOutput.write(ctx, tmp, name)
                 runCatching { tmp.delete() }
+                runCatching { rememberPatchedPackage(ctx, info.packageName) }
                 val mb = String.format(java.util.Locale.US, "%.1f", size / 1048576.0)
                 update(
                     state.copy(

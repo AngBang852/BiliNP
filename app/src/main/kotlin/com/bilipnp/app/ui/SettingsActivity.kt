@@ -165,30 +165,6 @@ class SettingsActivity : Activity() {
                 }.also { it.isDaemon = true }.start()
             }
         }
-        // DEBUG 自检：纯净图标的资源解析（不改包，只跑解析 + 落盘到 cache，结果进 logcat）。
-        //   adb shell am start -n com.bilipnp.app/.ui.SettingsActivity \
-        //       --ez bilipnp.iconcheck true --es bilipnp.apk /path/to/base.apk
-        if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.iconcheck", false) == true) {
-            val apkPath = intent.getStringExtra("bilipnp.apk")
-            if (!apkPath.isNullOrEmpty()) {
-                Thread {
-                    runCatching {
-                        val entries = com.bilipnp.app.patcher.IconPurifier.prepare(
-                            java.io.File(apkPath), java.io.File(cacheDir, "iconcheck"),
-                        )
-                        android.util.Log.i("BiliNP-Icon", "resolved ${entries.size} icon entries")
-                        for ((name, file) in entries) {
-                            android.util.Log.i(
-                                "BiliNP-Icon",
-                                "  $name -> ${file.name} ${file.length()}B magic=${file.readBytes().take(4).joinToString("") { b -> "%02x".format(b) }}",
-                            )
-                        }
-                    }.onFailure {
-                        android.util.Log.e("BiliNP-Icon", "icon check failed", it)
-                    }
-                }.also { it.isDaemon = true }.start()
-            }
-        }
         // DEBUG 自检：adb … --ez bilipnp.selftest true --el bilipnp.rpid <rpid>
         // 在模块进程内跑一遍游客复查链路（TLS + detail 精确匹配），结果只进 logcat。
         if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.selftest", false) == true) {

@@ -44,7 +44,7 @@ internal class PatchFeatureScreen(
     private val iconHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private var renderedCoexist: Boolean? = null
     private var renderedBusy: Boolean? = null
-    private var renderedCleanIcon: Boolean? = null
+    private var renderedHideLauncher: Boolean? = null
     private val coexistHelp = NativeUi.text(ctx, "", UiTokens.FS_XS, NativeUi.Tone.MUTED)
 
     private val infoView: TextView = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MAIN)
@@ -209,20 +209,20 @@ internal class PatchFeatureScreen(
     }
 
     /**
-     * 纯净图标开关：重打包时把桌面图标换成自绘的干净图标。
+     * 去掉桌面图标：摘掉 manifest 里的 LAUNCHER category，补丁版不在桌面/启动器列表出现。
      *
-     * 只影响产物图标（`<application android:icon / roundIcon>` 指向的资源文件本身），
-     * 不动 resources.arsc，因此不会和共存版改名互相干扰。
+     * 图标资源本身保持 B 站官方原版；因为没了 launcher 入口，进入方式改成模块 App 首页的
+     * 「打开哔哩哔哩」（见 `core/util/HostLaunch`）。
      */
     private fun renderIconRow() {
         iconHolder.removeAllViews()
         val view = rows.toggle(
-            "patch:clean-icon",
+            "patch:hide-launcher",
             "module",
-            "纯净图标",
-            "替换补丁版桌面图标，便于和官方版区分",
-            PatchController.state.cleanIcon,
-        ) { on -> PatchController.setCleanIcon(on) }
+            "去掉桌面图标",
+            "补丁版不在桌面出现图标；用模块 App 首页的「打开哔哩哔哩」进入",
+            PatchController.state.hideLauncher,
+        ) { on -> PatchController.setHideLauncher(on) }
         if (PatchController.state.busy) {
             view.isEnabled = false
             view.alpha = 0.5f
@@ -265,8 +265,8 @@ internal class PatchFeatureScreen(
             renderedBusy = s.busy
             renderCoexistRow(s.coexist)
         }
-        if (renderedCleanIcon != s.cleanIcon || renderedBusy != s.busy) {
-            renderedCleanIcon = s.cleanIcon
+        if (renderedHideLauncher != s.hideLauncher || renderedBusy != s.busy) {
+            renderedHideLauncher = s.hideLauncher
             renderIconRow()
         }
         if (s.coexist) {

@@ -22,8 +22,8 @@ object PatchEngine {
         target: PatchTarget = PatchTargets.DEFAULT,
         /** 非空 = 构建共存版：用该 15 字符等长包名改名；null = 普通补丁版（官方包名）。 */
         coexistPackage: String? = null,
-        /** 替换桌面图标为「纯净图标」（见 [IconPurifier]）；解析不出图标时自动跳过。 */
-        cleanIcon: Boolean = false,
+        /** 去掉桌面图标（摘掉 LAUNCHER category）：补丁版不出现在桌面，图标资源保持官方原版。 */
+        hideLauncher: Boolean = false,
         onStep: (Step) -> Unit,
     ): File {
         val base = ctx.applicationContext ?: ctx
@@ -44,6 +44,7 @@ object PatchEngine {
                 ?: throw IllegalStateException("APK 里没有 AndroidManifest.xml")
             val newManifest: ByteArray
             val replacements: Map<String, File>
+            val manifestResult: ManifestPatcher.PatchResult
             if (coexistPackage != null) {
                 onStep(Step("共存版：改包名（manifest / dex / 资源 / 原生库）…", 22))
                 val prep = CoexistSupport.prepare(sourceApk, workDir, coexistPackage)
@@ -52,31 +53,23 @@ object PatchEngine {
                         "共存版有 ${prep.skippedRawAssets} 个二进制 raw/assets 含包名，未安全改写，已中止构建",
                     )
                 }
-                newManifest = ManifestPatcher.patchManifest(prep.manifest, coexistPackage)
+                manifestResult = ManifestPatcher.patch(prep.manifest, coexistPackage, hideLauncher)
                 replacements = prep.replacements
             } else {
-                newManifest = ManifestPatcher.patchManifest(rawManifest)
+                manifestResult = ManifestPatcher.patch(rawManifest, null, hideLauncher)
                 replacements = emptyMap()
+            }
+            newManifest = manifestResult.manifest
+            // 2026-12-25：「净化桌面图标」= 摘掉 LAUNCHER category，补丁版不在桌面出现；
+            //   图标资源保持官方原版（不替换任何图片）。显式组件启动由 core/util/HostLaunch 兜底。
+            if (hideLauncher) {
+                onStep(Step("去掉桌面图标（摘掉 ${manifestResult.hiddenLauncherFilters} 个桌面入口）…", 26))
             }
 
             val repacked = File(workDir, "repacked.apk")
-            // 2026-12-25：纯净图标 —— 只换「图标资源文件本身」，不动 resources.arsc。
-            val iconEntries: Map<String, File> = if (cleanIcon) {
-                onStep(Step("替换桌面图标（纯净图标）…", 26))
-                runCatching { IconPurifier.prepare(sourceApk, workDir) }
-                    .onFailure {
-                        com.bilipnp.app.core.util.Logger.w(
-                            "patch", "clean icon skipped: ${it.javaClass.simpleName} ${it.message ?: ""}",
-                        )
-                    }
-                    .getOrDefault(emptyMap())
-            } else {
-                emptyMap()
-            }
             onStep(Step("重打包（复制 ${staged.dexes.size} 个运行时 dex + 原生库）…", 30))
             ApkInjector.inject(
-                sourceApk, repacked, newManifest, staged.dexes, staged.libs,
-                replacements + iconEntries,
+                sourceApk, repacked, newManifest, staged.dexes, staged.libs, replacements,
             )
 
             onStep(Step("读取本机签名证书…", 78))
