@@ -38,7 +38,7 @@ object PatchController {
         val coexist: Boolean = false,
         /** 共存版目标包名：必须与 tv.danmaku.bili 等长（15 个 ASCII 字符）——目前改名是等长原地替换。 */
         val coexistPackage: String = CoexistSupport.COEXIST_PACKAGE,
-        /** 强制官方原版图标：清掉组件上的 icon（活动/广告变体图标的挂点），桌面只显示 application 的原版图标。 */
+        /** 使用官方纯净图标：把带活动条的图标换成官方无活动条素材，并清掉组件级 icon。 */
         val forcePureIcon: Boolean = true,
         val selectedName: String? = null,
         val info: ApkProbe.Info? = null,
@@ -125,12 +125,7 @@ object PatchController {
         }
     }
 
-    /**
-     * 强制官方原版图标（默认开）。
-     *
-     * 关掉时打包不去碰任何 icon 声明；开着时删掉所有组件上的 `android:icon`/`android:roundIcon`，
-     * 桌面图标只能回落到 `<application>` 的 B 站官方原版，活动/广告变体（双 11 那种）切不过去。
-     */
+    /** 使用官方纯净图标（默认开）：换掉带活动条的图标图片，并清掉组件级 icon 声明。 */
     fun setForcePureIcon(enabled: Boolean) {
         if (state.busy || state.forcePureIcon == enabled) return
         update(state.copy(forcePureIcon = enabled))

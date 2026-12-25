@@ -22,7 +22,7 @@ object PatchEngine {
         target: PatchTarget = PatchTargets.DEFAULT,
         /** 非空 = 构建共存版：用该 15 字符等长包名改名；null = 普通补丁版（官方包名）。 */
         coexistPackage: String? = null,
-        /** 强制官方原版图标：清掉组件上的 icon 声明（活动/广告变体图标的挂点）；默认开。 */
+        /** 使用官方纯净图标：替换带活动条的图标图片 + 清掉组件级 icon 声明；默认开。 */
         forcePureIcon: Boolean = true,
         onStep: (Step) -> Unit,
     ): File {
@@ -60,11 +60,11 @@ object PatchEngine {
                 replacements = emptyMap()
             }
             newManifest = manifestResult.manifest
-            // 2026-12-25：强制官方原版图标。
+            // 2026-12-25：使用官方纯净图标。
             //   ① manifest：删掉组件级 icon/roundIcon（活动/广告变体图标的挂点）；
             //   ② 资源：把带活动条的图标图片换成官方 9.24 那套无活动条的原版素材（assets/pureicon）。
             if (forcePureIcon) {
-                onStep(Step("强制官方原版图标（清理 ${manifestResult.strippedComponentIcons} 处组件图标）…", 25))
+                onStep(Step("使用官方纯净图标（清理 ${manifestResult.strippedComponentIcons} 处组件图标）…", 25))
             }
             val pureIconEntries: Map<String, File> = if (forcePureIcon) {
                 runCatching { PureIcon.prepare(base, sourceApk, workDir) }

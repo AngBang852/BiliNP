@@ -209,21 +209,19 @@ internal class PatchFeatureScreen(
     }
 
     /**
-     * 「强制官方原版图标」开关（默认开）。
+     * 「使用官方纯净图标」开关（默认开）。
      *
-     * 开：删掉所有组件上的 `android:icon` / `android:roundIcon`，桌面图标只能回落到
-     *     `<application>` 的 B 站官方原版 —— 活动/广告变体图标（双 11 那种）切不过来。
-     * 关：manifest 的图标声明全部保持原样。
-     *
-     * 两种情况下都不替换图标资源文件本身。
+     * 开：把带活动条/节日条的图标图片换成官方无活动条那套素材（assets/pureicon），
+     *     并清掉组件级 `android:icon` / `android:roundIcon`。
+     * 关：图标与 manifest 全部保持官方原样。
      */
     private fun renderIconRow() {
         iconHolder.removeAllViews()
         val view = rows.toggle(
             "patch:force-pure-icon",
             "module",
-            "强制官方原版图标",
-            "把带活动条/节日条的图标换回官方原版（9.24 素材），并封掉组件级活动图标",
+            "使用官方纯净图标",
+            "去掉图标上的活动文字（如跨年晚会）",
             PatchController.state.forcePureIcon,
         ) { on -> PatchController.setForcePureIcon(on) }
         if (PatchController.state.busy) {
