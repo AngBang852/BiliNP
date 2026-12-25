@@ -345,7 +345,12 @@ internal object HomeFeedFilterFeature {
                 ?: asText(callGetter(item, "getCoverLeftText1")),
             coverRightText = asText(read(item, "coverRightText1", "cover_right_text_1"))
                 ?: asText(callGetter(item, "getCoverRightText1")),
-            durationSec = (playerArgs?.let { read(it, "duration") } as? Number)?.toInt() ?: 0,
+            // 2026-12-24 修正：9.25 的 PlayerArgs 里**没有** duration 字段
+            //   （dexdump 实测字段表：aid/cid/clipStart/contentMode/epid/fakeDuration/…），
+            //   时长在 `fakeDuration`（int，秒）。上游 BiliRoamingX 的
+            //   PegasusPatch 也是 `playerArgs.fakeDuration` 取时长、JSON 面取
+            //   `player_args.duration`。原来只读 duration ⇒ 恒为 0 ⇒ 按时长过滤整条失效。
+            durationSec = (playerArgs?.let { read(it, "fakeDuration", "duration") } as? Number)?.toInt() ?: 0,
             category = asText(args?.let { read(it, "rname") }),
             channel = asText(args?.let { read(it, "tname") }),
         )

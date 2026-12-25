@@ -455,7 +455,16 @@ class SettingsActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == com.bilipnp.app.patcher.PatchController.REQ_PICK_APK) {
             com.bilipnp.app.patcher.PatchController.handlePickResult(this, resultCode, data)
+            return
         }
+        // 2026-12-25：文件选择器结果兜底转发。
+        //   这几个 picker 原来只靠「宿主 Activity 钩子」回收，从本模块自己的
+        //   SettingsActivity 打开时没人接 ⇒ 选完文件没反应。这里补一条本地分发。
+        if (com.bilipnp.app.feature.picker.ThemeFilePicker.handleResult(this, requestCode, resultCode, data)) return
+        if (com.bilipnp.app.feature.picker.SplashImagePicker.handleResult(this, requestCode, resultCode, data)) return
+        com.bilipnp.app.ui.nativeui.LocalImagePicker.handleResult(this, requestCode, resultCode, data)
+        com.bilipnp.app.ui.nativeui.LocalFontPicker.handleResult(this, requestCode, resultCode, data)
+        com.bilipnp.app.ui.nativeui.MenuBackupActions.handleResult(this, requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(

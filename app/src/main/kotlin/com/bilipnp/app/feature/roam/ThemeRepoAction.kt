@@ -138,6 +138,26 @@ internal object ThemeRepoAction {
         }.onFailure { onResult("打开文件选择器失败：" + it.javaClass.simpleName) }
     }
 
+    /**
+     * 「导入 zip」：挑一份**装扮 zip** 纯离线导入（2026-12-25）。
+     *
+     * 与 [promptImportFile]（读 JSON 文本）并列：
+     * - JSON 路径：导入后应用时仍要从 `package_url` 下载资源包；
+     * - zip 路径：资源就在包里，全程不联网。
+     */
+    fun promptImportZip(ctx: Context, onResult: (String) -> Unit) {
+        val host = resolveActivity(ctx) ?: run { onResult("当前界面不可用，请重进设置页"); return }
+        runCatching {
+            ThemeFilePicker.requestZip(host) { bytes, name ->
+                if (bytes == null) {
+                    onResult("没有选到 zip（取消或读取失败）")
+                    return@requestZip
+                }
+                ThemeApplyFeature.applyFromLocalZip(host, bytes, name) { msg -> onResult(msg) }
+            }
+        }.onFailure { onResult("打开文件选择器失败：" + it.javaClass.simpleName) }
+    }
+
     /** 我的主题：点一条应用，或进删除列表。 */
     fun promptLibrary(ctx: Context, onResult: (String) -> Unit) {        val host = resolveActivity(ctx) ?: run { onResult("当前界面不可用，请重进设置页"); return }
         val items = ThemeLibrary.items()

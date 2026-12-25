@@ -2583,6 +2583,13 @@ internal object BeautySubMenus {
                         refresh()
                     }
                 },
+                // 2026-12-25：纯本地路径 —— 选一份装扮 zip，解压即用，不联网。
+                UiNode.Buttons.Item(label = "导入 zip") {
+                    ThemeRepoAction.promptImportZip(ctx) { msg ->
+                        MenuKit.toast(ctx, msg)
+                        refresh()
+                    }
+                },
             ),
         ),
         UiNode.Note("导入后到「本地装扮」里切换"),

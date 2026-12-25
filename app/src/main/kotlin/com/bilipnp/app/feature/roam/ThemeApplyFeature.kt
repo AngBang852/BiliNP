@@ -2,6 +2,8 @@ package com.bilipnp.app.feature.roam
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.util.Logger
 import org.json.JSONArray
@@ -644,6 +646,92 @@ internal object ThemeApplyFeature {
         garb.put("primaryOnly", false)
         garb.put("op", false)
         return garb
+    }
+
+    // ---- 本地 zip 导入（2026-12-25）----------------------------------------
+
+    /** zip 内可选的元信息文件名（发送方塞进去的 id / name / properties）。 */
+    const val META_ENTRY = "_bilipnp.json"
+
+    /**
+     * **纯本地导入装扮**：不联网，直接从用户选的 zip 解压生效。
+     *
+     * 与 [apply] 的区别：
+     * - [apply] 走 `package_url` 下载（依赖 B 站 CDN 存活）；
+     * - 本方法只用本地字节，`package_url` 完全用不上。
+     *
+     * zip 里除主题资源外，**推荐**带一份 [META_ENTRY]：
+     * ```json
+     * { "id": 1140, "name": "阴阳师·平安物语", "properties": { …原 properties… } }
+     * ```
+     * 没有它时退回「从文件名里抠数字当 id」，但缺 properties 会导致颜色/部件缺失，
+     * 只作为兜底。
+     *
+     * 落地位置与联网路径一致：`files/garb/<mid>/<id>/<ver>/`，
+     * 之后写 `garb.conf` + `theme_json` + 广播，宿主立即生效。
+     */
+    internal fun applyFromLocalZip(ctx: Context, bytes: ByteArray, fileName: String?, onDone: (String) -> Unit) {
+        Thread({
+            val msg = runCatching { applyFromLocalZipInner(ctx, bytes, fileName) }
+                .getOrElse { "导入失败：" + it.javaClass.simpleName }
+            Handler(Looper.getMainLooper()).post { onDone(msg) }
+        }, "local-skin-import").apply { isDaemon = true }.start()
+    }
+
+    private fun applyFromLocalZipInner(ctx: Context, bytes: ByteArray, fileName: String?): String {
+        if (bytes.size < 64) return "文件是空的，不是有效的装扮包"
+        val tmp = File(ctx.cacheDir, "import-skin.zip")
+        runCatching { tmp.writeBytes(bytes) }.onFailure { return "写入临时文件失败：" + it.javaClass.simpleName }
+
+        // ① 先读元信息（有的包带、有的不带）
+        var meta: JSONObject? = null
+        runCatching {
+            ZipInputStream(tmp.inputStream()).use { zis ->
+                while (true) {
+                    val e = zis.nextEntry ?: break
+                    val n = e.name.substringAfterLast('/')
+                    if (n == META_ENTRY) {
+                        meta = runCatching { JSONObject(zis.readBytes().toString(Charsets.UTF_8)) }.getOrNull()
+                        break
+                    }
+                }
+            }
+        }
+
+        val idFromMeta = meta?.optLong("id", -1L) ?: -1L
+        val idFromName = Regex("(\\d{3,})").find(fileName.orEmpty())
+            ?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+        val skinId = if (idFromMeta > 0) idFromMeta else idFromName
+        if (skinId <= 0) {
+            tmp.delete()
+            return "认不出这份包：zip 里缺少 $META_ENTRY，文件名里也没有编号"
+        }
+
+        val props = meta?.optJSONObject("properties")
+        val name = meta?.optString("name", "").orEmpty().ifEmpty { "本地装扮 $skinId" }
+        val ver = props?.optLong("ver", 0L) ?: 0L
+
+        // ② 解压到宿主认的目录
+        val mid = AccountsCompat.mid(ctx)
+        val assetsDir = File(File(ctx.filesDir, "garb/$mid"), "$skinId/$ver").apply { mkdirs() }
+        unzip(tmp, assetsDir)
+        tmp.delete()
+        runCatching { File(assetsDir, META_ENTRY).delete() }
+
+        // ③ 拼 user_equip → 走与联网路径相同的落地动作
+        val eq = JSONObject().apply {
+            put("id", skinId)
+            put("name", name)
+            if (ver > 0) put("ver", ver)
+            if (props != null) put("properties", JSONObject(props.toString()))
+        }
+        val garb = convertToGarb(eq, assetsDir, skinId, ver)
+        garbConf(ctx).writeText(garb.toString())
+        Prefs.putLocal(K_ROAM_THEME_GARB, garb.toString())
+        setCurrentEquip(eq)
+        sendGarbBroadcast(ctx, garb.toString())
+        Logger.i(TAG, "local zip import ok id=$skinId nameLen=" + name.length + " ver=$ver")
+        return "已离线导入并应用「$name」，返回首页即可看到"
     }
 }
 
