@@ -60,16 +60,32 @@ object PatchEngine {
                 replacements = emptyMap()
             }
             newManifest = manifestResult.manifest
-            // 2026-12-25：强制官方原版图标 —— 只删组件上的 icon/roundIcon 声明，
-            //   图标资源与 <application> 上的官方图标一个字节都不动。
+            // 2026-12-25：强制官方原版图标。
+            //   ① manifest：删掉组件级 icon/roundIcon（活动/广告变体图标的挂点）；
+            //   ② 资源：把带活动条的图标图片换成官方 9.24 那套无活动条的原版素材（assets/pureicon）。
             if (forcePureIcon) {
-                onStep(Step("强制官方原版图标（清理 ${manifestResult.strippedComponentIcons} 处组件图标）…", 26))
+                onStep(Step("强制官方原版图标（清理 ${manifestResult.strippedComponentIcons} 处组件图标）…", 25))
+            }
+            val pureIconEntries: Map<String, File> = if (forcePureIcon) {
+                runCatching { PureIcon.prepare(base, sourceApk, workDir) }
+                    .onFailure {
+                        com.bilipnp.app.core.util.Logger.w(
+                            "patch", "pure icon skipped: ${it.javaClass.simpleName} ${it.message ?: ""}",
+                        )
+                    }
+                    .getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+            if (pureIconEntries.isNotEmpty()) {
+                onStep(Step("替换带活动条的图标（${pureIconEntries.size} 张）…", 27))
             }
 
             val repacked = File(workDir, "repacked.apk")
             onStep(Step("重打包（复制 ${staged.dexes.size} 个运行时 dex + 原生库）…", 30))
             ApkInjector.inject(
-                sourceApk, repacked, newManifest, staged.dexes, staged.libs, replacements,
+                sourceApk, repacked, newManifest, staged.dexes, staged.libs,
+                replacements + pureIconEntries,
             )
 
             onStep(Step("读取本机签名证书…", 78))

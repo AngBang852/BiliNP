@@ -223,7 +223,7 @@ internal class PatchFeatureScreen(
             "patch:force-pure-icon",
             "module",
             "强制官方原版图标",
-            "去掉活动/广告变体图标（双 11 那种），桌面图标始终用 B 站官方原版",
+            "把带活动条/节日条的图标换回官方原版（9.24 素材），并封掉组件级活动图标",
             PatchController.state.forcePureIcon,
         ) { on -> PatchController.setForcePureIcon(on) }
         if (PatchController.state.busy) {
