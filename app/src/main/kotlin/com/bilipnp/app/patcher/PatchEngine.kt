@@ -22,7 +22,7 @@ object PatchEngine {
         target: PatchTarget = PatchTargets.DEFAULT,
         /** 非空 = 构建共存版：用该 15 字符等长包名改名；null = 普通补丁版（官方包名）。 */
         coexistPackage: String? = null,
-        /** 去掉桌面图标（摘掉 LAUNCHER category）：补丁版不出现在桌面，图标资源保持官方原版。 */
+        /** 桌面不显示图标（摘掉 LAUNCHER category）；默认 false = 桌面图标照旧且用 B 站官方原版。 */
         hideLauncher: Boolean = false,
         onStep: (Step) -> Unit,
     ): File {
@@ -60,10 +60,10 @@ object PatchEngine {
                 replacements = emptyMap()
             }
             newManifest = manifestResult.manifest
-            // 2026-12-25：「净化桌面图标」= 摘掉 LAUNCHER category，补丁版不在桌面出现；
-            //   图标资源保持官方原版（不替换任何图片）。显式组件启动由 core/util/HostLaunch 兜底。
+            // 2026-12-25：可选「桌面不显示图标」——只摘 MAIN+LAUNCHER 里的 LAUNCHER category，
+            //   图标资源与组件本身都不动（官方原版图标、显式启动照旧）。
             if (hideLauncher) {
-                onStep(Step("去掉桌面图标（摘掉 ${manifestResult.hiddenLauncherFilters} 个桌面入口）…", 26))
+                onStep(Step("桌面不显示图标（处理 ${manifestResult.hiddenLauncherFilters} 处 launcher 声明）…", 26))
             }
 
             val repacked = File(workDir, "repacked.apk")

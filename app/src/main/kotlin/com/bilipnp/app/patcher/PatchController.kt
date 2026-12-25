@@ -39,7 +39,7 @@ object PatchController {
         /** 共存版目标包名：必须与 tv.danmaku.bili 等长（15 个 ASCII 字符）——目前改名是等长原地替换。 */
         val coexistPackage: String = CoexistSupport.COEXIST_PACKAGE,
         /** 纯净图标：把补丁版桌面图标换成自绘图标（默认开，便于与官方版区分）。 */
-        val hideLauncher: Boolean = true,
+        val hideLauncher: Boolean = false,
         val selectedName: String? = null,
         val info: ApkProbe.Info? = null,
         val busy: Boolean = false,
@@ -109,7 +109,7 @@ object PatchController {
     /**
      * 上次成功打包出来的包名（模块 App 进程自己的私有文件）。
      *
-     * 用途：补丁版可以「去掉桌面图标」，桌面点不到；模块 App 首页的「打开哔哩哔哩」
+     * 用途：开关「桌面不显示图标」打开时桌面点不到补丁版；模块 App 首页的「打开哔哩哔哩」
      * 需要知道该拉起哪个包（官方包名，还是共存版的 tv.danmaku.bil2 之类）。
      */
     fun lastPatchedPackage(ctx: Context): String = runCatching {
@@ -125,7 +125,7 @@ object PatchController {
         }
     }
 
-    /** 去掉桌面图标：补丁版不在桌面出现（摘掉 LAUNCHER category），图标资源保持官方原版。 */
+    /** 桌面不显示图标（默认关）：开 = 补丁版不出现在桌面；图标资源始终是 B 站官方原版。 */
     fun setHideLauncher(enabled: Boolean) {
         if (state.busy || state.hideLauncher == enabled) return
         update(state.copy(hideLauncher = enabled))

@@ -209,18 +209,19 @@ internal class PatchFeatureScreen(
     }
 
     /**
-     * 去掉桌面图标：摘掉 manifest 里的 LAUNCHER category，补丁版不在桌面/启动器列表出现。
+     * 「桌面不显示图标」开关（默认关）。
      *
-     * 图标资源本身保持 B 站官方原版；因为没了 launcher 入口，进入方式改成模块 App 首页的
-     * 「打开哔哩哔哩」（见 `core/util/HostLaunch`）。
+     * 关：manifest 完全不动，桌面图标就是 B 站官方原版（打包不再替换任何图标资源）。
+     * 开：去掉 manifest 里 MAIN+LAUNCHER 的 LAUNCHER category，桌面/启动器不再列出补丁版；
+     *     进入方式改成模块 App 首页的「打开哔哩哔哩」（见 `core/util/HostLaunch`）。
      */
     private fun renderIconRow() {
         iconHolder.removeAllViews()
         val view = rows.toggle(
             "patch:hide-launcher",
             "module",
-            "去掉桌面图标",
-            "补丁版不在桌面出现图标；用模块 App 首页的「打开哔哩哔哩」进入",
+            "桌面不显示图标",
+            "关闭（默认）= 桌面图标与官方版一致；开启 = 补丁版不在桌面出现，从模块 App 首页的「打开哔哩哔哩」进入",
             PatchController.state.hideLauncher,
         ) { on -> PatchController.setHideLauncher(on) }
         if (PatchController.state.busy) {
