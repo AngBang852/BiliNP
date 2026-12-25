@@ -1,6 +1,7 @@
 <div align="center">
 
-<img src="assets/readme-icon.png" alt="哔哩NP 模块图标" width="132" height="132">
+<!-- 图标走 jsDelivr（国内可直连）；本地真身仍在 assets/readme-icon.png，GitHub raw 与 camo 在国内常被墙，故不用相对路径 -->
+<img src="https://gcore.jsdelivr.net/gh/AngBang852/BiliNP@main/assets/readme-icon.png" alt="哔哩NP 模块图标" width="132" height="132">
 
 # 哔哩NP
 
