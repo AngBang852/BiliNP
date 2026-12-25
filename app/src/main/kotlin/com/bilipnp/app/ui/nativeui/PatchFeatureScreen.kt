@@ -40,8 +40,11 @@ internal class PatchFeatureScreen(
     private val targetMenu = AnchoredLogMenu(ctx)
     private val targetHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val coexistHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    /** 纯净图标开关的容器（busy 时整行置灰，与共存版行同口径）。 */
+    private val iconHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private var renderedCoexist: Boolean? = null
     private var renderedBusy: Boolean? = null
+    private var renderedCleanIcon: Boolean? = null
     private val coexistHelp = NativeUi.text(ctx, "", UiTokens.FS_XS, NativeUi.Tone.MUTED)
 
     private val infoView: TextView = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MAIN)
@@ -92,6 +95,8 @@ internal class PatchFeatureScreen(
         val card = NativeUi.card(ctx, "免 root 打包")
         card.addView(targetHolder)
         card.addView(coexistHolder)
+        card.addView(iconHolder)
+        renderIconRow()
         card.addView(
             NativeUi.text(
                 ctx,
@@ -203,8 +208,35 @@ internal class PatchFeatureScreen(
         }
     }
 
-    private fun openTargetMenu(anchor: View) {
-        if (closed || !anchor.isAttachedToWindow) return
+    /**
+     * 纯净图标开关：重打包时把桌面图标换成自绘的干净图标。
+     *
+     * 只影响产物图标（`<application android:icon / roundIcon>` 指向的资源文件本身），
+     * 不动 resources.arsc，因此不会和共存版改名互相干扰。
+     */
+    private fun renderIconRow() {
+        iconHolder.removeAllViews()
+        val view = rows.toggle(
+            "patch:clean-icon",
+            "module",
+            "纯净图标",
+            "替换补丁版桌面图标，便于和官方版区分",
+            PatchController.state.cleanIcon,
+        ) { on -> PatchController.setCleanIcon(on) }
+        if (PatchController.state.busy) {
+            view.isEnabled = false
+            view.alpha = 0.5f
+        }
+        iconHolder.addView(
+            view,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+    }
+
+    private fun openTargetMenu(anchor: View) {        if (closed || !anchor.isAttachedToWindow) return
         if (PatchController.state.busy) return
         val current = PatchController.state.target
         targetMenu.dismiss()
@@ -232,6 +264,10 @@ internal class PatchFeatureScreen(
             renderedCoexist = s.coexist
             renderedBusy = s.busy
             renderCoexistRow(s.coexist)
+        }
+        if (renderedCleanIcon != s.cleanIcon || renderedBusy != s.busy) {
+            renderedCleanIcon = s.cleanIcon
+            renderIconRow()
         }
         if (s.coexist) {
             val valid = PatchController.isValidCoexistPackage(s.coexistPackage)

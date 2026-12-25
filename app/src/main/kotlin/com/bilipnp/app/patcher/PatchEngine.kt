@@ -22,6 +22,8 @@ object PatchEngine {
         target: PatchTarget = PatchTargets.DEFAULT,
         /** 非空 = 构建共存版：用该 15 字符等长包名改名；null = 普通补丁版（官方包名）。 */
         coexistPackage: String? = null,
+        /** 替换桌面图标为「纯净图标」（见 [IconPurifier]）；解析不出图标时自动跳过。 */
+        cleanIcon: Boolean = false,
         onStep: (Step) -> Unit,
     ): File {
         val base = ctx.applicationContext ?: ctx
@@ -58,8 +60,24 @@ object PatchEngine {
             }
 
             val repacked = File(workDir, "repacked.apk")
+            // 2026-12-25：纯净图标 —— 只换「图标资源文件本身」，不动 resources.arsc。
+            val iconEntries: Map<String, File> = if (cleanIcon) {
+                onStep(Step("替换桌面图标（纯净图标）…", 26))
+                runCatching { IconPurifier.prepare(sourceApk, workDir) }
+                    .onFailure {
+                        com.bilipnp.app.core.util.Logger.w(
+                            "patch", "clean icon skipped: ${it.javaClass.simpleName} ${it.message ?: ""}",
+                        )
+                    }
+                    .getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
             onStep(Step("重打包（复制 ${staged.dexes.size} 个运行时 dex + 原生库）…", 30))
-            ApkInjector.inject(sourceApk, repacked, newManifest, staged.dexes, staged.libs, replacements)
+            ApkInjector.inject(
+                sourceApk, repacked, newManifest, staged.dexes, staged.libs,
+                replacements + iconEntries,
+            )
 
             onStep(Step("读取本机签名证书…", 78))
             val identity = SelfSignedKeystore.obtain(File(base.filesDir, "patcher"))

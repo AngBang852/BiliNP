@@ -38,6 +38,8 @@ object PatchController {
         val coexist: Boolean = false,
         /** 共存版目标包名：必须与 tv.danmaku.bili 等长（15 个 ASCII 字符）——目前改名是等长原地替换。 */
         val coexistPackage: String = CoexistSupport.COEXIST_PACKAGE,
+        /** 纯净图标：把补丁版桌面图标换成自绘图标（默认开，便于与官方版区分）。 */
+        val cleanIcon: Boolean = true,
         val selectedName: String? = null,
         val info: ApkProbe.Info? = null,
         val busy: Boolean = false,
@@ -102,6 +104,12 @@ object PatchController {
     fun setCoexistPackage(pkg: String) {
         if (state.busy || state.coexistPackage == pkg) return
         update(state.copy(coexistPackage = pkg))
+    }
+
+    /** 纯净图标：重打包时把桌面图标换成自绘的干净图标（便于与官方版区分）。 */
+    fun setCleanIcon(enabled: Boolean) {
+        if (state.busy || state.cleanIcon == enabled) return
+        update(state.copy(cleanIcon = enabled))
     }
 
     /** 下拉菜单切换适配目标；已选过 APK 就按新目标重新校验一次。 */
@@ -269,7 +277,7 @@ object PatchController {
         update(state.copy(busy = true, packaging = true, progress = 0, status = "开始打包…", outputPath = null, outputUri = null))
         io.execute {
             try {
-                PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null) { step ->
+                PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null, state.cleanIcon) { step ->
                     android.util.Log.i("BiliNP-Patch", "step ${step.percent}% ${step.message}")
                     update(state.copy(busy = true, progress = step.percent, status = step.message))
                 }

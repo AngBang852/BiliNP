@@ -101,6 +101,94 @@ class SettingsActivity : Activity() {
     private val appTabs=listOf(Tabs.Tab.HOME,Tabs.Tab.FEATURE,Tabs.Tab.SETTING)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState);UiPrefs.init(this)
+        // DEBUG 自检：把某个 APK 的桌面图标真的渲染出来（走系统 Resources 管线，等于启动器看到的图）。
+        //   adb shell am start -n com.bilipnp.app/.ui.SettingsActivity \
+        //       --ez bilipnp.iconrender true --es bilipnp.apk <in.apk> --es bilipnp.out <png>
+        if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.iconrender", false) == true) {
+            val apkPath = intent.getStringExtra("bilipnp.apk")
+            val outPath = intent.getStringExtra("bilipnp.out")
+            if (!apkPath.isNullOrEmpty() && !outPath.isNullOrEmpty()) {
+                Thread {
+                    runCatching {
+                        val ai = packageManager.getPackageArchiveInfo(apkPath, 0)
+                        val iconId = ai?.applicationInfo?.icon ?: 0
+                        val am = android.content.res.AssetManager::class.java.getDeclaredConstructor().newInstance()
+                        am.javaClass.getMethod("addAssetPath", String::class.java).invoke(am, apkPath)
+                        val res = android.content.res.Resources(am, null, null)
+                        @Suppress("DEPRECATION")
+                        val drawable = res.getDrawable(iconId, null)
+                        val size = 192
+                        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+                        val canvas = android.graphics.Canvas(bmp)
+                        drawable?.setBounds(0, 0, size, size)
+                        drawable?.draw(canvas)
+                        java.io.File(outPath).outputStream().use {
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                        }
+                        android.util.Log.i(
+                            "BiliNP-Icon",
+                            "render iconId=0x${iconId.toString(16)} cls=${drawable?.javaClass?.name} " +
+                                "intrinsic=${drawable?.intrinsicWidth}x${drawable?.intrinsicHeight} -> $outPath",
+                        )
+                    }.onFailure { android.util.Log.e("BiliNP-Icon", "icon render failed", it) }
+                }.also { it.isDaemon = true }.start()
+            }
+        }
+        // DEBUG 自检：完整走一遍打包（含纯净图标），产物写到外部私有目录，不安装、不碰用户数据。
+        //   adb shell am start -n com.bilipnp.app/.ui.SettingsActivity \
+        //       --ez bilipnp.fullpatch true --es bilipnp.apk <in.apk> --es bilipnp.out <out.apk>
+        if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.fullpatch", false) == true) {
+            val apkPath = intent.getStringExtra("bilipnp.apk")
+            val outPath = intent.getStringExtra("bilipnp.out")
+            if (!apkPath.isNullOrEmpty() && !outPath.isNullOrEmpty()) {
+                Thread {
+                    runCatching {
+                        val started = System.currentTimeMillis()
+                        com.bilipnp.app.patcher.PatchEngine.patch(
+                            applicationContext,
+                            java.io.File(apkPath),
+                            java.io.File(outPath),
+                            com.bilipnp.app.patcher.PatchTargets.DEFAULT,
+                            null,
+                            true,
+                        ) { step ->
+                            android.util.Log.i("BiliNP-Icon", "step ${step.percent}% ${step.message}")
+                        }
+                        val ms = System.currentTimeMillis() - started
+                        android.util.Log.i(
+                            "BiliNP-Icon",
+                            "full patch OK -> $outPath ${java.io.File(outPath).length()}B in ${ms}ms",
+                        )
+                    }.onFailure {
+                        android.util.Log.e("BiliNP-Icon", "full patch failed", it)
+                    }
+                }.also { it.isDaemon = true }.start()
+            }
+        }
+        // DEBUG 自检：纯净图标的资源解析（不改包，只跑解析 + 落盘到 cache，结果进 logcat）。
+        //   adb shell am start -n com.bilipnp.app/.ui.SettingsActivity \
+        //       --ez bilipnp.iconcheck true --es bilipnp.apk /path/to/base.apk
+        if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.iconcheck", false) == true) {
+            val apkPath = intent.getStringExtra("bilipnp.apk")
+            if (!apkPath.isNullOrEmpty()) {
+                Thread {
+                    runCatching {
+                        val entries = com.bilipnp.app.patcher.IconPurifier.prepare(
+                            java.io.File(apkPath), java.io.File(cacheDir, "iconcheck"),
+                        )
+                        android.util.Log.i("BiliNP-Icon", "resolved ${entries.size} icon entries")
+                        for ((name, file) in entries) {
+                            android.util.Log.i(
+                                "BiliNP-Icon",
+                                "  $name -> ${file.name} ${file.length()}B magic=${file.readBytes().take(4).joinToString("") { b -> "%02x".format(b) }}",
+                            )
+                        }
+                    }.onFailure {
+                        android.util.Log.e("BiliNP-Icon", "icon check failed", it)
+                    }
+                }.also { it.isDaemon = true }.start()
+            }
+        }
         // DEBUG 自检：adb … --ez bilipnp.selftest true --el bilipnp.rpid <rpid>
         // 在模块进程内跑一遍游客复查链路（TLS + detail 精确匹配），结果只进 logcat。
         if (com.bilipnp.app.BuildConfig.DEBUG && intent?.getBooleanExtra("bilipnp.selftest", false) == true) {
