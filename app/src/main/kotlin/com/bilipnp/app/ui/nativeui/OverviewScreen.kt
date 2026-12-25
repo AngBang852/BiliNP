@@ -15,8 +15,6 @@ import com.bilipnp.app.core.framework.SysInfoFields
 
 /** Material-style module status banner followed by labelled information groups. All data belongs to BiliNP. */
 internal object OverviewScreen {
-    /** 模块自身包名：独立 App 进程里 ctx.packageName 就是它。 */
-    private const val MODULE_PACKAGE = "com.bilipnp.app"
     /**
      * @param hostVersion 独立 App 里 `ctx.packageName` 是模块自己，必须显式传入 B站版本；
      *                    宿主内菜单传 null 时沿用原来的 `ctx.packageName` 读取。
@@ -98,39 +96,6 @@ internal object OverviewScreen {
           column.addView(row,LinearLayout.LayoutParams(-1,-2).apply{if(i>0 && !mi) topMargin=dp(2)}) }
         group("版本支持");val settings=NativeUi.card(ctx).apply{minimumHeight=dp(54);gravity=Gravity.CENTER_VERTICAL;setOnClickListener{ if (onSupportedVersions != null) onSupportedVersions() else navigate(Tabs.Tab.SETTING) };foreground=UiTheme.rowRipple(ctx)
             addView(NativeUi.text(ctx,"查看支持的版本",16f))}
-        column.addView(settings,LinearLayout.LayoutParams(-1,-2))
-        // 2026-12-25：补丁版可以「去掉桌面图标」（manifest 摘掉 LAUNCHER category），
-        //   桌面点不到，只能从模块 App 进。这里给一条固定入口，模块自身进程才显示
-        //   （宿主内菜单里 ctx 是宿主，点了也没有意义）。
-        if (ctx.packageName == MODULE_PACKAGE) {
-            val target = com.bilipnp.app.patcher.PatchController.lastPatchedPackage(ctx)
-                .ifBlank { com.bilipnp.app.core.framework.HOST_PACKAGE }
-            val launchIntent = runCatching {
-                com.bilipnp.app.core.util.HostLaunch.intent(
-                    ctx, target, android.content.Intent.FLAG_ACTIVITY_NEW_TASK, bestEffort = true,
-                )
-            }.getOrNull()
-            if (launchIntent != null) {
-                gap(16)
-                column.addView(NativeUi.text(ctx, "快捷入口", 13f,
-                    if (mi) NativeUi.Tone.MUTED else NativeUi.Tone.ACCENT, true).apply { setPadding(dp(4),0,0,dp(7)) })
-                val entry = NativeUi.card(ctx).apply {
-                    minimumHeight = dp(54); gravity = Gravity.CENTER_VERTICAL
-                    foreground = UiTheme.rowRipple(ctx)
-                    setOnClickListener {
-                        runCatching { ctx.startActivity(launchIntent) }.onFailure {
-                            android.widget.Toast.makeText(ctx, "打不开 $target，可能没安装", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    addView(NativeUi.text(ctx, "打开哔哩哔哩", 16f))
-                }
-                column.addView(entry, LinearLayout.LayoutParams(-1, -2))
-                column.addView(
-                    NativeUi.note(ctx, "补丁版去掉桌面图标后，从这里进入（当前目标：$target）"),
-                    LinearLayout.LayoutParams(-1, -2),
-                )
-            }
-        }
-        return root
+        column.addView(settings,LinearLayout.LayoutParams(-1,-2));return root
     }
 }

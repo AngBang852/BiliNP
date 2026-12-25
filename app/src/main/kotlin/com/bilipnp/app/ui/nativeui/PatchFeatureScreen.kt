@@ -44,7 +44,7 @@ internal class PatchFeatureScreen(
     private val iconHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private var renderedCoexist: Boolean? = null
     private var renderedBusy: Boolean? = null
-    private var renderedHideLauncher: Boolean? = null
+    private var renderedForcePureIcon: Boolean? = null
     private val coexistHelp = NativeUi.text(ctx, "", UiTokens.FS_XS, NativeUi.Tone.MUTED)
 
     private val infoView: TextView = NativeUi.text(ctx, "", 13f, NativeUi.Tone.MAIN)
@@ -209,21 +209,23 @@ internal class PatchFeatureScreen(
     }
 
     /**
-     * 「桌面不显示图标」开关（默认关）。
+     * 「强制官方原版图标」开关（默认开）。
      *
-     * 关：manifest 完全不动，桌面图标就是 B 站官方原版（打包不再替换任何图标资源）。
-     * 开：去掉 manifest 里 MAIN+LAUNCHER 的 LAUNCHER category，桌面/启动器不再列出补丁版；
-     *     进入方式改成模块 App 首页的「打开哔哩哔哩」（见 `core/util/HostLaunch`）。
+     * 开：删掉所有组件上的 `android:icon` / `android:roundIcon`，桌面图标只能回落到
+     *     `<application>` 的 B 站官方原版 —— 活动/广告变体图标（双 11 那种）切不过来。
+     * 关：manifest 的图标声明全部保持原样。
+     *
+     * 两种情况下都不替换图标资源文件本身。
      */
     private fun renderIconRow() {
         iconHolder.removeAllViews()
         val view = rows.toggle(
-            "patch:hide-launcher",
+            "patch:force-pure-icon",
             "module",
-            "桌面不显示图标",
-            "关闭（默认）= 桌面图标与官方版一致；开启 = 补丁版不在桌面出现，从模块 App 首页的「打开哔哩哔哩」进入",
-            PatchController.state.hideLauncher,
-        ) { on -> PatchController.setHideLauncher(on) }
+            "强制官方原版图标",
+            "去掉活动/广告变体图标（双 11 那种），桌面图标始终用 B 站官方原版",
+            PatchController.state.forcePureIcon,
+        ) { on -> PatchController.setForcePureIcon(on) }
         if (PatchController.state.busy) {
             view.isEnabled = false
             view.alpha = 0.5f
@@ -266,8 +268,8 @@ internal class PatchFeatureScreen(
             renderedBusy = s.busy
             renderCoexistRow(s.coexist)
         }
-        if (renderedHideLauncher != s.hideLauncher || renderedBusy != s.busy) {
-            renderedHideLauncher = s.hideLauncher
+        if (renderedForcePureIcon != s.forcePureIcon || renderedBusy != s.busy) {
+            renderedForcePureIcon = s.forcePureIcon
             renderIconRow()
         }
         if (s.coexist) {

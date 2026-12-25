@@ -22,8 +22,8 @@ object PatchEngine {
         target: PatchTarget = PatchTargets.DEFAULT,
         /** 非空 = 构建共存版：用该 15 字符等长包名改名；null = 普通补丁版（官方包名）。 */
         coexistPackage: String? = null,
-        /** 桌面不显示图标（摘掉 LAUNCHER category）；默认 false = 桌面图标照旧且用 B 站官方原版。 */
-        hideLauncher: Boolean = false,
+        /** 强制官方原版图标：清掉组件上的 icon 声明（活动/广告变体图标的挂点）；默认开。 */
+        forcePureIcon: Boolean = true,
         onStep: (Step) -> Unit,
     ): File {
         val base = ctx.applicationContext ?: ctx
@@ -53,17 +53,17 @@ object PatchEngine {
                         "共存版有 ${prep.skippedRawAssets} 个二进制 raw/assets 含包名，未安全改写，已中止构建",
                     )
                 }
-                manifestResult = ManifestPatcher.patch(prep.manifest, coexistPackage, hideLauncher)
+                manifestResult = ManifestPatcher.patch(prep.manifest, coexistPackage, forcePureIcon)
                 replacements = prep.replacements
             } else {
-                manifestResult = ManifestPatcher.patch(rawManifest, null, hideLauncher)
+                manifestResult = ManifestPatcher.patch(rawManifest, null, forcePureIcon)
                 replacements = emptyMap()
             }
             newManifest = manifestResult.manifest
-            // 2026-12-25：可选「桌面不显示图标」——只摘 MAIN+LAUNCHER 里的 LAUNCHER category，
-            //   图标资源与组件本身都不动（官方原版图标、显式启动照旧）。
-            if (hideLauncher) {
-                onStep(Step("桌面不显示图标（处理 ${manifestResult.hiddenLauncherFilters} 处 launcher 声明）…", 26))
+            // 2026-12-25：强制官方原版图标 —— 只删组件上的 icon/roundIcon 声明，
+            //   图标资源与 <application> 上的官方图标一个字节都不动。
+            if (forcePureIcon) {
+                onStep(Step("强制官方原版图标（清理 ${manifestResult.strippedComponentIcons} 处组件图标）…", 26))
             }
 
             val repacked = File(workDir, "repacked.apk")

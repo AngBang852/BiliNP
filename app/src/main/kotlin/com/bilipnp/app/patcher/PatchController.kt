@@ -38,8 +38,8 @@ object PatchController {
         val coexist: Boolean = false,
         /** 共存版目标包名：必须与 tv.danmaku.bili 等长（15 个 ASCII 字符）——目前改名是等长原地替换。 */
         val coexistPackage: String = CoexistSupport.COEXIST_PACKAGE,
-        /** 纯净图标：把补丁版桌面图标换成自绘图标（默认开，便于与官方版区分）。 */
-        val hideLauncher: Boolean = false,
+        /** 强制官方原版图标：清掉组件上的 icon（活动/广告变体图标的挂点），桌面只显示 application 的原版图标。 */
+        val forcePureIcon: Boolean = true,
         val selectedName: String? = null,
         val info: ApkProbe.Info? = null,
         val busy: Boolean = false,
@@ -125,10 +125,15 @@ object PatchController {
         }
     }
 
-    /** 桌面不显示图标（默认关）：开 = 补丁版不出现在桌面；图标资源始终是 B 站官方原版。 */
-    fun setHideLauncher(enabled: Boolean) {
-        if (state.busy || state.hideLauncher == enabled) return
-        update(state.copy(hideLauncher = enabled))
+    /**
+     * 强制官方原版图标（默认开）。
+     *
+     * 关掉时打包不去碰任何 icon 声明；开着时删掉所有组件上的 `android:icon`/`android:roundIcon`，
+     * 桌面图标只能回落到 `<application>` 的 B 站官方原版，活动/广告变体（双 11 那种）切不过去。
+     */
+    fun setForcePureIcon(enabled: Boolean) {
+        if (state.busy || state.forcePureIcon == enabled) return
+        update(state.copy(forcePureIcon = enabled))
     }
 
     /** 下拉菜单切换适配目标；已选过 APK 就按新目标重新校验一次。 */
@@ -296,7 +301,7 @@ object PatchController {
         update(state.copy(busy = true, packaging = true, progress = 0, status = "开始打包…", outputPath = null, outputUri = null))
         io.execute {
             try {
-                PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null, state.hideLauncher) { step ->
+                PatchEngine.patch(ctx, info.file, tmp, target, if (coexist) coexistPkg else null, state.forcePureIcon) { step ->
                     android.util.Log.i("BiliNP-Patch", "step ${step.percent}% ${step.message}")
                     update(state.copy(busy = true, progress = step.percent, status = step.message))
                 }

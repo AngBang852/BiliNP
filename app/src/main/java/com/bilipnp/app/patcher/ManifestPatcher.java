@@ -50,8 +50,9 @@ public final class ManifestPatcher {
     public static final String PROVIDER_AUTHORITY_WEB = "com.bilipnp.app.patchinit.web";
 
     private static final String NS_ANDROID = "http://schemas.android.com/apk/res/android";
-    /** 桌面入口标记；摘掉它启动器就不再列出该组件（2026-12-25 纯净桌面图标）。 */
-    private static final String LAUNCHER_CATEGORY = "android.intent.category.LAUNCHER";
+    /** android:icon / android:roundIcon 的属性资源 id（aapt2 dump 实测）。 */
+    private static final int ANDROID_ATTR_ICON = 0x01010002;
+    private static final int ANDROID_ATTR_ROUND_ICON = 0x0101052c;
 
     private ManifestPatcher() {
     }
@@ -62,23 +63,21 @@ public final class ManifestPatcher {
     }
 
     /**
-     * @param authoritySuffix 非空时给注入的 provider authority 追加 ".&lt;suffix&gt;"（共存版/改名包必须唯一，
-     *                        否则与已安装的 tv.danmaku.bili 补丁版冲突 INSTALL_FAILED_CONFLICTING_PROVIDER）
-     */
-    /**
-     * patch 结果：新 manifest + 去掉的桌面入口数（{@code LAUNCHER} category 被移除的 intent-filter 个数）。
+     * patch 结果：新 manifest + 清掉的「组件级图标声明」个数。
      *
-     * <p>2026-12-25：用户要的「净化桌面图标」= 补丁版**不在桌面出现图标**，而不是换一张自制图标。
-     * 做法是只摘掉 {@code android.intent.category.LAUNCHER}，保留 {@code action.MAIN} 与组件本身：
-     * 启动器不再列出它，但用显式 ComponentName 仍能正常拉起（见 {@code core/util/HostLaunch.kt}）。
+     * <p>2026-12-25 需求：**「强制 B 站使用原版纯净图标，去掉带活动、广告的图标（像购物 App 双 11 那种）」**。
+     * 活动图标走的就是组件级 {@code android:icon}：服务端下发后切到带活动样式的
+     * {@code activity} / {@code activity-alias}，桌面图标随之变成节日/促销款。
+     * 这里把组件上的 {@code android:icon} / {@code android:roundIcon} 全删掉，
+     * 图标只能继承 {@code <application>} 上的 B 站官方原版 ⇒ 远端再怎么切也切不过去。
      */
     public static final class PatchResult {
         public final byte[] manifest;
-        public final int hiddenLauncherFilters;
+        public final int strippedComponentIcons;
 
-        PatchResult(byte[] manifest, int hiddenLauncherFilters) {
+        PatchResult(byte[] manifest, int strippedComponentIcons) {
             this.manifest = manifest;
-            this.hiddenLauncherFilters = hiddenLauncherFilters;
+            this.strippedComponentIcons = strippedComponentIcons;
         }
     }
 
@@ -89,9 +88,10 @@ public final class ManifestPatcher {
     /**
      * @param authoritySuffix 非空时给注入的 provider authority 追加 ".&lt;suffix&gt;"（共存版/改名包必须唯一，
      *                        否则与已安装的 tv.danmaku.bili 补丁版冲突 INSTALL_FAILED_CONFLICTING_PROVIDER）
-     * @param hideLauncher    true = 摘掉桌面入口（补丁版不出现在桌面/启动器列表里）
+     * @param forceAppIcon    true = 删掉所有组件上的 {@code android:icon}/{@code android:roundIcon}，
+     *                        强制使用 {@code <application>} 上的官方原版图标
      */
-    public static PatchResult patch(byte[] rawManifest, String authoritySuffix, boolean hideLauncher)
+    public static PatchResult patch(byte[] rawManifest, String authoritySuffix, boolean forceAppIcon)
             throws IOException {
         String suffix = (authoritySuffix == null || authoritySuffix.isEmpty())
                 ? "" : "." + authoritySuffix;
@@ -123,82 +123,42 @@ public final class ManifestPatcher {
         // 否则报 Failed to find provider info。
         if (!suffix.isEmpty()) addQueriesProvider(root, PROVIDER_AUTHORITY_SHARE);
 
-        int hidden = hideLauncher ? hideLauncherEntries(application) : 0;
+        int stripped = forceAppIcon ? stripComponentIcons(application) : 0;
 
         manifest.refreshFull();
         byte[] out = writeManifest(manifest, rawManifest.length + 8192);
-        return new PatchResult(forceProviderEnabled(out), hidden);
+        return new PatchResult(forceProviderEnabled(out), stripped);
     }
 
     /**
-     * 摘掉所有 {@code MAIN + LAUNCHER} intent-filter 里的 {@code LAUNCHER} category。
+     * 删掉所有组件上的 {@code android:icon}(0x01010002) / {@code android:roundIcon}(0x0101052c)。
      *
-     * <p>只删 category、不删 activity/alias，也不删 {@code action.MAIN}：
+     * <p>为什么这就是「强制官方原版图标」：
      * <ul>
-     *   <li>启动器 {@code queryIntentActivities(MAIN/LAUNCHER)} 不再返回它 ⇒ 桌面没有图标；</li>
-     *   <li>组件仍在、exported 不变 ⇒ 显式 ComponentName 启动照常（模块 App 的「打开哔哩哔哩」）。</li>
+     *   <li>桌面图标解析顺序是「组件图标 → application 图标」，组件声明删掉后只能落到
+     *       {@code <application android:icon>}，也就是 B 站官方原版那套资源；</li>
+     *   <li>活动 / 节日 / 促销图标（双 11 那种）靠组件级 icon + 组件开关切换，
+     *       去掉组件图标后远端指令切过来也还是原版图标。</li>
      * </ul>
+     * 不动 {@code <application>} 的 icon / roundIcon，也不动任何资源文件。
      */
-    private static int hideLauncherEntries(ResXmlElement application) {
-        int removed = 0;
-        removed += hideLauncherIn(application.listElements("activity"));
-        removed += hideLauncherIn(application.listElements("activity-alias"));
-        return removed;
+    private static int stripComponentIcons(ResXmlElement application) {
+        int stripped = 0;
+        stripped += stripIconsIn(application.listElements("activity"));
+        stripped += stripIconsIn(application.listElements("activity-alias"));
+        return stripped;
     }
 
-    private static int hideLauncherIn(java.util.List components) {
-        int removed = 0;
+    private static int stripIconsIn(java.util.List components) {
+        int stripped = 0;
         if (components == null) return 0;
         for (Object componentObj : components) {
             if (!(componentObj instanceof ResXmlElement)) continue;
             ResXmlElement component = (ResXmlElement) componentObj;
-            java.util.List filters = component.listElements("intent-filter");
-            if (filters == null) continue;
-            for (Object filterObj : filters) {
-                if (!(filterObj instanceof ResXmlElement)) continue;
-                ResXmlElement filter = (ResXmlElement) filterObj;
-                if (!hasAction(filter, "android.intent.action.MAIN")) continue;
-                if (!hasCategory(filter, LAUNCHER_CATEGORY)) continue;
-                filter.removeElementsIf(CATEGORY_LAUNCHER_REMOVER);
-                removed++;
-            }
+            if (component.removeAttributesWithId(ANDROID_ATTR_ICON)) stripped++;
+            if (component.removeAttributesWithId(ANDROID_ATTR_ROUND_ICON)) stripped++;
         }
-        return removed;
-    }
-
-    /** 只删 {@code <category android:name="android.intent.category.LAUNCHER"/>}，同 filter 里其它 category 保留。 */
-    private static final java.util.function.Predicate CATEGORY_LAUNCHER_REMOVER =
-            new java.util.function.Predicate() {
-                @Override
-                public boolean test(Object o) {
-                    if (!(o instanceof ResXmlElement)) return false;
-                    ResXmlElement element = (ResXmlElement) o;
-                    if (!"category".equals(element.getName())) return false;
-                    ResXmlAttribute name = element.searchAttribute(NS_ANDROID, "name");
-                    return name != null && LAUNCHER_CATEGORY.equals(name.getValueAsString());
-                }
-            };
-
-    private static boolean hasAction(ResXmlElement filter, String actionName) {
-        java.util.List actions = filter.listElements("action");
-        if (actions == null) return false;
-        for (Object o : actions) {
-            if (!(o instanceof ResXmlElement)) continue;
-            ResXmlAttribute name = ((ResXmlElement) o).searchAttribute(NS_ANDROID, "name");
-            if (name != null && actionName.equals(name.getValueAsString())) return true;
-        }
-        return false;
-    }
-
-    private static boolean hasCategory(ResXmlElement filter, String categoryName) {
-        java.util.List categories = filter.listElements("category");
-        if (categories == null) return false;
-        for (Object o : categories) {
-            if (!(o instanceof ResXmlElement)) continue;
-            ResXmlAttribute name = ((ResXmlElement) o).searchAttribute(NS_ANDROID, "name");
-            if (name != null && categoryName.equals(name.getValueAsString())) return true;
-        }
-        return false;
+        return stripped;
     }
 
     /** 判断 manifest 字节里是否已有本模块的 provider。 */

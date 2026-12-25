@@ -771,11 +771,8 @@ internal object MusicPlayback {
     }
 
     private fun contentIntent(ctx: Context): PendingIntent? {
-        // 补丁版可能摘掉了 LAUNCHER category（去掉桌面图标），不能用 getLaunchIntentForPackage。
-        val launch = com.bilipnp.app.core.util.HostLaunch.intent(
-            ctx,
-            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP,
-        ) ?: return null
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return null
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return PendingIntent.getActivity(
             ctx, 0, launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

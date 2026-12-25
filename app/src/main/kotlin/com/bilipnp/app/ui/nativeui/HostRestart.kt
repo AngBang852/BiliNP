@@ -88,14 +88,12 @@ object HostRestart {
             restartScheduled = true
         }
         val app = ctx.applicationContext ?: ctx
-        // 补丁版可能被配置成「去掉桌面图标」（LAUNCHER category 被摘掉），
-        // 这时 getLaunchIntentForPackage 返回 null；HostLaunch 会退回显式主 Activity。
-        val launch = com.bilipnp.app.core.util.HostLaunch.intent(app)?.apply {
+        val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
         if (launch == null) {
             synchronized(this) { restartScheduled = false }
-            Logger.w(TAG, "restart unavailable: no launch target pkg=${ctx.packageName}")
+            Logger.w(TAG, "restart unavailable: launch intent missing pkg=${ctx.packageName}")
             toast(ctx, "重启失败：找不到启动入口，请手动重新打开")
             return
         }
