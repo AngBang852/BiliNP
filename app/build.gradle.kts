@@ -17,8 +17,8 @@ android {
         //   取最高值是诚实的下限 —— 写 24 会让 API 26 设备装上但 compat 功能不可用。
         minSdk = 27
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.7"
+        versionCode = 15
+        versionName = "1.7.1"
         //   运行期靠 PackageManager / ClassLoader 找模块 APK，在宿主进程里都不可靠
         //   （模块装在另一个 Android 用户下；dexElements 是注入后的形态）。
         //   构建时间本来就是**构建期已知的事实**，没有理由在运行期去猜 → 编译期写死，

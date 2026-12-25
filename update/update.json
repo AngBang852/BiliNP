@@ -1,29 +1,22 @@
 {
   "schema": 1,
   "channel": "stable",
-  "versionName": "1.7",
-  "versionCode": 14,
-  "publishedAt": "2026-12-24",
-  "notes": "1.7 (14) 适配哔哩哔哩 9.25.0，模块底栏新增 Expressive 悬浮胶囊样式，打包与预览动画升级为 Material 3 Expressive，并带来视频补帧/超分改进、启动加速与多项修复。",
+  "versionName": "1.7.1",
+  "versionCode": 15,
+  "publishedAt": "2026-12-25",
+  "notes": "1.7.1 (15) 修复默认倍速不生效与模块菜单「重启哔哩哔哩」后配置被重置、重启后回不来的问题，并补上装扮 zip 离线导入与首页按时长过滤。",
   "changes": [
-    "适配哔哩哔哩 9.25.0（9250300，arm64-v8a 64 位）",
-    "模块底栏新增 Expressive 样式：悬浮胶囊 + 滑动药丸，颜色跟随主题与深浅色",
-    "免 root 打包校验/重打包改用 Material 3 Expressive LoadingIndicator 与波浪进度条",
-    "启动图、空间头图、装扮详情空间背景的大图预览：加载时显示 LoadingIndicator，到位后淡入",
-    "装扮详情与本地装扮的主题皮肤：标出「动态主题 / 静态主题」，缩略图可点开看大图，动态主题播放动图",
-    "设置页「字体大小」改为可展开滑杆：默认收起，点行尾数值展开",
-    "版本行：整行点开更新弹窗，尾部「检查更新」只做检查",
-    "视频超分挂点前移至源帧、Lanczos2 + 抗振铃，4K 档按视频矩形计算尺寸",
-    "视频补帧：两级金字塔运动搜索、帧差闸（静态帧/硬切跳过）、遮挡回退、静态休眠",
-    "启动加速：非 DexKit 功能提前装配并与预热并行",
-    "修复新主题应用后我的页不显示主题背景",
-    "修复 Expressive 底栏药丸偶发不滑动、左右内边距不对称",
-    "修复 Material 风格功能页被并成一整块，恢复每行独立卡片",
-    "修复 entryOnly 路径 DexKit 预热丢失与并发问题"
+    "修复「默认倍速」设置不生效：改挂播放器倍速管理器构造后置写入常驻倍速",
+    "「默认倍速」「长按加速倍速」并入「播放器」页同一张卡，不再单独占一张",
+    "修复模块菜单「重启哔哩哔哩」后所有配置恢复默认（宿主进程误读模块私有配置目录，写入从未落盘）",
+    "修复「重新打开」后 B 站只退出不回来（Android 16/17 后台启动限制 + 非精确闹钟延迟）",
+    "新增装扮「导入 zip」：选一份主题 zip 离线解压即用，不联网",
+    "修复首页「按时长过滤」失效（9.25 的播放参数没有 duration 字段，改读 fakeDuration）",
+    "修复在模块 App 内打开文件选择器后结果无人接收、选完没反应"
   ],
   "download": {
-    "url": "https://github.com/AngBang852/BiliNP/releases/download/v1.7/BiliNP-1.7.apk",
-    "sha256": "3a78f3be6f1d510d21c44607ee2a5988656991dff716ec117554bcf375fad5e9"
+    "url": "https://github.com/AngBang852/BiliNP/releases/download/v1.7.1/BiliNP-1.7.1.apk",
+    "sha256": "5bd1a4a6e49906d3a9a8056cadd9a2eacf2238fe84a07852d6cc9991b6530df7"
   },
   "home": "https://github.com/AngBang852/BiliNP"
 }
