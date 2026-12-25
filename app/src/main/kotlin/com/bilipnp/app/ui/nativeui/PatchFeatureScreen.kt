@@ -221,7 +221,7 @@ internal class PatchFeatureScreen(
             "patch:force-pure-icon",
             "module",
             "使用官方纯净图标",
-            "去掉图标上的活动文字（如跨年晚会）",
+            "去掉图标上的活动文字",
             PatchController.state.forcePureIcon,
         ) { on -> PatchController.setForcePureIcon(on) }
         if (PatchController.state.busy) {
