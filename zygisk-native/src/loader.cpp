@@ -16,9 +16,11 @@
 #include <jni.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -208,12 +210,14 @@ int get_module_dir() {
 // 协议极简：client 发 1 字节 op，server 回 u32 长度 + 原始字节。
 constexpr uint8_t kOpReadPrefs = 1;
 constexpr uint8_t kOpReadUiPrefs = 2;
+constexpr size_t kMaxPrefsBytes = 1u << 20;
 
 bool read_full(int fd, void *buf, size_t len) {
     auto *p = static_cast<uint8_t *>(buf);
     size_t done = 0;
     while (done < len) {
         const ssize_t n = read(fd, p + done, len - done);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return false;
         done += static_cast<size_t>(n);
     }
@@ -225,55 +229,98 @@ bool write_full(int fd, const void *buf, size_t len) {
     size_t done = 0;
     while (done < len) {
         const ssize_t n = write(fd, p + done, len - done);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return false;
         done += static_cast<size_t>(n);
     }
     return true;
 }
 
-std::string read_file(const char *path) {
-    const int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return {};
-    std::string data;
-    char buffer[8192];
-    ssize_t n = 0;
-    while ((n = read(fd, buffer, sizeof(buffer))) > 0) {
-        data.append(buffer, static_cast<size_t>(n));
-        if (data.size() > (1u << 20)) break;
+// Open every component below a trusted directory fd without following symlinks.
+// The old code called open() on /data/user/<id>/.../shared_prefs/bilipnp.xml as root.
+// shared_prefs is writable by the module app, so a symlinked directory or file could
+// redirect the root companion to any root-readable path. Keep the read bounded to a
+// regular file owned by the module app itself and never scan unrelated profiles.
+bool read_regular_prefs_at(int dirfd, const char *name, uid_t expected_uid, std::string *out) {
+    const int fd = openat(dirfd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return false;
+    struct stat st {};
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != expected_uid ||
+        st.st_size <= 0 || static_cast<size_t>(st.st_size) > kMaxPrefsBytes) {
+        close(fd);
+        LOGW("companion: rejected non-regular or untrusted prefs file");
+        return false;
     }
+    std::string data;
+    data.reserve(static_cast<size_t>(st.st_size));
+    char buffer[8192];
+    while (data.size() < kMaxPrefsBytes) {
+        size_t want = sizeof(buffer);
+        if (want > kMaxPrefsBytes - data.size()) want = kMaxPrefsBytes - data.size();
+        const ssize_t n = read(fd, buffer, want);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            close(fd);
+            return false;
+        }
+        if (n == 0) break;
+        data.append(buffer, static_cast<size_t>(n));
+    }
+    char extra = 0;
+    ssize_t tail = 0;
+    do {
+        tail = read(fd, &extra, 1);
+    } while (tail < 0 && errno == EINTR);
     close(fd);
-    return data;
+    if (tail != 0 || data.size() != static_cast<size_t>(st.st_size) || data.empty()) return false;
+    out->swap(data);
+    return true;
 }
 
 // 两个 SP 文件都要带过来：功能开关在 bilipnp.xml，外观/主题在 bilipnp_ui.xml。
 std::string load_module_prefs(uint8_t op) {
     const char *name = op == kOpReadUiPrefs ? "bilipnp_ui.xml" : "bilipnp.xml";
-    // 2026-12-21：原实现只硬编码 /data/user/0、/data/user/150、/data/user_de/0 ——
-    // 第二用户 / 工作资料（user 10+）读不到模块配置。改为当前用户优先，再遍历 /data/user/*。
-    std::vector<std::string> dirs;
-    dirs.push_back("/data/user/" + std::to_string(g_state.user_id) + "/com.bilipnp.app/shared_prefs/");
-    if (DIR *d = opendir("/data/user")) {
-        struct dirent *ent = nullptr;
-        while ((ent = readdir(d)) != nullptr) {
-            if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
-            dirs.push_back(std::string("/data/user/") + ent->d_name + "/com.bilipnp.app/shared_prefs/");
-        }
-        closedir(d);
+    const int users_root = open("/data/user", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (users_root < 0) {
+        LOGW("companion: /data/user unavailable");
+        return {};
     }
-    dirs.push_back("/data/user/0/com.bilipnp.app/shared_prefs/");
-    dirs.push_back("/data/data/com.bilipnp.app/shared_prefs/");
-    dirs.push_back("/data/user_de/0/com.bilipnp.app/shared_prefs/");
-    std::vector<std::string> tried;
-    for (const auto &dir : dirs) {
-        if (std::find(tried.begin(), tried.end(), dir) != tried.end()) continue;
-        tried.push_back(dir);
-        const std::string path = dir + name;
-        std::string data = read_file(path.c_str());
-        if (!data.empty()) {
-            LOGI("companion: %s -> %zu bytes", path.c_str(), data.size());
+    // Current user first, then owner user 0 for the work-profile case where the module app
+    // is only installed for the owner. Do not scan unrelated profiles.
+    int users[2] = {g_state.user_id, 0};
+    for (int i = 0; i < 2; ++i) {
+        const int user = users[i];
+        if (user < 0 || (i == 1 && user == users[0])) continue;
+        const std::string user_dir = std::to_string(user);
+        const int user_fd = openat(users_root, user_dir.c_str(),
+                                   O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (user_fd < 0) continue;
+        const int pkg_fd = openat(user_fd, "com.bilipnp.app",
+                                  O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        close(user_fd);
+        if (pkg_fd < 0) continue;
+        struct stat pkg_st {};
+        if (fstat(pkg_fd, &pkg_st) != 0 || !S_ISDIR(pkg_st.st_mode) || pkg_st.st_uid < 10000) {
+            close(pkg_fd);
+            continue;
+        }
+        const int prefs_fd = openat(pkg_fd, "shared_prefs",
+                                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        close(pkg_fd);
+        if (prefs_fd < 0) continue;
+        struct stat prefs_st {};
+        const bool same_owner = fstat(prefs_fd, &prefs_st) == 0 &&
+                                S_ISDIR(prefs_st.st_mode) && prefs_st.st_uid == pkg_st.st_uid;
+        std::string data;
+        const bool ok = same_owner && read_regular_prefs_at(prefs_fd, name, pkg_st.st_uid, &data);
+        close(prefs_fd);
+        if (ok) {
+            LOGI("companion: user=%d %s -> %zu bytes", user, name, data.size());
+            close(users_root);
             return data;
         }
     }
+    close(users_root);
     LOGW("companion: %s not found", name);
     return {};
 }

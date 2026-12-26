@@ -2,10 +2,28 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.Properties
+import java.util.TimeZone
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+// Reproducible BUILD_TIME: honour SOURCE_DATE_EPOCH, otherwise use the checked-out commit time.
+// A clean rebuild of the same commit no longer changes BuildConfig/APK hashes just because the
+// clock advanced; CI can still override the timestamp explicitly.
+val reproducibleEpoch: Long? = System.getenv("SOURCE_DATE_EPOCH")?.toLongOrNull()
+    ?: runCatching {
+        providers.exec {
+            commandLine("git", "-C", rootDir.absolutePath, "log", "-1", "--format=%ct")
+        }.standardOutput.asText.get().trim().toLongOrNull()
+    }.getOrNull()
+val reproducibleBuildTime: String = if (reproducibleEpoch != null && reproducibleEpoch > 0L) {
+    SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }.format(Date(reproducibleEpoch * 1000L))
+} else {
+    "unknown"
 }
 
 android {
@@ -25,7 +43,7 @@ android {
         //   两端（宿主菜单 / 模块 App）都能直接读到，且必然一致。
         buildConfigField(
             "String", "BUILD_TIME",
-            "\"" + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()) + "\"",
+            "\"" + reproducibleBuildTime + "\"",
         )
         // ★ ABI：宿主 7.4.0 仅 armeabi-v7a + x86（无 arm64-v8a）。
         //   实测 dexkit-2.2.0.aar 内含 4 个 ABI：
@@ -83,6 +101,17 @@ android {
                 keyPassword = signingProps.getProperty("bilipnp.keyPassword") ?: ""
             }
         }
+    }
+    // 发布构建 fail-closed：没有可用签名配置时直接拒绝 assembleRelease/bundleRelease，
+    // 不再静默产出不可安装的 unsigned release APK。debug/unit-test 任务不受影响。
+    val wantsRelease = gradle.startParameter.taskNames.any {
+        val n = it.lowercase()
+        (n.contains("assemblerelease") || n.contains("bundlerelease")) && !n.contains("test")
+    }
+    if (wantsRelease && signingConfigs.getByName("release").storeFile == null) {
+        throw org.gradle.api.GradleException(
+            "release signing missing: set bilipnp.storeFile/storePassword/keyAlias/keyPassword in local.properties",
+        )
     }
     buildTypes {
         release {

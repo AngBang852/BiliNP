@@ -2,6 +2,7 @@ package com.bilipnp.app.patcher
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -103,11 +104,21 @@ class PatcherCoreTest {
             assertTrue(a.keystore.length() > 0)
             assertEquals(SelfSignedKeystore.ALIAS, a.alias)
             SelfSignedKeystore.loadIdentity(a)
+            val certSha = SelfSignedKeystore.certificateSha256OrNull(dir)
+            assertTrue(certSha != null && Regex("[0-9a-f]{64}").matches(certSha))
 
             val b = SelfSignedKeystore.obtain(dir)
             assertEquals(a.keystore.absolutePath, b.keystore.absolutePath)
             assertEquals(a.storePass, b.storePass)
             SelfSignedKeystore.loadIdentity(b)
+
+            // 已有身份损坏必须显式失败，不能静默换钥把旧补丁版变成不可覆盖升级。
+            val pass = File(a.keystore.parentFile, SelfSignedKeystore.PASS_NAME)
+            val originalKeystore = a.keystore.readBytes()
+            pass.writeText("corrupted-for-test")
+            assertThrows(java.io.IOException::class.java) { SelfSignedKeystore.obtain(dir) }
+            assertArrayEquals(originalKeystore, a.keystore.readBytes())
+            assertEquals("corrupted-for-test", pass.readText())
         } finally {
             dir.deleteRecursively()
         }

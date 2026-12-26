@@ -1,10 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity android:name="com.bilipnp.app.ui.nativeui.DockPreviewActivity"
-            android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+            android:exported="true" android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- Debug-only automation bridge: adb shell holds DUMP; ordinary third-party apps do not. -->
+        <activity android:name="com.bilipnp.app.ui.DebugBridgeActivity"
+            android:exported="true" android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- 仅 debug：原生链路自测（Zygisk 符号解析 / Dobby / LSPlant Init） -->
         <receiver android:name="com.bilipnp.app.zygisk.SelfTestReceiver"
-            android:exported="true">
+            android:exported="true" android:permission="android.permission.DUMP">
             <intent-filter>
                 <action android:name="com.bilipnp.app.SELFTEST" />
             </intent-filter>

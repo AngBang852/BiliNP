@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.bilipnp.app.core.util.Logger
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 
@@ -44,6 +45,11 @@ internal object LocalImagePicker {
 
     /** 空间头图选图用的请求码（不要和其它调用方撞车）。 */
     const val CODE_SPACE_BG = 0x7103
+
+    /** 本地图片硬上限：源文件 16 MiB、单边 8192、总像素 3200 万，防止 readBytes/Base64 OOM。 */
+    private const val MAX_SOURCE_BYTES = 16L * 1024 * 1024
+    private const val MAX_DIMENSION = 8192
+    private const val MAX_PIXELS = 32_000_000L
 
     /** 选中结果：本地落盘路径 + 可直接给 WebView 的 data URL。 */
     data class Picked(val path: String, val url: String)
@@ -138,7 +144,7 @@ internal object LocalImagePicker {
                 }
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                if (picked == null) fb?.invoke("图片读取失败")
+                if (picked == null) fb?.invoke("图片过大或读取失败")
                 cb?.invoke(picked)
             }
         }, "bg-import").apply { isDaemon = true }.start()
@@ -153,13 +159,30 @@ internal object LocalImagePicker {
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         }
-        val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("empty stream")
+        val bytes = activity.contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (n == 0) continue
+                total += n
+                if (total > MAX_SOURCE_BYTES) throw IllegalStateException("image exceeds $MAX_SOURCE_BYTES bytes")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: throw IllegalStateException("empty stream")
         if (bytes.isEmpty()) throw IllegalStateException("empty image")
         // 落盘前先解码一次：坏文件（扩展名是图但内容不是）在这里就暴露，不留给页面。
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalStateException("not an image")
+        if (bounds.outWidth > MAX_DIMENSION || bounds.outHeight > MAX_DIMENSION ||
+            bounds.outWidth.toLong() * bounds.outHeight.toLong() > MAX_PIXELS
+        ) {
+            throw IllegalStateException("image dimensions exceed limit")
+        }
         val dir = File(activity.filesDir, "bilipnp").apply { mkdirs() }
         val file = File(dir, "custom_bg.jpg")
         file.writeBytes(bytes)

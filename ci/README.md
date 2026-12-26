@@ -2,9 +2,11 @@
 
 ## android.yml
 
-GitHub Actions 的构建流程草稿：**JDK 17 → 单元测试 → assembleDebug → 校验 APK 内的原生库 → 上传产物**。
+GitHub Actions 的构建流程：**JDK 17 → 单元测试 → assembleDebug → 校验 APK 内的原生库 → 上传产物**。
 
-### 为什么放在 `ci/` 而不是 `.github/workflows/`
+当前 GitHub 推送凭据仍缺少 `workflow` scope，因此工作流只保留在 `ci/android.yml`，**尚未激活**；不要在未获授权时把它提交到 `.github/workflows/`。
+
+### 历史说明：为什么曾放在 `ci/` 而不是 `.github/workflows/`
 
 本机的 GitHub token 只有 `repo` 权限，**没有 `workflow` scope**。GitHub 拒绝任何通过 OAuth App token 创建或修改 `.github/workflows/*` 的推送：
 
@@ -16,34 +18,7 @@ GitHub Actions 的构建流程草稿：**JDK 17 → 单元测试 → assembleDeb
 
 放在 `ci/` 下不受这条限制，文件能正常入库、能 review、能改。
 
-### 怎么启用
-
-任选一种：
-
-**方式一：给 token 加 `workflow` scope（推荐，之后 CI 完全自动化）**
-
-```bash
-gh auth refresh -s workflow -h github.com
-# 或者：GitHub → Settings → Developer settings → Tokens → 勾选 workflow
-```
-
-授权后：
-
-```bash
-mkdir -p .github/workflows
-git mv ci/android.yml .github/workflows/android.yml
-git commit -m "ci: 启用 GitHub Actions 构建"
-git push
-```
-
-**方式二：网页端手动创建**
-
-1. 打开 `https://github.com/AngBang852/BiliNP/new/main/.github/workflows`
-2. 文件名填 `android.yml`
-3. 把 `ci/android.yml` 的内容整段粘进去
-4. Commit
-
-网页端用的是登录态，不受 token scope 限制。
+待推送凭据具备 `workflow` scope 后，再把 `ci/android.yml` 复制到 `.github/workflows/android.yml` 并提交；当前先保持草稿状态。
 
 ## 原生库依赖
 

@@ -47,11 +47,19 @@ const char *section_name(const uint8_t *file, const Elf64_Shdr &shstr, size_t in
     return reinterpret_cast<const char *>(file + sh[index].sh_name + shstr.sh_offset);
 }
 
+bool section_table(const uint8_t *file, const Elf64_Ehdr &eh, size_t size, const Elf64_Shdr **out) {
+    if (eh.e_shoff == 0 || eh.e_shentsize != sizeof(Elf64_Shdr) || eh.e_shnum == 0 ||
+        eh.e_shstrndx >= eh.e_shnum || eh.e_shoff > size) return false;
+    if (static_cast<size_t>(eh.e_shnum) > (size - static_cast<size_t>(eh.e_shoff)) / sizeof(Elf64_Shdr)) {
+        return false;
+    }
+    *out = reinterpret_cast<const Elf64_Shdr *>(file + eh.e_shoff);
+    return true;
+}
+
 void collect_symbols(const uint8_t *file, size_t size, const Elf64_Ehdr &eh, SymbolCache &cache) {
-    if (eh.e_shoff == 0 || eh.e_shentsize != sizeof(Elf64_Shdr)) return;
-    if (eh.e_shoff + static_cast<size_t>(eh.e_shnum) * sizeof(Elf64_Shdr) > size) return;
-    const auto *sh = reinterpret_cast<const Elf64_Shdr *>(file + eh.e_shoff);
-    if (eh.e_shstrndx >= eh.e_shnum) return;
+    const Elf64_Shdr *sh = nullptr;
+    if (!section_table(file, eh, size, &sh)) return;
     const Elf64_Shdr &shstr = sh[eh.e_shstrndx];
 
     for (int pass = 0; pass < 2; ++pass) {
@@ -60,7 +68,8 @@ void collect_symbols(const uint8_t *file, size_t size, const Elf64_Ehdr &eh, Sym
             if (sh[i].sh_type != wanted || sh[i].sh_entsize != sizeof(Elf64_Sym)) continue;
             if (sh[i].sh_link >= eh.e_shnum) continue;
             const Elf64_Shdr &str = sh[sh[i].sh_link];
-            if (sh[i].sh_offset + sh[i].sh_size > size || str.sh_offset + str.sh_size > size) continue;
+            if (sh[i].sh_offset > size || sh[i].sh_size > size - sh[i].sh_offset ||
+                str.sh_offset > size || str.sh_size > size - str.sh_offset) continue;
             const auto *syms = reinterpret_cast<const Elf64_Sym *>(file + sh[i].sh_offset);
             const char *strs = reinterpret_cast<const char *>(file + str.sh_offset);
             const size_t count = sh[i].sh_size / sizeof(Elf64_Sym);
@@ -69,7 +78,8 @@ void collect_symbols(const uint8_t *file, size_t size, const Elf64_Ehdr &eh, Sym
                 if (sym.st_name == 0 || sym.st_name >= str.sh_size) continue;
                 if (sym.st_shndx == SHN_UNDEF) continue;
                 const char *name = strs + sym.st_name;
-                if (name[0] == '\0') continue;
+                const size_t remain = static_cast<size_t>(str.sh_size - sym.st_name);
+                if (memchr(name, '\0', remain) == nullptr || name[0] == '\0') continue;
                 // symtab（第二遍）补全 dynsym 没有的内部符号，不覆盖已解析项。
                 if (cache.exact.emplace(name, sym.st_value).second) {
                     cache.all.emplace_back(name, sym.st_value);
@@ -114,9 +124,14 @@ std::vector<uint8_t> decompress_xz(const uint8_t *in, size_t len, bool *ok) {
             return out;
         }
         if (ret != XZ_BUF_ERROR) {
-            LOGE("xz: decode failed ret=%d in_pos=%zu out_pos=%zu in=%zu first=%02x%02x%02x%02x%02x%02x",
-                 static_cast<int>(ret), buf.in_pos, buf.out_pos, len, in[0], in[1], in[2], in[3],
-                 in[4], in[5]);
+            if (len >= 6) {
+                LOGE("xz: decode failed ret=%d in_pos=%zu out_pos=%zu in=%zu first=%02x%02x%02x%02x%02x%02x",
+                     static_cast<int>(ret), buf.in_pos, buf.out_pos, len, in[0], in[1], in[2], in[3],
+                     in[4], in[5]);
+            } else {
+                LOGE("xz: decode failed ret=%d in_pos=%zu out_pos=%zu in=%zu",
+                     static_cast<int>(ret), buf.in_pos, buf.out_pos, len);
+            }
             return {};
         }
         cap *= 2;
@@ -209,15 +224,18 @@ bool build_cache(std::string *err, const char *forced_path = nullptr, uintptr_t 
         collect_symbols(file, size, eh, cache);
 
         // .dynsym 里查不到的内部符号在 .gnu_debugdata 里。
-        const auto *sh = reinterpret_cast<const Elf64_Shdr *>(file + eh.e_shoff);
-        if (eh.e_shstrndx < eh.e_shnum) {
+        const Elf64_Shdr *sh = nullptr;
+        if (section_table(file, eh, size, &sh)) {
             const Elf64_Shdr &shstr = sh[eh.e_shstrndx];
-            for (size_t i = 0; i < eh.e_shnum; ++i) {
-                if (sh[i].sh_type == SHT_PROGBITS && shstr.sh_offset + shstr.sh_size <= size) {
+            if (shstr.sh_offset <= size && shstr.sh_size <= size - shstr.sh_offset) {
+                for (size_t i = 0; i < eh.e_shnum; ++i) {
+                    if (sh[i].sh_type != SHT_PROGBITS || sh[i].sh_name >= shstr.sh_size) continue;
                     const char *name = reinterpret_cast<const char *>(file + shstr.sh_offset + sh[i].sh_name);
+                    const size_t remain = static_cast<size_t>(shstr.sh_size - sh[i].sh_name);
+                    if (memchr(name, '\0', remain) == nullptr) continue;
                     if (strcmp(name, ".gnu_debugdata") != 0) continue;
-                    if (sh[i].sh_offset + sh[i].sh_size > size) break;
-                    LOGI("debugdata: section found, size=%zu", sh[i].sh_size);
+                    if (sh[i].sh_offset > size || sh[i].sh_size > size - sh[i].sh_offset) break;
+                    LOGI("debugdata: section found, size=%zu", static_cast<size_t>(sh[i].sh_size));
                     bool ok = false;
                     std::vector<uint8_t> mini =
                         decompress_xz(file + sh[i].sh_offset, sh[i].sh_size, &ok);

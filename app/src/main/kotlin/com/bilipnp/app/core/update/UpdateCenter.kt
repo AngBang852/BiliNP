@@ -14,12 +14,11 @@ import java.util.concurrent.Executors
 /**
  * 更新检查器（2026-12-17）。
  *
- * ## 只提示，不更新
+ * ## 检查与安装分工
  *
- * 这里**只读一份 JSON**：拿版本号、更新内容、下载页地址。没有 APK 下载、没有静默安装、
- * 没有「检查完顺手替换自己」——点「前往下载」只是打开浏览器/Telegram，装不装由用户在系统安装器里决定。
- * 模块是 LSPosed / Zygisk / 免 root 补丁版三种安装形态，任何自动安装都会踩到「签名不同」或
- * 「宿主包被替换」的坑，所以更新动作天然属于人。
+ * 这里负责拉取并**验签**更新清单（[UpdateFeed.parseVerified]）、比较版本与缓存结论；
+ * 用户确认后由 [UpdateInstaller] 下载、校验 SHA-256，再交给系统安装器，仍由用户点击安装。
+ * 三种注入形态不会静默替换宿主或模块 APK。
  *
  * ## 检查时机
  *
@@ -284,10 +283,19 @@ internal object UpdateCenter {
                     )
                 }.getOrNull()
                 if (body.isNullOrBlank()) continue
-                val parsed = UpdateFeed.parse(body, UpdateSources.CHANNEL)
+                val sig = runCatching {
+                    HttpText.getText(
+                        "$url.sig",
+                        headers = mapOf("Cache-Control" to "no-cache"),
+                        connectTimeoutMs = 3_500,
+                        readTimeoutMs = 5_000,
+                        maxBytes = 1024,
+                    )
+                }.getOrNull()
+                val parsed = UpdateFeed.parseVerified(body, sig, UpdateSources.CHANNEL)
                 if (parsed == null) {
-                    reason = "清单格式不符"
-                    Logger.w(TAG, "feed rejected url=${hostOf(url)}")
+                    reason = "更新清单签名或格式无效"
+                    Logger.w(TAG, "feed rejected (signature/format) url=${hostOf(url)}")
                     continue
                 }
                 if (best == null || parsed.versionCode > best.versionCode) {
@@ -322,6 +330,19 @@ internal object UpdateCenter {
                 )
             }.getOrNull()
             if (body.isNullOrBlank()) continue
+            val sig = runCatching {
+                HttpText.getText(
+                    "$url.sig",
+                    headers = mapOf("Cache-Control" to "no-cache"),
+                    connectTimeoutMs = 3_500,
+                    readTimeoutMs = 5_000,
+                    maxBytes = 1024,
+                )
+            }.getOrNull()
+            if (!UpdateSigning.verifyPinned(body, sig)) {
+                Logger.w(TAG, "announcement rejected (signature) url=${hostOf(url)}")
+                continue
+            }
             if (AnnouncementFeed.parse(body) == null) {
                 Logger.w(TAG, "announcement rejected url=${hostOf(url)}")
                 continue

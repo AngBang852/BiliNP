@@ -102,12 +102,28 @@ powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
 
 | 产物 | 用法 |
 | --- | --- |
-| `out/bilipnp-zygisk.apk` | 改后缀为 `.zip`，用 KernelSU 刷入后重启 |
-| `out/bilipnp-zygisk.zip` | 已打包好的刷写包，也可用 KernelSU 直接刷入 |
+| `out/bilipnp-zygisk.apk`（默认 debug）或 `out/BiliNP-<version>.apk`（`-Release`） | 二合一模块包，改后缀为 `.zip` 用 KernelSU 刷入，或直接作为模块 APK 安装 |
+| `out/bilipnp-zygisk.zip` | 由同批构建的 `$apk` 打出的标准刷写包，可用 KernelSU 直接刷入 |
 
+- `-Release` 会启用 release 签名配置并要求 `local.properties` 中存在完整签名参数，同时刷新 `out/BiliNP-<version>.apk` 与 `out/bilipnp-zygisk.zip`；发布前须核对两个包内嵌的模块版本一致。
 - `-SkipApk`：仅用于纯 native 改动（loader 与 `module.apk` 需同批构建）。
 - `-SkipNative`：复用已有 `.so`，仅 Kotlin 改动时使用。
 - 构建脚本保持纯 ASCII（PowerShell 5.1 按 ANSI 读取无 BOM 的 `.ps1`）。
+- 重建原生库还需要 Android NDK r29 与 `third_party/` 源码：先运行 `tools\fetch_native_sources.ps1` 按固定提交检出 LSPlant / Dobby / xz-embedded 并应用 `patches/lsplant-master` overlay，再运行 `zygisk-native\fetch-prebuilt.ps1` 校验 Dobby 与 libcxx n30 prefab，最后运行 `tools\build_lsplant.ps1` 重建 LSPlant master。
+- `BUILD_TIME` 默认取 `SOURCE_DATE_EPOCH` 或当前 Git 提交时间，同提交可复现；发布构建缺少签名配置会直接失败。
+- 仅 debug 构建包含 `com.bilipnp.app.ui.DebugBridgeActivity` / `SelfTestReceiver`，两者由 `android.permission.DUMP` 保护，普通第三方应用不能调用。
+
+## 更新清单签名
+
+`update/update.json` 与 `update/announcement.json` 都必须同时发布同目录的 detached 签名（对应 `.sig`）。客户端固定 P-256 公钥，缺少签名或验签失败会拒绝该更新/公告源。
+
+```powershell
+# 私钥必须保存在仓库之外、仅当前用户可读的目录，禁止提交或打包。
+python tools\sign_update.py sign --key <PRIVATE_KEY.pem> --manifest update\update.json --out update\update.json.sig
+python tools\sign_update.py sign --key <PRIVATE_KEY.pem> --manifest update\announcement.json --out update\announcement.json.sig
+```
+
+三个更新源（GitHub / GitLab / Codeberg）都要同时更新 JSON 与对应 `.sig`。
 
 ## 目录结构
 
@@ -126,4 +142,4 @@ patches/             原生 Hook 补丁源码
 
 ## 许可
 
-MIT
+项目自身代码采用 [MIT License](LICENSE)。随包分发的原生库和第三方组件适用各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 `licenses/`；其中 LSPlant 为 LGPL-3.0，不能按 MIT 单独再分发。

@@ -23,6 +23,8 @@ constexpr uint32_t kEocdSig = 0x06054b50;
 constexpr uint32_t kCentralSig = 0x02014b50;
 constexpr uint32_t kLocalSig = 0x04034b50;
 constexpr off_t kMaxApk = 256LL * 1024 * 1024;
+constexpr size_t kMaxDexBytes = 64u * 1024 * 1024;
+constexpr int kMaxDexCount = 32;
 
 uint16_t rd16(const uint8_t *p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
 uint32_t rd32(const uint8_t *p) {
@@ -42,6 +44,7 @@ bool read_exact(int fd, void *buf, size_t len, off_t off) {
 }
 
 bool inflate_raw(const uint8_t *in, size_t in_size, std::vector<uint8_t> *out, size_t expect) {
+    if (expect == 0 || expect > kMaxDexBytes || in_size > static_cast<size_t>(kMaxApk)) return false;
     out->assign(expect, 0);
     z_stream z{};
     if (inflateInit2(&z, -MAX_WBITS) != Z_OK) return false;
@@ -52,8 +55,8 @@ bool inflate_raw(const uint8_t *in, size_t in_size, std::vector<uint8_t> *out, s
     const int ret = inflate(&z, Z_FINISH);
     const size_t produced = out->size() - z.avail_out;
     inflateEnd(&z);
-    if (ret != Z_STREAM_END && ret != Z_OK) {
-        LOGE("inflate failed ret=%d", ret);
+    if (ret != Z_STREAM_END || produced != expect) {
+        LOGE("inflate failed ret=%d produced=%zu expect=%zu", ret, produced, expect);
         return false;
     }
     out->resize(produced);
@@ -114,8 +117,21 @@ bool extract_dex(int fd, off_t cd_offset, size_t cd_size, std::vector<std::vecto
         const uint16_t comment_len = rd16(e + 32);
         const uint32_t local_offset = rd32(e + 42);
         if (pos + 46 + name_len > cd.size()) break;
+        const size_t record_len = 46u + static_cast<size_t>(name_len) +
+                                  static_cast<size_t>(extra_len) + static_cast<size_t>(comment_len);
+        if (record_len > cd.size() - pos) break;
         const char *name = reinterpret_cast<const char *>(e + 46);
         if (is_dex_name(name, name_len)) {
+            if (found >= kMaxDexCount) {
+                *err = "too many dex entries";
+                return false;
+            }
+            if (comp_size == 0 || static_cast<uint64_t>(comp_size) > static_cast<uint64_t>(kMaxApk) ||
+                uncomp_size == 0 || uncomp_size > kMaxDexBytes ||
+                (method == 0 && comp_size != uncomp_size)) {
+                *err = "dex entry exceeds size limits";
+                return false;
+            }
             uint8_t local[30];
             if (!read_exact(fd, local, sizeof(local), static_cast<off_t>(local_offset)) ||
                 rd32(local) != kLocalSig) {
@@ -147,7 +163,7 @@ bool extract_dex(int fd, off_t cd_offset, size_t cd_size, std::vector<std::vecto
                 ++found;
             }
         }
-        pos += 46 + name_len + extra_len + comment_len;
+        pos += record_len;
     }
     if (found == 0) *err = "no classes*.dex in module apk";
     return found > 0;
@@ -253,9 +269,14 @@ bool publish(int apk_fd, const std::string &data_dir, Published *out, std::strin
     }
     const uint32_t cd_size = rd32(tail_buf.data() + eocd + 12);
     const uint32_t cd_offset = rd32(tail_buf.data() + eocd + 16);
+    close(fd);
+    if (cd_size == 0 || static_cast<size_t>(cd_offset) > total ||
+        static_cast<size_t>(cd_size) > total - static_cast<size_t>(cd_offset)) {
+        *err = "central directory outside apk";
+        return false;
+    }
     out->cd_offset = static_cast<off_t>(cd_offset);
     out->cd_size = cd_size;
-    close(fd);
     out->apk_path = final_path;
     return true;
 }

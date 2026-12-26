@@ -28,6 +28,9 @@ import org.json.JSONObject
  * }
  * ```
  *
+ * 清单旁边的 `update.json.sig` 是对原始 UTF-8 字节的 ECDSA/SHA-256 detached 签名，
+ * 网络入口必须走 [parseVerified]；裸 [parse] 仅做字段校验，不证明来源。
+ *
  * ## 校验口径（宁可「不提示」，也不提示错的）
  *
  * - `schema` 必须**恰好**等于 [SCHEMA]：将来的格式变化由新版 App 自己认识，
@@ -90,7 +93,19 @@ internal object UpdateFeed {
     private val SHA256 = Regex("^[0-9a-f]{64}$")
 
     /**
-     * 解析一份清单文本。
+     * 网络入口：先验 detached ECDSA 签名，再做格式校验。
+     *
+     * SHA-256 只能防传输损坏；若仓库/CDN 被改，攻击者可同时替换清单与哈希。
+     * 签名公钥固定在 [UpdateSigning.PUBLIC_KEY_BASE64]，私钥离线保存。
+     */
+    fun parseVerified(raw: String?, signatureBase64: String?, localChannel: String = CHANNEL_STABLE): Update? {
+        if (raw.isNullOrBlank() || !UpdateSigning.verifyPinned(raw, signatureBase64)) return null
+        return parse(raw, localChannel)
+    }
+
+    /**
+     * 仅做格式解析，**不验证来源**。网络调用方必须走 [parseVerified]；
+     * 此方法保留给已有纯 JVM 字段校验用例和签名验证后的二次解析。
      *
      * @param localChannel 本机渠道（见 `UpdateSources.CHANNEL`）
      * @return null = 不是有效清单（格式/版本/渠道/数值任一不合），调用方按「本源无结论」处理

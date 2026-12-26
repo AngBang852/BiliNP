@@ -9,6 +9,7 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import com.bilipnp.app.core.util.Logger
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.lang.ref.WeakReference
 
 /**
@@ -41,8 +42,8 @@ internal object ThemeFilePicker {
 
     private var pending: WeakReference<((String?) -> Unit)>? = null
 
-    /** zip 导入的回调：参数 1 = 文件字节，参数 2 = 显示文件名（取 id 用）。 */
-    private var pendingZip: WeakReference<((ByteArray?, String?) -> Unit)>? = null
+    /** zip 导入的回调：参数 1 = 私有缓存中的临时文件，参数 2 = 显示文件名（取 id 用）。 */
+    private var pendingZip: WeakReference<((File?, String?) -> Unit)>? = null
 
     /** 打开系统文件选择器；选中后回调文件内容（失败回调 null）。 */
     fun request(act: Activity, onPicked: (String?) -> Unit) {
@@ -103,10 +104,11 @@ internal object ThemeFilePicker {
     /**
      * 打开系统文件选择器挑一份**装扮 zip**（2026-12-25「纯本地导入」）。
      *
-     * 与 [request] 的区别：这里返回的是**字节**而不是文本，并且上限放大到 64 MB。
-     * 选中的 zip 只在本进程内解析，不写外部存储。
+     * 与 [request] 的区别：这里返回的是**私有缓存中的临时文件**而不是整包字节，
+     * 避免 64 MB 输入在 Java 堆里同时留下 ByteArrayOutputStream、ByteArray 和临时副本。
+     * 文件所有权交给回调/ThemeApplyFeature，处理完必须删除。
      */
-    fun requestZip(act: Activity, onPicked: (ByteArray?, String?) -> Unit) {
+    fun requestZip(act: Activity, onPicked: (File?, String?) -> Unit) {
         pendingZip = WeakReference(onPicked)
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -145,32 +147,47 @@ internal object ThemeFilePicker {
             return true
         }
         Thread({
-            val bytes = runCatching { readBytes(act, uri) }.getOrNull()
+            val staged = runCatching { stageZip(act, uri) }.getOrNull()
             val fileName = name(act, uri)
-            Logger.i(TAG, "zip: " + (fileName ?: "-") + " bytes=" + (bytes?.size ?: -1))
+            Logger.i(TAG, "zip: " + (fileName ?: "-") + " bytes=" + (staged?.length() ?: -1))
             Handler(Looper.getMainLooper()).post {
-                if (act.isFinishing || act.isDestroyed) cb(null, null) else cb(bytes, fileName)
+                if (staged == null || act.isFinishing || act.isDestroyed) {
+                    runCatching { staged?.delete() }
+                    cb(null, null)
+                } else {
+                    cb(staged, fileName)
+                }
             }
         }, "theme-zip-read").apply { isDaemon = true }.start()
         return true
     }
 
-    /** 带上限的字节读取（zip 用）。 */
-    private fun readBytes(ctx: Context, uri: Uri): ByteArray? = runCatching {
-        ctx.contentResolver.openInputStream(uri)?.use { input ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
-            var total = 0L
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > MAX_ZIP_BYTES) throw IllegalStateException("over $MAX_ZIP_BYTES bytes")
-                out.write(buf, 0, n)
-            }
-            out.toByteArray()
+    /** 流式写入私有缓存，堆占用固定为 16 KiB；失败时删除半成品。 */
+    private fun stageZip(ctx: Context, uri: Uri): File? {
+        val dir = File(ctx.cacheDir, "theme-import").apply { mkdirs() }
+        val out = File.createTempFile("skin-", ".zip", dir)
+        try {
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                out.outputStream().use { os ->
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        total += n
+                        if (total > MAX_ZIP_BYTES) throw IllegalStateException("over $MAX_ZIP_BYTES bytes")
+                        os.write(buf, 0, n)
+                    }
+                    if (total <= 0L) throw IllegalStateException("empty zip")
+                }
+            } ?: throw IllegalStateException("empty stream")
+            return out
+        } catch (t: Throwable) {
+            runCatching { out.delete() }
+            throw t
         }
-    }.getOrNull()
+    }
 
     /** provider 声明的大小；拿不到返回 -1（不当作超限）。 */
     private fun sizeOf(ctx: Context, uri: Uri): Long = runCatching {

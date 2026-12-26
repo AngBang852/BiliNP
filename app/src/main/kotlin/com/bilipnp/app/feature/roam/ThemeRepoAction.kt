@@ -148,12 +148,12 @@ internal object ThemeRepoAction {
     fun promptImportZip(ctx: Context, onResult: (String) -> Unit) {
         val host = resolveActivity(ctx) ?: run { onResult("当前界面不可用，请重进设置页"); return }
         runCatching {
-            ThemeFilePicker.requestZip(host) { bytes, name ->
-                if (bytes == null) {
-                    onResult("没有选到 zip（取消或读取失败）")
+            ThemeFilePicker.requestZip(host) { zip, name ->
+                if (zip == null) {
+                    onResult("没有选到 zip（取消、读取失败或文件过大）")
                     return@requestZip
                 }
-                ThemeApplyFeature.applyFromLocalZip(host, bytes, name) { msg -> onResult(msg) }
+                ThemeApplyFeature.applyFromLocalZip(host, zip, name) { msg -> onResult(msg) }
             }
         }.onFailure { onResult("打开文件选择器失败：" + it.javaClass.simpleName) }
     }

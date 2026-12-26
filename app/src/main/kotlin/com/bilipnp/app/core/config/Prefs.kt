@@ -1444,6 +1444,7 @@ object Prefs {
         K_ROAM_SAVE_COVER,
         K_ROAM_SAVE_IMAGE,
         K_ROAM_PLAYBACK_SPEED, K_ROAM_PLAYBACK_SPEED_VALUE, 
+        K_ROAM_PLAYER_DEFAULT_SPEED, K_ROAM_PLAYER_LONG_PRESS_SPEED,
         K_ROAM_UPOS_STABLE_CDN, 
         K_ROAM_SPLASH_LOGO_URL, K_ROAM_SPLASH_IMAGE_URL, K_ROAM_SPLASH_FORCE_FULL, K_ROAM_SPLASH_DARK_BG,
     K_ROAM_SPLASH_LOGO_ON, K_ROAM_SPLASH_IMAGE_ON, K_ROAM_SPLASH_MOTION,
@@ -1661,6 +1662,9 @@ object Prefs {
         K_ROAM_PLAYBACK_SPEED to false,
         // 批次8 ⚠️10：记住的倍速（raw-bits Long，0 = 未记录）+ 默认倍速（字符串档位，"0" = 不覆盖）
         K_ROAM_PLAYBACK_SPEED_VALUE to 0L,
+        // 2026-12-26 审核修复：新倍速档位补入类型/默认值表，供 ConfigCommandFile/备份 schema 使用。
+        K_ROAM_PLAYER_DEFAULT_SPEED to "0",
+        K_ROAM_PLAYER_LONG_PRESS_SPEED to "0",
         K_ROAM_UPOS_STABLE_CDN to false,
         // 批次8 第八段：MISSED 复验后补做的 7 项（全部默认关 / 空，联网类不新增）
         K_ROAM_SPLASH_LOGO_URL to "",

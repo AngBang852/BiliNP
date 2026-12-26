@@ -54,10 +54,13 @@ internal object MenuBackupCodec {
         return raw
     }
     private val categoryModes = setOf("AUTO_SKIP","MANUAL_SKIP","SHOW_OVERLAY","DISABLED")
+    private val speedValues = setOf("0","0.5","0.75","1.0","1.25","1.5","2.0","2.5","3.0")
     private val enums = mapOf(Prefs.K_DECODER_MODE to setOf("auto","v3_hw","software"),
         Prefs.K_SPONSOR_SKIP_BTN_DURATION to setOf("segment","5s","3s"), Prefs.K_SPONSOR_DEFAULT_CATEGORY to cats,
         Prefs.K_ROAM_DRAWER_STYLE to setOf("off","list","button"),
-        Prefs.K_ROAM_RELATE_MODE to setOf("off","nothing","only_av"))
+        Prefs.K_ROAM_RELATE_MODE to setOf("off","nothing","only_av"),
+        Prefs.K_ROAM_PLAYER_DEFAULT_SPEED to speedValues,
+        Prefs.K_ROAM_PLAYER_LONG_PRESS_SPEED to speedValues)
 
     /** Default-deny free text and dynamic data. Never accept an arbitrary roam.* external key, URL,
      * account identifier, arbitrary filter text, cache, asset index, file name, or raw theme JSON. */

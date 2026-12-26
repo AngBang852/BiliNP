@@ -3,17 +3,21 @@ package com.bilipnp.app.ui.nativeui
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
-import com.bilipnp.app.core.framework.HOST_PACKAGE
 import com.bilipnp.app.core.util.Logger
+import com.bilipnp.app.patcher.PatchTargets
+import com.bilipnp.app.patcher.SelfSignedKeystore
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 
 /**
  * **模块资源通道**（2026-11-12）。
@@ -84,34 +88,48 @@ class AssetProvider : ContentProvider() {
      * 调用方是否可信。
      *
      * - 本模块进程自读（`Process.myUid()`）；
-     * - root（0）与 adb shell（2000）—— 两者本来就能读 `/data/app`，不构成新暴露面，
-     *   且真机验收脚本依赖它；
-     * - 宿主包名或本模块包名（`getPackagesForUid`）。
+     * - root（0）与 adb shell（2000）—— 两者本来就能读 `/data/app`，不构成新暴露面；
+     * - 官方宿主：签名证书必须是官方 B 站证书；
+     * - 本机免 root 打包/共存宿主：签名证书必须是本机 SelfSignedKeystore 的证书。
      *
-     * 其余一律拒绝。判定失败（uid 未知、PM 抛异常）按**不可信**处理（fail-closed）。
+     * 不再用调用方自己声明的 Provider authority 作为身份依据。判定失败按不可信处理。
      */
     private fun callerAllowed(): Boolean {
         val uid = runCatching { Binder.getCallingUid() }.getOrDefault(-1)
         if (uid < 0) return false
         if (uid == 0 || uid == 2000) return true
         if (uid == Process.myUid()) return true
-        val pkgs = runCatching {
-            context?.packageManager?.getPackagesForUid(uid)
-        }.getOrNull() ?: return false
-        // 允许：官方包名 / 本模块 / 改名共存版。
-        // 改名共存版包名可自定义（只要 15 字符等长且合法），打包器给每个改名宿主注入的
-        // provider authority 是 "com.bilipnp.app.patchinit.<宿主包名>"，用它反查
-        // 「该包是不是本打包器产出的补丁/共存宿主」。
-        // ★ 2026-12-21：去掉「任意 tv.danmaku.bil* 前缀都放行」的宽判定 —— 第三方包名
-        //   只要以该前缀开头就能读模块资源。官方宿主/未改名补丁宿主包名都精确等于
-        //   HOST_PACKAGE，共存版靠下面的 authority 反查。
-        val pm = context?.packageManager
+        val ctx = context ?: return false
+        val pm = ctx.packageManager
+        val pkgs = runCatching { pm.getPackagesForUid(uid) }.getOrNull() ?: return false
+        val allowed = HashSet<String>()
+        allowed += PatchTargets.DEFAULT.signerSha256.lowercase()
+        SelfSignedKeystore.certificateSha256OrNull(File(ctx.filesDir, "patcher"))?.let { allowed += it }
         return pkgs.any { pkg ->
-            pkg == HOST_PACKAGE || pkg == MODULE_PACKAGE ||
-                runCatching {
-                    pm?.resolveContentProvider("com.bilipnp.app.patchinit.$pkg", 0)?.packageName == pkg
-                }.getOrDefault(false)
+            if (pkg == MODULE_PACKAGE) return@any true
+            val digests = runCatching { signerDigests(pm, pkg) }.getOrNull() ?: return@any false
+            digests.isNotEmpty() && digests.all { it in allowed }
         }
+    }
+
+    private fun signerDigests(pm: PackageManager, pkg: String): Set<String> {
+        @Suppress("DEPRECATION")
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val info = pm.getPackageInfo(pkg, flags)
+        @Suppress("DEPRECATION")
+        val sigs: Array<Signature> = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners ?: emptyArray()
+        } else {
+            info.signatures ?: emptyArray()
+        }
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+        }.toSet()
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {

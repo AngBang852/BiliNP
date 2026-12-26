@@ -52,6 +52,15 @@ class UpdateFeedTest {
     }
 
     @Test
+    fun `network parser rejects missing or invalid detached signature`() {
+        val raw = feed()
+        assertNull(UpdateFeed.parseVerified(raw, null))
+        assertNull(UpdateFeed.parseVerified(raw, "not-a-signature"))
+        assertNull(UpdateFeed.parseVerified(raw, "A".repeat(600)))
+        assertNull(UpdateFeed.parseVerified(null, "AAAA"))
+    }
+
+    @Test
     fun `unknown schema is rejected instead of guessed`() {
         assertNull(UpdateFeed.parse(feed(schema = 2)))
         assertNull(UpdateFeed.parse(feed(schema = 0)))

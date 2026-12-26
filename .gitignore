@@ -17,6 +17,8 @@ captures/
 *.aab
 *.jks
 *.keystore
+*.p12
+*.pem
 *.log
 *.bak
 *.bak-*
@@ -41,6 +43,9 @@ docs/**/*.otf
 tools/fonts/
 
 # ---- 本地文档与工具（过程记录、取证脚本只在本机，不进仓库）----
+# 会话交接含设备/账号信息与本机绝对路径，永不入库。
+HANDOFF.md
+HANDOFF.md.bak-*
 docs/
 # tools/ 整体忽略，只有数据仓工具进版本控制：
 # 2026-12-22 发生过一次源码丢失（npdata.py 消失，只能靠 .pyc 恢复），所以要备一份。
@@ -48,6 +53,12 @@ docs/
 tools/*
 !tools/npdata.py
 !tools/npdata_impl.pyc
+# 原生/发布构建与更新清单签名脚本必须可复现，不能只留在本机。
+!tools/build_zygisk.ps1
+!tools/build_patch.ps1
+!tools/build_lsplant.ps1
+!tools/fetch_native_sources.ps1
+!tools/sign_update.py
 
 # ---- 本地数据集（运行时抓取的装扮/动态卡元数据，体积大且随时变化）----
 data/skins/

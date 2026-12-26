@@ -85,4 +85,18 @@ class MenuBackupCodecTest {
         assertTrue(d.activeSkin["theme"]==null)
         assertTrue(d.skipped>=4)
     }
+    @Test fun playbackSpeedChoicesRoundTripAndUnknownValuesAreRejected(){
+        val f=mapOf<String,Any>(
+            Prefs.K_ROAM_PLAYER_DEFAULT_SPEED to "1.25",
+            Prefs.K_ROAM_PLAYER_LONG_PRESS_SPEED to "3.0",
+        )
+        val dumped=MenuBackupCodec.export(f,emptyMap<String,Any>(),emptyMap<String,Any>(),1L,"test")
+        assertEquals(0,dumped.skipped)
+        val decoded=MenuBackupCodec.read(dumped.bytes.inputStream())
+        assertEquals(f,decoded.features)
+        assertEquals(0,decoded.skipped)
+        val bad=MenuBackupCodec.decode("""{"format":"bilipnp-config","schema":2,"values":{"roam.player.speed_default":"99","roam.player.speed_longpress":"Infinity"}}""")
+        assertTrue(bad.features.isEmpty())
+        assertEquals(2,bad.skipped)
+    }
 }

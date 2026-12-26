@@ -33,11 +33,13 @@ GitHub 硬规则：单文件 >100 MiB 直接拒（>50 MiB 告警），
 仓库建议 <1 GB，LFS 免费只有 10 GiB。
 ⇒ 六个媒体目录已写进 `data/.gitignore`，靠 `fetch-media` 复现。
 
-提交前跑守卫：
+提交前检查暂存区，确认媒体目录没有进入 Git：
 
-```bat
-pwsh -File tools\Check-GitSize.ps1
+```powershell
+git diff --cached --name-only | Select-String '^data/(skins|dcards)/'
 ```
+
+媒体目录已由 `data/.gitignore` 排除，靠 `fetch-media` 复现。
 
 要连媒体一起版本化（LFS / 自建 / 对象存储）的取舍见
 `docs/2026-12-06_Git仓库与媒体存储.md`，模板是 `data/.gitattributes.lfs-example`。
@@ -77,12 +79,11 @@ python tools/npdata.py build
 :: 就地修复派生字段（hasPkg 等），不联网
 python tools/npdata.py repair
 
-:: 校验索引与 MANIFEST 是否一致
+:: 校验索引与 MANIFEST 是否一致（仅元数据，不遍历媒体文件）
 python tools/npdata.py verify
 
-:: 体检：实体引用 vs 磁盘文件 vs 内容魔数（权威完整性检查）
-python tools/npdata_verify_media.py
-python tools/npdata_verify_media.py --limit 200      :: 抽样
+:: 注意：历史文档提到的 npdata_verify_media.py 当前未随仓库提供，
+:: 不能用它作为可执行命令；媒体魔数/悬空引用体检工具待补。
 
 :: 统计（含媒体体积）
 python tools/npdata.py stats
@@ -187,12 +188,16 @@ head_myself_mp4_bg.mp4（动图背景，480 条）
 已下过的文件按 `coverLocal` / `assetLocal` / `pkgLocal` / `imageLocal` / `videoLocal`
 跳过；中断后重跑同一条命令即可。`.tmp` 是未完成的下载，下次启动会自动清理。
 
-### 完整性体检（权威口径）
+### 完整性体检（当前状态）
+
+`npdata_verify_media.py` 在当前仓库中缺失，以下历史命令**不可直接执行**：
 
 ```bat
-python tools/npdata_verify_media.py
-```它对**每一条**本地引用做三件事：文件在不在、是不是 0 字节、内容魔数对不对。
-2026-12-06 全量结果：
+:: 缺失脚本，勿运行；待补回并审计后再启用
+:: python tools/npdata_verify_media.py
+```
+
+`python tools/npdata.py verify` 只校验实体、索引与 `MANIFEST.json` 的元数据一致性，不证明本地媒体文件存在、非空或魔数正确。下图为历史快照，不能当作当前验收结果；当前媒体完整性状态**待确认**。
 
 ```text
 唯一引用    : 103842

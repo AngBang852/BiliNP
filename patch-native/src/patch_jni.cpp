@@ -106,11 +106,11 @@ bool load_lsplant(JNIEnv *env, const std::string &lib_dir) {
 //   BLog/Bind 引擎互斥量被销毁的 FORTIFY 噪声，都是 exit() 走析构后的副作用）。
 //
 // 对策（只作用于 libbili.so 自己发出的退出，不干扰正常退出）：
-//   Dobby inline hook libc 的 exit / _exit / syscall(exit_group|exit)。
-//   命中且调用者位于 libbili.so 时 → 只结束当前线程（SYS_exit=93），进程与其他线程继续存活。
+//   Dobby inline hook libc 的 exit / _exit（固定 ABI 的两个函数，不碰可变参数 syscall）。
+//   命中且调用者精确来自 libbili.so 时 → 只结束当前线程（SYS_exit=93），进程与其他线程继续存活。
+//   其他库、其他调用者一律原样转发；原函数指针不可用时用 exit_group 兜底，绝不静默返回。
 //   实测：拦截后进程前台稳定存活 70s+、首页滑动/数据/模块 Hook 均正常，crash buffer 0 条。
-// 注意：若杀手指令直接用内联 svc 发 exit_group（不经过 libc），这里捕获不到，需改用 seccomp；
-//       9.21.0 当前观察到的路径走的是 libc exit()。
+// 注意：若杀手指令直接用内联 svc 发 exit_group（不经过 libc），这里捕获不到。
 
 namespace {
 
@@ -145,10 +145,19 @@ _Unwind_Reason_Code unwind_cb(struct _Unwind_Context *ctx, void *arg) {
     for (;;) pause();
 }
 
+[[noreturn]] void terminate_process_now(int code) {
+    register long x0 __asm__("x0") = code;
+    register long x8 __asm__("x8") = 94; // __NR_exit_group on arm64
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory");
+    for (;;) pause();
+}
+
 bool is_libbili_caller(void *callsite) {
     Dl_info info{};
     if (dladdr(callsite, &info) == 0 || info.dli_fname == nullptr) return false;
-    return strstr(info.dli_fname, "/libbili.so") != nullptr;
+    const char *base = strrchr(info.dli_fname, '/');
+    base = base == nullptr ? info.dli_fname : base + 1;
+    return strcmp(base, "libbili.so") == 0;
 }
 
 void log_blocked_trace(const char *what, void *callsite) {
@@ -168,11 +177,9 @@ void log_blocked_trace(const char *what, void *callsite) {
 }
 
 using exit_fn = void (*)(int);
-using syscall_fn = long (*)(long, ...);
 
 exit_fn g_exit_orig = nullptr;
 exit_fn g_underscore_exit_orig = nullptr;
-syscall_fn g_syscall_orig = nullptr;
 
 // 轻量记录任意 exit 调用者（共存版调试：找出 libbili 之外的新自杀者）
 void log_exit_caller(const char *what, void *callsite) {
@@ -197,7 +204,11 @@ void traced_exit(int code) {
         log_blocked_trace("libc exit", caller);
         terminate_current_thread();
     }
-    if (g_exit_orig != nullptr) g_exit_orig(code);
+    if (g_exit_orig != nullptr) {
+        g_exit_orig(code);
+    } else {
+        terminate_process_now(code);
+    }
 }
 
 void traced_underscore_exit(int code) {
@@ -208,30 +219,11 @@ void traced_underscore_exit(int code) {
         log_blocked_trace("libc _exit", caller);
         terminate_current_thread();
     }
-    if (g_underscore_exit_orig != nullptr) g_underscore_exit_orig(code);
-}
-
-long traced_syscall(long number, ...) {
-    va_list ap;
-    va_start(ap, number);
-    long a1 = va_arg(ap, long);
-    long a2 = va_arg(ap, long);
-    long a3 = va_arg(ap, long);
-    long a4 = va_arg(ap, long);
-    long a5 = va_arg(ap, long);
-    long a6 = va_arg(ap, long);
-    va_end(ap);
-    if (number == 94 /* __NR_exit_group */ || number == 93 /* __NR_exit */) {
-        void *caller = __builtin_return_address(0);
-        log_exit_caller(number == 94 ? "libc syscall(exit_group)" : "libc syscall(exit)", caller);
-        if (is_libbili_caller(caller)) {
-            LOGI("EXITTRACE blocked libbili syscall(%ld): terminate thread only", number);
-            log_blocked_trace("libc syscall(exit*)", caller);
-            terminate_current_thread();
-        }
+    if (g_underscore_exit_orig != nullptr) {
+        g_underscore_exit_orig(code);
+    } else {
+        terminate_process_now(code);
     }
-    if (g_syscall_orig == nullptr) return -1;
-    return g_syscall_orig(number, a1, a2, a3, a4, a5, a6);
 }
 
 void install_exit_trace_hooks() {
@@ -249,14 +241,6 @@ void install_exit_trace_hooks() {
             LOGE("DobbyHook(_exit) failed");
         } else {
             LOGI("EXITTRACE hooked _exit");
-        }
-    }
-    if (void *p = dlsym(RTLD_DEFAULT, "syscall")) {
-        if (DobbyHook(p, reinterpret_cast<void *>(traced_syscall),
-                      reinterpret_cast<void **>(&g_syscall_orig)) != 0) {
-            LOGE("DobbyHook(syscall) failed");
-        } else {
-            LOGI("EXITTRACE hooked syscall");
         }
     }
 }

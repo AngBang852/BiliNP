@@ -6,13 +6,13 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.FileOutputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.security.Signature;
@@ -44,6 +44,9 @@ public final class SelfSignedKeystore {
     public static final String KEYSTORE_NAME = "bilipnp-signing.p12";
     /** 口令文件名。 */
     public static final String PASS_NAME = "bilipnp-signing.pass";
+    /** 原子提交指针：内容是一代完整身份目录名；只有它改名成功，新身份才生效。 */
+    public static final String ACTIVE_NAME = "bilipnp-signing.active";
+    private static final String KEY_DIR_PREFIX = "signing-";
     /** keystore 里的别名。 */
     public static final String ALIAS = "bilipnp";
 
@@ -74,31 +77,95 @@ public final class SelfSignedKeystore {
     }
 
     /**
-     * 取得签名身份：已有随机证书 → 直接复用（自检能读出来才复用）；否则现场生成一张。
+     * 取得签名身份：已有随机证书 → 直接复用；首次安装才生成。
+     *
+     * <p>新安装使用「完整世代目录 + active 指针」：keystore 与口令全部落盘并 fsync 后，
+     * 才原子替换指针。旧版裸文件（bilipnp-signing.p12/.pass）仍可读取。任何已有身份
+     * 损坏/缺失都会显式失败，绝不静默换钥——否则旧补丁版无法覆盖升级，用户只能卸载丢数据。
      */
-    public static Identity obtain(File filesDir) throws Exception {
+    public static synchronized Identity obtain(File filesDir) throws Exception {
         if (!filesDir.isDirectory() && !filesDir.mkdirs()) {
             throw new IOException("无法创建目录: " + filesDir);
         }
-        File keystore = new File(filesDir, KEYSTORE_NAME);
-        File passFile = new File(filesDir, PASS_NAME);
-        if (keystore.isFile() && keystore.length() > 0 && passFile.isFile()) {
-            String pass = readText(passFile);
-            if (pass != null && pass.length() > 0) {
-                Identity id = new Identity(keystore, ALIAS, pass, pass);
-                try {
-                    loadIdentity(id);      // 自检：能读出来才复用
-                    return id;
-                } catch (Throwable t) {
-                    // 文件损坏 / 口令丢失 → 重新生成（旧文件随后被覆盖）
-                }
+        File active = new File(filesDir, ACTIVE_NAME);
+        if (active.exists()) {
+            String generation = readText(active);
+            if (generation == null || !generation.startsWith(KEY_DIR_PREFIX) ||
+                    generation.length() > 96 || generation.contains("/") ||
+                    generation.contains("\\") || generation.contains("..")) {
+                throw new IOException("签名身份指针损坏；为防止已有补丁版失配，不会自动重建: " + active);
             }
+            File genDir = new File(filesDir, generation);
+            return loadStored(new File(genDir, KEYSTORE_NAME), new File(genDir, PASS_NAME),
+                    "签名身份损坏或缺失；为防止已有补丁版失配，不会自动重建");
         }
-        return create(filesDir, keystore, passFile);
+        File legacyKeystore = new File(filesDir, KEYSTORE_NAME);
+        File legacyPass = new File(filesDir, PASS_NAME);
+        if (legacyKeystore.exists() || legacyPass.exists()) {
+            return loadStored(legacyKeystore, legacyPass,
+                    "已有旧版签名身份不完整或损坏；为防止已有补丁版失配，不会自动重建");
+        }
+        return create(filesDir);
     }
 
-    /** 生成一对新密钥 + 自签证书，落盘为 PKCS12，并做一次"能签能验"的自检。 */
-    private static Identity create(File filesDir, File keystore, File passFile) throws Exception {
+    /**
+     * Read-only certificate SHA-256 of the existing local patch identity, or null when no
+     * readable identity exists. Never generates or rotates a key; used by AssetProvider to
+     * recognize patched/coexist hosts without trusting a self-declared provider authority.
+     */
+    public static String certificateSha256OrNull(File filesDir) {
+        try {
+            File active = new File(filesDir, ACTIVE_NAME);
+            File keystore;
+            File passFile;
+            if (active.exists()) {
+                String generation = readText(active);
+                if (generation == null || !generation.startsWith(KEY_DIR_PREFIX) ||
+                        generation.length() > 96 || generation.contains("/") ||
+                        generation.contains("\\") || generation.contains("..")) return null;
+                File genDir = new File(filesDir, generation);
+                keystore = new File(genDir, KEYSTORE_NAME);
+                passFile = new File(genDir, PASS_NAME);
+            } else {
+                keystore = new File(filesDir, KEYSTORE_NAME);
+                passFile = new File(filesDir, PASS_NAME);
+            }
+            String pass = readText(passFile);
+            if (pass == null || pass.isEmpty()) return null;
+            KeyStore ks = KeyStore.getInstance("PKCS12");
+            InputStream in = new FileInputStream(keystore);
+            try {
+                ks.load(in, pass.toCharArray());
+            } finally {
+                closeQuietly(in);
+            }
+            Certificate cert = ks.getCertificate(ALIAS);
+            if (!(cert instanceof X509Certificate)) return null;
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(cert.getEncoded());
+            StringBuilder out = new StringBuilder(digest.length * 2);
+            for (byte b : digest) out.append(String.format(Locale.US, "%02x", b & 0xff));
+            return out.toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Identity loadStored(File keystore, File passFile, String error) throws Exception {
+        String pass = readText(passFile);
+        if (pass == null || pass.isEmpty()) throw new IOException(error + "（口令缺失）");
+        Identity id = new Identity(keystore, ALIAS, pass, pass);
+        try {
+            loadIdentity(id);
+        } catch (Throwable t) {
+            IOException wrapped = new IOException(error + ": " + t.getClass().getSimpleName());
+            wrapped.initCause(t);
+            throw wrapped;
+        }
+        return id;
+    }
+
+    /** 生成一对新密钥 + 自签证书，落盘为完整世代目录，最后原子提交 active 指针。 */
+    private static Identity create(File filesDir) throws Exception {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
         kpg.initialize(KEY_BITS, RND);
         KeyPair kp = kpg.generateKeyPair();
@@ -111,29 +178,46 @@ public final class SelfSignedKeystore {
         ks.setKeyEntry(ALIAS, kp.getPrivate(), pass.toCharArray(),
                 new Certificate[]{cert});
 
-        // 先写临时文件再改名：避免"keystore 写了一半、口令已落盘"的半成品状态。
-        File tmp = new File(filesDir, KEYSTORE_NAME + ".tmp");
-        OutputStream os = new FileOutputStream(tmp);
+        String generation = KEY_DIR_PREFIX + System.currentTimeMillis() + "-" + Long.toHexString(RND.nextLong());
+        File genDir = new File(filesDir, generation);
+        if (!genDir.mkdir()) throw new IOException("无法创建签名身份目录: " + genDir);
+        File keystore = new File(genDir, KEYSTORE_NAME);
+        File passFile = new File(genDir, PASS_NAME);
+        boolean committed = false;
         try {
-            ks.store(os, pass.toCharArray());
+            FileOutputStream os = new FileOutputStream(keystore);
+            try {
+                ks.store(os, pass.toCharArray());
+                os.flush();
+                os.getFD().sync();
+            } finally {
+                closeQuietly(os);
+            }
+            restrictToOwner(keystore);
+            writeText(passFile, pass);
+
+            Identity id = new Identity(keystore, ALIAS, pass, pass);
+            // 自检 1：重新加载，确认私钥与证书链都在
+            loadIdentity(id);
+            // 自检 2：真签一次、真验一次，确认证书与私钥配对
+            selfTest(kp.getPrivate(), cert);
+
+            File pointerTmp = new File(filesDir, ACTIVE_NAME + ".tmp-" + Long.toHexString(RND.nextLong()));
+            writeText(pointerTmp, generation);
+            if (!pointerTmp.renameTo(new File(filesDir, ACTIVE_NAME))) {
+                pointerTmp.delete();
+                throw new IOException("无法提交签名身份指针: " + filesDir);
+            }
+            committed = true;
+            return id;
         } finally {
-            closeQuietly(os);
+            // 未被 active 引用的新世代不可见；失败时清理半成品，已存在身份完全不受影响。
+            if (!committed) {
+                keystore.delete();
+                passFile.delete();
+                genDir.delete();
+            }
         }
-
-        Identity id = new Identity(keystore, ALIAS, pass, pass);
-        // 自检 1：重新加载，确认私钥与证书链都在
-        loadIdentityFrom(tmp, ALIAS, pass);
-        // 自检 2：真签一次、真验一次，确认证书与私钥配对
-        selfTest(kp.getPrivate(), cert);
-
-        if (keystore.exists() && !keystore.delete()) {
-            throw new IOException("无法替换旧 keystore: " + keystore);
-        }
-        if (!tmp.renameTo(keystore)) {
-            throw new IOException("无法写入 keystore: " + keystore);
-        }
-        writeText(passFile, pass);
-        return id;
     }
 
     /** 用已有的本机 keystore + pass 文件构造签名身份（PC 侧变体构建 / 诊断用）。 */
@@ -349,9 +433,14 @@ public final class SelfSignedKeystore {
         try {
             os.write(text.getBytes(StandardCharsets.UTF_8));
             os.flush();
+            os.getFD().sync();
         } finally {
             closeQuietly(os);
         }
+        restrictToOwner(f);
+    }
+
+    private static void restrictToOwner(File f) {
         try {
             f.setReadable(false, false);
             f.setReadable(true, true);

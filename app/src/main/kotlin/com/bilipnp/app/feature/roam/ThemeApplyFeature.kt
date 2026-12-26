@@ -658,44 +658,56 @@ internal object ThemeApplyFeature {
      *
      * 与 [apply] 的区别：
      * - [apply] 走 `package_url` 下载（依赖 B 站 CDN 存活）；
-     * - 本方法只用本地字节，`package_url` 完全用不上。
+     * - 本方法只用调用方移交的私有临时 zip 文件，`package_url` 完全用不上。
      *
      * zip 里除主题资源外，**推荐**带一份 [META_ENTRY]：
      * ```json
-     * { "id": 1140, "name": "阴阳师·平安物语", "properties": { …原 properties… } }
+     * { "id": 1140, "name": "阴阳师·平安物语", "properties": { …原 properties … } }
      * ```
      * 没有它时退回「从文件名里抠数字当 id」，但缺 properties 会导致颜色/部件缺失，
-     * 只作为兜底。
+     * 只作为兜底。元信息解压上限 [ThemeZipLimits.MAX_META_BYTES]，避免小压缩包膨胀成 OOM。
      *
      * 落地位置与联网路径一致：`files/garb/<mid>/<id>/<ver>/`，
      * 之后写 `garb.conf` + `theme_json` + 广播，宿主立即生效。
      */
-    internal fun applyFromLocalZip(ctx: Context, bytes: ByteArray, fileName: String?, onDone: (String) -> Unit) {
+    internal fun applyFromLocalZip(ctx: Context, zip: File, fileName: String?, onDone: (String) -> Unit) {
         Thread({
-            val msg = runCatching { applyFromLocalZipInner(ctx, bytes, fileName) }
+            val msg = runCatching { applyFromLocalZipInner(ctx, zip, fileName) }
                 .getOrElse { "导入失败：" + it.javaClass.simpleName }
+            // 临时文件由本方法拥有；成功、拒绝或异常都必须清理。
+            runCatching { zip.delete() }
             Handler(Looper.getMainLooper()).post { onDone(msg) }
         }, "local-skin-import").apply { isDaemon = true }.start()
     }
 
-    private fun applyFromLocalZipInner(ctx: Context, bytes: ByteArray, fileName: String?): String {
-        if (bytes.size < 64) return "文件是空的，不是有效的装扮包"
-        val tmp = File(ctx.cacheDir, "import-skin.zip")
-        runCatching { tmp.writeBytes(bytes) }.onFailure { return "写入临时文件失败：" + it.javaClass.simpleName }
+    private fun applyFromLocalZipInner(ctx: Context, zip: File, fileName: String?): String {
+        if (!zip.isFile || zip.length() < 64) return "文件是空的，不是有效的装扮包"
 
-        // ① 先读元信息（有的包带、有的不带）
+        // ① 先读元信息（有的包带、有的不带）。绝不对不可信 entry 调用 readBytes()。
         var meta: JSONObject? = null
+        var metaTooLarge = false
         runCatching {
-            ZipInputStream(tmp.inputStream()).use { zis ->
+            ZipInputStream(zip.inputStream()).use { zis ->
                 while (true) {
                     val e = zis.nextEntry ?: break
                     val n = e.name.substringAfterLast('/')
                     if (n == META_ENTRY) {
-                        meta = runCatching { JSONObject(zis.readBytes().toString(Charsets.UTF_8)) }.getOrNull()
+                        val raw = runCatching {
+                            ThemeZipLimits.readEntryCapped(zis, ThemeZipLimits.MAX_META_BYTES)
+                        }.getOrElse { t ->
+                            if (t is ThemeZipLimits.EntryTooLargeException) metaTooLarge = true
+                            null
+                        }
+                        if (raw != null) {
+                            meta = runCatching { JSONObject(raw.toString(Charsets.UTF_8)) }.getOrNull()
+                        }
                         break
                     }
                 }
             }
+        }
+        if (metaTooLarge) {
+            return "认不出这份包：$META_ENTRY 超过 ${ThemeZipLimits.MAX_META_BYTES / 1024} KiB"
         }
 
         val idFromMeta = meta?.optLong("id", -1L) ?: -1L
@@ -703,7 +715,6 @@ internal object ThemeApplyFeature {
             ?.groupValues?.get(1)?.toLongOrNull() ?: -1L
         val skinId = if (idFromMeta > 0) idFromMeta else idFromName
         if (skinId <= 0) {
-            tmp.delete()
             return "认不出这份包：zip 里缺少 $META_ENTRY，文件名里也没有编号"
         }
 
@@ -714,8 +725,7 @@ internal object ThemeApplyFeature {
         // ② 解压到宿主认的目录
         val mid = AccountsCompat.mid(ctx)
         val assetsDir = File(File(ctx.filesDir, "garb/$mid"), "$skinId/$ver").apply { mkdirs() }
-        unzip(tmp, assetsDir)
-        tmp.delete()
+        unzip(zip, assetsDir)
         runCatching { File(assetsDir, META_ENTRY).delete() }
 
         // ③ 拼 user_equip → 走与联网路径相同的落地动作

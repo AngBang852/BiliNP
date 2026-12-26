@@ -31,8 +31,8 @@ import java.util.concurrent.Executors
  * - **只对模块 App 自身**：LSPosed/Zygisk 用户装完即替换模块 APK（需重载模块 / 重开宿主）；
  *   免 root 补丁版是宿主 B 站的重新打包产物，跟这里无关，仍走「功能」页重新打包。
  * - **下载地址白名单**：沿用 `UpdateFeed.isAllowedLink`（https + 已知域名），重定向的每一跳都校验。
- * - **清单没给 sha256**：允许安装，但 READY 的提示会明确写「未提供 SHA-256，请确认来源后安装」；
- *   给了就必须一致，不一致直接删文件。
+ * - **清单必须提供合法 sha256**：缺失或格式错误直接停止下载；给了就必须一致，不一致直接删文件。
+ *   清单本身还需通过 [UpdateSigning] 的离线公钥签名校验，见 [UpdateFeed.parseVerified]。
  * - **不是 APK 就丢**：检查文件头 `PK\x03\x04`（zip/apk），防止把频道页 HTML / 404 页当安装包。
  *
  * 状态机与线程约定同 `PatchController`：单例 + 单线程执行器 + 主线程回调。
