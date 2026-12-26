@@ -3,12 +3,15 @@ package com.bilipnp.app.ui.nativeui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -37,6 +40,16 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     private lateinit var root: WallpaperSurface
     private lateinit var content: FrameLayout
     private lateinit var actions: LinearLayout
+    private var searchButton: View? = null
+    private var filterButton: View? = null
+    private var moreButton: View? = null
+    private var searchOpen = false
+    private var featureSearchBar: View? = null
+    private var featureSearchPanel: FrameLayout? = null
+    private var pendingFeatureSearchBar: View? = null
+    private var featureSearchClosing = false
+    private var pendingFeatureSearchEnter = false
+    private var pendingFeatureSearchShow = false
     private lateinit var dock: DockBar
     private var appearance: AppearanceScreen? = null
     private var logPage: NativeLogPage? = null
@@ -117,7 +130,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         motion = NativePageMotion(content)
         root.addView(content, FrameLayout.LayoutParams(-1, -1))
         actions = LinearLayout(ctx).apply { gravity = Gravity.END; orientation = LinearLayout.HORIZONTAL }
-        fun action(symbol: String, label: String, fn: () -> Unit) {
+        fun action(symbol: String, label: String, fn: () -> Unit): View {
             val box = FrameLayout(ctx).apply {
                 contentDescription = label; isClickable = true; isFocusable = true
                 accessibilityDelegate = object : View.AccessibilityDelegate() {
@@ -128,20 +141,48 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
                 setOnClickListener { if (!closed) fn() }
             }
             val glyph = object : View(ctx) {
-                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+                }
                 override fun onDraw(c: Canvas) {
                     val u = minOf(width,height)/36f
                     if (u <= 0f) return
-                    val save = c.save(); c.scale(u,u); p.color = if (symbol == "close") UiTheme.primary(ctx) else UiTheme.text(ctx)
+                    val save = c.save(); c.scale(u,u)
+                    p.color = if (symbol == "close" || (symbol == "filter" && isSelected)) UiTheme.primary(ctx) else UiTheme.text(ctx)
                     p.strokeWidth = if (symbol == "close") 1.5f else 1.9f
-                    if (symbol == "close") { c.drawLine(12f,12f,24f,24f,p); c.drawLine(12f,24f,24f,12f,p) }
-                    else { c.drawLine(18f,11f,18f,18f,p); c.drawArc(11.8f,12.3f,24.2f,24.7f,-51f,282f,false,p) }
+                    when (symbol) {
+                        "close" -> { c.drawLine(12f,12f,24f,24f,p); c.drawLine(12f,24f,24f,12f,p) }
+                        "search" -> { c.drawCircle(15.8f,15.8f,4.6f,p); c.drawLine(19f,19f,24f,24f,p) }
+                        "filter" -> {
+                            val funnel = Path().apply {
+                                moveTo(12f, 11f); lineTo(24f, 11f); lineTo(20f, 17.5f)
+                                lineTo(20f, 25f); lineTo(16f, 23.5f); lineTo(16f, 17.5f); close()
+                            }
+                            c.drawPath(funnel, p)
+                        }
+                        "more" -> {
+                            val old = p.style; p.style = Paint.Style.FILL
+                            c.drawCircle(12.2f,18f,1.4f,p); c.drawCircle(18f,18f,1.4f,p); c.drawCircle(23.8f,18f,1.4f,p)
+                            p.style = old
+                        }
+                        else -> { c.drawLine(18f,11f,18f,18f,p); c.drawArc(11.8f,12.3f,24.2f,24.7f,-51f,282f,false,p) }
+                    }
                     c.restoreToCount(save)
                 }
             }.apply { background = UiTheme.pill(ctx, UiTheme.container(ctx),0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             box.addView(glyph, FrameLayout.LayoutParams(px(36),px(36), Gravity.CENTER_VERTICAL or Gravity.END))
             actions.addView(box, LinearLayout.LayoutParams(px(48), px(48)))
+            return box
         }
+        searchButton = action("search", "搜索功能") {
+            if (tab == Tabs.Tab.LOG) {
+                logPage?.toggleSearchFromTop()
+            } else if (tab == Tabs.Tab.FEATURE && featureStack.size == 1) {
+                if (searchOpen) closeFeatureSearchAnimated() else openFeatureSearchAnimated()
+            }
+        }
+        filterButton = action("filter", "筛选日志") { logPage?.showFiltersFromTop() }
+        moreButton = action("more", "更多日志操作") { logPage?.showMoreFromTop() }
         action("power", "重启哔哩哔哩", onRestartRequested); action("close", "关闭菜单", onCloseRequested)
         val actionsLp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
         root.addView(actions, actionsLp)
@@ -215,8 +256,14 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         return root
     }
 
-    private fun pick(next: Tabs.Tab) { if (tab != next) { tab = next; render() } }
-    private fun nav(id: String) { featureStack.add(Page(id, titles[id] ?: id)); tab = Tabs.Tab.FEATURE; render() }
+    private fun pick(next: Tabs.Tab) {
+        if (tab != next) {
+            if (next != Tabs.Tab.FEATURE) { searchOpen = false; query = "" }
+            if (next != Tabs.Tab.LOG) logPage?.closeSearch()
+            tab = next; render()
+        }
+    }
+    private fun nav(id: String) { searchOpen = false; query = ""; featureStack.add(Page(id, titles[id] ?: id)); tab = Tabs.Tab.FEATURE; render() }
     private fun key() = if (tab == Tabs.Tab.FEATURE) "feature:${featureStack.last().id ?: "root"}" else tab.name
     private fun scroll(v: View = activePage ?: content): ScrollView? {
         if (v is ScrollView) return v
@@ -302,25 +349,155 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         }
         Tabs.Tab.LOG -> {
             logPage?.close(); logPage = null
-            NativeLogPage(ctx, statusInset).also { logPage = it }.build()
+            val page = NativeLogPage(ctx, statusInset).also { logPage = it }.build()
+            filterButton?.let { f -> moreButton?.let { m -> logPage?.bindTopActions(f, m) } }
+            logPage?.onSearchVisibilityChanged = { open ->
+                if (tab == Tabs.Tab.LOG) animateLogActions(!open)
+            }
+            page
         }
         Tabs.Tab.FEATURE -> {
             val top = featureStack.last()
+            val root = featureStack.size == 1
+            if (!root) { searchOpen = false; query = "" }
             val plain = collect(top.id)
             plain.forEach { n -> destination(n)?.let { titles[it] = n.title } }
-            val nodes = if (featureStack.size > 1) listOf(UiNode.Action("返回上一页", "feature:back", run = { goBack() })) + plain else plain
+            val nodes = if (!root) listOf(UiNode.Action("返回上一页", "feature:back", run = { goBack() })) + plain else plain
             val k = key()
+            pendingFeatureSearchBar = null
             UiRenderer.render(ctx, nodes, header = top.title, subtitle = "",
                 onNav = ::nav, onChanged = { if (!closed && shown == k) refreshHook() }, ownBackground = false,
-                bottomPadding = UiTheme.DOCK_HEIGHT + 36, rootFeature = featureStack.size == 1,
-                initialQuery = if (featureStack.size == 1) query else "",
+                bottomPadding = UiTheme.DOCK_HEIGHT + 36, rootFeature = root,
+                initialQuery = if (root) query else "",
                 search = { q, show -> query = q.trim(); search(query, plain, show) },
+                searchOpen = root && searchOpen,
+                onSearchClose = { closeFeatureSearchAnimated() },
+                onSearchBar = { pendingFeatureSearchBar = it },
                 statusInset = statusInset)
+        }
+    }
+
+    private fun installFeatureSearchPanel() {
+        val bar = pendingFeatureSearchBar ?: return
+        pendingFeatureSearchBar = null
+        if (!searchOpen || tab != Tabs.Tab.FEATURE || featureStack.size != 1) return
+        val panel = FrameLayout(ctx).apply {
+            setPadding(px(16), statusInset, px(16), 0)
+            visibility = View.VISIBLE
+            translationY = if (pendingFeatureSearchEnter) -((statusInset + px(140)).toFloat()) else 0f
+        }
+        panel.addView(bar, FrameLayout.LayoutParams(-1, px(46)))
+        root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        featureSearchPanel = panel
+        featureSearchBar = bar
+        if (!pendingFeatureSearchEnter) focusFeatureSearch(panel)
+    }
+
+    private fun focusFeatureSearch(panel: View) {
+        val input = panel.findViewWithTag<EditText>(FeatureOverview.SEARCH_TAG) ?: return
+        input.requestFocus()
+        input.post {
+            (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                ?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun openFeatureSearchAnimated() {
+        if (closed || searchOpen || featureSearchClosing) return
+        searchOpen = true; query = ""; featureSearchClosing = false; pendingFeatureSearchEnter = true
+        render()
+        pendingFeatureSearchEnter = false
+        (activePage as? FadeHeaderScaffold)?.slideHeaderOut()
+        animateLogActions(false)
+        val panel = featureSearchPanel ?: return
+        panel.animate().cancel()
+        val start = -(panel.height.takeIf { it > 0 } ?: (statusInset + px(140))).toFloat()
+        panel.translationY = start
+        panel.visibility = View.VISIBLE
+        panel.animate().translationY(0f).setStartDelay(185L).setDuration(300L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(0.8f))
+            .withEndAction {
+                if (!closed && searchOpen && !featureSearchClosing) focusFeatureSearch(panel)
+            }.start()
+    }
+
+    private fun closeFeatureSearchAnimated() {
+        if (!searchOpen || featureSearchClosing) return
+        featureSearchClosing = true
+        featureSearchPanel?.findViewWithTag<EditText>(FeatureOverview.SEARCH_TAG)?.let { input ->
+            (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                ?.hideSoftInputFromWindow(input.windowToken, 0)
+            input.clearFocus()
+            if (input.text.isNotEmpty()) input.setText("")
+        }
+        fun finish() {
+            if (closed || !searchOpen) return
+            searchOpen = false; query = ""; featureSearchClosing = false; pendingFeatureSearchShow = true
+            render()
+            pendingFeatureSearchShow = false
+            (activePage as? FadeHeaderScaffold)?.slideHeaderIn()
+            animateLogActions(true)
+        }
+        val panel = featureSearchPanel
+        if (panel == null) {
+            finish()
+            return
+        }
+        panel.animate().cancel()
+        val target = -(panel.height.takeIf { it > 0 } ?: (statusInset + px(140))).toFloat()
+        panel.animate().translationY(target).setDuration(170L)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+            .withEndAction { finish() }.start()
+    }
+
+    private fun animateLogActions(show: Boolean) {
+        actions.animate().cancel()
+        val travel = (actions.height.takeIf { it > 0 } ?: px(48)).toFloat() + px(16)
+        if (show) {
+            actions.visibility = View.VISIBLE
+            actions.translationY = -travel
+            actions.alpha = 1f
+            actions.animate().translationY(0f).alpha(1f).setDuration(300L)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.15f)).start()
+        } else {
+            actions.visibility = View.VISIBLE
+            actions.animate().translationY(-travel).alpha(0f).setDuration(180L)
+                .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+                .withEndAction {
+                    if (tab == Tabs.Tab.LOG && logPage?.isSearchOpen == true) {
+                        actions.visibility = View.INVISIBLE
+                        actions.translationY = 0f
+                        actions.alpha = 1f
+                    }
+                }.start()
         }
     }
 
     private fun render() {
         if (closed) return
+        val showFeatureSearch = tab == Tabs.Tab.FEATURE && featureStack.size == 1
+        val showLogActions = tab == Tabs.Tab.LOG
+        if (!showFeatureSearch) {
+            searchOpen = false; query = ""; featureSearchClosing = false
+            pendingFeatureSearchEnter = false; pendingFeatureSearchShow = false
+        }
+        searchButton?.let { button ->
+            button.visibility = if (showFeatureSearch || showLogActions) View.VISIBLE else View.GONE
+            button.contentDescription = if (showLogActions) "搜索日志" else "搜索功能"
+        }
+        filterButton?.visibility = if (showLogActions) View.VISIBLE else View.GONE
+        moreButton?.visibility = if (showLogActions) View.VISIBLE else View.GONE
+        val logSearchActive = showLogActions && logPage?.isSearchOpen == true
+        val featureSearchActive = showFeatureSearch && searchOpen
+        if (!logSearchActive && !featureSearchActive && !pendingFeatureSearchShow &&
+            (actions.visibility != View.VISIBLE || actions.translationY != 0f || actions.alpha != 1f)) {
+            actions.animate().cancel()
+            actions.visibility = View.VISIBLE
+            actions.translationY = 0f
+            actions.alpha = 1f
+        }
+        featureSearchPanel?.let { it.animate().cancel(); root.removeView(it) }
+        featureSearchPanel = null; featureSearchBar = null; pendingFeatureSearchBar = null
         indexTask?.let(handler::removeCallbacks); indexTask = null
         shown?.let { positions[it] = scroll()?.scrollY ?: 0 }
         val k = key(); dock.select(tab); dock.refreshAppearance()
@@ -340,6 +517,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             dock.setBackdropSource(view)
             lastTab = tab; lastDepth = if (tab == Tabs.Tab.FEATURE) featureStack.size else 1; shown = k
             Logger.i("entry", "native menu: page=$k (preview take-over)")
+            installFeatureSearchPanel()
             return
         }
         // 手势取消（未提交）：预览里建的状态面直接关掉，不留泄漏。
@@ -359,11 +537,17 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         dock.setBackdropSource(view) // Active module page only, never Activity decor or the host UI.
         lastTab=tab; lastDepth=depth; shown=k
         Logger.i("entry", "native menu: page=$k depth=${if (tab == Tabs.Tab.FEATURE) featureStack.size else 1}")
+        installFeatureSearchPanel()
         val target = chosenTarget; chosenTarget = null
         view.post { if (!closed && shown == k) {
-            val sc = scroll(); val hit = target?.let { view.findViewWithTag<View>(it) }
-            if (sc != null && hit != null) { val rect = Rect(); hit.getDrawingRect(rect); sc.offsetDescendantRectToMyCoords(hit,rect); sc.scrollTo(0,(rect.top-px(56)).coerceAtLeast(0)) }
-            else sc?.scrollTo(0, positions[k] ?: 0)
+            val sc = scroll()
+            if (tab == Tabs.Tab.FEATURE && featureStack.size == 1 && searchOpen) {
+                sc?.scrollTo(0, 0)
+            } else {
+                val hit = target?.let { view.findViewWithTag<View>(it) }
+                if (sc != null && hit != null) { val rect = Rect(); hit.getDrawingRect(rect); sc.offsetDescendantRectToMyCoords(hit,rect); sc.scrollTo(0,(rect.top-px(56)).coerceAtLeast(0)) }
+                else sc?.scrollTo(0, positions[k] ?: 0)
+            }
         } }
     }
     private fun collect(id: String?): List<UiNode> = synchronized(NativeScreen::class.java) {
@@ -393,7 +577,8 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             }.sortedWith(compareBy<Pair<Int,SearchItem>> { it.first }.thenBy { it.second.title.length }).take(60)
             publish(hits.map { (_,it) -> UiNode.Action(it.title, "search:${it.key}", it.route.drop(1).joinToString(" › ") { p -> p.title }.ifBlank { it.detail }, run = {
                 featureStack.clear(); featureStack.addAll(it.route); it.dest?.let(featureStack::add)
-                query = ""; chosenTarget = if (it.dest == null) it.key else null; render()
+                chosenTarget = if (it.dest == null) it.key else null
+                if (searchOpen) closeFeatureSearchAnimated() else render()
             }) }, false)
         }
         if (indexReady) { matches(); return }
@@ -429,8 +614,9 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
 
     fun goBack(): Boolean {
         if (!closed && ::versionsOverlay.isInitialized && versionsOverlay.close()) return true
-        if (!closed && tab == Tabs.Tab.FEATURE && featureStack.size == 1 && query.isNotEmpty()) {
-            query=""; render(); return true
+        if (!closed && tab == Tabs.Tab.LOG && logPage?.closeSearch() == true) return true
+        if (!closed && tab == Tabs.Tab.FEATURE && featureStack.size == 1 && searchOpen) {
+            closeFeatureSearchAnimated(); return true
         }
         if (!closed && tab == Tabs.Tab.FEATURE && featureStack.size > 1) { featureStack.removeAt(featureStack.lastIndex); render(); return true }
         return false

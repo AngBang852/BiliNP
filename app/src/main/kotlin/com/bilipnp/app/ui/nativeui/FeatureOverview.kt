@@ -139,6 +139,8 @@ internal object FeatureOverview {
     fun searchHeader(
         column: LinearLayout, categories: LinearLayout, initialQuery: String,
         search: (String, (List<UiNode>, Boolean) -> Unit) -> Unit,
+        onClose: () -> Unit,
+        onBar: (View) -> Unit,
         renderHit: (UiNode, String, () -> Unit) -> View,
     ) {
         val ctx = column.context
@@ -150,38 +152,43 @@ internal object FeatureOverview {
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             background = null
-            textSize = TITLE_SP * UiTheme.fontScale()
+            textSize = DETAIL_SP * UiTheme.fontScale()
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             setTextColor(UiTheme.text(ctx)); setHintTextColor(UiTheme.textDim(ctx))
-            setPaddingRelative(dp(ctx, 12), dp(ctx, 8), 0, dp(ctx, 8))
-            minimumHeight = dp(ctx, 52)
+            setPaddingRelative(dp(ctx, 4), 0, dp(ctx, 4), 0)
+            minimumHeight = dp(ctx, 44)
         }
-        val bar = NativeUi.row(ctx).apply { setPaddingRelative(dp(ctx, 16), 0, dp(ctx, 4), 0) }
+        val bar = NativeUi.row(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+        val field = NativeUi.row(ctx).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(ctx, 12), 0, dp(ctx, 4), 0)
+        }
         fun outline(focused: Boolean) = GradientDrawable().apply {
-            val mi=UiTheme.isMiuix(ctx)
-            cornerRadius = UiTheme.dp(ctx, if(mi) 24f else 8f)
-            setColor(if(mi)UiTheme.blend(UiTheme.container(ctx),UiTheme.text(ctx),.06f) else UiTheme.sheet(ctx))
-            val outline = UiTheme.blend(UiTheme.sheet(ctx), UiTheme.text(ctx), if (UiTheme.isDark(ctx)) .58f else .5f)
-            if (!mi || focused) setStroke(dp(ctx, if (focused) 2 else 1).coerceAtLeast(1), if (focused) UiTheme.primary(ctx) else outline)
+            cornerRadius = UiTheme.dp(ctx, 23f)
+            setColor(UiTheme.container(ctx))
+            setStroke(dp(ctx, if (focused) 2 else 1).coerceAtLeast(1),
+                if (focused) UiTheme.primary(ctx) else UiTheme.withAlpha(UiTheme.sectionDivider(ctx), 150))
         }
-        bar.background = outline(false)
-        input.setOnFocusChangeListener { _, focused -> bar.background = outline(focused) }
+        field.background = outline(false)
+        input.setOnFocusChangeListener { _, focused -> field.background = outline(focused) }
         fun dismissKeyboard() {
             (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken, 0)
         }
         input.setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_SEARCH) { dismissKeyboard(); true } else false
         }
-        bar.addView(glyph(ctx, "search"), LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24)))
-        bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        field.addView(glyph(ctx, "search"), LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24)))
+        field.addView(input, LinearLayout.LayoutParams(0, -1, 1f))
         val clear = iconButton(ctx, "clear", "清除搜索") { input.text.clear() }.apply { visibility = View.GONE }
-        bar.addView(clear, LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)))
-        // 搜索框与下方分类卡片之间留一道呼吸位（2026-12-04 「功能页的搜索框不要
-        // 挨着下面的空降助手这些项目卡片」）。原来只有 topMargin，底部是 0，卡片紧贴。
-        column.addView(bar, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(ctx, 10)
-            bottomMargin = dp(ctx, 14)
-        })
+        field.addView(clear, LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 40)))
+        bar.addView(field, LinearLayout.LayoutParams(0, dp(ctx, 46), 1f))
+        val close = closeIconButton(ctx) {
+            input.text.clear()
+            dismissKeyboard()
+            onClose()
+        }
+        bar.addView(close, LinearLayout.LayoutParams(dp(ctx, 46), dp(ctx, 46)).apply { marginStart = dp(ctx, 8) })
+        onBar(bar)
         column.addView(results); column.addView(categories)
 
         var generation = 0
@@ -340,6 +347,28 @@ internal object FeatureOverview {
                 super.onInitializeAccessibilityNodeInfo(host, info); info.className = "android.widget.Button"
             }
         }
+        setOnClickListener { action() }
+    }
+
+    private fun closeIconButton(ctx: Context, action: () -> Unit): FrameLayout = FrameLayout(ctx).apply {
+        contentDescription = "关闭搜索"; isClickable = true; isFocusable = true
+        foreground = UiTheme.rowRipple(ctx)
+        val glyph = object : View(ctx) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = UiTheme.primary(ctx); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+            }
+            override fun onDraw(c: Canvas) {
+                val u = minOf(width, height) / 36f
+                if (u <= 0f) return
+                val save = c.save(); c.scale(u, u); p.strokeWidth = 1.8f
+                c.drawLine(11f, 11f, 25f, 25f, p); c.drawLine(25f, 11f, 11f, 25f, p)
+                c.restoreToCount(save)
+            }
+        }.apply {
+            background = UiTheme.pill(ctx, UiTheme.container(ctx), 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        addView(glyph, FrameLayout.LayoutParams(dp(ctx, 36), dp(ctx, 36), Gravity.CENTER))
         setOnClickListener { action() }
     }
 

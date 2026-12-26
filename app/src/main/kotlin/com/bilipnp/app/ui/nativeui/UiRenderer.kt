@@ -20,6 +20,9 @@ internal object UiRenderer {
         ownBackground: Boolean = true, bottomPadding: Int = 24,
         rootFeature: Boolean = false, initialQuery: String = "",
         search: ((String, (List<UiNode>, Boolean) -> Unit) -> Unit)? = null,
+        searchOpen: Boolean = false,
+        onSearchClose: () -> Unit = {},
+        onSearchBar: ((View) -> Unit)? = null,
         statusInset: Int = 0,
     ): View {
         // 下拉刷新（2026-12-04）：节点里出现 PullRefresh 就把 ScrollView 换成支持下拉的实现，
@@ -60,8 +63,8 @@ internal object UiRenderer {
         val root = FadeHeaderScaffold(ctx, if (hasPinned) contentCol else scroll, scroll,
             FeatureOverview.header(ctx, header, subtitle, back, sharedActions = !ownBackground, frosted = !hasPinned), statusInset)
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        if (rootFeature && search != null) {
-            FeatureOverview.searchHeader(column, list, initialQuery, search) { hit, q, dismiss ->
+        if (rootFeature && search != null && searchOpen) {
+            FeatureOverview.searchHeader(column, list, initialQuery, search, onSearchClose, onSearchBar ?: {}) { hit, q, dismiss ->
                 // ShellView publishes navigation actions, not writable snapshots of distant preferences.
                 if (hit is UiNode.Action) row(ctx, hit.title, hit.summary, chevron(ctx), highlight = q) {
                     dismiss(); hit.run()

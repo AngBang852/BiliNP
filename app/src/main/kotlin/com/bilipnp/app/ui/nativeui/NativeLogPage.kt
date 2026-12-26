@@ -3,7 +3,9 @@ package com.bilipnp.app.ui.nativeui
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -16,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.EditText
@@ -68,10 +71,18 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
     private var datesTask: Future<*>? = null
     private lateinit var root: FrameLayout
     private lateinit var titleBar: FrostedBar
+    private var scaffold: LogFadeScaffold? = null
     private var statusInset = initialStatusInset
     private lateinit var list: ListView
     private lateinit var runTab: TextView; private lateinit var crashTab: TextView
-    private lateinit var filters: TextView; private lateinit var jumpTop: TextView; private lateinit var jumpBottom: TextView
+    private var filterButton: View? = null
+    private var moreButton: View? = null
+    private var searchPanel: View? = null
+    private var searchOpen = false
+    val isSearchOpen: Boolean get() = searchOpen
+    var onSearchVisibilityChanged: ((Boolean) -> Unit)? = null
+    private var statusRow: View? = null
+    private lateinit var jumpTop: TextView; private lateinit var jumpBottom: TextView
     private lateinit var jumpRail: LinearLayout
     private var railUsableHeight = 0
     private var railState = -1
@@ -125,11 +136,103 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
 
     fun setStatusInset(inset: Int) {
         statusInset = inset
-        if (::titleBar.isInitialized) titleBar.setStatusInset(inset)
+        scaffold?.setStatusInset(inset) ?: run { if (::titleBar.isInitialized) titleBar.setStatusInset(inset) }
+        searchPanel?.setPadding(px(16), inset, px(16), 0)
     }
 
     /** Also useful for an owner handling live appearance changes while this tab is on screen. */
     fun themeChanged() { if (!closed && ::root.isInitialized) applyThemeIfNeeded() }
+
+    /** ShellView owns the top action buttons; log controls anchor their menus to those buttons. */
+    fun bindTopActions(filter: View, more: View) {
+        filterButton = filter
+        moreButton = more
+        if (!closed && ::root.isInitialized) markTab()
+    }
+    fun showFiltersFromTop() { if (!closed) showFilters(toggle = true) }
+    fun showMoreFromTop() { if (!closed) menu(moreAnchor()) }
+    fun toggleSearchFromTop() {
+        if (closed) return
+        if (searchOpen) closeSearch() else openSearch()
+    }
+    /** @return true when an open search panel consumed the back press. */
+    fun closeSearch(): Boolean {
+        if (!searchOpen) return false
+        searchOpen = false
+        hideKeyboard()
+        if (::query.isInitialized) {
+            query.clearFocus()
+            if (query.text.isNotEmpty()) query.setText("")
+        }
+        fun restore() {
+            if (!searchOpen && !closed) {
+                slideHeaderIn()
+                onSearchVisibilityChanged?.invoke(false)
+            }
+        }
+        val panel = searchPanel
+        if (panel == null) {
+            restore()
+            return true
+        }
+        panel.animate().cancel()
+        val target = -(panel.height.takeIf { it > 0 } ?: (statusInset + px(80))).toFloat()
+        panel.animate().translationY(target).setDuration(170L)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+            .withEndAction {
+                if (!searchOpen && !closed) {
+                    panel.visibility = View.GONE
+                    restore()
+                }
+            }.start()
+        return true
+    }
+    private fun openSearch() {
+        searchOpen = true
+        onSearchVisibilityChanged?.invoke(true)
+        slideHeaderOut()
+        val panel = searchPanel ?: return
+        panel.animate().cancel()
+        val start = -(panel.height.takeIf { it > 0 } ?: (statusInset + px(80))).toFloat()
+        panel.translationY = start
+        panel.visibility = View.VISIBLE
+        panel.animate().translationY(0f).setStartDelay(185L).setDuration(300L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(0.8f))
+            .withEndAction {
+                if (!closed && searchOpen) {
+                    query.requestFocus()
+                    (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                        ?.showSoftInput(query, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }.start()
+    }
+    private fun slideHeaderOut() {
+        if (!::titleBar.isInitialized) return
+        titleBar.animate().cancel()
+        val h = (titleBar.height.takeIf { it > 0 } ?: px(100)).toFloat() + px(8)
+        titleBar.animate().translationY(-h).setDuration(180L)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f)).start()
+    }
+    private fun slideHeaderIn() {
+        if (!::titleBar.isInitialized) return
+        titleBar.animate().cancel()
+        val h = (titleBar.height.takeIf { it > 0 } ?: px(100)).toFloat() + px(8)
+        titleBar.translationY = -h
+        titleBar.animate().translationY(0f).setDuration(300L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.15f)).start()
+    }
+    private fun hideKeyboard() {
+        if (::query.isInitialized) {
+            (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                ?.hideSoftInputFromWindow(query.windowToken, 0)
+        }
+    }
+    private fun filterAnchor(): View = filterButton ?: root
+    private fun moreAnchor(): View = moreButton ?: root
+    private fun setNote(text: CharSequence) {
+        note.text = text
+        statusRow?.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
 
     private fun applyThemeIfNeeded() {
         val key = paletteKey()
@@ -144,59 +247,104 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
             list.setOnScrollListener(null); root.removeCallbacks(syncGeometry); railUsableHeight=0;railState=-1;loggedReserve=-1
             list.adapter=null // unregister the old observer; do NOT drop adapter.rows / active read
             root.removeAllViews()
+            scaffold=null
         }
         ctx=UiTheme.controlContext(host); painted=key
         root.setBackgroundColor(UiTheme.sheet(ctx))
-        val page = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(page, FrameLayout.LayoutParams(-1, -1))
-        // The solid title participates in measure/layout: status inset and large fonts move
-        // both tabs down by the exact occupied height, instead of covering their touch targets.
-        titleBar = FeatureOverview.header(ctx, "日志", "", null, true, topInset = statusInset, frosted = false)
-        page.addView(titleBar, LinearLayout.LayoutParams(-1, -2))
+        // The title floats over the list and blurs the strip sliding beneath it. Tabs, search
+        // and status stay fixed on an opaque strip immediately below the frosted title.
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true
-            setPadding(px(16), px(8), px(16), 0)
+            setPadding(px(16), px(4), px(16), 0)
         }
-        page.addView(col, LinearLayout.LayoutParams(-1, 0, 1f))
-        val bar = NativeUi.row(ctx).apply { if (key.miuix) {
-            background=skin(UiTheme.blend(fill(),fg(), if(key.dark) .075f else .065f),18);setPadding(px(3),px(3),px(3),px(3))
-        } }
+        val bar = NativeUi.row(ctx).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = px(22).toFloat()
+                setColor(UiTheme.withAlpha(UiTheme.container(ctx), if (key.dark) 196 else 224))
+                setStroke(1, UiTheme.withAlpha(UiTheme.sectionDivider(ctx), 150))
+            }
+            setPadding(px(2), px(2), px(2), px(2))
+        }
         tabBar = bar
-        fun sectionTab(text:String, click:()->Unit):TextView = label(text,14f,true).apply {
-            gravity=Gravity.CENTER; minimumHeight=px(48); isFocusable=true
+        fun sectionTab(text:String, click:()->Unit):TextView = label(text,13f,true).apply {
+            gravity=Gravity.CENTER; minimumHeight=px(38); isFocusable=true
             foreground=UiTheme.rowRipple(ctx); setOnClickListener { click() }
         }
         runTab = sectionTab("运行日志") { select(0) }; crashTab = sectionTab("崩溃日志") { select(1) }
-        equal(bar,runTab); equal(bar,crashTab)
+        bar.addView(runTab,LinearLayout.LayoutParams(px(96),px(38)))
+        bar.addView(crashTab,LinearLayout.LayoutParams(px(96),px(38)))
         val tabHost = FrameLayout(ctx).apply {
-            addView(bar, FrameLayout.LayoutParams(-1, px(56)))
+            addView(bar, FrameLayout.LayoutParams(-2, px(42), Gravity.CENTER_HORIZONTAL or Gravity.TOP))
             tabUnderline = View(ctx).apply {
                 background = skin(UiTheme.primary(ctx), 2)
                 visibility = View.INVISIBLE
             }
             addView(tabUnderline, FrameLayout.LayoutParams(px(48), px(3), Gravity.BOTTOM).apply { bottomMargin = px(5) })
         }
-        col.addView(tabHost, LinearLayout.LayoutParams(-1, px(56)))
-        val controls=NativeUi.row(ctx).apply { setPadding(0,px(4),0,0) }
+        col.addView(tabHost, LinearLayout.LayoutParams(-1, px(44)))
+        val lower = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiTheme.sheet(ctx))
+        }
+        val panel = FrameLayout(ctx).apply {
+            // Transparent container: only the rounded search field and its close button are drawn.
+            setPadding(px(16), statusInset, px(16), 0)
+            visibility = if (searchOpen) View.VISIBLE else View.GONE
+            translationY = if (searchOpen) 0f else -(statusInset + px(80)).toFloat()
+        }
+        searchPanel = panel
         query = EditText(ctx).apply {
             setSingleLine(true); hint = "搜索标签或日志正文"; contentDescription = "搜索标签或日志正文"
             imeOptions=EditorInfo.IME_ACTION_SEARCH; textSize=14f*UiTheme.fontScale(); AnchoredLogMenu.applyEditorPalette(this,host);
-            filters=arrayOf<InputFilter>(InputFilter.LengthFilter(128)); background=skin(fill(),10); setPadding(px(12),0,px(8),0)
+            filters=arrayOf<InputFilter>(InputFilter.LengthFilter(128))
+            background=GradientDrawable().apply {
+                cornerRadius=px(24).toFloat(); setColor(fill())
+                setStroke(px(1).coerceAtLeast(1), UiTheme.withAlpha(UiTheme.primary(ctx), 150))
+            }
+            setPadding(px(16),0,px(12),0)
         }
-        filters = chip("筛选","筛选") { showFilters(toggle=true) }.apply { minWidth=px(56);setPadding(px(12),0,px(12),0) }
-        controls.addView(filters,LinearLayout.LayoutParams(-2,px(48))); equal(controls,query)
-        col.addView(controls)
+        val searchRow = NativeUi.row(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+        searchRow.addView(query,LinearLayout.LayoutParams(0,px(46),1f))
+        val closeButton = FrameLayout(ctx).apply {
+            contentDescription = "关闭搜索"; isClickable = true; isFocusable = true
+            foreground = UiTheme.rowRipple(ctx)
+            val glyph = object : View(ctx) {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = UiTheme.primary(ctx); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+                }
+                override fun onDraw(c: Canvas) {
+                    val u = minOf(width, height) / 36f
+                    if (u <= 0f) return
+                    val save = c.save(); c.scale(u, u); p.strokeWidth = 1.8f
+                    c.drawLine(11f, 11f, 25f, 25f, p); c.drawLine(25f, 11f, 11f, 25f, p)
+                    c.restoreToCount(save)
+                }
+            }.apply {
+                // Same circular plate language as the top action buttons.
+                background = UiTheme.pill(ctx, UiTheme.container(ctx), 0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(glyph, FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER))
+            setOnClickListener { closeSearch() }
+        }
+        searchRow.addView(closeButton,LinearLayout.LayoutParams(px(46),px(46)).apply { marginStart=px(8) })
+        panel.addView(searchRow,FrameLayout.LayoutParams(-1,px(46)))
         val status = NativeUi.row(ctx).apply{setPadding(0,px(3),0,px(3))}
+        statusRow=status
         note = label("正在读取…",12f).apply { setTextColor(secondary()); maxLines=2; ellipsize=TextUtils.TruncateAt.END }
-        status.addView(note,LinearLayout.LayoutParams(0,-2,1f))
-        lateinit var more:TextView;more=chip("更多","更多") { menu(more) }.apply {minWidth=px(56);setPadding(px(12),0,px(12),0)}
-        status.addView(more,LinearLayout.LayoutParams(-2,px(48))); col.addView(status)
+        status.addView(note,LinearLayout.LayoutParams(0,-2,1f)); lower.addView(status)
+        col.addView(lower)
         list=ListView(ctx).apply {
             divider=null; dividerHeight=0; isFastScrollEnabled=true; clipToPadding=false; overScrollMode=View.OVER_SCROLL_ALWAYS
-            setPadding(0,0,0,px(UiTheme.DOCK_HEIGHT+28)); cacheColorHint=Color.TRANSPARENT; selector=android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            setPadding(px(16),0,px(16),px(UiTheme.DOCK_HEIGHT+28)); cacheColorHint=Color.TRANSPARENT; selector=android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             this.adapter=this@NativeLogPage.adapter
         }
-        col.addView(list,LinearLayout.LayoutParams(-1,0,1f)); col.requestFocus()
+        titleBar = FeatureOverview.header(ctx, "日志", "", null, true, topInset = statusInset, frosted = true)
+        val sc = LogFadeScaffold(ctx, list, col, titleBar, statusInset)
+        scaffold = sc
+        root.addView(sc, FrameLayout.LayoutParams(-1, -1))
+        root.requestFocus()
         list.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> requestJumpGeometry() }
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) { root.post { requestJumpGeometry(); updateJumpVisibility() } }
@@ -216,9 +364,15 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         jumpRail=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false
             addView(jumpTop,LinearLayout.LayoutParams(px(48),px(48)));addView(jumpBottom,LinearLayout.LayoutParams(px(48),px(48))) }
         root.addView(jumpRail,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END).apply{marginEnd=px(12);bottomMargin=px(UiTheme.DOCK_HEIGHT+20)})
+        root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        if (searchOpen) titleBar.post {
+            if (searchOpen && !closed) {
+                titleBar.translationY = -((titleBar.height.takeIf { it > 0 } ?: px(100)).toFloat() + px(8))
+            }
+        }
         list.setOnScrollListener(object : AbsListView.OnScrollListener {
-            override fun onScrollStateChanged(view:AbsListView?,state:Int){if(state==AbsListView.OnScrollListener.SCROLL_STATE_IDLE)updateJumpVisibility()}
-            override fun onScroll(view:AbsListView?,first:Int,count:Int,total:Int){updateJumpVisibility()}
+            override fun onScrollStateChanged(view:AbsListView?,state:Int){if(state==AbsListView.OnScrollListener.SCROLL_STATE_IDLE){updateJumpVisibility();scaffold?.sync(false)}}
+            override fun onScroll(view:AbsListView?,first:Int,count:Int,total:Int){updateJumpVisibility();scaffold?.sync(true)}
         });requestJumpGeometry()
         // Jump visibility is not a one-shot during inflate; it must refresh when this cached page
         // is reattached after switching tabs.
@@ -231,7 +385,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
             override fun onTextChanged(s:CharSequence?,st:Int,before:Int,count:Int)=Unit
             override fun afterTextChanged(s:Editable?) { if(!syncing && !closed) {
                 tab.query=s?.toString().orEmpty(); ++revision; task?.cancel(true); pending=true
-                note.text="正在筛选…"; updateJumpVisibility(); main.removeCallbacks(searchLater); main.postDelayed(searchLater,240)
+                setNote("正在筛选…"); updateJumpVisibility(); main.removeCallbacks(searchLater); main.postDelayed(searchLater,240)
             } }
         })
         syncing=true
@@ -244,7 +398,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         markTab()
         if(repaint) {
             // Filters, windows, revision/pending, expanded IDs and the date cache are not touched.
-            note.text=previousStatus
+            setNote(previousStatus)
             requestJumpGeometry()
             if(adapter.count>0) list.setSelectionFromTop(tab.top.coerceIn(0,adapter.count-1),tab.offset)
         } else load()
@@ -271,7 +425,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         val lp=jumpRail.layoutParams as FrameLayout.LayoutParams
         if(lp.bottomMargin!=reserve){lp.bottomMargin=reserve;jumpRail.layoutParams=lp}
         if(list.paddingBottom!=reserve+px(6))list.setPadding(list.paddingLeft,list.paddingTop,list.paddingRight,reserve+px(6))
-        railUsableHeight=(list.height-reserve).coerceAtLeast(0);updateJumpVisibility()
+        railUsableHeight=(list.height-reserve-list.paddingTop).coerceAtLeast(0);updateJumpVisibility()
     }
     private fun updateJumpVisibility(){
         if(closed || !::jumpRail.isInitialized || !::list.isInitialized)return
@@ -300,7 +454,11 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         }
         positionTabUnderline(true)
         val n=listOf(tab.date,tab.category,tab.level).count { it.isNotEmpty() } + if(tab.span != LogSpan.ALL) 1 else 0
-        filters.text=if(n==0) "筛选" else "筛选·$n"
+        filterButton?.let { button ->
+            button.isSelected = n > 0
+            button.contentDescription = if (n == 0) "筛选日志" else "筛选日志，已启用 $n 项"
+            button.invalidate()
+        }
     }
     private fun select(k:Int) {
         if(k==kind)return
@@ -368,7 +526,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         val crash=kind==1; val chosen=last?.selectedDate.orEmpty()
         val req=choice().copy(date=if(more) chosen else tab.date)
         val start=if(more) last?.next else null
-        if(!more) note.text="正在读取…"
+        if(!more) setNote("正在读取…")
         updateJumpVisibility()
         task=io.submit {
             try {
@@ -384,7 +542,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
             } catch(_:InterruptedIOException) { /* New tab/filter superseded the old request. */ }
             catch(e: Exception) { main.post { if(!closed && revision==ticket) {
                 pending=false; tab.page=null;adapter.rows=emptyList();adapter.notifyDataSetChanged()
-                note.text="读取失败（${e.javaClass.simpleName}）；可从更多菜单刷新。";updateJumpVisibility()
+                setNote("读取失败（${e.javaClass.simpleName}）；可从更多菜单刷新。");updateJumpVisibility()
             } } }
         }
     }
@@ -393,17 +551,17 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         adapter.rows=data.rows;adapter.notifyDataSetChanged(); markTab()
         // Test telemetry is deliberately out-of-band: no log text, tags, search terms or identifying values.
         android.util.Log.i("BiliNP-NativeUI", "log list kind=${if(kind==1) "crash" else "run"} day=${data.selectedDate.ifEmpty { "none" }} startMin=${tab.span.start} endMin=${tab.span.end} level=${tab.level.ifEmpty { "all" }} category=${tab.category.ifEmpty { "all" }} count=${data.rows.size}")
-        note.text= listOfNotNull(data.selectedDate.takeIf { it.isNotEmpty() }, tab.span.takeUnless { it==LogSpan.ALL }?.label(), when {
-            data.rows.isNotEmpty() -> "${data.rows.size} 条${if(data.next!=null) " · 可载入更早" else ""}"
+        setNote(when {
+            data.rows.isNotEmpty() -> ""
             data.next!=null -> "本段无匹配 · 可继续查找"
             tab.query.isNotBlank()||tab.category.isNotBlank()||tab.level.isNotBlank() -> "没有符合条件的记录"
             else -> "暂无记录"
-        }).joinToString("  ·  ")
+        })
         if(adapter.count>0) list.setSelectionFromTop(tab.top.coerceIn(0,adapter.count-1),tab.offset)
         pendingTabAnim=0
         requestJumpGeometry()
         // Data can arrive after the first layout; re-evaluate the floating rail once the list has rows.
-        list.post { requestJumpGeometry(); updateJumpVisibility() }
+        list.post { requestJumpGeometry(); updateJumpVisibility(); scaffold?.sync(false) }
     }
     private fun menu(anchor:View) {
         fun action(name: String, run: () -> Unit) = AnchoredLogMenu.Item(name) { dropdown.dismiss(); run() }
@@ -419,7 +577,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         if(adapter.rows.isEmpty()) { toast("没有可分享的记录");return }
         val body=StringBuilder(); for(e in adapter.rows){
             if(body.length+e.body.length>32000) { body.append("\n（仅分享当前结果的前 32,000 字符以内）");break }
-            body.append(e.time).append(' ').append(e.level).append('/').append(e.tag).append(": ").append(e.body).append('\n')
+            body.append(e.date).append(' ').append(e.time).append(' ').append(e.level).append('/').append(e.tag).append(": ").append(e.body).append('\n')
         }
         val send=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,body.toString())
         runCatching { ctx.startActivity(Intent.createChooser(send,"分享可见日志")) }.onFailure { toast("未找到可用的分享应用") }
@@ -446,7 +604,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
     private fun toast(s:String) { Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show() }
     private val levels = listOf("" to "全部级别", "EFA" to "错误 / 致命", "W" to "警告", "I" to "信息", "D" to "调试", "V" to "详细", "L" to "旧记录")
     private fun choices(id:String,title:String,options:List<Pair<String,String>>,current:String,apply:(String)->Unit) {
-        dropdown.show(filters,id,title,options.map{(value,name)->
+        dropdown.show(filterAnchor(),id,title,options.map{(value,name)->
             AnchoredLogMenu.Item(name,selected=value==current){ dropdown.dismiss();apply(value);filterChanged() }
         },back={showFilters()})
     }
@@ -454,9 +612,9 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         val category=LogCategory.all.firstOrNull{it.key==tab.category}?.label ?: "全部分类"
         val severity=levels.firstOrNull{it.first==tab.level}?.second ?: "全部级别"
         fun field(name:String,value:String,run:()->Unit)=AnchoredLogMenu.Item(name,value,submenu=true,click=run)
-        dropdown.show(filters,"filters","筛选日志",listOf(
+        dropdown.show(filterAnchor(),"filters","筛选日志",listOf(
             field("日志类型",if(kind==0) "运行日志" else "崩溃日志") {
-                dropdown.show(filters,"type","日志类型",listOf("运行日志","崩溃日志").mapIndexed{i,label->
+                dropdown.show(filterAnchor(),"type","日志类型",listOf("运行日志","崩溃日志").mapIndexed{i,label->
                     AnchoredLogMenu.Item(label,selected=i==kind){ dropdown.dismiss();select(i) }
                 },back={showFilters()}) },
             field("日期",tab.date.ifBlank{"最新一天"},::dateMenu),
@@ -471,11 +629,11 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         val owner=tab;val c=kind==1
         fun showDates(ds:List<String>){ choices("date","日期",listOf("" to "最新一天")+ds.map{it to it},owner.date){ owner.date=it } }
         dates[c]?.let{showDates(it);return}
-        val token=dropdown.show(filters,"date-loading","日期",listOf(AnchoredLogMenu.Item("正在读取日期…",enabled=false){}),back={showFilters()})
+        val token=dropdown.show(filterAnchor(),"date-loading","日期",listOf(AnchoredLogMenu.Item("正在读取日期…",enabled=false){}),back={showFilters()})
         datesTask?.cancel(true)
         datesTask=io.submit { val ds=runCatching{LogWindow.dates(c){Thread.currentThread().isInterrupted}}.getOrNull()
             main.post { if(!closed && tab===owner && dropdown.isCurrent(token)) {
-                if(ds==null){dropdown.show(filters,"date-error","日期",listOf(AnchoredLogMenu.Item("读取失败，点此重试",click=::dateMenu)),back={showFilters()})}
+                if(ds==null){dropdown.show(filterAnchor(),"date-error","日期",listOf(AnchoredLogMenu.Item("读取失败，点此重试",click=::dateMenu)),back={showFilters()})}
                 else {dates[c]=ds;showDates(ds)}
             } }
         }
@@ -489,12 +647,12 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
             slot("凌晨　00:00–05:59",0,359),slot("上午　06:00–11:59",360,719),
             slot("下午　12:00–17:59",720,1079),slot("晚上　18:00–23:59",1080,1439),
             AnchoredLogMenu.Item("自定义时段","输入开始和结束时间（HH:mm）",submenu=true) {
-                dropdown.customTime(filters,AnchoredLogMenu.clock(owner.span.start),AnchoredLogMenu.clock(owner.span.end),::timeMenu){a,b->
+                dropdown.customTime(filterAnchor(),AnchoredLogMenu.clock(owner.span.start),AnchoredLogMenu.clock(owner.span.end),::timeMenu){a,b->
                     owner.span=if(a==0&&b==1439)LogSpan.ALL else LogSpan(a,b);filterChanged()
                 }
             }
         )
-        dropdown.show(filters,"time","同日时段",options,back={showFilters()})
+        dropdown.show(filterAnchor(),"time","同日时段",options,back={showFilters()})
     }
 
     private inner class Holder {
@@ -537,7 +695,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
             }
             badge.text=lv;badge.contentDescription="日志级别 $lv";badge.background=skin(tone,5)
             badge.setTextColor(if(dark) 0xff16191d.toInt() else Color.WHITE)
-            tag.text=e.tag.ifEmpty{"旧记录"};metadata.text=listOf(e.time,LogCategory.of(e.tag).label).filter{it.isNotBlank()}.joinToString(" · ")
+            tag.text=e.tag.ifEmpty{"旧记录"};metadata.text=listOf("${e.date} ${e.time}".trim(),LogCategory.of(e.tag).label).filter{it.isNotBlank()}.joinToString(" · ")
             body.text=if(!isOpen && fold) e.body.substring(0,cut)+"…" else e.body
             body.contentDescription=null;expand.visibility=if(fold)View.VISIBLE else View.GONE;expand.text=if(isOpen)"收起" else "展开"
             listOf(expand,card).forEach { view -> if(fold){view.setOnClickListener {
@@ -575,7 +733,7 @@ private data class LogSpan(val start:Int,val end:Int) {
     companion object { val ALL=LogSpan(0,1439) }
 }
 private data class LogQuery(val crash:Boolean,val date:String,val category:String,val level:String,val query:String,val span:LogSpan)
-private data class LogEntry(val id:Long,val level:String,val tag:String,val time:String,val body:String) {
+private data class LogEntry(val id:Long,val level:String,val tag:String,val date:String,val time:String,val body:String) {
     fun previewEnd(lines:Int):Int { var cnt=1;val bound=if(lines>5)1600 else 580
         for(i in 0 until minOf(body.length,bound)) if(body[i]=='\n' && ++cnt>lines)return i
         return minOf(body.length,bound)
@@ -626,7 +784,7 @@ private object LogWindow {
                     if(d==day && q.span.matches(time) && (q.level.isEmpty() || lv in q.level) && (q.category.isEmpty() || LogCategory.of(tag).key==q.category)) {
                         val first=if(q.crash)g?.get(3)?.let{"线程：$it"} ?: line else g?.get(5) ?: legacy?.groupValues?.get(2) ?: line
                         val body=buildString {append(first);if(clipped)append("\n〔过长记录，部分内容省略〕");for(s in tail){append('\n');append(s)}}.trimEnd()
-                        if(q.query.isEmpty() || tag.contains(q.query,true) || body.contains(q.query,true)) rows.add(LogEntry((index.toLong() shl 52)+pos,lv,tag,time,body))
+                        if(q.query.isEmpty() || tag.contains(q.query,true) || body.contains(q.query,true)) rows.add(LogEntry((index.toLong() shl 52)+pos,lv,tag,d,time,body))
                     }
                     tail.clear();chars=0;clipped=false
                     val next=if(pos>0)Cursor(index,pos)else if(index<fs.lastIndex) Cursor(index+1,Long.MAX_VALUE)else null

@@ -8,7 +8,7 @@ import android.widget.ScrollView
 
 /** A measured header over a page that can scroll beneath it. */
 internal class FadeHeaderScaffold(
-    ctx: Context,
+    private val ctx: Context,
     private val content: View,
     private val scroll: ScrollView,
     private var header: FrostedBar,
@@ -38,6 +38,22 @@ internal class FadeHeaderScaffold(
         if (statusInset == inset) return
         statusInset = inset
         header.setStatusInset(inset)
+    }
+
+    /** Feature search: title moves out first, then returns with a small overshoot. */
+    fun slideHeaderOut() {
+        header.animate().cancel()
+        val h = (header.height.takeIf { it > 0 } ?: UiTheme.dp(ctx, 100f).toInt()).toFloat() + UiTheme.dp(ctx, 8f)
+        header.animate().translationY(-h).setDuration(180L)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f)).start()
+    }
+
+    fun slideHeaderIn() {
+        header.animate().cancel()
+        val h = (header.height.takeIf { it > 0 } ?: UiTheme.dp(ctx, 100f).toInt()).toFloat() + UiTheme.dp(ctx, 8f)
+        header.translationY = -h
+        header.animate().translationY(0f).setDuration(300L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.15f)).start()
     }
 
     /** A settings theme/style change can replace the title without rebuilding the scroll container. */
