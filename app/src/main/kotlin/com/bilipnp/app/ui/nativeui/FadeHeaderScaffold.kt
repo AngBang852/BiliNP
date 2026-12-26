@@ -28,6 +28,9 @@ internal class FadeHeaderScaffold(
         isFocusableInTouchMode = true
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         attachHeader()
+        // 越界回弹（2026-12-26）：内容被手指多拖出去时 scrollY 不变，表头不会收到滚动回调；
+        // 这里直接跟着越界位移重画模糊底图，底部越界时玻璃条里的内容才和列表同步。
+        (scroll as? RubberScrollView)?.onOverscrollChanged = { syncHeader(contentMoved = true) }
     }
 
     val scrollPosition: Int get() = scroll.scrollY

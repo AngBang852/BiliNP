@@ -88,12 +88,25 @@ internal class NativeMenuDialog private constructor(private val activity: Activi
     }
     private fun confirmRestart() {
         if (closed || activity.isFinishing) return
-        android.app.AlertDialog.Builder(UiTheme.controlContext(activity))
-            .setTitle("重启哔哩哔哩")
-            .setMessage("要关闭并重新打开哔哩哔哩吗？")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("重新打开") { _, _ -> scheduleRestart() }
-            .show()
+        // 模块风格弹窗（NoticeDialog，2026-12-26）：跟随模块的界面风格（Material / MIUIX）、深浅、主题色、
+        // 字体大小；不再用系统 AlertDialog —— 它的标题栏/按钮/底色由宿主主题决定，和模块菜单不搭。
+        val dialog = NoticeDialog.show(
+            activity,
+            title = "重启哔哩哔哩",
+            body = "要关闭并重新打开哔哩哔哩吗？",
+            positive = "重新打开",
+            onPositive = { scheduleRestart() },
+            negative = "取消",
+        )
+        if (dialog == null) {
+            // 极少数弹不出模块弹窗的情况兜底：保留原来的确认流程，避免按钮点了没反应。
+            android.app.AlertDialog.Builder(UiTheme.controlContext(activity))
+                .setTitle("重启哔哩哔哩")
+                .setMessage("要关闭并重新打开哔哩哔哩吗？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("重新打开") { _, _ -> scheduleRestart() }
+                .show()
+        }
     }
 
     private fun scheduleRestart() {

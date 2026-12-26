@@ -335,8 +335,9 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         note = label("正在读取…",12f).apply { setTextColor(secondary()); maxLines=2; ellipsize=TextUtils.TruncateAt.END }
         status.addView(note,LinearLayout.LayoutParams(0,-2,1f)); lower.addView(status)
         col.addView(lower)
-        list=ListView(ctx).apply {
-            divider=null; dividerHeight=0; isFastScrollEnabled=true; clipToPadding=false; overScrollMode=View.OVER_SCROLL_ALWAYS
+        // 越界回弹（2026-12-26）：RubberListView 自己接管越界位移（overScrollMode 由它按动效开关设）。
+        list=RubberListView(ctx).apply {
+            divider=null; dividerHeight=0; isFastScrollEnabled=true; clipToPadding=false
             setPadding(px(16),0,px(16),px(UiTheme.DOCK_HEIGHT+28)); cacheColorHint=Color.TRANSPARENT; selector=android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             this.adapter=this@NativeLogPage.adapter
         }

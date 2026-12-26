@@ -35,6 +35,8 @@ internal class LogFadeScaffold(
         addView(topArea, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
         header.setStatusInset(statusInset)
         header.setUnderlay(list)
+        // 越界回弹（2026-12-26）：列表被多拖出去时滚动位置不变，跟着越界位移重画模糊底图。
+        (list as? RubberListView)?.onOverscrollChanged = { sync(contentMoved = true) }
     }
 
     fun setStatusInset(inset: Int) {

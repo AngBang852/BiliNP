@@ -98,9 +98,11 @@ internal object NativeUi {
         bottomPadding: Int = 110,
         onPullRefresh: (() -> Unit)? = null,
     ): Pair<ScrollView, LinearLayout> {
-        val scroll = (if (onPullRefresh != null) PullScroll(ctx, onPullRefresh) else ScrollView(ctx)).apply {
+        // 越界回弹（2026-12-26）：所有页面统一换成 RubberScrollView，滚到顶/底还能再拖一段，
+        // 松手后临界阻尼缓慢回位（不过冲、不跳动）。overScrollMode 由它按「动效开关」自己设（开 = NEVER + 自绘位移）。
+        val scroll = (if (onPullRefresh != null) PullScroll(ctx, onPullRefresh) else RubberScrollView(ctx)).apply {
             isFillViewport = true; clipToPadding = false
-            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_ALWAYS
+            isVerticalScrollBarEnabled = false
             tag = "bilinp.scroll"
         }
         val column = object : LinearLayout(ctx) {
@@ -265,7 +267,7 @@ internal object NativeUi {
     private class PullScroll(
         ctx: Context,
         private val onRefresh: () -> Unit,
-    ) : ScrollView(ctx) {
+    ) : RubberScrollView(ctx) {
         private val thresholdDp = 72
         private var downY = 0f
         private var armed = false
