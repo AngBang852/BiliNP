@@ -436,6 +436,10 @@ class ModuleCore(
         val logDir = File(ctx.filesDir, "bilipnp").apply { mkdirs() }
         Logger.init(logDir)
         installCrashHandler(logDir)
+        if (proc == ProcessPolicy.Proc.MAIN) {
+            runCatching { com.bilipnp.app.core.util.CrashExitCollector.collectAsync(ctx, ctx.packageName) }
+                .onFailure { Logger.w("crash", "exit-info start failed: ${it.javaClass.simpleName}") }
+        }
         note("log")
 
         // ★ 2026-11-09 真机取证后的顺序调整（M-6 落地）：
@@ -890,7 +894,12 @@ class ModuleCore(
                     cause.stackTrace.take(20).forEach { sb.append("    at ").append(it).append('\n') }
                     cause = cause.cause
                 }
-                Logger.appendCrash(sb.toString())
+                if (Logger.appendCrash(sb.toString())) {
+                    runCatching {
+                        java.io.File(dir, "last_java_crash")
+                            .writeText("${android.os.Process.myPid()} ${System.currentTimeMillis()}")
+                    }
+                }
             }
             if (previous != null) previous.uncaughtException(thread, error)
         }
