@@ -139,4 +139,26 @@ class RubberBandTest {
         c.consume(0, 0, 1000)
         assertEquals(beforeNoop, calls) // 没有变化不回调
     }
+
+    /** 液态底栏投影（DockPageStrip）靠这个计数发现越界位移变化；正常滚动不应打扰它。 */
+    @Test fun offsetChangesBumpTheOverscrollSignalForDockProjection() {
+        val before = OverscrollSignal.generation
+        val c = RubberBandController(maxPull) {}
+        c.consume(-40, 0, 1000) // 进入越界：位移变化 → +1
+        val afterPull = OverscrollSignal.generation
+        assertTrue("pull should bump signal", afterPull > before)
+        c.consume(0, 0, 1000) // 没有位移变化 → 不 +1
+        assertEquals(afterPull, OverscrollSignal.generation)
+        c.consume(40, 0, 1000) // 抵消回 0 → 再 +1
+        assertTrue(OverscrollSignal.generation > afterPull)
+        val atZero = OverscrollSignal.generation
+        c.consume(25, 500, 1000) // 正常滚动（raw 保持 0、位移不变）→ 不 +1
+        assertEquals(atZero, OverscrollSignal.generation)
+        c.pullBy(30f) // 短页面直接累积越界 → +1
+        assertTrue(OverscrollSignal.generation > atZero)
+        val beforeCancel = OverscrollSignal.generation
+        c.cancel() // 清空 → 回到 0 → +1
+        assertEquals(0f, c.offset, 0f)
+        assertTrue(OverscrollSignal.generation > beforeCancel)
+    }
 }

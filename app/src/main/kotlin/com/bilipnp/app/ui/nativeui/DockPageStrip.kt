@@ -140,6 +140,10 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
                 val p = source?.get()
                 if (p == null || closed) return
                 var h = 17L
+                // 2026-12-27：页面越界多滑 / 松手回位时 scrollY 不变，位移改在 ScrollView 的子列或
+                // ListView 的行上（不在下面这些字段里），靠全局计数把「越界位移变了」纳入指纹，
+                // 否则底栏投影会停在越界开始前那一帧，看起来就是滑动时液态底栏不折射了。
+                h = h * 31 + OverscrollSignal.generation
                 var v: android.view.View? = p
                 var n = 0
                 while (v != null && n < 12) {

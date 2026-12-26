@@ -169,8 +169,26 @@ internal class RubberBandController(
     private fun publish(value: Float = RubberBand.displacement(raw, maxPull)) {
         if (value == offset) return
         offset = value
+        OverscrollSignal.bump()
         onOffset(value)
     }
+}
+
+/**
+ * 越界位移变化信号（2026-12-27）：每次位移真正改变（拖动累积 / 回位动画每帧 / 清空）就 +1。
+ *
+ * 为什么需要它：液态底栏的投影 [DockPageStrip] 靠两种方式发现页面动了 ——
+ * ① ViewTreeObserver 的 OnScrollChanged（越界期间 scrollY 不变，不会触发）；
+ * ② 每帧指纹里 source 及其祖先的 translation/scroll、source 直接子视图的 translation/尺寸
+ *    （越界改的是 ScrollView 的子列 translationY 或 ListView 的行 translationY，都不在指纹里）。
+ * 两条路都看不到越界位移 ⇒ 底栏投影会停在越界开始前那一帧，看起来就是「滑动时底栏不折射了」。
+ * 指纹里加进这个计数，越界拖动与回位期间底栏就会继续重新投影、折射跟着内容走。
+ */
+internal object OverscrollSignal {
+    @Volatile var generation: Long = 0L
+        private set
+
+    fun bump() { generation++ }
 }
 
 /**
@@ -288,7 +306,7 @@ internal open class RubberScrollView(ctx: Context) : ScrollView(ctx) {
  * 日志页 ListView 的越界回弹。AbsListView 自带的 overscroll 依赖
  * ViewConfiguration.overscrollDistance，Android 12+ 起恒为 0，所以这里自己跟踪手指：
  *
- * - 列表滚到边界后继续拖，超出部分记入 [RubberBandController]，由 [dispatchDraw] 平移画布；
+ * - 列表滚到边界后继续拖，超出部分记入 [RubberBandController]，写到每个行视图的 translationY 上；
  * - 越界中往回推：先用越界量抵消，再让 ListView 原生滚动（原生多滚的部分用 scrollListBy 撤回）；
  * - 松手后临界阻尼缓慢回位（不过冲、不跳动）。滚动时用“锚点行”的 top 变化量出原生实际滚了多少像素。
  */
@@ -296,7 +314,8 @@ internal class RubberListView(ctx: Context) : ListView(ctx) {
     private val enabled = UiPrefs.motionOn()
     private val maxPull = UiTheme.dp(ctx, RubberBand.MAX_PULL_DP)
     private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
-    private val rubber = RubberBandController(maxPull) { _ ->
+    private val rubber = RubberBandController(maxPull) { offset ->
+        shiftChildren(offset)
         invalidate()
         onOverscrollChanged?.invoke()
     }
@@ -312,17 +331,23 @@ internal class RubberListView(ctx: Context) : ListView(ctx) {
         overScrollMode = if (enabled) View.OVER_SCROLL_NEVER else View.OVER_SCROLL_ALWAYS
     }
 
+    /**
+     * 把越界位移写到每个行视图的 translationY 上（而不是平移画布）：
+     * getLocationInWindow / getLocalVisibleRect 都会把子视图的 translationY 算进去，
+     * 液态底栏的投影（DockPageStrip 按窗口坐标逐视图重绘）才能跟着越界内容走。
+     * 回收复用的新行、回位动画结束归零，都由这里在绘制前统一对齐。
+     */
+    private fun shiftChildren(offset: Float) {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.translationY != offset) child.translationY = offset
+        }
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
         val offset = if (enabled) rubber.offset else 0f
-        if (offset == 0f) {
-            super.dispatchDraw(canvas)
-            return
-        }
-        val save = canvas.save()
-        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
-        canvas.translate(0f, offset)
+        shiftChildren(offset)
         super.dispatchDraw(canvas)
-        canvas.restoreToCount(save)
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
