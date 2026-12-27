@@ -35,6 +35,7 @@ internal object NoticeDialog {
     /**
      * @param positive 主按钮（强调色）
      * @param negative 次按钮（可空）；点任意按钮都会先 dismiss 再回调
+     * @param selectable 正文可长按选中、自由选择（自由复制框用；默认 false 保持公告样式）
      */
     fun show(
         ctx: Context?,
@@ -44,6 +45,7 @@ internal object NoticeDialog {
         onPositive: () -> Unit,
         negative: String? = null,
         onNegative: (() -> Unit)? = null,
+        selectable: Boolean = false,
     ): Dialog? {
         val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx) ?: return null
         if (act.isFinishing || act.isDestroyed) return null
@@ -67,6 +69,10 @@ internal object NoticeDialog {
         )
         val scroll = ScrollView(act).apply { isVerticalScrollBarEnabled = false }
         val text = NativeUi.text(act, body, 14f, NativeUi.Tone.MUTED)
+        if (selectable) {
+            // 自由复制框（2026-12-27）：正文可长按选中、自由选择；滚动仍由外层 ScrollView 负责。
+            text.setTextIsSelectable(true)
+        }
         scroll.addView(text, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         card.addView(scroll, LinearLayout.LayoutParams(-1, -2))
         // 正文过长时限制高度内部滚动；短文本保持自然高度。

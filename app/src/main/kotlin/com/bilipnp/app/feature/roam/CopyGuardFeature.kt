@@ -2,6 +2,7 @@ package com.bilipnp.app.feature.roam
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -18,6 +19,7 @@ import com.bilipnp.app.core.framework.HookRegistry
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.util.dialogThemeOf
 import com.bilipnp.app.core.hook.IHookBridge
+import com.bilipnp.app.ui.nativeui.NoticeDialog
 import java.lang.ref.WeakReference
 
 /**
@@ -161,7 +163,7 @@ internal object CopyGuardFeature {
     private var recentActivity: WeakReference<Activity>? = null
 
     /** 当前自由复制框；用 `isShowing` 判断，避免系统强制 dismiss 后布尔标记卡死。 */
-    @Volatile private var freeCopyDialog: AlertDialog? = null
+    @Volatile private var freeCopyDialog: Dialog? = null
 
     /**
      * 最近一次**长按动作**的时间戳（`SystemClock.elapsedRealtime()`），0 = 本次会话还没有。
@@ -1348,6 +1350,10 @@ internal object CopyGuardFeature {
      * 自由复制框（对齐 `K5.d()`）：标题「自由复制内容」+ 可自由选择的正文 +
      * 「复制全部」（**写剪贴板时 label = [SELF_CLIP_LABEL] → 钩子读 label 直接放行**，
      * 不会自己吞掉自己；F1 修正后自噬信号改为非栈判定）。
+     *
+     * 2026-12-27：改用模块风格弹窗 [NoticeDialog]（跟随模块的界面风格 Material / MIUIX、
+     * 深浅、主题色、字体大小；正文 `selectable=true` 仍可长按自由选择），不再用宿主主题的
+     * AlertDialog。极少数弹不出模块弹窗的情况回退原 AlertDialog，避免长按复制没反应。
      */
     private fun showFreeCopy(host: Context?, text: String) {
         if (text.isEmpty()) return
@@ -1363,24 +1369,43 @@ internal object CopyGuardFeature {
         }
         Handler(Looper.getMainLooper()).post {
             runCatching {
-                // 保留宿主深色对话框样式，使用 dialogThemeOf。
-                val dialog = AlertDialog.Builder(activity, dialogThemeOf(activity))
+                // 模块风格弹窗（Material 描边小按钮 / MIUIX 胶囊主按钮），与模块菜单一致。
+                val dialog = NoticeDialog.show(
+                    activity,
+                    title = CopyGuardPolicy.DIALOG_TITLE,
+                    body = text,
+                    positive = CopyGuardPolicy.BUTTON_COPY_ALL,
+                    onPositive = { writeClipboard(activity, text) },
+                    negative = CopyGuardPolicy.BUTTON_CLOSE,
+                    selectable = true,
+                )
+                if (dialog != null) {
+                    dialog.setOnDismissListener { freeCopyDialog = null }
+                    freeCopyDialog = dialog
+                    Logger.i(
+                        "roam",
+                        "copy_guard dialog shown module showing=${dialog.isShowing} host=${activity.javaClass.name}",
+                    )
+                    return@runCatching
+                }
+                // 兜底：保留原宿主 AlertDialog 样式（dialogThemeOf），行为与旧版一致。
+                val fallback = AlertDialog.Builder(activity, dialogThemeOf(activity))
                     .setTitle(CopyGuardPolicy.DIALOG_TITLE)
                     .setMessage(text)
                     .setPositiveButton(CopyGuardPolicy.BUTTON_COPY_ALL) { _, _ -> writeClipboard(activity, text) }
                     .setNegativeButton(CopyGuardPolicy.BUTTON_CLOSE, null)
                     .setOnDismissListener { freeCopyDialog = null }
                     .create()
-                dialog.setOnShowListener {
+                fallback.setOnShowListener {
                     runCatching {
-                        dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+                        fallback.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
                     }
                 }
-                freeCopyDialog = dialog
-                dialog.show()
+                freeCopyDialog = fallback
+                fallback.show()
                 Logger.i(
                     "roam",
-                    "copy_guard dialog shown showing=${dialog.isShowing} host=${activity.javaClass.name}",
+                    "copy_guard dialog shown fallback showing=${fallback.isShowing} host=${activity.javaClass.name}",
                 )
             }.onFailure {
                 freeCopyDialog = null
