@@ -850,11 +850,118 @@ object AdblockFeature {
             var kArmed = 0
             val kGetProbe = java.util.concurrent.atomic.AtomicInteger(0)
             val kCbProbe = java.util.concurrent.atomic.AtomicInteger(0)
+            val kDiagProbe = java.util.concurrent.atomic.AtomicInteger(0)
             runCatching {
                 fun textOfK(item: Any?): String? = runCatching {
                     val content = item!!.javaClass.getMethod("getContent").invoke(item)
                     content?.javaClass?.getMethod("getMessage")?.invoke(content) as? String
                 }.getOrNull()
+
+                // ---- 2026-12-27：K 模型（9.24+）带货评论判定 ----------------------------
+                // 旧实现这里只做了 onlyAt，注释写「K 模型的带货字段与 proto 不同」—— 实测 9.25
+                // dexdump（classes39.dex）KReplyInfo.getContent() -> KContent：
+                //   - getCardInfo() -> KGoodsCardInfo?（评论挂的商品卡，没挂卡时为 null）
+                //   - getUrls() -> Map<String, KUrl>；KUrl.getAppUrlSchema() 同 proto；
+                //     KUrl.getExtra() -> KUrl$KExtra?（可空），字段 goodsItemId(1) /
+                //     goodsPrefetchedCache(2) / goodsShowType(3) / goodsCmControl(5) 与 proto 同构。
+                // 所以 K 模型可以直接复用 CommentFilter.isGoodsComment，再补上 proto 没有处理的 cardInfo。
+                fun probeOfK(url: Any?): CommentFilter.UrlProbe {
+                    if (url == null) return CommentFilter.UrlProbe(null, false, 0L, 0L, true)
+                    val cls = url.javaClass
+                    val schema = runCatching { cls.getMethod("getAppUrlSchema").invoke(url) as? String }.getOrNull()
+                    val extra = runCatching { cls.getMethod("getExtra").invoke(url) }.getOrNull()
+                    fun longOf(name: String): Long =
+                        if (extra == null) 0L
+                        else runCatching { (extra.javaClass.getMethod(name).invoke(extra) as? Number)?.toLong() }
+                            .getOrNull() ?: 0L
+                    val cacheEmpty = if (extra == null) true else
+                        runCatching { (extra.javaClass.getMethod("getGoodsPrefetchedCache").invoke(extra) as? String)?.isEmpty() }
+                            .getOrNull() ?: true
+                    return CommentFilter.UrlProbe(
+                        appUrlSchema = schema,
+                        hasExtra = extra != null,
+                        goodsCmControl = longOf("getGoodsCmControl"),
+                        goodsItemId = longOf("getGoodsItemId"),
+                        goodsPrefetchedCacheEmpty = cacheEmpty,
+                    )
+                }
+
+                fun goodsK(item: Any?): Boolean {
+                    if (item == null) return false
+                    val content = runCatching {
+                        item.javaClass.getMethod("getContent").invoke(item)
+                    }.getOrNull() ?: return false
+                    val text = runCatching {
+                        content.javaClass.getMethod("getMessage").invoke(content) as? String
+                    }.getOrNull()
+                    // 商品卡：cardInfo 非空且带任一有效字段（name/jumpLink/schemaUrl/cardType）才算，
+                    // 避免把服务端下发的空壳 KGoodsCardInfo() 误判成带货。
+                    val card = runCatching {
+                        content.javaClass.getMethod("getCardInfo").invoke(content)
+                    }.getOrNull()
+                    if (card != null) {
+                        val meaningful = runCatching {
+                            val name = card.javaClass.getMethod("getName").invoke(card) as? String
+                            val jump = card.javaClass.getMethod("getJumpLink").invoke(card) as? String
+                            val schema = card.javaClass.getMethod("getSchemaUrl").invoke(card) as? String
+                            val type = (card.javaClass.getMethod("getCardType").invoke(card) as? Number)?.toInt() ?: 0
+                            !name.isNullOrEmpty() || !jump.isNullOrEmpty() || !schema.isNullOrEmpty() || type != 0
+                        }.getOrDefault(false)
+                        if (meaningful) return true
+                    }
+                    val urls = runCatching {
+                        content.javaClass.getMethod("getUrls").invoke(content) as? Map<*, *>
+                    }.getOrNull()
+                    val probes = urls?.values?.mapNotNull { u -> runCatching { probeOfK(u) }.getOrNull() }
+                        ?: emptyList()
+                    return CommentFilter.isGoodsComment(text, probes)
+                }
+
+                // 诊断：前 24 条打印 K 模型字段摘要（正文长度 / 商品卡 / 链接 / extra），
+                // 只输出长度、布尔与非敏感前缀，避免评论正文与长 id 落明文日志。
+                fun kdiag(item: Any?, where: String) {
+                    if (kDiagProbe.getAndIncrement() >= 24) return
+                    runCatching {
+                        val content = item!!.javaClass.getMethod("getContent").invoke(item) ?: return@runCatching
+                        val text = content.javaClass.getMethod("getMessage").invoke(content) as? String
+                        val card = content.javaClass.getMethod("getCardInfo").invoke(content)
+                        val cardDesc = if (card == null) "none" else {
+                            val name = runCatching { card.javaClass.getMethod("getName").invoke(card) as? String }.getOrNull()
+                            val type = runCatching { (card.javaClass.getMethod("getCardType").invoke(card) as? Number)?.toInt() }.getOrNull()
+                            val jump = runCatching { card.javaClass.getMethod("getJumpLink").invoke(card) as? String }.getOrNull()
+                            "type=" + type + ",nameLen=" + (name?.length ?: -1) + ",jumpLen=" + (jump?.length ?: -1)
+                        }
+                        val urls = runCatching { content.javaClass.getMethod("getUrls").invoke(content) as? Map<*, *> }.getOrNull()
+                        val sb = StringBuilder()
+                        sb.append("Kdiag ").append(where)
+                            .append(" textLen=").append(text?.length ?: -1)
+                            .append(" card=").append(cardDesc)
+                            .append(" links=").append(urls?.size ?: -1)
+                        urls?.values?.forEachIndexed { i, u ->
+                            if (i >= 4) return@forEachIndexed
+                            val schema = runCatching { u?.javaClass?.getMethod("getAppUrlSchema")?.invoke(u) as? String }.getOrNull() ?: ""
+                            val extra = runCatching { u?.javaClass?.getMethod("getExtra")?.invoke(u) }.getOrNull()
+                            sb.append(" L").append(i).append("[schema=").append(schema.substringBefore('?').take(48)).append(" extra=")
+                            if (extra == null) sb.append("none")
+                            else {
+                                val cm = runCatching { (extra.javaClass.getMethod("getGoodsCmControl").invoke(extra) as? Number)?.toLong() }.getOrNull() ?: 0L
+                                val itemId = runCatching { (extra.javaClass.getMethod("getGoodsItemId").invoke(extra) as? Number)?.toLong() }.getOrNull() ?: 0L
+                                val cache = runCatching { extra.javaClass.getMethod("getGoodsPrefetchedCache").invoke(extra) as? String }.getOrNull()
+                                sb.append("cm=").append(cm)
+                                    .append(",itemNz=").append(itemId != 0L)
+                                    .append(",cacheLen=").append(cache?.length ?: -1)
+                            }
+                            sb.append("]")
+                        }
+                        Logger.d("ui", sb.toString())
+                    }
+                }
+
+                fun hitK(item: Any?): Boolean {
+                    val text = textOfK(item)
+                    if (onlyAt && CommentFilter.isOnlyAtMessage(text)) return true
+                    return goods && runCatching { goodsK(item) }.getOrDefault(false)
+                }
 
                 fun filterK(reply: Any?): Int {
                     if (reply == null) return 0
@@ -867,16 +974,16 @@ object AdblockFeature {
                         val before = list.size
                         val it = list.iterator()
                         while (it.hasNext()) {
-                            val text = textOfK(it.next())
-                            // 只做 onlyAt：K 模型的带货字段与 proto 不同，避免误杀。
-                            if (onlyAt && CommentFilter.isOnlyAtMessage(text)) {
+                            val item = it.next()
+                            val hit = (onlyAt && CommentFilter.isOnlyAtMessage(textOfK(item))) ||
+                                (goods && runCatching { goodsK(item) }.getOrDefault(false))
+                            if (hit) {
                                 it.remove()
                                 dropped++
                             }
                         }
                         if (dropped > 0) {
-                            Logger.d("ui", "Kfilter $getter before=$before after=${list.size}",
-                            )
+                            Logger.d("ui", "Kfilter $getter before=$before after=${list.size}",)
                         }
                     }
                     return dropped
@@ -896,15 +1003,19 @@ object AdblockFeature {
                                 .intercept { chain ->
                                     val original = chain.proceed() as? List<*> ?: return@intercept chain.proceed()
                                     if (kGetProbe.getAndIncrement() < 3) {
-                                        Logger.d("ui", "Kgetter call $replyName.$getter size=${original.size} onlyAt=$onlyAt",
+                                        Logger.d("ui", "Kgetter call $replyName.$getter size=${original.size} onlyAt=$onlyAt goods=$goods",
                                         )
                                     }
-                                    if (!onlyAt || original.isEmpty()) return@intercept original
+                                    if (original.isEmpty()) return@intercept original
+                                    // 诊断：前 24 条打印 K 模型字段摘要（不受开关门控，开关关闭时也能看出字段形态）
+                                    original.forEachIndexed { idx, item ->
+                                        runCatching { kdiag(item, "$replyName.$getter#$idx") }
+                                    }
+                                    if (!onlyAt && !goods) return@intercept original
                                     val kept = ArrayList<Any?>(original.size)
                                     var dropped = 0
                                     for (item in original) {
-                                        val text = textOfK(item)
-                                        if (CommentFilter.isOnlyAtMessage(text)) dropped++ else kept.add(item)
+                                        if (hitK(item)) dropped++ else kept.add(item)
                                     }
                                     if (dropped == 0) original else {
                                         Logger.d("ui", "Kgetter $replyName.$getter before=${original.size} after=${kept.size}",
@@ -914,6 +1025,25 @@ object AdblockFeature {
                                 }
                             kArmed++
                         }.onFailure { Logger.d("adblock", "kgetter $replyName.$getter: ${it.javaClass.simpleName}") }
+                    }
+                    // 单条置顶：KMainListReply / KPreviewListReply 的 getUpTop（UP主置顶）/
+                    // getAdminTop（管理员置顶）/ getVoteTop（投票置顶）返回 KReplyInfo?，命中时返回 null。
+                    for (getter in listOf("getUpTop", "getAdminTop", "getVoteTop")) {
+                        val gm = runCatching { rc.getDeclaredMethod(getter) }.getOrNull() ?: continue
+                        runCatching {
+                            gm.isAccessible = true
+                            xp.hook(gm).setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
+                                .setId(HookRegistry.makeId(F, 17, "ktop.$replyName.$getter"))
+                                .intercept { chain ->
+                                    val original = chain.proceed()
+                                    if (original == null) return@intercept null
+                                    runCatching { kdiag(original, "$replyName.$getter") }
+                                    if ((!onlyAt && !goods) || !hitK(original)) return@intercept original
+                                    Logger.d("ui", "Ktop dropped $replyName.$getter",)
+                                    null
+                                }
+                            kArmed++
+                        }.onFailure { Logger.d("adblock", "ktop $replyName.$getter: ${it.javaClass.simpleName}") }
                     }
                 }
 
@@ -952,7 +1082,7 @@ object AdblockFeature {
             if (kArmed > 0) {
                 HookRegistry.register(
                     F, 17, "kReplyMoss-filter", resolved = true, armed = true,
-                    reason = "K-model reply filter on $kArmed entry(s); onlyAt=$onlyAt",
+                    reason = "K-model reply filter on $kArmed entry(s); onlyAt=$onlyAt goods=$goods",
                 )
                 Logger.i("adblock", "kReplyMoss filter armed=$kArmed")
             }
