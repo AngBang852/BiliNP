@@ -333,6 +333,20 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         )
     }
 
+    /**
+     * 绑定日志页的顶栏动作按钮（筛选/更多）与搜索显隐回调。
+     * buildPage(LOG) 新建日志页后、以及滑动提交把 previewLogPage 转正后都要调用——
+     * 否则滑动进入日志页的实例没绑 onSearchVisibilityChanged，点搜索时顶栏按钮不隐藏，
+     * 会与滑入的搜索框重合（2026-12-28 修）。
+     */
+    private fun bindLogPage() {
+        val lp = logPage ?: return
+        filterButton?.let { f -> moreButton?.let { m -> lp.bindTopActions(f, m) } }
+        lp.onSearchVisibilityChanged = { open ->
+            if (tab == Tabs.Tab.LOG) animateLogActions(!open)
+        }
+    }
+
     private fun buildPage(target: Tabs.Tab): View = when (target) {
         Tabs.Tab.HOME -> OverviewScreen.build(ctx, ::pick, statusInset = statusInset, onSupportedVersions = { openSupportedVersions() })
         Tabs.Tab.SETTING -> {
@@ -350,10 +364,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         Tabs.Tab.LOG -> {
             logPage?.close(); logPage = null
             val page = NativeLogPage(ctx, statusInset).also { logPage = it }.build()
-            filterButton?.let { f -> moreButton?.let { m -> logPage?.bindTopActions(f, m) } }
-            logPage?.onSearchVisibilityChanged = { open ->
-                if (tab == Tabs.Tab.LOG) animateLogActions(!open)
-            }
+            bindLogPage()
             page
         }
         Tabs.Tab.FEATURE -> {
@@ -511,6 +522,8 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             view.translationX = 0f; view.alpha = 1f
             previewLogPage?.let { logPage?.close(); logPage = it; previewLogPage = null }
             previewAppearance?.let { appearance?.close(); appearance = it; previewAppearance = null }
+            // 滑动提交转正的日志页要重新绑定顶栏按钮与搜索显隐回调（否则点搜索时顶栏按钮不隐藏，和搜索框重合）。
+            if (tab == Tabs.Tab.LOG) bindLogPage()
             motion.swap(view, NativePageMotion.Kind.NONE, forward = true, enabled = false)
             activePage = view
             swipeSkipMotion = false
