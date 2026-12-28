@@ -113,18 +113,6 @@ powershell -ExecutionPolicy Bypass -File tools\build_zygisk.ps1
 - `BUILD_TIME` 默认取 `SOURCE_DATE_EPOCH` 或当前 Git 提交时间，同提交可复现；发布构建缺少签名配置会直接失败。
 - 仅 debug 构建包含 `com.bilipnp.app.ui.DebugBridgeActivity` / `SelfTestReceiver`，两者由 `android.permission.DUMP` 保护，普通第三方应用不能调用。
 
-## 更新清单签名
-
-`update/update.json` 与 `update/announcement.json` 都必须同时发布同目录的 detached 签名（对应 `.sig`）。客户端固定 P-256 公钥，缺少签名或验签失败会拒绝该更新/公告源。
-
-```powershell
-# 私钥必须保存在仓库之外、仅当前用户可读的目录，禁止提交或打包。
-python tools\sign_update.py sign --key <PRIVATE_KEY.pem> --manifest update\update.json --out update\update.json.sig
-python tools\sign_update.py sign --key <PRIVATE_KEY.pem> --manifest update\announcement.json --out update\announcement.json.sig
-```
-
-三个更新源（GitHub / GitLab / Codeberg）都要同时更新 JSON 与对应 `.sig`。
-
 ## 目录结构
 
 ```
