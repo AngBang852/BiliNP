@@ -117,15 +117,25 @@ internal object NoticeDialog {
                 marginEnd = dp(act, 24)
             },
         )
+        // 2026-12-28：窗口铺满全屏，点卡片以外的遮罩区域也要能关闭弹窗（不再只能点取消按钮）。
+        // 卡片自身消费点击，避免点卡片空白处误触关闭。
+        card.isClickable = true
+        card.setOnClickListener { }
+        root.setOnClickListener { dialog.dismiss() }
         dialog.setContentView(root)
+        dialog.setCanceledOnTouchOutside(true)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setGravity(Gravity.CENTER)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.45f)
         }
         runCatching { dialog.show() }.onFailure { return null }
+        // 部分 ROM 在 show 之前设的 MATCH_PARENT 会被主题的 wrap_content 覆盖，show 后再设一次。
+        runCatching {
+            dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
         return dialog
     }
 

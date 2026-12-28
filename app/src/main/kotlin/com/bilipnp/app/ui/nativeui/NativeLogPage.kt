@@ -62,6 +62,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
     private var task: Future<*>? = null
     @Volatile private var revision = 0
     private var closed = false; private var pending = false; private var syncing = false
+    private var refreshing = false
     private var pendingTabAnim = 0
     private var tabBar: LinearLayout? = null
     private var tabUnderline: View? = null
@@ -243,6 +244,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         val selEnd = if (repaint) query.selectionEnd else 0
         val previousStatus = if (repaint) note.text.toString() else ""
         if (repaint) {
+            finishRefresh()
             position(); dropdown.dismiss(); dialog?.dismiss(); dialog=null
             list.setOnScrollListener(null); root.removeCallbacks(syncGeometry); railUsableHeight=0;railState=-1;loggedReserve=-1
             list.adapter=null // unregister the old observer; do NOT drop adapter.rows / active read
@@ -344,6 +346,12 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         titleBar = FeatureOverview.header(ctx, "日志", "", null, true, topInset = statusInset, frosted = true)
         val sc = LogFadeScaffold(ctx, list, col, titleBar, statusInset)
         scaffold = sc
+        // 下拉刷新（2026-12-28）：顶部越界拖动时图标跟着内容下移并转动，达到阈值松手才重新读日志。
+        (list as? RubberListView)?.let { rl ->
+            rl.onPullChanged = { raw, offset -> scaffold?.onPull(raw, offset) }
+            rl.onPullReleased = { pulled, offset -> if (pulled) startPullRefresh(offset) else scaffold?.cancelPull() }
+            sc.onRefreshEnded = { rl.collapsePull(PullRefresh.COLLAPSE_DURATION_MS) }
+        }
         root.addView(sc, FrameLayout.LayoutParams(-1, -1))
         root.requestFocus()
         list.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> requestJumpGeometry() }
@@ -463,6 +471,7 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
     }
     private fun select(k:Int) {
         if(k==kind)return
+        finishRefresh()
         val direction=if(k>kind)1 else -1
         position(); main.removeCallbacks(searchLater); ++revision; task?.cancel(true); kind=k
         pendingTabAnim=direction
@@ -516,7 +525,37 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         }
     }
     private fun filterChanged() {
+        finishRefresh()
         ++revision; main.removeCallbacks(searchLater); tab.top=0;tab.offset=0;tab.expanded.clear(); markTab(); load()
+    }
+    /**
+     * 带刷新动画的刷新（2026-12-28）：重读当前 tab / 筛选条件下的日志。
+     * @param offsetPx 下拉刷新传松手时的越界位移：列表冻结在松手位置（[offsetPx]），图标留在原地播放加载动画；
+     *   更多菜单的「刷新」传 null：列表用出场动画整体下滑、图标跟着滑出来，然后刷新。
+     * 直到这次读取结束并播完最短动画（[finishRefresh]），之后列表和图标一起回位。
+     */
+    private fun startRefresh(offsetPx: Float?) {
+        if (closed || refreshing) return
+        refreshing = true
+        position()
+        if (offsetPx != null) {
+            (list as? RubberListView)?.setPullFrozen(true)
+            scaffold?.startRefresh(offsetPx)
+        } else {
+            scaffold?.beginMenuRefresh()
+            (list as? RubberListView)?.animateReveal(
+                UiTheme.dp(host, PullRefresh.MENU_REVEAL_DP), PullRefresh.REVEAL_DURATION_MS,
+            )
+        }
+        dates.remove(kind==1)
+        load()
+    }
+    private fun startPullRefresh(offsetPx: Float) = startRefresh(offsetPx)
+    /** 本次读取结束（成功 / 失败 / 被切 tab、筛选、换肤取代 / 页面关闭）：收起下拉刷新图标。 */
+    private fun finishRefresh() {
+        if (!refreshing) return
+        refreshing = false
+        scaffold?.stopRefresh()
     }
     private fun choice() = LogQuery(kind == 1, tab.date, tab.category, tab.level, tab.query.trim(), tab.span)
     private fun load(more: Boolean = false) {
@@ -539,11 +578,13 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
                         slice.copy(rows=tail)
                     } else slice
                     tab.page=result; tab.cacheKey=choice(); publish(result,more)
+                    finishRefresh()
                 } }
             } catch(_:InterruptedIOException) { /* New tab/filter superseded the old request. */ }
             catch(e: Exception) { main.post { if(!closed && revision==ticket) {
                 pending=false; tab.page=null;adapter.rows=emptyList();adapter.notifyDataSetChanged()
                 setNote("读取失败（${e.javaClass.simpleName}）；可从更多菜单刷新。");updateJumpVisibility()
+                finishRefresh()
             } } }
         }
     }
@@ -565,14 +606,14 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         list.post { requestJumpGeometry(); updateJumpVisibility(); scaffold?.sync(false) }
     }
     private fun menu(anchor:View) {
-        fun action(name: String, run: () -> Unit) = AnchoredLogMenu.Item(name) { dropdown.dismiss(); run() }
+        fun action(name: String, run: () -> Unit) = AnchoredLogMenu.Item(name) { run() }
         dropdown.show(anchor, "more", "更多操作", listOf(
-            action("刷新") { position(); dates.remove(kind==1); load() },
+            action("刷新") { startRefresh(null) },
             action("保存当前日志") { val k=if(kind==1) "crash" else "run"; io.execute {
                 val msg=runCatching { actions.saveLog(k) }.getOrDefault("保存失败");main.post{ if(!closed) toast(msg) }
             } },
             action("分享可见记录", ::shareVisible), action("清空当前日志", ::confirmClear)
-        ), toggle=true)
+        ), toggle=true, expandFromAnchor=true)
     }
     private fun shareVisible() {
         if(adapter.rows.isEmpty()) { toast("没有可分享的记录");return }
@@ -606,8 +647,8 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
     private val levels = listOf("" to "全部级别", "EFA" to "错误 / 致命", "W" to "警告", "I" to "信息", "D" to "调试", "V" to "详细", "L" to "旧记录")
     private fun choices(id:String,title:String,options:List<Pair<String,String>>,current:String,apply:(String)->Unit) {
         dropdown.show(filterAnchor(),id,title,options.map{(value,name)->
-            AnchoredLogMenu.Item(name,selected=value==current){ dropdown.dismiss();apply(value);filterChanged() }
-        },back={showFilters()})
+            AnchoredLogMenu.Item(name,selected=value==current){ apply(value);filterChanged() }
+        },back={showFilters()}, expandFromAnchor=true)
     }
     private fun showFilters(toggle:Boolean=false) {
         val category=LogCategory.all.firstOrNull{it.key==tab.category}?.label ?: "全部分类"
@@ -616,44 +657,48 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         dropdown.show(filterAnchor(),"filters","筛选日志",listOf(
             field("日志类型",if(kind==0) "运行日志" else "崩溃日志") {
                 dropdown.show(filterAnchor(),"type","日志类型",listOf("运行日志","崩溃日志").mapIndexed{i,label->
-                    AnchoredLogMenu.Item(label,selected=i==kind){ dropdown.dismiss();select(i) }
-                },back={showFilters()}) },
+                    AnchoredLogMenu.Item(label,selected=i==kind){ select(i) }
+                },back={showFilters()}, expandFromAnchor=true) },
             field("日期",tab.date.ifBlank{"最新一天"},::dateMenu),
             field("同日时段",tab.span.label(),::timeMenu),
             field("日志级别",severity) { choices("level","日志级别",levels,tab.level){tab.level=it} },
             field("功能分类",category) { choices("category","功能分类",listOf("" to "全部分类")+LogCategory.all.map{it.key to it.label},tab.category){tab.category=it} },
-            AnchoredLogMenu.Item("重置筛选") { dropdown.dismiss();tab.date="";tab.category="";tab.level="";tab.span=LogSpan.ALL
+            AnchoredLogMenu.Item("重置筛选") { tab.date="";tab.category="";tab.level="";tab.span=LogSpan.ALL
                 syncing=true;query.setText("");syncing=false;tab.query="";filterChanged() }
-        ),toggle=toggle)
+        ),toggle=toggle, expandFromAnchor=true)
     }
     private fun dateMenu() {
         val owner=tab;val c=kind==1
         fun showDates(ds:List<String>){ choices("date","日期",listOf("" to "最新一天")+ds.map{it to it},owner.date){ owner.date=it } }
         dates[c]?.let{showDates(it);return}
-        val token=dropdown.show(filterAnchor(),"date-loading","日期",listOf(AnchoredLogMenu.Item("正在读取日期…",enabled=false){}),back={showFilters()})
+        val token=dropdown.show(filterAnchor(),"date-loading","日期",listOf(AnchoredLogMenu.Item("正在读取日期…",enabled=false){}),back={showFilters()}, expandFromAnchor=true)
         datesTask?.cancel(true)
         datesTask=io.submit { val ds=runCatching{LogWindow.dates(c){Thread.currentThread().isInterrupted}}.getOrNull()
             main.post { if(!closed && tab===owner && dropdown.isCurrent(token)) {
-                if(ds==null){dropdown.show(filterAnchor(),"date-error","日期",listOf(AnchoredLogMenu.Item("读取失败，点此重试",click=::dateMenu)),back={showFilters()})}
+                if(ds==null){dropdown.show(filterAnchor(),"date-error","日期",listOf(AnchoredLogMenu.Item("读取失败，点此重试",submenu=true,click=::dateMenu)),back={showFilters()}, expandFromAnchor=true)}
                 else {dates[c]=ds;showDates(ds)}
             } }
         }
     }
     private fun timeMenu() {
         val owner=tab
-        fun set(t:LogSpan){dropdown.dismiss();owner.span=t;filterChanged()}
+        fun set(t:LogSpan){owner.span=t;filterChanged()}
         fun slot(label:String,start:Int,end:Int)=AnchoredLogMenu.Item(label,selected=owner.span.start==start&&owner.span.end==end&&owner.span!=LogSpan.ALL){set(LogSpan(start,end))}
         val options=listOf(
             AnchoredLogMenu.Item("全部时间",selected=owner.span==LogSpan.ALL){set(LogSpan.ALL)},
             slot("凌晨　00:00–05:59",0,359),slot("上午　06:00–11:59",360,719),
             slot("下午　12:00–17:59",720,1079),slot("晚上　18:00–23:59",1080,1439),
             AnchoredLogMenu.Item("自定义时段","输入开始和结束时间（HH:mm）",submenu=true) {
-                dropdown.customTime(filterAnchor(),AnchoredLogMenu.clock(owner.span.start),AnchoredLogMenu.clock(owner.span.end),::timeMenu){a,b->
-                    owner.span=if(a==0&&b==1439)LogSpan.ALL else LogSpan(a,b);filterChanged()
-                }
+                dropdown.customTime(
+                    filterAnchor(), AnchoredLogMenu.clock(owner.span.start), AnchoredLogMenu.clock(owner.span.end), ::timeMenu,
+                    apply = { a, b ->
+                        owner.span = if (a == 0 && b == 1439) LogSpan.ALL else LogSpan(a, b); filterChanged()
+                    },
+                    expandFromAnchor = true,
+                )
             }
         )
-        dropdown.show(filterAnchor(),"time","同日时段",options,back={showFilters()})
+        dropdown.show(filterAnchor(),"time","同日时段",options,back={showFilters()}, expandFromAnchor=true)
     }
 
     private inner class Holder {
@@ -717,7 +762,9 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
             val holder=(recycled?.tag as? Holder) ?: Holder();holder.shape(i==0,i==rows.lastIndex);holder.bind(item);return holder.box
         }
     }
-    fun close(){if(closed)return;closed=true;++revision; dropdown.dismiss(); datesTask?.cancel(true); main.removeCallbacksAndMessages(null);task?.cancel(true);io.shutdownNow()
+    fun close(){if(closed)return;closed=true;++revision; finishRefresh()
+        if(::list.isInitialized)(list as? RubberListView)?.let{it.setPullFrozen(false);it.releasePull()}
+        dropdown.dismiss(); datesTask?.cancel(true); main.removeCallbacksAndMessages(null);task?.cancel(true);io.shutdownNow()
         // ★ 2026-12-04：tab 切换动画也要取消（见 animateListFromTab 的字段注释）
         tabAnimator?.cancel(); tabAnimator = null
         if(::root.isInitialized){root.removeCallbacks(syncGeometry);root.setOnApplyWindowInsetsListener(null);if(root.viewTreeObserver.isAlive)root.viewTreeObserver.removeOnGlobalLayoutListener(windowLayout)}

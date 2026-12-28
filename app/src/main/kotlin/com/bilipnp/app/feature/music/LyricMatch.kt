@@ -53,7 +53,8 @@ internal object LyricMatch {
 
     /**
      * 打分。
-     * @param qTitle B 站标题；@param qArtist UP 主；@param qDurationMs 视频时长（可 0）
+     * @param qTitle B 站标题（或标题推断出的歌名）；@param qArtist 标题推断的歌手，推断不出时是 UP 主；
+     * @param qDurationMs 视频时长（可 0）
      */
     fun score(
         qTitle: String,

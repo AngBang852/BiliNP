@@ -59,7 +59,11 @@ internal object LyricRepo {
 
         // 上次选中的歌词文件（强制重取 / 缓存失效时）
         if (selectedKey.isNotBlank()) {
-            val c = candidates(app, track).firstOrNull { it.key == selectedKey }
+            val cands0 = candidates(app, track)
+            val exact = cands0.firstOrNull { it.key == selectedKey }
+            // 2026-12-28：B 站字幕候选的 key 带字幕 URL（签名会过期）——退出再进后 URL 变了 key 就对不上；
+            // 这时按「同类型字幕」取第一个字幕候选兜底，避免「选过的字幕退出再进就没了」。
+            val c = exact ?: if (selectedKey.startsWith("B站字幕")) cands0.firstOrNull { it.isSubtitle } else null
             if (c != null) {
                 val doc = fetchCandidate(app, track, c)
                 if (doc != null) {
@@ -69,26 +73,30 @@ internal object LyricRepo {
             }
         }
 
-        // 自动匹配：AMLL 优先，失败按平台最高分回退；两个都失败才用 B 站字幕
+        // 2026-12-28 改回「平台歌词优先」：① 歌名/歌手推断修好后，平台搜索用的是正确曲名+歌手；
+        // ② B 站 AI 字幕是整条视频的语音识别（试听视频里的闲聊也会被转写、歌词还常听错字，
+        //    如《悬溺》字幕只剩 15 行「出张纸折过来就放任」），只适合当兜底，不能压过平台歌词。
+        // 顺序：AMLL（逐字+译文）→ 平台最高分 → B 站字幕（取第一条）。
         val cands = candidates(app, track)
-        for (c in autoLyricOrder(cands)) {
+        for (c in autoPickOrder(cands, track.durationMs)) {
             val doc = fetchCandidate(app, track, c) ?: continue
             MusicStore.saveSelectedLyric(app, track.bvid, "")
             MusicStore.saveLyric(app, track.bvid, doc)
             return doc
         }
-        // 匹配不上就用 B 站字幕
-        val sub = cands.firstOrNull { it.isSubtitle }
-        if (sub != null) {
-            val doc = fetchCandidate(app, track, sub)
-            if (doc != null) {
-                MusicStore.saveSelectedLyric(app, track.bvid, "")
-                MusicStore.saveLyric(app, track.bvid, doc)
-                return doc
-            }
-        }
         Logger.d("music", "lyric none for bvid=${track.bvid} candidates=${cands.size}")
         return null
+    }
+
+    /**
+     * 自动匹配的完整顺序（纯逻辑，单测守护）：AMLL → 平台最高分 → B 站字幕（按分数/时长排）。
+     * 平台候选必须过了 [LyricMatch.THRESHOLD]；B 站字幕兜底不看分数。
+     */
+    internal fun autoPickOrder(cands: List<LyricCandidate>, trackDurationMs: Long): List<LyricCandidate> {
+        val subs = cands.filter { it.isSubtitle }
+            .sortedWith(compareByDescending<LyricCandidate> { it.score }
+                .thenBy { kotlin.math.abs(it.durationMs - trackDurationMs) })
+        return autoLyricOrder(cands) + subs
     }
 
     /**
@@ -123,8 +131,10 @@ internal object LyricRepo {
     fun candidates(ctx: Context, track: MusicTrack): List<LyricCandidate> {
         val out = ArrayList<LyricCandidate>()
         val seen = HashSet<String>()
-        val qTitle = track.shownTitle
-        val qArtist = track.shownArtist
+        // 2026-12-28：查询词用手动值/标题推断（queryTitle/queryArtist），不再用歌词源回填的 shownTitle——
+        // 否则歌词源匹配错一次，后续搜索就拿着错歌名当关键词，越搜越偏。
+        val qTitle = track.queryTitle
+        val qArtist = track.queryArtist
         val dur = track.durationMs
         val queries = LyricMatch.queries(qTitle, qArtist)
         val mode = lyricSourcePref(ctx)
@@ -306,8 +316,14 @@ internal object LyricRepo {
                 val body = BiliMusicApi.subtitleJson(c.id) ?: return null
                 // B 站新版 AI 字幕有 TTML 形态；JSON 解析不出就用 TTML
                 val json = LyricParser.fromSubtitleJson(body)
-                if (json.lines.isNotEmpty()) json
+                val doc = if (json.lines.isNotEmpty()) json
                 else LyricParser.parseAuto(body, "B站字幕").takeIf { it.lines.isNotEmpty() }
+                // 2026-12-28 诊断：记下这次字幕的行数/首句（日志脱敏规则会整条吞掉带 bvid=/cid= 的行，所以不写 KV）
+                Logger.d(
+                    "music",
+                    "subtitle fetched n ${doc?.lines?.size ?: 0} first ${doc?.lines?.firstOrNull()?.text?.take(16).orEmpty()}",
+                )
+                doc
             }
             c.source.contains("AMLL") -> amllLyric(c.id, c.title, c.artist, c.key)
             c.source.contains("网易") -> neteaseLyric(c.id, c.title, c.artist, c.key)

@@ -173,7 +173,9 @@ internal object BiliMusicApi {
     fun subtitleUrls(bvid: String, cid: Long): List<String> {
         val out = LinkedHashSet<String>()
         getText("$API/x/player/v2?bvid=$bvid&cid=$cid")?.let {
-            out.addAll(BiliJson.parseSubtitleUrls(it))
+            val list = BiliJson.parseSubtitleEntries(it)
+            Logger.d("music", "subtitle list v2 count ${list.size} langs ${list.joinToString("/") { p -> p.first }}")
+            out.addAll(list.map { p -> p.second })
         }
         val nav = nav()
         if (nav != null) {
@@ -183,7 +185,9 @@ internal object BiliMusicApi {
             params["cid"] = cid.toString()
             val q = Wbi.sign(params, mixin)
             getText("$API/x/player/wbi/v2?$q")?.let {
-                out.addAll(BiliJson.parseSubtitleUrls(it))
+                val list = BiliJson.parseSubtitleEntries(it)
+                Logger.d("music", "subtitle list wbi count ${list.size} langs ${list.joinToString("/") { p -> p.first }}")
+                out.addAll(list.map { p -> p.second })
             }
         }
         if (out.isEmpty()) Logger.d("music", "subtitle none bvid=$bvid cid=$cid")
@@ -456,19 +460,24 @@ internal object BiliJson {
         PlayUrlResult(streams, dash.optLong("duration", 0L) * 1000L)
     }.getOrNull()
 
-    fun parseSubtitleUrls(json: String): List<String> = runCatching {
+    /** 字幕列表（带语言说明，2026-12-28：诊断「B 站字幕拿错」用）：Pair(lanDoc, url)。 */
+    fun parseSubtitleEntries(json: String): List<Pair<String, String>> = runCatching {
         val root = JSONObject(json)
-        if (root.optInt("code", -1) != 0) return@runCatching emptyList<String>()
+        if (root.optInt("code", -1) != 0) return@runCatching emptyList<Pair<String, String>>()
         val arr = root.optJSONObject("data")?.optJSONObject("subtitle")
-            ?.optJSONArray("subtitles") ?: return@runCatching emptyList<String>()
-        val out = ArrayList<String>()
+            ?.optJSONArray("subtitles") ?: return@runCatching emptyList<Pair<String, String>>()
+        val out = ArrayList<Pair<String, String>>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val u = normalizeUrl(o.optString("subtitle_url"))
-            if (u.isNotBlank()) out.add(u)
+            if (u.isNotBlank()) {
+                out.add((o.optString("lan_doc").ifBlank { o.optString("lan") }) to u)
+            }
         }
         out
     }.getOrDefault(emptyList())
+
+    fun parseSubtitleUrls(json: String): List<String> = parseSubtitleEntries(json).map { it.second }
 
     /** "03:45" / "1:02:03" / "225"（秒）→ 毫秒。 */
     fun parseDuration(raw: String): Long {

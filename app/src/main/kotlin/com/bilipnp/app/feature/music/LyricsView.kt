@@ -79,6 +79,7 @@ internal class LyricsView(ctx: Context) : View(ctx) {
     private var dragOffset = 0f
     private var dragging = false
     private var downY = 0f
+    private var downX = 0f
     private var lastY = 0f
     private var dragStartScroll = 0f
     private var releaseAt = 0L
@@ -205,6 +206,7 @@ internal class LyricsView(ctx: Context) : View(ctx) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downY = event.y
+                downX = event.x
                 lastY = event.y
                 dragStartScroll = scroll
                 dragging = false
@@ -213,9 +215,16 @@ internal class LyricsView(ctx: Context) : View(ctx) {
             }
             MotionEvent.ACTION_MOVE -> {
                 val dy = event.y - lastY
-                if (!dragging && kotlin.math.abs(event.y - downY) > UiTheme.dp(context, 6f)) {
-                    dragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
+                if (!dragging) {
+                    val dyTotal = event.y - downY
+                    val dxTotal = event.x - downX
+                    // 2026-12-28：只有竖向占优才进入竖向拖动并禁掉父容器拦截；横向滑动留给外层
+                    // MusicPager 翻页（原来只看 |dy|>6dp，斜滑会被这里抢走，导致「不好滑动切换」）。
+                    if (kotlin.math.abs(dyTotal) > UiTheme.dp(context, 6f) &&
+                        kotlin.math.abs(dyTotal) > kotlin.math.abs(dxTotal) * 0.8f) {
+                        dragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
                 }
                 if (dragging) {
                     dragOffset -= dy

@@ -33,6 +33,17 @@ class LyricRepoPolicyTest {
     }
 
     @Test
+    fun autoPick_platformBeatsSubtitle_subtitleOnlyAsFallback() {
+        // 2026-12-28：B 站 AI 字幕是整条视频的语音识别（会混进闲聊/听错字），只能兜底
+        val ncm = cand("网易云", 80)
+        val sub = cand("B站字幕", 0, subtitle = true)
+        assertEquals(listOf("网易云", "B站字幕"), LyricRepo.autoPickOrder(listOf(sub, ncm), 200_000L).map { it.source })
+        // 平台候选没过门槛 → 才轮到字幕
+        val low = cand("网易云", 41)
+        assertEquals(listOf("B站字幕"), LyricRepo.autoPickOrder(listOf(low, sub), 200_000L).map { it.source })
+    }
+
+    @Test
     fun sourcePref_filtersMutuallyExclusiveKinds() {
         assertTrue(LyricRepo.allowedBySourcePref("auto", "netease"))
         assertTrue(LyricRepo.allowedBySourcePref("auto", "qq"))

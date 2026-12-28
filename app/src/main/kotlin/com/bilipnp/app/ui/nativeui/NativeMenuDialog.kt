@@ -106,6 +106,7 @@ internal class NativeMenuDialog private constructor(private val activity: Activi
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重新打开") { _, _ -> scheduleRestart() }
                 .show()
+                .apply { setCanceledOnTouchOutside(true) }
         }
     }
 

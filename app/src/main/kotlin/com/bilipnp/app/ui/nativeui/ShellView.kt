@@ -138,7 +138,6 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
                         super.onInitializeAccessibilityNodeInfo(v, i); i.className = "android.widget.Button"
                     }
                 }
-                setOnClickListener { if (!closed) fn() }
             }
             val glyph = object : View(ctx) {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -171,6 +170,14 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
                 }
             }.apply { background = UiTheme.pill(ctx, UiTheme.container(ctx),0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             box.addView(glyph, FrameLayout.LayoutParams(px(36),px(36), Gravity.CENTER_VERTICAL or Gravity.END))
+            // 顶部按钮点击：图标先压扁再回弹（2026-12-28）。筛选/更多接着由 AnchoredLogMenu 接管：
+            // 菜单从按钮处展开时图标被盖住/缩小消失，菜单收回时图标回弹出现。
+            box.setOnClickListener {
+                if (!closed) {
+                    bounceTopAction(glyph)
+                    fn()
+                }
+            }
             actions.addView(box, LinearLayout.LayoutParams(px(48), px(48)))
             return box
         }
@@ -280,6 +287,18 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         }
         onThemeChanged()
     }
+    /** 顶部按钮图标点击弹跳：快速缩到 0.82，再带回弹过冲到 1。 */
+    private fun bounceTopAction(glyph: View) {
+        if (!UiPrefs.motionOn()) return
+        glyph.animate().cancel()
+        glyph.animate().scaleX(0.82f).scaleY(0.82f).setDuration(70L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f))
+            .withEndAction {
+                glyph.animate().scaleX(1f).scaleY(1f).setDuration(280L)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start()
+            }.start()
+    }
+
     private fun afterConfigurationChanged() {
         if (closed) return
         // Re-read the original preference sources only after confirmed import/reset. No host restart.

@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.ListView
 import android.widget.ScrollView
@@ -314,18 +315,130 @@ internal class RubberListView(ctx: Context) : ListView(ctx) {
     private val enabled = UiPrefs.motionOn()
     private val maxPull = UiTheme.dp(ctx, RubberBand.MAX_PULL_DP)
     private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
-    private val rubber = RubberBandController(maxPull) { offset ->
+    private val rubber: RubberBandController = RubberBandController(maxPull) { offset ->
         shiftChildren(offset)
         invalidate()
         onOverscrollChanged?.invoke()
+        // 2026-12-28：只在下拉手势或菜单刷新的下滑出场动画进行中通知刷新图标；
+        // 松手/回位动画期间不再回调，免得刷新很快完成时又被回位动画里的旧位移重新点亮图标。
+        if (dragging || revealAnimator != null) onPullChanged?.invoke(rubber.raw, offset)
     }
 
     /** 越界位移变化时通知表头刷新模糊底图（LogFadeScaffold 注入）。 */
     var onOverscrollChanged: (() -> Unit)? = null
 
+    /**
+     * 顶部下拉刷新（2026-12-28）：下拉手势进行中回调。
+     * @param raw 手指越界原始量（px，正 = 顶部下拉，负 = 底部上拉）
+     * @param offset 阻尼后的视觉位移（px）
+     */
+    var onPullChanged: ((raw: Float, offset: Float) -> Unit)? = null
+
+    /**
+     * 松手：pulled = true 表示「顶部下拉达到刷新阈值后正常抬起」（ACTION_UP 且 raw 达到阈值）；
+     * offset 是松手瞬间的视觉位移（px），刷新动画要停在这个位置（原位），不回弹。
+     * 取消 / 没拉到阈值 / 底部越界为 false。
+     */
+    var onPullReleased: ((pulled: Boolean, offset: Float) -> Unit)? = null
+
     private var downY = 0f
     private var lastY = 0f
     private var dragging = false
+
+    /** 刷新进行中：冻结列表手势，保持松手时的越界位移，直到 [releasePull] 再回弹。 */
+    private var pullFrozen = false
+    private var revealAnimator: ValueAnimator? = null
+    private var collapseAnimator: ValueAnimator? = null
+
+    fun setPullFrozen(frozen: Boolean) {
+        pullFrozen = frozen
+    }
+
+    /**
+     * 菜单「刷新」的出场动画（2026-12-28）：把列表越界位移从当前位置平滑推到 [targetOffsetPx]，
+     * 列表内容整体下滑、刷新图标跟着一起滑出来；结束后冻结在该位置，直到 [collapsePull] 回位。
+     * 期间通过 [onPullChanged] 通知图标更新位置/透明度。
+     */
+    fun animateReveal(targetOffsetPx: Float, durationMs: Long = 240L) {
+        revealAnimator?.cancel()
+        collapseAnimator?.cancel()
+        revealAnimator = null
+        collapseAnimator = null
+        if (!enabled) return
+        pullFrozen = true
+        val startOffset = rubber.offset
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                val want = RubberBand.rawFor(startOffset + (targetOffsetPx - startOffset) * f, maxPull)
+                val delta = want - rubber.raw
+                if (delta != 0f) rubber.pullBy(delta)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (revealAnimator === animation) revealAnimator = null
+                }
+            })
+        }
+        revealAnimator = anim
+        anim.start()
+    }
+
+    /**
+     * 刷新结束回位（2026-12-28）：把越界位移平滑收回到 0，列表内容上滑回到原位。
+     * 与 LogFadeScaffold 里图标的 translationY/alpha 回位动画同 duration、同插值器，保证「图标和日志一起回位」。
+     */
+    fun collapsePull(durationMs: Long = 260L) {
+        revealAnimator?.cancel()
+        revealAnimator = null
+        collapseAnimator?.cancel()
+        collapseAnimator = null
+        if (!enabled) {
+            rubber.cancel()
+            pullFrozen = false
+            return
+        }
+        val startOffset = rubber.offset
+        if (startOffset <= 0f) {
+            rubber.cancel()
+            pullFrozen = false
+            return
+        }
+        pullFrozen = true
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator(1.2f)
+            addUpdateListener { a ->
+                val remain = 1f - (a.animatedValue as Float)
+                val want = RubberBand.rawFor(startOffset * remain, maxPull)
+                val delta = want - rubber.raw
+                if (delta != 0f) rubber.pullBy(delta)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (collapseAnimator === animation) {
+                        collapseAnimator = null
+                        rubber.cancel()
+                        pullFrozen = false
+                    }
+                }
+            })
+        }
+        collapseAnimator = anim
+        anim.start()
+    }
+
+    /** 刷新结束（无动画场景/页面关闭）：解除冻结并让内容从松手时的位置临界阻尼回位。 */
+    fun releasePull() {
+        revealAnimator?.cancel()
+        revealAnimator = null
+        collapseAnimator?.cancel()
+        collapseAnimator = null
+        pullFrozen = false
+        rubber.release()
+    }
 
     init {
         overScrollMode = if (enabled) View.OVER_SCROLL_NEVER else View.OVER_SCROLL_ALWAYS
@@ -351,6 +464,7 @@ internal class RubberListView(ctx: Context) : ListView(ctx) {
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (pullFrozen) return true
         if (!enabled) return super.onTouchEvent(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -362,8 +476,13 @@ internal class RubberListView(ctx: Context) : ListView(ctx) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 dragging = false
+                // 先取松手前的越界量与视觉位移：没到阈值要回弹（release 会清 raw）；到阈值则冻结在原地。
+                val pulled = ev.actionMasked == MotionEvent.ACTION_UP &&
+                    PullRefresh.shouldRefresh(rubber.raw, resources.displayMetrics.density)
+                val offset = rubber.offset
                 val handled = super.onTouchEvent(ev)
-                rubber.release()
+                if (!pulled) rubber.release()
+                onPullReleased?.invoke(pulled, offset)
                 return handled
             }
             MotionEvent.ACTION_MOVE -> {
@@ -389,7 +508,13 @@ internal class RubberListView(ctx: Context) : ListView(ctx) {
         // dy > 0 手指往下（内容往顶部走）：最上面一行不会被回收，拿它当锚点。
         // dy < 0 手指往上（内容往底部走）：最下面一行不会被回收。
         val anchor = if (dy > 0f) getChildAt(0) else getChildAt(childCount - 1)
-        val anchorTop = anchor?.top ?: 0
+        if (anchor == null) {
+            // 空列表没有任何行可作锚点：下拉整段都算越界（否则日志为空时拉不动、没法下拉刷新）。
+            val handled = super.onTouchEvent(ev)
+            if (dy > 0f) rubber.pullBy(dy)
+            return handled
+        }
+        val anchorTop = anchor.top
         val raw = rubber.raw
 
         if (raw > 0f && dy < 0f) {                    // 顶部越界中往回推
@@ -427,8 +552,13 @@ internal class RubberListView(ctx: Context) : ListView(ctx) {
     }
 
     override fun onDetachedFromWindow() {
+        revealAnimator?.cancel()
+        revealAnimator = null
+        collapseAnimator?.cancel()
+        collapseAnimator = null
         rubber.cancel()
         dragging = false
+        pullFrozen = false
         super.onDetachedFromWindow()
     }
 }

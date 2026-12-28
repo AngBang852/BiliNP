@@ -131,7 +131,10 @@ internal object MusicPlayback {
         runCatching {
             val saved = MusicStore.loadQueue(ctx)
             if (saved.isNotEmpty()) {
-                queue.clear(); queue.addAll(saved)
+                // 2026-12-28：清掉旧版本歌词源回填错歌留下的 songTitle/songArtist（如 Susan说→飞机场的10:30）
+                val cleaned = saved.map { it.withStaleLyricMetaCleared() }
+                queue.clear(); queue.addAll(cleaned)
+                if (cleaned != saved) saveQueueAsync()
                 val st = MusicStore.loadState(ctx)
                 index = (st?.index ?: 0).coerceIn(0, saved.size - 1)
                 st?.mode?.let { name -> PlayMode.values().firstOrNull { it.name == name }?.let { mode = it } }
@@ -673,9 +676,10 @@ internal object MusicPlayback {
     private fun updateMetadata() {
         val s = session ?: return
         val t = queue.getOrNull(index) ?: return
+        // 2026-12-28：通知/锁屏与播放页保持一致（歌名/歌手用 shownTitle/shownArtist）
         val b = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, t.displayTitle)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
+            .putString(MediaMetadata.METADATA_KEY_TITLE, t.shownTitle)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, t.shownArtist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, "哔哩NP 音乐播放器")
             .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs())
         cover?.let { b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }

@@ -135,6 +135,12 @@ internal class DockBar(private val ctx: Context, private val tabs: List<Tabs.Tab
             materialMode = mode; indicator.mode(mode)
             sampling?.source(if (mode == StyleOptions.GLASS) pageSource?.get() else null)
             styles()
+            // 2026-12-28：从 Expressive（原生 row 是 GONE）切回液态玻璃时，row 刚恢复 VISIBLE 还没测量，
+            // 直接 position() 会因 box.width<=0 返回，indicator 就停在旧位置（如首页/最左）。等一次布局后再按当前选中项定位。
+            if (mode == StyleOptions.GLASS) {
+                position(false)
+                host.post { if (!closed && StyleOptions.dockMode(ctx) == StyleOptions.GLASS) position(false) }
+            }
         } else if (mode == StyleOptions.GLASS) sampling?.request()
         val key = "${UiTheme.isDark(ctx)}:${UiPrefs.values.fontPercent}:${UiTheme.accent()}"
         if (appearanceKey != key) { appearanceKey = key; styles(); row.requestLayout() }

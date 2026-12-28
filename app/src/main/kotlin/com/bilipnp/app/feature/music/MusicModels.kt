@@ -26,13 +26,59 @@ internal data class MusicTrack(
     /** 搜索/列表用的清洗标题（去掉「官方MV/4K/完整版」等噪声）。 */
     val displayTitle: String get() = TitleClean.clean(title).ifBlank { title }
 
-    /** 播放页展示的歌名：手动/歌词源匹配结果 → 标题+简介推断 → 清洗标题。 */
-    val shownTitle: String
-        get() = songTitle.ifBlank { MetaInfer.infer(title, desc, artist).title }.ifBlank { title }
+    /** 标题 + 简介的推断结果（纯本地计算，不依赖网络）。 */
+    val inferred: MetaInfer.Result get() = MetaInfer.infer(title, desc, artist)
 
-    /** 播放页展示的歌手：手动/歌词源匹配结果 → 标题+简介推断 → UP 主。 */
+    /**
+     * 播放页展示的歌名（2026-12-28 调整优先级）：
+     * 手动 > 标题/简介的**明确**推断 > 歌词源匹配到的曲名 > 推断兜底 > 清洗标题。
+     * 歌词源经常匹配到别的歌（如《Susan说》→《飞机场的10:30》），不能再让它盖过标题本身。
+     */
+    val shownTitle: String
+        get() {
+            if (metaManual && songTitle.isNotBlank()) return songTitle
+            val inf = inferred
+            if (inf.confident && inf.title.isNotBlank()) return inf.title
+            return songTitle.ifBlank { inf.title }.ifBlank { title }
+        }
+
+    /** 播放页展示的歌手：手动 > 明确推断 > 歌词源匹配结果 > 推断兜底 > UP 主。 */
     val shownArtist: String
-        get() = songArtist.ifBlank { MetaInfer.infer(title, desc, artist).artist }.ifBlank { artist }
+        get() {
+            if (metaManual && songArtist.isNotBlank()) return songArtist
+            val inf = inferred
+            if (inf.confident && inf.artist.isNotBlank()) return inf.artist
+            return songArtist.ifBlank { inf.artist }.ifBlank { artist }
+        }
+
+    /**
+     * 搜歌词用的查询歌名/歌手：手动值优先，否则用标题推断，不用歌词源回填的名字
+     * （否则歌词源一旦匹配错，下一次搜索会拿错名字当关键词，越错越远）。
+     */
+    val queryTitle: String
+        get() = if (metaManual && songTitle.isNotBlank()) songTitle
+        else inferred.title.ifBlank { displayTitle }.ifBlank { title }
+
+    val queryArtist: String
+        get() = if (metaManual && songArtist.isNotBlank()) songArtist
+        else inferred.artist.ifBlank { artist }
+}
+
+/**
+ * 清掉「歌词源回填」留下的错歌名/歌手（2026-12-28）。
+ *
+ * 旧版本里歌词源匹配错歌时会把错曲名写进队列（如《Susan说》被回填成《飞机场的10:30》）。
+ * 现在展示已改为「明确推断优先」，但队列里仍存着旧错值——加载队列时顺手清掉：
+ * 仅当没手动改过、标题/简介推断有明确结论、且回填值与推断冲突时才清。
+ */
+internal fun MusicTrack.withStaleLyricMetaCleared(): MusicTrack {
+    if (metaManual) return this
+    val inf = inferred
+    if (!inf.confident) return this
+    val badTitle = songTitle.isNotBlank() && !songTitle.equals(inf.title, ignoreCase = true)
+    val badArtist = songArtist.isNotBlank() && inf.artist.isNotBlank() &&
+        !songArtist.equals(inf.artist, ignoreCase = true)
+    return if (badTitle || badArtist) copy(songTitle = "", songArtist = "") else this
 }
 
 /** 登录信息 + WBI 签名用的两个 key。 */

@@ -491,7 +491,8 @@ internal class MusicOverlay private constructor(
     private fun buildPlayerPage(): View {
         val col = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(2), dp(22), dp(2))
+            // 2026-12-28：顶部留出 dots 的高度（dots 固定覆盖在 pager 顶部）。
+            setPadding(dp(22), dp(18), dp(22), dp(2))
         }
 
         stage = FrameLayout(activity).apply {
@@ -529,8 +530,8 @@ internal class MusicOverlay private constructor(
             layoutParams = FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER)
         }
         square.addView(coverNote)
-        square.isClickable = true
-        square.setOnClickListener { if (!closed) showLyrics(true) }
+        // 2026-12-28：点封面不再跳转歌词页（封面不可点）；封面下面的歌词预览（previewBox）仍点击进歌词页。
+        square.isClickable = false
         coverSlot.addView(square)
         pageCover.addView(coverSlot)
 
@@ -566,7 +567,8 @@ internal class MusicOverlay private constructor(
 
         // 第二页：歌词（换源/偏移/编辑都收进右上角「更多」，见 showMoreMenu）
         val pageLyrics = FrameLayout(activity).apply {
-            setPadding(dp(2), dp(4), dp(2), dp(2))
+            // 2026-12-28：顶部留出 dots 的高度。
+            setPadding(dp(2), dp(18), dp(2), dp(2))
         }
         lyricsView = LyricsView(activity).apply {
             positionProvider = { MusicPlayback.positionMs() }
@@ -576,18 +578,14 @@ internal class MusicOverlay private constructor(
         }
         pageLyrics.addView(lyricsView)
 
-        pager = MusicPager(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setPages(pageCover, pageLyrics)
-            onPageChanged = { i -> showingLyrics = i == 1; updateDots() }
-        }
-        stage.addView(pager)
+        // 2026-12-28：pager 移到整页级别（封面页 = col 整列，歌词页 = 整页 LyricsView），
+        // 滑动时封面与下方控件一体平移；歌词页占满整页。这里 stage 只放封面内容。
+        stage.addView(pageCover, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // 页指示点（封面 / 歌词）
+        // 页指示点（封面 / 歌词）——2026-12-28：从 col 里挪出来，固定在 pager 之上（两页都可见、切换时高亮变化）。
         dots = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12))
         }
         dotViews[0] = View(activity)
         dotViews[1] = View(activity)
@@ -598,7 +596,6 @@ internal class MusicOverlay private constructor(
             })
         }
         col.addView(stage)
-        col.addView(dots)
 
         titleView = tv("还没有播放的歌曲", 19f, true, colorText).apply {
             gravity = Gravity.CENTER
@@ -711,7 +708,17 @@ internal class MusicOverlay private constructor(
             setPadding(0, dp(2), 0, dp(6))
         }
         col.addView(nextView)
-        return col
+        // 2026-12-28：整页级 pager —— pageA = col（封面 + 下方全部控件，一体滑动），pageB = pageLyrics（整页歌词）。
+        pager = MusicPager(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setPages(col, pageLyrics)
+            onPageChanged = { i -> showingLyrics = i == 1; updateDots() }
+        }
+        // 2026-12-28：整页 pager + 固定在顶部居中的切换圆点（两页都显示，滑动过半即换高亮）。
+        val page = FrameLayout(activity)
+        page.addView(pager, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        page.addView(dots, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12), Gravity.TOP))
+        return page
     }
 
     /** 封面 ↔ 歌词（左右滑动；代码里也能直接切）。 */
@@ -1716,8 +1723,9 @@ internal class MusicOverlay private constructor(
                 val cur = MusicPlayback.currentTrack() ?: return@post
                 if (cur.bvid != t.bvid) return@post
                 applyLoadedLyric(doc)
-                // 歌词源给出曲名/歌手时回填队列（手动改过的不会被覆盖）
-                if (doc != null && doc.songTitle.isNotBlank() && !cur.metaManual) {
+                // 歌词源给出曲名/歌手时回填队列（手动改过的、标题推断有明确结论的不会被覆盖——
+                // 2026-12-28：歌词源匹配到别的歌时不能把页面上的歌名/歌手带偏）
+                if (doc != null && docMetaApplies(cur, doc)) {
                     MusicPlayback.updateTrackMeta(cur.bvid, doc.songTitle, doc.songArtist)
                 }
             }
@@ -1855,11 +1863,26 @@ internal class MusicOverlay private constructor(
                 if (cur.bvid != t.bvid) return@post
                 if (doc == null) { toast("这份歌词加载失败"); return@post }
                 applyLoadedLyric(doc)
-                if (doc.songTitle.isNotBlank() && !cur.metaManual) {
+                if (docMetaApplies(cur, doc)) {
                     MusicPlayback.updateTrackMeta(cur.bvid, doc.songTitle, doc.songArtist)
                 }
             }
         }
+    }
+
+    /**
+     * 歌词源带的曲名/歌手要不要回填到队列（2026-12-28）：
+     * 只有曲名非空、用户没手动改过、且标题/简介推断没有明确结论时才回填。
+     * 反例：标题「【4K修复】陶喆《susan说》…」被歌词源匹配成《飞机场的10:30》，回填后页面就一直显示错歌名。
+     */
+    private fun docMetaApplies(t: MusicTrack, doc: LyricDoc): Boolean =
+        doc.songTitle.isNotBlank() && !t.metaManual && !t.inferred.confident
+
+    /** 编辑弹窗里的「自动识别」预览文字。 */
+    private fun inferHint(title: String, desc: String, up: String): String {
+        val r = MetaInfer.infer(title, desc, up)
+        val tail = if (r.artist.isNotBlank()) " / ${r.artist}" else ""
+        return (if (r.confident) "自动识别：" else "识别建议：") + r.title + tail
     }
 
     /**
@@ -1875,6 +1898,7 @@ internal class MusicOverlay private constructor(
         val titleEt = MusicDialog.input(activity, "显示的歌名", t.shownTitle)
         val artistEt = MusicDialog.input(activity, "显示的歌手", t.shownArtist)
         var descView: TextView? = null
+        var hintView: TextView? = null
 
         val dialogView = MusicDialog.show(
             root,
@@ -1901,6 +1925,13 @@ internal class MusicOverlay private constructor(
                 ).apply { setPadding(0, 0, 0, dp(10)) }
                 descView = desc
                 content.addView(desc)
+                // 自动识别预览（2026-12-28）：先让用户看到从标题/简介里识别出了什么
+                val hint = com.bilipnp.app.ui.nativeui.NativeUi.text(
+                    ctx, inferHint(srcTitle, srcDesc, t.artist), 11.5f,
+                    com.bilipnp.app.ui.nativeui.NativeUi.Tone.MUTED,
+                ).apply { setPadding(0, 0, 0, dp(8)) }
+                hintView = hint
+                content.addView(hint)
                 // 快速推断
                 val chips = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1910,11 +1941,13 @@ internal class MusicOverlay private constructor(
                     val r = MetaInfer.infer(srcTitle, "", t.artist)
                     titleEt.setText(r.title)
                     if (r.artist.isNotBlank()) artistEt.setText(r.artist)
+                    toast("已填入：${r.title}" + if (r.artist.isNotBlank()) " / ${r.artist}" else "")
                 }
                 val byDesc = MusicDialog.chip(ctx, "用简介推断") {
                     val r = MetaInfer.infer(srcTitle, srcDesc, t.artist)
                     titleEt.setText(r.title)
                     if (r.artist.isNotBlank()) artistEt.setText(r.artist)
+                    toast("已填入：${r.title}" + if (r.artist.isNotBlank()) " / ${r.artist}" else "")
                 }
                 chips.addView(byTitle, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
                 chips.addView(byDesc, LinearLayout.LayoutParams(-2, -2))
@@ -1953,6 +1986,7 @@ internal class MusicOverlay private constructor(
                         srcDesc = d
                         if (MusicDialog.isCurrent(dialogView)) {
                             descView?.text = d.take(300)
+                            hintView?.text = inferHint(srcTitle, d, t.artist)
                         }
                     }
                 }
