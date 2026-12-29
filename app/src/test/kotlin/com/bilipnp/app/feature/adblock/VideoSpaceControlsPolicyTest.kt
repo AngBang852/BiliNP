@@ -24,6 +24,16 @@ class VideoSpaceControlsPolicyTest {
         assertFalse(VideoSpaceControlsPolicy.isVideoReservation(null, "订阅合集"))
     }
 
+    @Test fun videoReserveFromTheseusDetailIsRecognized() {
+        // 2026-12-29 真机 9.25 详情页实测：theseus.DetailReserveService#c(t590)
+        // t590.b = title「视频预约：2027年1月11日 11:00 …」、t590.c = business「video_reserve」
+        assertTrue(VideoSpaceControlsPolicy.isVideoReservation("video_reserve", "视频预约：2027年1月11日 11:00 更新巴拿…"))
+        // 直播预约仍归「屏蔽直播预约横幅」开关管
+        assertFalse(VideoSpaceControlsPolicy.isVideoReservation("live_reserve", "直播预约：今晚八点"))
+        // 旧代码把 b/c 读反后传进来的是 (title, business)：这个组合不应命中（防止再次读反字段）
+        assertFalse(VideoSpaceControlsPolicy.isVideoReservation("视频预约：2027年1月11日 11:00 更新巴拿…", "video_reserve"))
+    }
+
     @Test fun newSwitchesAreOptIn() {
         for (key in listOf(Prefs.K_ROAM_SPACE_HIDE_RESERVATION, Prefs.K_ADBLOCK_VIDEO_RELATE_CLEAN, Prefs.K_ADBLOCK_VIDEO_RESERVATION)) {
             assertTrue(Prefs.isAllowedKey(key))
