@@ -43,24 +43,35 @@ internal object SponsorServer {
     const val OFFICIAL_MAIN = "https://bsb.prts.cc"
 
     /**
-     * 备用节点（顺序即优先级）。
+     * 官方节点清单里除主站以外的节点（顺序即优先级）。
      *
-     * **清空**。
+     * ★★ 2026-12-29 实测（服务端 v2.2.1）：
+     * - `bsb.prts.cc` 仍是主站，但 `/api/skipSegments/<hash4>` **不再稳定返回 200**：
+     *   约 4 成请求会回 `302 Moved Temporarily`，`Location` 指向官方镜像之一
+     *   （实测 `bsb.liangyixiao.top` / `bsb.wufeng.site` / `mirror.yqu.moe`）。
+     *   模块此前禁止跟随重定向且备用清单为空 → 这些请求直接变成「0 条片段」。
+     * - 服务端新增了官方节点清单接口：`GET /api/mirror/nodes`（插件用）与
+     *   `GET /api/mirror/list`（官网镜像页用），返回 `type=primary|mirror` 的 `url`。
+     *   下面这份就是 2026-12-29 从 `/api/mirror/nodes` 取到的 `online=true & ready=true` 节点
+     *   （`bsb.prts.cc` 已作为主站单列，`rebsb-compatible.192325.xyz` 当时 offline 未收录）。
+     * - 顺序按真机（SM-S9180，同一 Wi-Fi）实测延迟从低到高：
+     *   liangyixiao 0.29s → yqu.moe 0.44s → wufeng 2.5s → mugendaimewtype 3.3s；
+     *   `bsb.tongle.dev` / `120-25-171-215.sslip.io` 当时 TLS 握手被重置（000），
+     *   仍按官方清单收在最后（节点恢复后可用；探活/降级会自动跳过死节点）。
+     * - `bsb.mugendaimewtype.com` 在官方清单里也是 `type=primary`（第二个主站），
+     *   对本模块而言与备用等价：同样是候选 + 允许重定向落点。
      *
-     * 两个原官方节点都已实测不可用（详见 [OFFICIAL_MAIN] 的 KDoc）：
-     * - `bsbsb.top` 服务端彻底停止（404）；
-     * - `bsbsb.cc` SSL 握手失败。
-     *
-     * 留着它们只会让「主站失败 → 逐个试备用」白白多花 10 秒以上（cc 是 SSL 超时），
-     * 而且试完依然是失败 —— 不如直接暴露「当前只有主站」这个事实。
-     *
-     * 将来若有新的可用节点：加到本列表即可（`candidates()` / `allowedHosts()` 都会自动带上）。
-     *
-     * ★ 2026-12-04 安全批1：原来的 `http://103.236.70.57:9876`（明文 http 的官方别名）
-     *   **已移除** —— `vote` / `setUsername` / `userInfo` 会把私有 ID 拼在 URL 里发出去，
-     *   落到明文节点就是凭据明文出站。`SponsorClient.post` 另有一道「只放行 https」的闸。
+     * 注意：**全部是 https**。`vote` / `setUsername` / `userInfo` 会把私有 ID 拼在 URL 上，
+     * 不允许再出现明文 http 的官方节点（安全批1）。
      */
-    val OFFICIAL_BACKUPS: List<String> = emptyList()
+    val OFFICIAL_BACKUPS: List<String> = listOf(
+        "https://bsb.liangyixiao.top",
+        "https://mirror.yqu.moe",
+        "https://bsb.wufeng.site",
+        "https://bsb.mugendaimewtype.com",
+        "https://bsb.tongle.dev",
+        "https://120-25-171-215.sslip.io",
+    )
 
     // ---- 纯函数（JVM 可测）------------------------------------------------------
 
@@ -241,17 +252,20 @@ internal object SponsorServer {
     }
 
     /**
-     * 一个节点失败后，返回**下一个**候选；没有下一个返回 `null`。
+     * 一个节点失败后，返回**下一个**候选（按清单顺序循环）；只剩自己一个候选时返回 `null`。
      *
-     * 只按「清单顺序里 current 之后的那一个」取，不做循环 —— 一轮都失败了
-     * 就该让调用方放弃本次请求（而不是绕回来继续打同一个死节点）。
+     * ★ 2026-12-29：备用清单重新有了 6 个官方镜像，且 `active` 可能是其中任意一个
+     *   （上次成功/探活选中的）。旧实现「不循环、到表尾就 null」会让排在表尾的节点
+     *   一旦失败就再也试不到主站。现在绕回表头继续（调用方按 MAX_FAILOVER 限制总次数）。
      */
     fun nextAfter(base: String): String? {
         val list = candidates(disabled(), custom())
+        if (list.isEmpty()) return null
         val n = normalize(base)
         val i = list.indexOfFirst { it.equals(n, true) }
         if (i < 0) return list.firstOrNull()
-        return list.getOrNull(i + 1)
+        if (list.size == 1) return null
+        return list[(i + 1) % list.size]
     }
 
     /** 这个 base 是否允许请求（在候选清单里）。 */

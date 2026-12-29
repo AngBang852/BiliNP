@@ -63,9 +63,10 @@ class SponsorServerTest {
     fun `order is main then backups then custom`() {
         val list = SponsorServer.candidates(emptySet(), "https://mine.example")
         assertEquals("https://bsb.prts.cc", list[0])
-        assertEquals("https://mine.example", list[1])
-        assertEquals(2, list.size)
-        assertEquals(2, list.size)
+        // 2026-12-29：官方镜像重新进入备用清单，主站之后紧跟第一个备用，自定义永远排最后。
+        assertEquals(SponsorServer.OFFICIAL_BACKUPS.first(), list[1])
+        assertEquals("https://mine.example", list.last())
+        assertEquals(SponsorServer.OFFICIAL_BACKUPS.size + 2, list.size)
     }
 
     @Test
@@ -92,20 +93,21 @@ class SponsorServerTest {
     @Test
     fun `empty custom adds nothing`() {
         val list = SponsorServer.candidates(emptySet(), "")
-        // 2026-12-13：主站换成 bsb.prts.cc，备用保留 bsbsb.cc + bsbsb.top（后两者实测不可用，仅作恢复预留）
-        assertEquals(1, list.size)
+        // 2026-12-29：主站 + 6 个官方镜像（/api/mirror/nodes 的 online/ready 节点）。
+        assertEquals(1 + SponsorServer.OFFICIAL_BACKUPS.size, list.size)
     }
 
     // ---- nextAfter（降级顺序）------------------------------------------------
 
     @Test
     fun `next after main is first backup`() {
-        assertNull(SponsorServer.nextAfter("https://bsb.prts.cc"))
+        assertEquals(SponsorServer.OFFICIAL_BACKUPS.first(), SponsorServer.nextAfter("https://bsb.prts.cc"))
     }
 
     @Test
-    fun `next after last candidate is null when no custom`() {
-        assertEquals("https://bsb.prts.cc", SponsorServer.nextAfter("https://bsbsb.cc"))
+    fun `next after last candidate wraps to main when no custom`() {
+        // 2026-12-29：候选多于一个时改为循环，表尾节点的下一个是主站。
+        assertEquals("https://bsb.prts.cc", SponsorServer.nextAfter(SponsorServer.OFFICIAL_BACKUPS.last()))
     }
 
     @Test
@@ -118,6 +120,7 @@ class SponsorServerTest {
     @Test
     fun `official detection`() {
         assertTrue(SponsorServer.isOfficial("https://bsb.prts.cc"))
+        assertTrue(SponsorServer.isOfficial(SponsorServer.OFFICIAL_BACKUPS.first()))
         assertFalse(SponsorServer.isOfficial("bsbsb.cc"))
         assertFalse(SponsorServer.isOfficial("https://mine.example"))
         assertFalse(SponsorServer.isOfficial(null))
@@ -126,7 +129,8 @@ class SponsorServerTest {
     @Test
     fun `labels`() {
         assertEquals("主站", SponsorServer.labelOf("https://bsb.prts.cc"))
-        // 2026-12-13：官方备用已清空，bsbsb.cc 不再是官方节点 → 只能显示为「自定义」
+        assertEquals("备用 1", SponsorServer.labelOf(SponsorServer.OFFICIAL_BACKUPS.first()))
+        // 2026-12-13：bsbsb.cc 已不在官方清单 → 只能显示为「自定义」
         assertEquals("自定义", SponsorServer.labelOf("https://bsbsb.cc"))
         // 2026-12-04：原「备用 2（官方别名）」= 明文 http 节点，已从清单移除。
         // 它现在既不是候选也不是官方节点，因此只能显示为「自定义」。
@@ -144,7 +148,20 @@ class SponsorServerTest {
     @Test
     fun `all list includes disabled nodes`() {
         val all = SponsorServer.all(null)
-        assertEquals(1, all.size)
+        assertEquals(1 + SponsorServer.OFFICIAL_BACKUPS.size, all.size)
         assertEquals("https://bsb.prts.cc", all[0])
+    }
+
+    @Test
+    fun `official backups are https unique and well formed`() {
+        val all = listOf(SponsorServer.OFFICIAL_MAIN) + SponsorServer.OFFICIAL_BACKUPS
+        assertTrue(all.all { it.startsWith("https://") })
+        assertEquals(all.size, all.toSet().size)
+        // 全部能被 normalize 原样接受（不带尾部斜杠 / 路径 / 查询串）
+        assertTrue(all.all { SponsorServer.normalize(it) == it })
+        // 重定向落点必须能通过 allowedHosts 校验：host 不能为空、不能重复
+        val hosts = all.map { SponsorServer.hostOf(it) }
+        assertTrue(hosts.all { it.isNotEmpty() })
+        assertEquals(hosts.size, hosts.toSet().size)
     }
 }

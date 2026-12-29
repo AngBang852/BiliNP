@@ -1,6 +1,7 @@
 package com.bilipnp.app.feature.sponsor
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,5 +51,83 @@ class SponsorClientTest {
         val p = SponsorClient.hashPrefix(bvid, 32)
         assertTrue(!p.contains(bvid, ignoreCase = true))
         assertTrue(!p.contains("BV", ignoreCase = true))
+    }
+
+    // ---- 重定向解析（2026-12-29：主站 302 → 官方镜像）--------------------------------
+
+    private val allowedHosts = setOf("bsb.prts.cc", "bsb.liangyixiao.top", "mirror.yqu.moe")
+    private val allow: (java.net.URL) -> Boolean = { it.host in allowedHosts }
+
+    @Test
+    fun `absolute https redirect to an allowlisted mirror is followed`() {
+        val target = SponsorClient.resolveRedirectUrl(
+            "https://bsb.prts.cc/api/skipSegments/3b78",
+            "https://bsb.liangyixiao.top/api/skipSegments/3b78",
+            allow,
+        )
+        assertEquals("https://bsb.liangyixiao.top/api/skipSegments/3b78", target)
+    }
+
+    @Test
+    fun `relative and protocol relative locations are resolved`() {
+        assertEquals(
+            "https://bsb.prts.cc/api/skipSegments/3dfb",
+            SponsorClient.resolveRedirectUrl("https://bsb.prts.cc/api/skipSegments/3b78", "/api/skipSegments/3dfb", allow),
+        )
+        assertEquals(
+            "https://mirror.yqu.moe/api/skipSegments/3b78",
+            SponsorClient.resolveRedirectUrl(
+                "https://bsb.prts.cc/api/skipSegments/3b78",
+                "//mirror.yqu.moe/api/skipSegments/3b78",
+                allow,
+            ),
+        )
+    }
+
+    @Test
+    fun `redirect to a host outside the candidate list is refused`() {
+        assertNull(
+            SponsorClient.resolveRedirectUrl(
+                "https://bsb.prts.cc/api/skipSegments/3b78",
+                "https://evil.example/api/skipSegments/3b78",
+                allow,
+            ),
+        )
+        // 形似官方但不是：后缀相同也不行
+        assertNull(
+            SponsorClient.resolveRedirectUrl(
+                "https://bsb.prts.cc/api/skipSegments/3b78",
+                "https://bsb.liangyixiao.top.evil.example/api/skipSegments/3b78",
+                allow,
+            ),
+        )
+    }
+
+    @Test
+    fun `https is never downgraded to cleartext http`() {
+        // http 目标即便 host 在清单里也拒绝（查询串里可能带私有 ID）
+        assertNull(
+            SponsorClient.resolveRedirectUrl(
+                "https://bsb.prts.cc/api/skipSegments/3b78",
+                "http://bsb.liangyixiao.top/api/skipSegments/3b78",
+                allow,
+            ),
+        )
+        // 本机回环的 http 例外（自建中转调试）
+        assertEquals(
+            "http://127.0.0.1:8080/api/skipSegments/3b78",
+            SponsorClient.resolveRedirectUrl(
+                "https://bsb.prts.cc/api/skipSegments/3b78",
+                "http://127.0.0.1:8080/api/skipSegments/3b78",
+            ) { true },
+        )
+    }
+
+    @Test
+    fun `missing or malformed location is refused`() {
+        assertNull(SponsorClient.resolveRedirectUrl("https://bsb.prts.cc/api/skipSegments/3b78", null, allow))
+        assertNull(SponsorClient.resolveRedirectUrl("https://bsb.prts.cc/api/skipSegments/3b78", "   ", allow))
+        assertNull(SponsorClient.resolveRedirectUrl("https://bsb.prts.cc/api/skipSegments/3b78", "http://[bad", allow))
+        assertNull(SponsorClient.resolveRedirectUrl("https://bsb.prts.cc/api/skipSegments/3b78", "file:///etc/passwd", allow))
     }
 }

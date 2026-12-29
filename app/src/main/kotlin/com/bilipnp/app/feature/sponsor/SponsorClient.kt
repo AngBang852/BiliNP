@@ -97,7 +97,9 @@ object SponsorClient {
 
         val body = get(url) ?: return emptyList()
         val list = SegmentParser.parse(body, bvid, cid, durationMs)
-        Logger.d("sponsor", "fetch ok bvid=$bvid cid=$cid -> ${list.size} seg")
+        // ★ 2026-12-29：原来写 `bvid=… cid=…`，被 Logger.ID_FIELD 整条脱敏成 <redacted>，
+        //   真机上根本看不出请求成功没有。这里只记条数（无标识），日志页/ logcat 可直接验收。
+        Logger.d("sponsor", "fetch ok n=${list.size} seg")
         return list
     }
 
@@ -129,34 +131,94 @@ object SponsorClient {
         return u.host.lowercase() in setOf("127.0.0.1", "localhost", "::1")
     }
 
-    /** 当前 base 里请求失败时，按清单换下一个节点（返回 null = 没有下一个）。 */
-    private fun failover(fromBase: String): String? = SponsorServer.nextAfter(fromBase)
+    /** 单次 GET 的结果（值语义，避免多线程共用可变字段互相串扰）。 */
+    private sealed class Attempt {
+        /** 2xx 且是 JSON（或空体）。 */
+        class Ok(val body: String) : Attempt()
+
+        /** 正常无数据（404/429）或不该再重试的失败（4xx / 非白名单 URL）。 */
+        object NoData : Attempt()
+
+        /** 值得换节点重试的失败（5xx / 网络异常 / 非 JSON 响应 / 非法重定向）。 */
+        object Retryable : Attempt()
+
+        /** 白名单内的重定向目标（已解析为绝对 URL 并通过 https + 候选 host 校验）。 */
+        class Redirect(val url: String) : Attempt()
+    }
+
+    /** 最多跟随几次重定向（主站 302 → 官方镜像；同时防重定向环）。 */
+    private const val MAX_REDIRECTS = 3
 
     /**
-     * 带**自动降级**的 GET：主站失败就换清单里的下一个节点，最多换 [MAX_FAILOVER] 次。
+     * 解析并校验重定向目标。
      *
-     * 为什么不再直接把 url 传进来：url 里已经烧死了某个 base，降级时必须换 base。
-     * 这里保留原签名（调用方只拼一次），内部按「把 base 前缀替换成候选节点」重试。
+     * ★ 2026-12-29：主站 `bsb.prts.cc` 的 `/api/skipSegments/<hash4>` 现在约 4 成请求回 302，
+     *   `Location` 指向官方镜像（`bsb.liangyixiao.top` / `bsb.wufeng.site` / `mirror.yqu.moe` …）。
+     *   原来 `instanceFollowRedirects=false` 且 3xx 直接当失败 → 这些请求全部变成 0 条片段。
+     *   这里**不放开自动跟随**（自动跟随会把请求带去任意主机），而是手动解析 `Location`：
+     *   只接受 **https（或本机回环 http）** 且 host 在 [SponsorServer.allowedHosts] 候选清单里的目标；
+     *   其它一律拒绝并当失败处理（换节点或放弃）。
+     *
+     * @return 绝对 URL；location 为空 / 非法 / 目标不在白名单时返回 null
+     */
+    internal fun resolveRedirectUrl(fromUrl: String, location: String?, allowed: (URL) -> Boolean): String? {
+        val raw = location?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return try {
+            val target = URL(URL(fromUrl), raw)
+            if (!secureForCredentials(target)) return null
+            if (!allowed(target)) return null
+            target.toString()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * 带**自动重定向 + 自动降级**的 GET。
+     *
+     * - 重定向：`getOnce` 返回 [Attempt.Redirect] 时，在同一节点上跟随到白名单内的目标，最多 [MAX_REDIRECTS] 跳；
+     *   跟随成功仍把**起始候选节点**记为可用（不把随机镜像钉成 active，保留服务端自己的负载均衡）。
+     * - 降级：节点不可用（5xx / 网络异常 / 非 JSON / 非法重定向 / 重定向过多）时按 [SponsorServer.nextAfter]
+     *   换下一个候选，最多换 [MAX_FAILOVER] 次。
      */
     private fun get(url: String): String? {
         val startBase = SponsorServer.active()
         var base = startBase
-        var attemptUrl = url
         var hops = 0
         while (true) {
-            val r = getOnce(attemptUrl)
-            if (r != null) {
-                SponsorServer.markOk(base)
-                return r
+            var attemptUrl = rebase(url, base)
+            var redirects = 0
+            var retryable = false
+            while (true) {
+                when (val r = getOnce(attemptUrl)) {
+                    is Attempt.Ok -> {
+                        SponsorServer.markOk(base)
+                        return r.body
+                    }
+                    is Attempt.NoData -> return null
+                    is Attempt.Redirect -> {
+                        if (redirects >= MAX_REDIRECTS) {
+                            Logger.w("sponsor", "too many redirects, give up")
+                            noteFailure("redirect loop")
+                            retryable = true
+                        } else {
+                            redirects++
+                            Logger.i("sponsor", "redirect $redirects -> ${SponsorServer.hostOf(r.url)}")
+                            attemptUrl = r.url
+                        }
+                    }
+                    Attempt.Retryable -> retryable = true
+                }
+                if (!retryable) continue else break
             }
-            // 没结果：区分「正常无数据」与「节点不可用」
-            if (!lastFailoverWorthy) return null
+            if (!retryable) return null
+            // 没结果：区分「正常无数据」与「节点不可用」—— 能走到这里都是后者
             val next = SponsorServer.nextAfter(base) ?: return null
             if (hops >= MAX_FAILOVER) return null
             hops++
             Logger.i("sponsor", "server failover ${SponsorServer.hostOf(base)} -> ${SponsorServer.hostOf(next)}")
             base = next
-            attemptUrl = rebase(url, base)
         }
     }
 
@@ -170,16 +232,11 @@ object SponsorClient {
         return base + rest.substring(slash)
     }
 
-    /** 最多换几个节点（避免一串坏节点把一次请求拖成十几秒）。 */
-    private const val MAX_FAILOVER = 2
+    /** 最多换几个节点（备用清单现有 6 个，3 次降级 + 起始节点 = 一次请求最多试 4 个）。 */
+    private const val MAX_FAILOVER = 3
 
-    /** 上一次失败是否值得换节点（404/429 = 正常语义，不换）。 */
-    @Volatile
-    private var lastFailoverWorthy = false
-
-    /** 单次 GET（不降级）。返回响应体；失败返回 null（是否需要换节点见 [lastFailoverWorthy]）。 */
-    private fun getOnce(url: String): String? {
-        lastFailoverWorthy = false
+    /** 单次 GET（不降级、不跟随重定向）。 */
+    private fun getOnce(url: String): Attempt {
         // 限流：同一进程内串行化，避免短时间内反复触发 429。
         // ★ 2026-12-14 性能修复：原来 `Thread.sleep(wait)` 在 `synchronized(this)` **里面**，
         //   dvm_lock_sample 实测 bilipnp-video-labels 线程在这个锁上互等 100ms~4s，
@@ -198,14 +255,15 @@ object SponsorClient {
             // 运行期双重校验：scheme + host 必须在**当前候选清单**里
             if (!allowedUrl(u)) {
                 Logger.e("sponsor", "refuse non-whitelisted url scheme=${u.protocol} host=${u.host}")
-                return null
+                return Attempt.NoData
             }
 
             conn = (u.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
-                // 禁止自动跟随重定向：跟随会把请求（含查询串）带到任意主机
+                // 禁止**自动**跟随重定向：跟随会把请求（含查询串）带到任意主机。
+                // 白名单内的重定向由 get() 手动解析 Location 后跟随（见 resolveRedirectUrl）。
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("origin", HEADER_ORIGIN)
@@ -220,46 +278,53 @@ object SponsorClient {
                     //   原来直接交给 parser → 解析成空列表、且不换节点，表现就是
                     //   「片段永远是 0 条、标记/按钮都没有」。这里识别为非 JSON 即换节点。
                     val head = body?.trimStart()?.firstOrNull()
-                    if (body != null && head != '[' && head != '{') {
+                    if (body == null) {
+                        noteFailure(null)
+                        Attempt.NoData
+                    } else if (head != '[' && head != '{') {
                         Logger.w("sponsor", "node returned non-json payload, failover")
                         noteFailure("non-json body")
-                        lastFailoverWorthy = true
-                        null
+                        Attempt.Retryable
                     } else {
                         noteFailure(null)
-                        body
+                        Attempt.Ok(body)
                     }
                 }
                 // 404 = 该视频没有标注；429 = 请求过快。两者都是正常语义，不是故障。
                 code == HttpURLConnection.HTTP_NOT_FOUND -> {
                     Logger.d("sponsor", "no data (404)")
                     noteFailure(null)
-                    null
+                    Attempt.NoData
                 }
                 code == 429 -> {
                     Logger.d("sponsor", "rate limited (429)")
                     noteFailure(null)
-                    null
+                    Attempt.NoData
                 }
                 code in 300..399 -> {
-                    Logger.w("sponsor", "unexpected redirect code=$code")
-                    noteFailure("redirect $code")
-                    lastFailoverWorthy = true
-                    null
+                    val target = resolveRedirectUrl(url, conn.getHeaderField("Location")) { allowedUrl(it) }
+                    if (target != null) {
+                        Logger.i("sponsor", "http $code -> ${SponsorServer.hostOf(target)}")
+                        noteFailure(null)
+                        Attempt.Redirect(target)
+                    } else {
+                        // 没有 Location / 目标不在候选清单 / 不是 https：拒绝跟随，按节点失败处理
+                        Logger.w("sponsor", "unexpected redirect code=$code")
+                        noteFailure("redirect $code")
+                        Attempt.Retryable
+                    }
                 }
                 else -> {
                     Logger.w("sponsor", "http code=$code")
                     noteFailure("HTTP $code")
-                    // 5xx / 403 之类：换节点可能就好了；4xx（除 404/429）不折腾
-                    lastFailoverWorthy = code >= 500
-                    null
+                    // 5xx 之类：换节点可能就好了；4xx（除 404/429）不折腾
+                    if (code >= 500) Attempt.Retryable else Attempt.NoData
                 }
             }
         } catch (t: Throwable) {
             Logger.d("sponsor", "request failed: ${t.javaClass.simpleName}")
             noteFailure(t.javaClass.simpleName)
-            lastFailoverWorthy = true
-            null
+            Attempt.Retryable
         } finally {
             runCatching { conn?.disconnect() }
         }

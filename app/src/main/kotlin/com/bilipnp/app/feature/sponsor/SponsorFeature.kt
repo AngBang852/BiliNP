@@ -242,9 +242,7 @@ object SponsorFeature {
             val (bvid, cid) = ticket.video
             val segments = runCatching { SponsorClient.fetchSegments(bvid, cid, ticket.durationMs) }
                 .getOrDefault(emptyList())
-            Logger.d("ui", "fetch segments bvid=" + bvid + " n=" + segments.size + " dur=" + ticket.durationMs +
-                    " fail=" + (SponsorClient.lastFailure ?: "none"),
-            )
+            Logger.d("ui", "fetch segments n=${segments.size} dur=${ticket.durationMs} fail=${SponsorClient.lastFailure ?: "none"}")
             val failure = SponsorClient.lastFailure
             postOnPlaybackMain {
                 if (requests.finish(ticket) && enabled() && !whitelisted()) {
@@ -253,7 +251,7 @@ object SponsorFeature {
                     SponsorUi.invalidatePlayback()
                     if (currentHost921 && playbackWork) SponsorManualSkip.sample921Playback()
                     if (failure != null) notifyFetchFailure("$bvid/$cid", failure)
-                    Logger.i("sponsor", "bvid=$bvid segments=${segments.size} dur=${ticket.durationMs}")
+                    Logger.i("sponsor", "segments=${segments.size} dur=${ticket.durationMs}")
                     if (!unitePlayer) segmentWorker.execute { noteLockCategories(bvid) }
                 }
                 requests.next()?.let(::fetchActive)
