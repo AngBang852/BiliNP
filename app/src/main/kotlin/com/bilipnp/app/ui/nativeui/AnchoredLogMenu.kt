@@ -38,7 +38,7 @@ internal class AnchoredLogMenu(private val host: Context) {
     // Recomputed on every open: a cached page can outlive a light/dark or system-mode change.
     private var ctx: Context = host
     data class Item(val title: String, val value: String = "", val selected: Boolean = false,
-        val submenu: Boolean = false, val enabled: Boolean = true, val click: () -> Unit)
+        val submenu: Boolean = false, val enabled: Boolean = true, val icon: String = "", val click: () -> Unit)
 
     private var popup: PopupWindow? = null
     private var anchorView: View? = null
@@ -97,12 +97,29 @@ internal class AnchoredLogMenu(private val host: Context) {
 
     // ---------------------------------------------------------------- 顶栏图标动画（2026-12-28）
 
-    private fun glyphOf(anchor: View?): View? =
-        (anchor as? ViewGroup)?.takeIf { it.childCount > 0 }?.getChildAt(0)
+    /**
+     * 顶部栏按钮里被菜单「吞掉」的图标：只认 ShellView 给 glyph 打的 [GLYPH_TAG]。
+     * 不能再用「ViewGroup 的第一个子 View」兜底——设置页下拉的锚点是行尾 `tail`（值文本 + 箭头），
+     * 第一个子 View 是文字，当成图标隐藏/回弹会把当前值文字缩掉。
+     */
+    private fun glyphOf(anchor: View?): View? {
+        val vg = anchor as? ViewGroup ?: return null
+        for (i in 0 until vg.childCount) {
+            val c = vg.getChildAt(i)
+            if (c.tag == GLYPH_TAG) return c
+        }
+        return null
+    }
 
-    /** 菜单从顶部按钮展开：图标先轻轻弹一下，再缩小淡出（像被展开的菜单吞掉）。 */
+    /**
+     * 菜单展开时隐藏锚点上的可见内容：
+     * - 顶部栏按钮（带 [GLYPH_TAG] 的图标）：图标先弹一下再缩小淡出；
+     * - 其它锚点（设置页行尾的当前值文字 + 下拉箭头 / 下拉按钮）：直接把锚点自身淡出隐藏，
+     *   菜单收回后再显示回来（用户要求：菜单弹出时文字和下拉符号要消失）。
+     */
     private fun hideAnchorGlyph(anchor: View) {
-        val g = glyphOf(anchor) ?: return
+        val g = glyphOf(anchor)
+        if (g == null) { hideAnchorItself(anchor); return }
         // 子菜单替换父菜单：图标早已隐藏，保持隐藏，不要重新播放一遍消失动画。
         if (animatedAnchor === anchor && g.alpha <= 0.01f) return
         if (animatedAnchor != null && animatedAnchor !== anchor) restoreGlyphIfNeeded()
@@ -122,20 +139,38 @@ internal class AnchoredLogMenu(private val host: Context) {
             }.start()
     }
 
-    /** 从按钮矩形展开时：菜单首帧完全盖住按钮矩形，图标直接隐藏（被菜单盖住），无需再播放淡出。 */
+    /** 非顶部锚点（设置页行尾值文字+箭头等）：菜单打开期间直接隐藏锚点自身（文字、符号都不显示，不做任何缩放/展开动画）。 */
+    private fun hideAnchorItself(anchor: View) {
+        if (animatedAnchor === anchor && anchor.alpha <= 0.01f) return
+        if (animatedAnchor != null && animatedAnchor !== anchor) restoreGlyphIfNeeded()
+        animatedAnchor = anchor
+        anchor.animate().cancel()
+        anchor.scaleX = 1f; anchor.scaleY = 1f
+        anchor.alpha = 0f
+    }
+
+    /** 从锚点矩形展开时：菜单首帧完全盖住锚点矩形，锚点可见内容直接隐藏（被菜单盖住），无需再播放淡出。 */
     private fun coverAnchorGlyph(anchor: View) {
-        val g = glyphOf(anchor) ?: return
+        val g = glyphOf(anchor)
+        if (g == null) { hideAnchorItself(anchor); return }
         if (animatedAnchor != null && animatedAnchor !== anchor) restoreGlyphIfNeeded()
         animatedAnchor = anchor
         g.animate().cancel()
         g.alpha = 0f; g.scaleX = 0.2f; g.scaleY = 0.2f
     }
 
-    /** 菜单收回到顶部按钮：图标带回弹地重新出现。 */
+    /** 菜单收回到锚点后：顶部按钮图标带回弹地重新出现；其它锚点（文字 + 下拉符号）淡入显示回来。 */
     private fun restoreGlyphIfNeeded() {
         val a = animatedAnchor ?: return
         animatedAnchor = null
-        val g = glyphOf(a) ?: return
+        val g = glyphOf(a)
+        if (g == null) {
+            // 非顶部锚点（设置页行尾的当前值文字 + 下拉箭头）：菜单关闭后直接恢复显示，不做缩放/展开/淡入动画。
+            a.animate().cancel()
+            a.scaleX = 1f; a.scaleY = 1f
+            a.alpha = 1f
+            return
+        }
         g.animate().cancel()
         if (!UiPrefs.motionOn()) {
             g.alpha = 1f; g.scaleX = 1f; g.scaleY = 1f
@@ -204,11 +239,12 @@ internal class AnchoredLogMenu(private val host: Context) {
         collapsing = true
         pendingReveal?.let { l -> c.viewTreeObserver.removeOnPreDrawListener(l) }
         pendingReveal = null
-        // 菜单收回：直接缩回按钮矩形（与展开起始变换互逆）；同时菜单面板淡出、按钮截图淡入，
-        // 看起来是菜单变回按钮；动画结束 dismiss 后再让真实图标回弹出现。
-        // 菜单→按钮：面板淡出、按钮截图淡入（与收缩同步）。
-        morphSnapshot?.let { s -> s.animate().cancel(); s.animate().alpha(1f).setDuration(220L).start() }
-        morphPanel?.let { p -> p.animate().cancel(); p.animate().alpha(0f).setDuration(180L).start() }
+        // 顶部按钮：菜单缩回按钮矩形时面板淡出、按钮截图淡入（看起来是菜单变回按钮）；
+        // 设置页行尾锚点没有截图：面板保持不透明，整块菜单直接缩回文字位置，结束后 dismiss 再显示文字+箭头。
+        if (morphSnapshot?.drawable != null) {
+            morphSnapshot?.let { s -> s.animate().cancel(); s.animate().alpha(1f).setDuration(220L).start() }
+            morphPanel?.let { p -> p.animate().cancel(); p.animate().alpha(0f).setDuration(180L).start() }
+        }
         c.animate().cancel()
         c.animate().translationX(fromTransX).translationY(fromTransY)
             .scaleX(fromScaleX).scaleY(fromScaleY)
@@ -233,12 +269,15 @@ internal class AnchoredLogMenu(private val host: Context) {
     /** All levels use the same physical anchor; no submenu gets a separate modal window. */
     fun show(anchor: View, page: String, title: String, items: List<Item>, back: (() -> Unit)? = null, toggle: Boolean=false, expandFromAnchor: Boolean = false): Long {
         if (toggle && popup?.isShowing==true && anchorView===anchor && screen==page) { collapseAndDismiss(true); return -1L }
-        return open(anchor,page,title,back,false,{ itemWidth(items) }, expandFromAnchor) { box,_ -> fill(box,items)+px(48) }
+        // 只有真的有标题行（title 非空 → open() 会加 48dp 的 head）时才把这段高度算进菜单高度；
+        // 无标题菜单（日志页筛选根菜单、更多菜单）不再多算 48dp，否则列表下面会空出一截。
+        val headHeight = if (title.isNotBlank()) px(48) else 0
+        return open(anchor,page,title,back,false,{ itemWidth(items) }, expandFromAnchor) { box,_ -> fill(box,items)+headHeight }
     }
 
     /** Headerless variant for settings rows. Width is measured from the exact option text. */
-    fun showOptions(anchor: View, page: String, items: List<Item>): Long =
-        open(anchor,page,"",null,false,{ itemWidth(items) }, false) { box,_ -> fill(box,items) }
+    fun showOptions(anchor: View, page: String, items: List<Item>, expandFromAnchor: Boolean = false): Long =
+        open(anchor,page,"",null,false,{ itemWidth(items) }, expandFromAnchor) { box,_ -> fill(box,items) }
 
     private fun fill(box: LinearLayout, items: List<Item>): Int {
         fun activate(item: Item) {
@@ -259,17 +298,26 @@ internal class AnchoredLogMenu(private val host: Context) {
                     val group=(convert as? LinearLayout) ?: LinearLayout(ctx).apply {
                         orientation=LinearLayout.VERTICAL
                         val row=LinearLayout(ctx).apply { gravity=Gravity.CENTER_VERTICAL; minimumHeight=px(48);setPadding(px(14),px(5),px(14),px(5)) }
+                        // 第 0 格：可选的行首图标（[Item.icon]，FeatureOverview 的线性符号）；无图标时 GONE 不占位。
+                        row.addView(FrameLayout(ctx).apply { visibility=View.GONE },
+                            LinearLayout.LayoutParams(px(24),px(24)).apply{ marginEnd=px(12) })
                         val labels=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL }
                         labels.addView(text("",15f,true).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END });labels.addView(text("",12f))
                         row.addView(labels,LinearLayout.LayoutParams(0,-2,1f));row.addView(text("",17f,true),LinearLayout.LayoutParams(-2,-2));addView(row)
                         addView(View(ctx).apply{setBackgroundColor(UiTheme.withAlpha(UiTheme.text(ctx),28))},LinearLayout.LayoutParams(-1,1).apply{marginStart=px(14);marginEnd=px(14)})
                     }
-                    val item=items[i]; val row=group.getChildAt(0) as LinearLayout;val labels=row.getChildAt(0) as LinearLayout
+                    val item=items[i]; val row=group.getChildAt(0) as LinearLayout;val labels=row.getChildAt(1) as LinearLayout
                     group.isClickable = true
                     group.setOnClickListener { activate(item) }
+                    val iconBox=row.getChildAt(0) as FrameLayout
+                    iconBox.removeAllViews()
+                    if(item.icon.isNotBlank()) {
+                        iconBox.visibility=View.VISIBLE
+                        iconBox.addView(FeatureOverview.glyph(ctx,item.icon),FrameLayout.LayoutParams(px(24),px(24)))
+                    } else iconBox.visibility=View.GONE
                     (labels.getChildAt(0) as TextView).apply { text=item.title;setTextColor(if(item.selected)UiTheme.primary(ctx) else UiTheme.text(ctx)) }
                     (labels.getChildAt(1) as TextView).apply{text=item.value;visibility=if(item.value.isBlank()) View.GONE else View.VISIBLE}
-                    (row.getChildAt(1) as TextView).apply { val mark=marker(item);text=mark;setPaddingRelative(if(mark.isEmpty()) 0 else px(8),0,0,0);setTextColor(UiTheme.primary(ctx)) }
+                    (row.getChildAt(2) as TextView).apply { val mark=marker(item);text=mark;setPaddingRelative(if(mark.isEmpty()) 0 else px(8),0,0,0);setTextColor(UiTheme.primary(ctx)) }
                     row.background=if(item.selected)rounded(UiTheme.secondaryContainer(ctx),10) else null
                     group.alpha=if(item.enabled)1f else .7f;group.isSelected=item.selected
                     group.getChildAt(1).visibility=if(i==items.lastIndex)View.INVISIBLE else View.VISIBLE
@@ -328,7 +376,9 @@ internal class AnchoredLogMenu(private val host: Context) {
         val cap=(availableWidth-px(16)).coerceAtLeast(1)
         val hasHead=title.isNotBlank()
         val titleWidth=if(hasHead)px(26)+(if(back==null) 0 else px(48))+textWidth(text("",16f,true),title) else 0
-        val natural=maxOf(px(48),titleWidth,bodyWidth());val w=minOf(natural,cap)
+        val natural=maxOf(px(48),titleWidth,bodyWidth())
+        // 所有下拉菜单统一固定宽度（[MENU_WIDTH_DP]，当前 200dp）；窄屏时仍受可用宽度 cap 限制。
+        val w=minOf(px(MENU_WIDTH_DP),cap)
         val container=LinearLayout(ctx).apply { orientation=LinearLayout.VERTICAL;isFocusableInTouchMode=true;setPadding(px(4),px(4),px(4),px(4)) }
         if(hasHead){
             val head=LinearLayout(ctx).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(px(8),0,px(10),0)}
@@ -341,27 +391,47 @@ internal class AnchoredLogMenu(private val host: Context) {
         val bg=rounded(UiTheme.container(ctx),radius,true)
         container.background=bg;container.clipToOutline=true;container.requestFocus()
         val offset=px(4);val below=rect.bottom-at[1]-anchor.height-offset-px(6)
-        // 顶部按钮展开/收回到菜单：把弹窗窗口上沿抬到按钮顶部，容器绕按钮中心做缩放，
-        // 这样菜单看起来是从按钮位置长出来/缩回去，图标也被展开的菜单盖住。
-        val animateFromAnchor = expandFromAnchor && UiPrefs.motionOn() && glyphOf(anchor) != null
-        // 菜单最终位置就在按钮位置上：上沿与按钮上沿对齐、右沿与按钮右沿对齐（盖住按钮），
-        // 不再挂在按钮下面。动画期间窗口从 anchor.top 开始，无需再在窗口顶部留透明 padding。
+        // 锚点分两类：
+        // ① 顶部栏按钮（带 GLYPH_TAG 的图标）：按钮截图 → 菜单的 morph 展开/收回，图标隐藏、收回时回弹；
+        // ② 设置页行尾的当前值文字 + 下拉箭头等普通锚点：**菜单面板自己**从文字位置放大展开/缩回
+        //    （不做「文字截图被拉伸成菜单」的展开动画）；菜单打开期间文字+箭头直接隐藏，关闭后直接恢复显示。
+        val topBarGlyph = glyphOf(anchor)
+        val animateFromAnchor = expandFromAnchor && UiPrefs.motionOn()
+        val anchoredPlacement = expandFromAnchor
         val shift = 0
         val left=(at[0]+anchor.width-w).coerceIn(rect.left,(rect.right-w).coerceAtLeast(rect.left))
         val frame: FrameLayout? = if (animateFromAnchor) FrameLayout(ctx).apply { clipChildren = false; clipToPadding = false } else null
         val rootView: View = frame ?: container
         val win = PopupWindow(rootView, w, -2, true)
-        val space=if(below>=px(125))below else win.getMaxAvailableHeight(anchor,offset)
-        val finalHeight=minOf(preferred,space.coerceAtLeast(1))
+        // 菜单最终位置：锚定模式（顶部按钮 / 设置页下拉）——菜单上沿=锚点上沿、右沿=锚点右沿，
+        // 直接盖住锚点（设置页就是「选项后面显示的选中项文字 + 下拉符号」处），不再挂到文字下面；
+        // 若下方放不下完整菜单，则把菜单上移贴住可视区底部（仍盖住锚点）。
+        // 非锚定模式保持旧行为：挂在锚点下方（空间不够 PopupWindow 自动上翻）。
+        val bottomPad = px(8)
+        val finalHeight: Int
+        val finalTop: Int
+        if (anchoredPlacement) {
+            val maxH = (rect.height() - bottomPad * 2).coerceAtLeast(1)
+            finalHeight = preferred.coerceIn(1, maxH)
+            finalTop = if (at[1] + finalHeight + bottomPad <= rect.bottom) at[1]
+            else (rect.bottom - finalHeight - bottomPad).coerceAtLeast(rect.top + bottomPad)
+        } else {
+            val space = if (below >= px(125)) below else win.getMaxAvailableHeight(anchor, offset)
+            finalHeight = minOf(preferred, space.coerceAtLeast(1))
+            finalTop = at[1] + anchor.height + offset
+        }
+        // showAsDropDown 的 y 偏移相对 anchor 底部：windowTop = anchor.bottom + dropY。
+        val dropY = finalTop - (at[1] + anchor.height)
         var transformTarget: View = container
         if (frame != null) {
-            // 按钮截图：首帧用真实的按钮外观（圆形底 + 图标）铺满按钮矩形，随后交叉淡入菜单面板，
-            // 看起来是按钮本身变形/展开成菜单，而不是另一个菜单从按钮里冒出来。
-            val shot = runCatching {
+            // 按钮截图：仅顶部栏按钮（带 GLYPH_TAG）使用「按钮外观变形展开」；
+            // 设置页行尾锚点不截图——后面的文字和下拉箭头不做任何缩放/展开动画（直接隐藏），
+            // 只有菜单面板自己从文字位置放大展开。
+            val shot = if (topBarGlyph != null) runCatching {
                 val bmp = Bitmap.createBitmap(anchor.width.coerceAtLeast(1), anchor.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                 anchor.draw(Canvas(bmp))
                 bmp
-            }.getOrNull()
+            }.getOrNull() else null
             val snapshot = ImageView(ctx).apply {
                 scaleType = ImageView.ScaleType.FIT_XY
                 setImageBitmap(shot)
@@ -390,19 +460,14 @@ internal class AnchoredLogMenu(private val host: Context) {
             inputMethodMode=if(edit)PopupWindow.INPUT_METHOD_NEEDED else PopupWindow.INPUT_METHOD_NOT_NEEDED
             softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
         }
-        val finalTop = if (animateFromAnchor) at[1] else at[1] + anchor.height + offset
         if (animateFromAnchor) {
-            // 真正的「从按钮位置展开」：起始变换把整个菜单容器缩到与按钮矩形完全重合
-            // （左/上对齐按钮左/上，宽高 = 按钮宽高），再放大并平移展开到最终菜单矩形；
-            // 关闭时反向缩回按钮矩形。pivot 用容器左上角，便于直接按矩形计算。
+            // 起始变换（锚点矩形 → 菜单矩形）的预估值；真正的首帧变换在 revealStart 里按窗口实际落点再校正。
             fromScaleX = anchor.width / w.toFloat()
             fromScaleY = anchor.height / finalHeight.toFloat()
             fromTransX = at[0] - left.toFloat()
             fromTransY = at[1] - finalTop.toFloat()
-            transformTarget.pivotX = 0f; transformTarget.pivotY = 0f
-            transformTarget.scaleX = fromScaleX; transformTarget.scaleY = fromScaleY
-            transformTarget.translationX = fromTransX; transformTarget.translationY = fromTransY
-            // 起始外观＝按钮截图（1:1 与按钮重合），菜单面板先完全透明。
+            // 起始外观＝锚点截图（1:1 与锚点重合），菜单面板先完全透明；
+            // 设置页行尾锚点没有截图（morphSnapshot 无图），菜单面板保持不透明、由自身缩放完成展开。
             container.alpha = if (morphSnapshot?.drawable != null) 0f else 1f
             morphSnapshot?.alpha = 1f
         }
@@ -440,33 +505,55 @@ internal class AnchoredLogMenu(private val host: Context) {
                 if (pendingReveal === this) pendingReveal = null
                 if (popup !== win || !container.isAttachedToWindow) return true
                 if (animateFromAnchor) {
+                    // 弹窗已完成首次布局：读窗口真实落点，把起始变换设成「锚点矩形」。
+                    // 顶部按钮锚点：窗口上沿=按钮上沿；设置页下拉锚点：窗口可能在锚点下方或翻到上方，
+                    // 用实际 origin 反算，保证首帧截图 1:1 盖在锚点矩形上，再放大/平移到菜单最终位置。
+                    val origin = IntArray(2)
+                    rootView.getLocationOnScreen(origin)
+                    fromScaleX = anchor.width / w.toFloat()
+                    fromScaleY = anchor.height / finalHeight.toFloat()
+                    fromTransX = at[0] - origin[0].toFloat()
+                    fromTransY = at[1] - origin[1].toFloat()
+                    transformTarget.pivotX = 0f; transformTarget.pivotY = 0f
+                    transformTarget.scaleX = fromScaleX; transformTarget.scaleY = fromScaleY
+                    transformTarget.translationX = fromTransX; transformTarget.translationY = fromTransY
+                    // 顶部按钮隐藏图标（带回弹恢复）；设置页行尾锚点隐藏文字+下拉箭头（淡入恢复）。
                     coverAnchorGlyph(anchor)
                     transformTarget.animate().cancel()
-                    // 首帧＝按钮外观（截图 1:1 铺在按钮矩形上）；慢起慢停 320ms 展开到最终菜单位置与大小，
-                    // 同时按钮截图淡出、菜单面板淡入 —— 按钮本身变成菜单。
+                    // 首帧＝锚点外观（截图 1:1 铺在锚点矩形上）；慢起慢停 320ms 展开到最终菜单位置与大小，
+                    // 同时锚点截图淡出、菜单面板淡入 —— 锚点本身变成菜单。
                     transformTarget.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
                         .setDuration(320L).setInterpolator(AccelerateDecelerateInterpolator()).start()
                     morphSnapshot?.animate()?.cancel()
                     morphSnapshot?.animate()?.alpha(0f)?.setDuration(200L)?.setStartDelay(40L)?.start()
                     container.animate().cancel()
                     container.animate().alpha(1f).setDuration(200L).setStartDelay(40L).start()
-                } else if (expandFromAnchor) hideAnchorGlyph(anchor)
+                } else if (anchoredPlacement) {
+                    // 动效关闭时的设置页下拉：菜单直接出现，文字+箭头直接隐藏（无动画）。
+                    coverAnchorGlyph(anchor)
+                }
                 return true
             }
         }
-        if (animateFromAnchor) { pendingReveal = revealStart; container.viewTreeObserver.addOnPreDrawListener(revealStart) }
+        if (animateFromAnchor || anchoredPlacement) { pendingReveal = revealStart; container.viewTreeObserver.addOnPreDrawListener(revealStart) }
         return try {
-            if (animateFromAnchor) win.showAsDropDown(anchor,left-at[0],-anchor.height,Gravity.LEFT)
+            // 锚定模式（顶部按钮 / 设置页下拉）：窗口上沿落在 finalTop（=锚点上沿，放不下时上移），盖住锚点；
+            // 非锚定模式：仍挂在锚点下方 offset 处（空间不够 PopupWindow 自动上翻）。
+            if (anchoredPlacement) win.showAsDropDown(anchor,left-at[0],dropY,Gravity.LEFT)
             else win.showAsDropDown(anchor,left-at[0],offset,Gravity.LEFT)
             if (!animateFromAnchor && expandFromAnchor) hideAnchorGlyph(anchor)
             val frameworkDark=ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
             val density=ctx.resources.displayMetrics.density
-            android.util.Log.i("BiliNP-NativeUI","log dropdown page=$page theme=${if(UiTheme.isDark(host)) "dark" else "light"} control=${if(frameworkDark) "dark" else "light"} anchored=true style=${if(UiTheme.isMiuix(host)) "miuix" else "material"} widthPx=$w widthDp=${kotlin.math.round(w/density).toInt()} naturalPx=$natural capPx=$cap expand=$animateFromAnchor")
+            android.util.Log.i("BiliNP-NativeUI","log dropdown page=$page theme=${if(UiTheme.isDark(host)) "dark" else "light"} control=${if(frameworkDark) "dark" else "light"} anchored=true style=${if(UiTheme.isMiuix(host)) "miuix" else "material"} widthPx=$w widthDp=${kotlin.math.round(w/density).toInt()} naturalPx=$natural capPx=$cap expand=$anchoredPlacement")
             ticket
         } catch (_:WindowManager.BadTokenException) {cleanup();-1L}
     }
 
     companion object {
+        /** 所有下拉菜单的固定宽度（dp）：先取 200dp（300dp 实测太宽）；后续要调只改这一处。 */
+        internal const val MENU_WIDTH_DP = 200
+        /** ShellView 顶部按钮图标打的 tag；只有带它的子 View 才会被菜单当作「被吞掉的图标」隐藏/回弹。 */
+        internal const val GLYPH_TAG = "bilinp:top_action_glyph"
         /** Use public framework drawables only. API 27–28 inherit the matching controlContext handles. */
         fun applyEditorPalette(editor: EditText, host: Context) {
             val primary=UiTheme.primary(host)

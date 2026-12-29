@@ -408,6 +408,11 @@ internal object FeatureOverview {
                 "space" -> { circle(12, 12, 7); val s = c.save(); c.rotate(-26f, 12f, 12f); c.drawArc(1.5f, 8f, 22.5f, 16f, -28f, 218f, false, paint); c.restoreToCount(s) }
                 "misc" -> { line(4, 7, 10, 7); line(14, 7, 20, 7); circle(12, 7, 2); line(4, 17, 6, 17); line(10, 17, 20, 17); circle(8, 17, 2) }
                 "tool" -> { chain(19, 3, 15, 7, 17, 9, 21, 5, 21, 10, 18, 13, 14, 13, 7, 20, 4, 17, 11, 10, 11, 6, 14, 3, 19, 3) }
+                // 日志页「更多」菜单与其它菜单项用的通用操作符号（24 单位线性图标，颜色跟 UiTheme.textDim）。
+                "refresh" -> { c.drawArc(5f, 5f, 19f, 19f, -30f, 290f, false, paint); chain(7, 2, 11, 5, 7, 8) }
+                "save" -> { line(12, 4, 12, 15); chain(8, 11, 12, 15, 16, 11); chain(5, 15, 5, 20, 19, 20, 19, 15) }
+                "share" -> { circle(6, 12, 2); circle(18, 6, 2); circle(18, 18, 2); line(8, 11, 16, 7); line(8, 13, 16, 17) }
+                "delete" -> { line(5, 7, 19, 7); chain(9, 7, 9, 4, 15, 4, 15, 7); box(7, 7, 17, 20, 1); line(10, 10, 10, 17); line(14, 10, 14, 17) }
                 else -> { box(4, 4, 10, 10, 1); box(14, 4, 20, 10, 1); box(4, 14, 10, 20, 1); box(14, 14, 20, 20, 1) }
             }
             c.restoreToCount(save)

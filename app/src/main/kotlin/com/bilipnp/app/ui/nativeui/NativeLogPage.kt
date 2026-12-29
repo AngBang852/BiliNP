@@ -606,13 +606,14 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         list.post { requestJumpGeometry(); updateJumpVisibility(); scaffold?.sync(false) }
     }
     private fun menu(anchor:View) {
-        fun action(name: String, run: () -> Unit) = AnchoredLogMenu.Item(name) { run() }
-        dropdown.show(anchor, "more", "更多操作", listOf(
-            action("刷新") { startRefresh(null) },
-            action("保存当前日志") { val k=if(kind==1) "crash" else "run"; io.execute {
+        // 无标题（不再显示「更多操作」）；每个操作项带行首线性图标（FeatureOverview.Symbol 的 refresh/save/share/delete）。
+        fun action(name: String, icon: String, run: () -> Unit) = AnchoredLogMenu.Item(name, icon = icon) { run() }
+        dropdown.show(anchor, "more", "", listOf(
+            action("刷新", "refresh") { startRefresh(null) },
+            action("保存当前日志", "save") { val k=if(kind==1) "crash" else "run"; io.execute {
                 val msg=runCatching { actions.saveLog(k) }.getOrDefault("保存失败");main.post{ if(!closed) toast(msg) }
             } },
-            action("分享可见记录", ::shareVisible), action("清空当前日志", ::confirmClear)
+            action("分享可见记录", "share", ::shareVisible), action("清空当前日志", "delete", ::confirmClear)
         ), toggle=true, expandFromAnchor=true)
     }
     private fun shareVisible() {
@@ -654,7 +655,8 @@ internal class NativeLogPage(private val host: Context, initialStatusInset: Int 
         val category=LogCategory.all.firstOrNull{it.key==tab.category}?.label ?: "全部分类"
         val severity=levels.firstOrNull{it.first==tab.level}?.second ?: "全部级别"
         fun field(name:String,value:String,run:()->Unit)=AnchoredLogMenu.Item(name,value,submenu=true,click=run)
-        dropdown.show(filterAnchor(),"filters","筛选日志",listOf(
+        // 筛选根菜单不显示顶部标题（「筛选日志」去掉）；子菜单仍带标题与返回箭头。
+        dropdown.show(filterAnchor(),"filters","",listOf(
             field("日志类型",if(kind==0) "运行日志" else "崩溃日志") {
                 dropdown.show(filterAnchor(),"type","日志类型",listOf("运行日志","崩溃日志").mapIndexed{i,label->
                     AnchoredLogMenu.Item(label,selected=i==kind){ select(i) }

@@ -215,7 +215,7 @@ internal object UiRenderer {
                                     },
                                 )
                             }
-                            menu.showOptions(b, "settings", items)
+                            menu.showOptions(b, "settings", items, expandFromAnchor = true)
                         }
                         NativeUi.addEqual(this,b)
                     }

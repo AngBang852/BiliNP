@@ -247,7 +247,7 @@ internal class PatchFeatureScreen(
                 PatchController.selectTarget(ctx.applicationContext, t)
             }
         }
-        targetMenu.showOptions(anchor, "patch:target", items)
+        targetMenu.showOptions(anchor, "patch:target", items, expandFromAnchor = true)
     }
 
     fun build(): FadeHeaderScaffold {

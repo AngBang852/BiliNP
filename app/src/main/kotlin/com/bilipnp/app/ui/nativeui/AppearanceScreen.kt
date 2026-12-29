@@ -373,7 +373,7 @@ internal class AppearanceScreen(
                 if (!closed) { menu.dismiss(); if (i != selected) pick(i) }
             })
         }
-        menu.showOptions(anchor, "settings", items)
+        menu.showOptions(anchor, "settings", items, expandFromAnchor = true)
         popup = menu
     }
 
