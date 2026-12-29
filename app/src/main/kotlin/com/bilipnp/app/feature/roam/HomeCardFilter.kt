@@ -107,17 +107,42 @@ object HomeCardFilter {
         return parts.any { it == token }
     }
 
-    /** 主判定：true = 该卡片应被过滤。 */
-    fun shouldFilter(facts: CardFacts, config: Config, regexes: CompiledRegexes): Boolean {
-        // 类型匹配（cardGoto / cardType / goTo 任一命中配置串）。
-        // 2026-11-30 修正：不能裸 contains —— `mall` 会命中 `small_cover_v2`（sMALL），
-        // 导致整页普通视频被误删。改为按 `_ / - : .` 分词后的整段相等。
-        val typeMatched = config.filterTypes.any { type ->
+    /**
+     * `goTo` 是**详情页跳转类型**，不等同于卡片内容类型。
+     *
+     * 2026-12-29 真机（9.25 单列模式）取证：单列首页的普通投稿卡全部是
+     * `cardGoto=av` / `cardType=large_cover_single_v9` / `goTo=vertical_av`
+     * （点开走竖屏详情/播放），内容仍是普通横屏视频，并不是「竖屏视频」。
+     * 若拿这个 `goTo` 去匹配 `vertical` token，整页普通视频都会被命中 →
+     * 「整页清空就放行」兜底把整页原样还回去 → 单列模式下过滤看起来完全失效
+     * （日志：11 张卡 typeMatch 全 true，dropped=11 kept=0，随后 keep original）。
+     *
+     * 所以：`cardGoto` 已经明确是普通投稿（`av`）时，`goTo=vertical_av` 只是详情页别名，
+     * 不参与类型判定；真正的竖屏卡（`cardGoto` 本身是 `vertical_av`）照旧命中。
+     */
+    private fun goToAsTypeField(facts: CardFacts): String? {
+        val goTo = facts.goTo ?: return null
+        val cardGoto = facts.cardGoto
+        if (goTo.equals("vertical_av", ignoreCase = true) && cardGoto.equals("av", ignoreCase = true)) return null
+        return goTo
+    }
+
+    /** 类型维度是否命中（[shouldFilter] 与诊断日志共用同一口径）。 */
+    fun typeMatched(facts: CardFacts, filterTypes: Set<String>): Boolean {
+        val goToField = goToAsTypeField(facts)
+        return filterTypes.any { type ->
             typeTokenMatch(facts.cardGoto, type) ||
                 typeTokenMatch(facts.cardType, type) ||
-                typeTokenMatch(facts.goTo, type)
+                typeTokenMatch(goToField, type)
         }
-        if (typeMatched) return true
+    }
+
+    /** 主判定：true = 该卡片应被过滤。 */
+    fun shouldFilter(facts: CardFacts, config: Config, regexes: CompiledRegexes): Boolean {
+        // 类型匹配（cardGoto / cardType / goTo 任一命中配置串；goTo 的详情页别名见 [goToAsTypeField]）。
+        // 2026-11-30 修正：不能裸 contains —— `mall` 会命中 `small_cover_v2`（sMALL），
+        // 导致整页普通视频被误删。改为按 `_ / - : .` 分词后的整段相等。
+        if (typeMatched(facts, config.filterTypes)) return true
 
         // 区间三道（-19 结论：开关 + 上限/下限，范围外命中即移除）
         // 时长 0/缺失属于「读不出来」，不参与判定（见类注释的改判说明）。

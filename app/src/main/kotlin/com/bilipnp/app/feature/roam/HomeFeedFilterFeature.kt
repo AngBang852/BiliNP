@@ -268,11 +268,7 @@ internal object HomeFeedFilterFeature {
             for (item in src.take(40)) {
                 if (item == null) continue
                 val f = factsOf(item)
-                val typeMatch = config.filterTypes.any { t ->
-                    HomeCardFilter.typeTokenMatch(f.cardGoto, t) ||
-                        HomeCardFilter.typeTokenMatch(f.cardType, t) ||
-                        HomeCardFilter.typeTokenMatch(f.goTo, t)
-                }
+                val typeMatch = HomeCardFilter.typeMatched(f, config.filterTypes)
                 Logger.i(
                     "roam",
                     "home_card cardGoto=${f.cardGoto} cardType=${f.cardType} goTo=${f.goTo} " +

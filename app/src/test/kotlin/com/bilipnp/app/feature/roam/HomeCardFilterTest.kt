@@ -56,6 +56,38 @@ class HomeCardFilterTest {
         assertTrue(HomeCardFilter.typeTokenMatch("cm_v2", "cm"))
     }
 
+    /**
+     * 2026-12-29 真机 9.25 单列模式：普通投稿卡是 cardGoto=av / cardType=large_cover_single_v9 /
+     * goTo=vertical_av（详情页走竖屏播放），不是「竖屏视频」。此前 goTo 参与类型判定时
+     * 整页普通视频全被 vertical token 命中 → 触发「整页清空就放行」→ 单列模式过滤完全失效。
+     */
+    @Test
+    fun `single column av card with vertical_av goto is not filtered as vertical video`() {
+        val cfg = Config(filterTypes = HomeRecommendTypePolicy.expand(setOf("banner", "vertical", "live")))
+        val normal = CardFacts(
+            cardGoto = "av", cardType = "large_cover_single_v9", goTo = "vertical_av",
+        )
+        assertFalse(HomeCardFilter.shouldFilter(normal, cfg, NONE))
+        // 同页的 banner / live 仍要照常命中（过滤后页面不空，不会走整页放行）
+        assertTrue(
+            HomeCardFilter.shouldFilter(
+                CardFacts(cardGoto = "banner", cardType = "banner_single_v8", goTo = null), cfg, NONE,
+            ),
+        )
+        assertTrue(
+            HomeCardFilter.shouldFilter(
+                CardFacts(cardGoto = "live", cardType = "large_cover_single_v8", goTo = "live"), cfg, NONE,
+            ),
+        )
+        // 真正的竖屏卡（cardGoto 本身就是 vertical_av）照旧被过滤
+        assertTrue(
+            HomeCardFilter.shouldFilter(
+                CardFacts(cardGoto = "vertical_av", cardType = "large_cover_single_v9", goTo = "vertical_av"),
+                cfg, NONE,
+            ),
+        )
+    }
+
     // ---- 低播放 ----
 
     // 播放量区间（-19 结论：开关 + 上限/下限）----
