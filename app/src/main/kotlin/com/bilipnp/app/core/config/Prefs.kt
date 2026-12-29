@@ -873,6 +873,16 @@ object Prefs {
     const val K_ROAM_SAVE_COVER = "roam.save_cover"
 
     /**
+     * 「移除视频满意度调查弹窗」（2026-12-29）。
+     *
+     * 开启后屏蔽退出视频播放回到首页时、偶尔出现在刚才那条视频卡片上的
+     * 「您对该视频的内容满意吗？」满意度调查弹窗（满意 / 一般 / 不满意）。
+     * 钩子见 `feature/roam/HomeSatisfactionFeature.kt`（story page 问卷服务 / 竖屏详情问卷组件 / 普通详情问卷服务）。
+     * 默认关：装上即无任何行为变化。
+     */
+    const val K_ROAM_HOME_BLOCK_SATISFACTION = "roam.home.block_satisfaction_survey"
+
+    /**
      * `Ih.java` L41 钩 `Instrumentation#execStartActivity`，`Q0` case11 把
      * 「目标是 `*MWebActivity` 且 host 非 B 站域（`.*bilibili\.com|.*b23\.tv` 全匹配）」的
      * Intent 换成 `ACTION_VIEW` → 交给系统浏览器。
@@ -1442,6 +1452,7 @@ object Prefs {
         K_ROAM_COMMENT_COPY_ENHANCE,
         K_ROAM_LINK_CLICKABLE,
         K_ROAM_SAVE_COVER,
+        K_ROAM_HOME_BLOCK_SATISFACTION,
         K_ROAM_SAVE_IMAGE,
         K_ROAM_PLAYBACK_SPEED, K_ROAM_PLAYBACK_SPEED_VALUE, 
         K_ROAM_PLAYER_DEFAULT_SPEED, K_ROAM_PLAYER_LONG_PRESS_SPEED,
@@ -1654,6 +1665,8 @@ object Prefs {
         K_ROAM_LINK_CLICKABLE to false,
         // 长按封面保存封面：默认关
         K_ROAM_SAVE_COVER to false,
+        // 移除视频满意度调查弹窗（退出播放回到首页卡片上的「您对该视频的内容满意吗？」）：默认关
+        K_ROAM_HOME_BLOCK_SATISFACTION to false,
         // 批次7 · 自定义链接：动作行，存"上次输入的深链"，空 = 未设置
         // 批次7 E 区图片保存：开关，默认关（BLOCKER-3 —— 装上即无任何行为变化）
         K_ROAM_SAVE_IMAGE to false,

@@ -257,6 +257,9 @@ object RoamFeature {
         // 2026-12-11：长按封面保存封面（首页更多菜单）。
         runCatching { CoverSaveFeature.install(xp, cl) }
             .onFailure { Logger.e("roam", "cover_save install failed", it) }
+        // 2026-12-29：移除视频满意度调查弹窗（退出播放回到首页卡片上的「您对该视频的内容满意吗？」）。
+        runCatching { HomeSatisfactionFeature.install(xp, cl) }
+            .onFailure { Logger.e("roam", "satisfaction install failed", it) }
         // 2026-12-04：禁用节日主题 = 删空间接口里的 data.common_equip。
         // entryOnly 模式下主 install() 不跑，空间 JSON 通道也就没人装 ——
         // 这里补上 okretro 出口（它的拦截器每次现查开关，改完免重启）。

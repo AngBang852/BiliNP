@@ -115,6 +115,14 @@ internal object HomeMenu {
             MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_SAVE_COVER, "长按封面保存封面", ""),
         )
 
+        // —— 10.7（2026-12-29）：移除视频满意度调查弹窗 ——
+        // 退出视频播放回到首页时，偶尔在刚才那条视频的卡片上出现「您对该视频的内容满意吗？」调查弹窗
+        // （满意/一般/不满意）。开启后屏蔽；钩子见 feature/roam/HomeSatisfactionFeature.kt。
+        MenuKit.add(
+            screen,
+            MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HOME_BLOCK_SATISFACTION, "移除视频满意度调查弹窗", ""),
+        )
+
         // —— 11. 「点击头像跳转我的页」已删除（功能下线） ——
 
         // 13. （最近使用 / 动态角标 / 封面比例）：**2026-10-20 整组删除**
