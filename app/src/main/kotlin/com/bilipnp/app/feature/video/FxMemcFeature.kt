@@ -222,7 +222,8 @@ internal object FxMemcFeature {
             return result
         }
         // 2026-12-28：直播间里补帧会让画面左右抖动（真机 通透/老飞宇66 录屏 ±12px 跳变）→ 直播场景直接跳过，点播不受影响。
-        if (LiveSceneGate.inLiveRoom()) return result
+        // 2026-12-29：竖屏视频播放器（StoryVideoActivity）里补帧同样导致画面间歇抖动 → 一并跳过。
+        if (LiveSceneGate.inLiveRoom() || LiveSceneGate.inStoryVideo()) return result
         val ptsUs = (chain.getArg(1) as? Long) ?: 0L
         val self = chain.thisObject ?: return result
         runCatching {

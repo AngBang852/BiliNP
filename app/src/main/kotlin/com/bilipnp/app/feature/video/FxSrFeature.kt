@@ -128,8 +128,10 @@ internal object FxSrFeature {
 
     private fun onDrawFrame(chain: IHookBridge.Chain): Any? {
         val self = chain.thisObject
-        // 2026-12-28：直播间里超分会让画面左右抖动（真机 通透/老飞宇66 录屏 ±12px 跳变）→ 直播场景直接跳过，点播不受影响。
-        if (SrPolicy.enabled() && LiveSceneGate.inLiveRoom()) return chain.proceed()
+        // 2026-12-28：直播间里超分会让画面左右抖动 → 直播场景直接跳过，点播不受影响。
+        // 2026-12-29：竖屏视频播放器（StoryVideoActivity）里超分按裁剪后的 mDisplayRect 重画会把
+        //   画面横向压扁（rect 比窗口宽，如 -38,125,1479,2821 → 1517 宽被画进 1440）→ 同样跳过。
+        if (SrPolicy.enabled() && (LiveSceneGate.inLiveRoom() || LiveSceneGate.inStoryVideo())) return chain.proceed()
         // ★ 2026-12-21：超分挂点前移 —— 宿主 drawFrame 只是把 OES 纹理登记到 mInputOESFramebuffer
         //   再 newFrameReady 驱动滤镜链（IJKPlayerExternalRender.java:286-307）。在 proceed 之前
         //   把源分辨率 OES 纹理抓进 SrRenderer，proceed 之后再从源帧重采样到窗口，
