@@ -129,9 +129,14 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
         }
         motion = NativePageMotion(content)
         root.addView(content, FrameLayout.LayoutParams(-1, -1))
-        actions = LinearLayout(ctx).apply { gravity = Gravity.END; orientation = LinearLayout.HORIZONTAL }
+        // clipChildren=false：筛选/更多/搜索等图标的点击回弹与菜单收回时的图标恢复都会过冲到
+        // scale≈1.14（36dp→41dp），而 36dp 图标在 48dp 按钮里是右对齐（Gravity.END，右沿与按钮
+        // 右沿齐平）。默认裁剪会把过冲时超出按钮右沿约 2.5dp 的圆形底板右侧削平，等缩回 1.0
+        // 才恢复正常——看起来就是「按钮回弹时右边先被削掉一点」。这里让图标可以短暂溢出按钮。
+        actions = LinearLayout(ctx).apply { gravity = Gravity.END; orientation = LinearLayout.HORIZONTAL; clipChildren = false }
         fun action(symbol: String, label: String, fn: () -> Unit): View {
             val box = FrameLayout(ctx).apply {
+                clipChildren = false
                 contentDescription = label; isClickable = true; isFocusable = true
                 accessibilityDelegate = object : View.AccessibilityDelegate() {
                     override fun onInitializeAccessibilityNodeInfo(v: View, i: android.view.accessibility.AccessibilityNodeInfo) {
@@ -168,7 +173,13 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
                     }
                     c.restoreToCount(save)
                 }
-            }.apply { background = UiTheme.pill(ctx, UiTheme.container(ctx),0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            }.apply {
+                background = UiTheme.pill(ctx, UiTheme.container(ctx),0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                // AnchoredLogMenu 只把带这个 tag 的子 View 当作「被菜单吞掉的顶部图标」隐藏/回弹，
+                // 不再误把设置页下拉锚点里的文字当图标。
+                tag = AnchoredLogMenu.GLYPH_TAG
+            }
             box.addView(glyph, FrameLayout.LayoutParams(px(36),px(36), Gravity.CENTER_VERTICAL or Gravity.END))
             // 顶部按钮点击：图标先压扁再回弹（2026-12-28）。筛选/更多接着由 AnchoredLogMenu 接管：
             // 菜单从按钮处展开时图标被盖住/缩小消失，菜单收回时图标回弹出现。
