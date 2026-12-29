@@ -460,21 +460,24 @@ internal object PendantFeature {
                 .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
                 .setId(HookRegistry.makeId(F, SITE, SIG))
                 .intercept { chain ->
-                    val param = chain.getArg(0)
-                    if (param != null) {
-                        runCatching { rewrite(param) }
-                            .onFailure { Logger.w(TAG, "pendant: rewrite failed ${it.javaClass.simpleName}") }
-                    }
+                    // ★★ 2026-12-30：这里**不再改写** ShowParams。
+                    //   9.21+ 的 `PendantAvatarFrameLayout` 只用于**别人的头像**：首页信息流卡片
+                    //   （单列 `LargeCoverSingleV9Holder` / 双列 / 竖屏卡）的 UP 主头像，由 pegasus
+                    //   `AvatarData` → `glw0.e()` → `ShowParams.avatarImgUrl(...)` → 本方法渲染；
+                    //   `ShowParams` 里没有 mid/uid，无法判断归属。
+                    //   原来无条件 `rewrite(param)` 会把我的头像框套到信息流每个 UP 头像上
+                    //   （2026-12-30 真机：单列首页 6 个 UP 头像的 form 1→2、挂件被写成本地图）。
+                    //   自己的头像框由带 mid 校验的入口负责：PendantAvatarView(MineAvatarFrameLayout)、
+                    //   LayerAvatarView#onDraw(isMyAvatar)、评论区自有钩子、图片 URL 精确替换。
                     chain.proceed()
                 }
         }.isSuccess
         HookRegistry.register(
             F, SITE, SIG, true, ok,
-            if (ok) "armed on $LAYOUT#$methodName(" + paramCls.simpleName + ")" +
-                " url=" + p.urlFields.joinToString(",") { it.name } +
-                " form=" + (p.formField?.name ?: "-") else "hook() failed",
+            if (ok) "pass-through on $LAYOUT#$methodName(" + paramCls.simpleName + "): feed UP avatars are not mine"
+            else "hook() failed",
         )
-        Logger.i(TAG, "pendant: armed=" + ok + " fields=" + p.urlFields.size)
+        Logger.i(TAG, "pendant: armed=" + ok + " (frame layout pass-through: other users' avatars)")
 
         installAvatarView(xp, cl)
         // ★ 2026-12-07：评论区走 `CommentWrapAvatarWidget#t0(ps22)`，它**显式**调用
@@ -2153,7 +2156,14 @@ internal object PendantFeature {
         return Plan(urlFields.toList(), formField, smallFlag, autoPlay)
     }
 
-    /** 把 ShowParam 里的挂件字段换成配置的挂件图，并把形态拉成 2（见类注释）。 */
+    /**
+     * 把 ShowParam 里的挂件字段换成配置的挂件图，并把形态拉成 2（见类注释）。
+     *
+     * ★ 2026-12-30 起**不再被调用**：9.21+ 的 `PendantAvatarFrameLayout` 只用于信息流里别人的头像
+     *   （ShowParams 无 mid，无法判归属），无条件改写会把我的头像框套到每个 UP 头像上。
+     *   保留此函数仅作 7.4 旧布局的参考实现。
+     */
+    @Suppress("unused")
     private fun rewrite(param: Any) {
         val p = plan ?: return
         if (!enabled()) {
