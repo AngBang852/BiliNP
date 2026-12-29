@@ -28,6 +28,8 @@ import com.bilipnp.app.core.util.Logger
 internal class NativeMenuActions(private val ctx: Context) {
 
     companion object {
+        /** 公共下载目录下的模块专属子目录（与保存封面共用）。 */
+        private const val LOG_FOLDER = "BiliNP"
         /** 最近创建的那个实例（`BeautySubMenus` 用它拿刷新回调）。 */
         @Volatile
         var current: NativeMenuActions? = null
@@ -61,25 +63,48 @@ internal class NativeMenuActions(private val ctx: Context) {
     }
 
     /**
-     * 页头「保存」：把当前日志另存一份到宿主的外部私有目录，返回可读路径。
+     * 「更多 → 保存当前日志」：把当前日志另存一份到**公共下载目录的模块专属目录**
+     * `Download/BiliNP/`（与保存封面同一个目录），返回可读结果文案。
      *
-     * 为什么不写公共 `Download/`：Android 10+ 需要 MediaStore 或 SAF，而这里只是「留个副本
-     * 方便用户自己取」，写进 `getExternalFilesDir` 已足够。Logger 日常只写宿主内部
-     * filesDir，这里由用户显式导出到外部私有目录，便于 adb 取证。
+     * - Android 10+（API 29+）：走 `MediaStore.Downloads` 插入 `Download/BiliNP/<name>`，无需存储权限；
+     * - 旧系统：直接写 `Environment.getExternalStoragePublicDirectory(DIRECTORY_DOWNLOADS)/BiliNP/`。
+     * 不再写 `getExternalFilesDir()`（应用外部私有目录，用户在文件管理器里不好找）。
      */
     fun saveLog(kind: String): String = runCatching {
         // 注意括号：`?:` 的优先级比 if 低，不括起来只会兜住 else 分支
         val src = (if (kind == "crash") Logger.crashFile() else Logger.currentFile())
             ?: return "日志未初始化"
         if (!src.exists()) return "还没有日志可保存"
-        val dir = java.io.File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "bilipnp")
-        dir.mkdirs()
+        val bytes = src.readBytes()
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
             .format(java.util.Date())
         val name = if (kind == "crash") "crash-$stamp.log" else "bilipnp-$stamp.log"
-        val dst = java.io.File(dir, name)
-        src.copyTo(dst, overwrite = true)
-        Logger.i("ui", "log saved: ${dst.name} ${dst.length() / 1024}KB")
-        dst.absolutePath
+        if (!writeLogToDownloads(name, bytes)) return "保存失败：无法写入下载目录"
+        Logger.i("ui", "log saved: $name ${bytes.size / 1024}KB -> Download/$LOG_FOLDER")
+        "已保存到下载/$LOG_FOLDER：$name"
     }.getOrElse { "保存失败：${it.javaClass.simpleName}" }
+
+    /** 写入公共下载目录的模块专属目录；成功返回 true。 */
+    private fun writeLogToDownloads(name: String, bytes: ByteArray): Boolean {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/x-log")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/$LOG_FOLDER")
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val resolver = ctx.contentResolver
+            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+            val out = resolver.openOutputStream(uri) ?: return false
+            out.use { it.write(bytes) }
+            values.clear()
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return true
+        }
+        val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), LOG_FOLDER)
+        if (!dir.exists() && !dir.mkdirs()) return false
+        java.io.File(dir, name).writeBytes(bytes)
+        return true
+    }
 }
