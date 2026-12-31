@@ -453,7 +453,7 @@ internal object PendantLayer {
             } else {
                 val found = cls.declaredFields.firstOrNull {
                     !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                        (it.type.simpleName == "ecc" || it.type.simpleName == "tmb" || it.type.simpleName == "gdb")
+                        (it.type.simpleName == "gdc" || it.type.simpleName == "ecc" || it.type.simpleName == "tmb" || it.type.simpleName == "gdb")
                 }?.also { runCatching { it.isAccessible = true } }
                 modelFieldCache[cls] = found
                 found
@@ -691,7 +691,7 @@ internal object PendantLayer {
                 if (layer == null) continue
                 val rvField = layer.javaClass.declaredFields.firstOrNull {
                     !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                        (it.type.simpleName == "uv21" || it.type.simpleName == "kv11" || it.type.simpleName == "rv01")
+                        (it.type.simpleName == "p431" || it.type.simpleName == "uv21" || it.type.simpleName == "kv11" || it.type.simpleName == "rv01")
                 }?.also { it.isAccessible = true } ?: continue
                 val rv = rvField.get(layer) ?: continue
                 if (!PendantRewrite.layerIsPendant(rv)) continue
@@ -772,7 +772,7 @@ internal object PendantLayer {
                     if (layer == null) continue
                     val rvField = layer.javaClass.declaredFields.firstOrNull {
                         !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                            (it.type.simpleName == "uv21" || it.type.simpleName == "kv11" || it.type.simpleName == "rv01")
+                            (it.type.simpleName == "p431" || it.type.simpleName == "uv21" || it.type.simpleName == "kv11" || it.type.simpleName == "rv01")
                     }?.also { it.isAccessible = true } ?: continue
                     val rv = rvField.get(layer) ?: continue
                     if (!PendantRewrite.layerIsPendant(rv)) continue

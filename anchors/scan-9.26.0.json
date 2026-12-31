@@ -1,0 +1,51 @@
+{
+  "specVersion": 1,
+  "note": "由 tools/adapt_scan.py 生成的待改锚点；确认 suggestions 后再合并回 anchors.json",
+  "anchors": [
+    {
+      "id": "quality.svc",
+      "feature": "quality",
+      "site": 0,
+      "kind": "CLASS",
+      "candidates": [
+        {
+          "className": "com.bilibili.playerbizcommon.features.quality.PlayerQualityService",
+          "note": "7.4/9.18：9.20 整类移除，画质面板改 playerbizcommonv2 Compose 组件"
+        }
+      ],
+      "scan": {
+        "status": "GONE",
+        "hitIndex": -1,
+        "detail": "all 1 candidates absent",
+        "suggestions": []
+      }
+    },
+    {
+      "id": "adblock.under_player.service",
+      "feature": "adblock",
+      "site": 170,
+      "kind": "METHOD",
+      "candidates": [
+        {
+          "className": "com.bilibili.ship.theseus2.ugc.ad.AndroidUnderPlayerAdService",
+          "method": "showAdContainer",
+          "paramCount": 0,
+          "note": "9.21/9.24：播放器下方广告容器开关；返回 void，拦截后容器不显示"
+        },
+        {
+          "className": "com.bilibili.ship.theseus.ugc.ad.DetailAdService",
+          "method": "showAdContainer",
+          "paramCount": 0,
+          "returnType": "void",
+          "note": "9.25：AndroidUnderPlayerAdService 主类被 R8 改名/重构（9.25 该类不再实现 en8、无 showAdContainer），实际实现类为 DetailAdService（implements AdUpperBridge），showAdContainer() = 容器 setVisibility(VISIBLE)，拦截返回 null 即不显示"
+        }
+      ],
+      "scan": {
+        "status": "ALIVE_VIA_FALLBACK",
+        "hitIndex": 1,
+        "detail": "method showAdContainer/0",
+        "suggestions": []
+      }
+    }
+  ]
+}

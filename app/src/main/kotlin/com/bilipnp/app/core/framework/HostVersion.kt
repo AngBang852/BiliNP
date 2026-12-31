@@ -9,6 +9,14 @@ package com.bilipnp.app.core.framework
  * 闸门是 Hook 注册前的**硬前置**：不匹配 → 只装诊断日志，不装任何业务 Hook。
  * 不允许"先注册后判断"。
  *
+ * ## 2026-12-31：新增 9.26.0（arm64-v8a 官方包）
+ *
+ * - 9.26.0（9260300）在保留 9.25.0 / 9.24.0 / 9.21.0 适配的基础上放行；入口先行判据不变：
+ *   `MineUserCenterViewModelV2#I1`（1 参 void）在 9.26 仍是原方法表（H1/B1 旧版兜底照旧）。
+ * - 9.25 → 9.26 的类索引比对：源码精确类名 192 个 ALIVE、0 个新 GONE；49 个类方法表变化
+ *   以 R8 返回类型改名为主（见 `docs/适配-9.26.0.md`）。
+ * - 保留 [entryOnly] 字段与 [isEntryOnlyHostClassLoader]：9.21/9.24/9.25/9.26 仍是入口先行宿主。
+ *
  * ## 2026-12-24：新增 9.25.0（arm64-v8a 官方包）
  *
  * - 9.25.0（9250300）在保留 9.24.0 / 9.21.0 适配的基础上放行；入口先行判据随 R8 改名更新：
@@ -28,10 +36,13 @@ enum class HostVersion(
      */
     val entryOnly: Boolean = false,
 ) {
-    /** 最新适配：9.25.0（9250300，arm64-v8a 官方包）。 */
+    /** 最新适配：9.26.0（9260300，arm64-v8a 官方包）。 */
+    BILI_9_26_0(9260300L, "9.26.0", entryOnly = true),
+
+    /** 上一适配版本：9.25.0（9250300，arm64-v8a 官方包）。 */
     BILI_9_25_0(9250300L, "9.25.0", entryOnly = true),
 
-    /** 上一适配版本：9.24.0（9240300，arm64-v8a 官方包）。 */
+    /** 更早适配版本：9.24.0（9240300，arm64-v8a 官方包）。 */
     BILI_9_24_0(9240300L, "9.24.0", entryOnly = true),
 
     /** 更早适配版本：9.21.0（9210300，arm64-v8a 官方包）。 */
@@ -43,11 +54,11 @@ enum class HostVersion(
 
     companion object {
         /**
-         * 支持版本集合：9.25.0、9.24.0 与 9.21.0（均为 arm64-v8a 官方包）。
+         * 支持版本集合：9.26.0、9.25.0、9.24.0 与 9.21.0（均为 arm64-v8a 官方包）。
          *
          * 名字保留 `V1_SUPPORTED` 以免牵动调用方（`Module.kt`）。
          */
-        val V1_SUPPORTED: Set<HostVersion> = setOf(BILI_9_25_0, BILI_9_24_0, BILI_9_21_0)
+        val V1_SUPPORTED: Set<HostVersion> = setOf(BILI_9_26_0, BILI_9_25_0, BILI_9_24_0, BILI_9_21_0)
 
         fun resolve(versionCode: Long, versionName: String): HostVersion =
             entries.firstOrNull { it.versionCode == versionCode && it.versionName == versionName }

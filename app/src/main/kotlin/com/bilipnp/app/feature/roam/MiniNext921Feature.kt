@@ -40,6 +40,15 @@ internal object MiniNext921Feature {
     private fun enabled() = RoamFeature.enabled() && Prefs.bool(Prefs.K_ROAM_DM_NO_AUTO_NEXT)
 
     private fun installTheseus2(xp: IHookBridge, cl: ClassLoader, version: HostVersion) {
+        // 9.26.0 的迷你播放器类/方法表与 9.25.0 一致（类索引比对：MiniPlayerPlaybackSession#u、
+        // DefaultMiniPlayerBizManager#d/$c#onCompleted、两个 legacy mapper 的 b 都同名同参），
+        // 只有推荐映射器与队列项被 R8 重排：iiq1→ruq1、wqu2→mav2（形状不变）。
+        if (version == HostVersion.BILI_9_26_0) {
+            // 9.26：暂停从 provider#p() 改名成 #t()（同为 this.a.a(false)；#p() 变成返回 List 的另一个方法），
+            // 播放从 #t() 变成 #z()（this.a.a(true)）。
+            installTheseus2_925(xp, cl, mapper = "ruq1", item = "mav2", pauseName = "t")
+            return
+        }
         if (version == HostVersion.BILI_9_25_0) {
             installTheseus2_925(xp, cl)
             return
@@ -151,11 +160,15 @@ internal object MiniNext921Feature {
      * - 派发方法 `u(session, int, boolean, long, Boolean, int)`（9.24 = o）。
      * 依据：9.25 classes18.dex 反编译 MiniPlayerPlaybackSession.u(...) 与 ...common.d.p()。
      */
-    private fun installTheseus2_925(xp: IHookBridge, cl: ClassLoader) {
+    private fun installTheseus2_925(
+        xp: IHookBridge, cl: ClassLoader,
+        mapper: String = "iiq1", item: String = "wqu2",
+        pauseName: String = "p",
+    ) {
         arm(xp, "theseus2.related-mapper", {
-            cl.type("iiq1").method(
-                "a", cl.type("wqu2"), true,
-                cl.type("com.bapis.bilibili.app.view.v1.x2"), cl.type("wqu2"),
+            cl.type(mapper).method(
+                "a", cl.type(item), true,
+                cl.type("com.bapis.bilibili.app.view.v1.x2"), cl.type(item),
             )
         }) { chain -> chain.proceed()?.also(modernItems::record) }
 
@@ -170,7 +183,7 @@ internal object MiniNext921Feature {
             val listenMode = session.field("g", Boolean::class.javaPrimitiveType!!)
             val providerField = session.field("h", provider)
             val getValue = flow.getMethod("getValue").also { check(it.returnType == Any::class.java) }
-            val pauseMethod = provider.method("p", Void.TYPE, false)
+            val pauseMethod = provider.method(pauseName, Void.TYPE, false)
             target = { owner, index ->
                 val current = getValue.invoke(currentIndex.get(owner)) as? Int
                 if (listenMode.getBoolean(owner) || !MiniNext921Policy.changesItem(current, index)) null
@@ -198,7 +211,7 @@ internal object MiniNext921Feature {
 
     private fun installLegacy(xp: IHookBridge, cl: ClassLoader, version: HostVersion) {
         // 9.25 把 9.24 的混淆名 a 还原成可读名 DefaultMiniPlayerBizManager（方法表仅 n 的返回类型被 R8 重命名）。
-        val managerName = if (version == HostVersion.BILI_9_25_0) {
+        val managerName = if (version == HostVersion.BILI_9_26_0 || version == HostVersion.BILI_9_25_0) {
             "com.bilibili.mini.player.biz.DefaultMiniPlayerBizManager"
         } else {
             MANAGER

@@ -41,7 +41,7 @@ internal object PendantRewrite {
         }?.also { runCatching { it.isAccessible = true } }
         val fallbackField = gdbCls.declaredFields.firstOrNull {
             !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                (it.type.simpleName == "cw21" || it.type.simpleName == "dnb" || it.type.simpleName == "zv01")
+                (it.type.simpleName == "z431" || it.type.simpleName == "cw21" || it.type.simpleName == "dnb" || it.type.simpleName == "zv01")
         }?.also { runCatching { it.isAccessible = true } }
 
         var groups = 0
@@ -97,7 +97,7 @@ internal object PendantRewrite {
         // rv01：config 字段类型是 tv01（LinkedHashMap 的 tags 是 Map）
         val configField = rvCls.declaredFields.firstOrNull {
             !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                (it.type.simpleName == "wv21" || it.type.simpleName == "nv11" || it.type.simpleName == "tv01")
+                (it.type.simpleName == "s431" || it.type.simpleName == "wv21" || it.type.simpleName == "nv11" || it.type.simpleName == "tv01")
         }?.also { runCatching { it.isAccessible = true } } ?: return false
         val tv01 = runCatching { configField.get(layer) }.getOrNull() ?: return false
         // tv01：tags 字段是 Map

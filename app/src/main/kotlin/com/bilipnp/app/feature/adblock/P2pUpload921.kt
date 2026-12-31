@@ -19,8 +19,9 @@ internal object P2pUpload921 {
         if (!installed.compareAndSet(false, true)) return
 
         // classes10.dex: IJK pre-init strategy checks and the legacy KMP config provider.
+        // 9.26 的 R8 重排：jmt0 → fst0（仍实现 IJKP2PSwitch$Flag，字段 a:IDeviceDecision、get(String,boolean)Z 同形）。
         // 9.25 的 R8 重排：oms0 → jmt0（仍实现 IJKP2PSwitch$Flag，构造器/方法形状一致）；9.21 = qmr0。
-        armBooleanGetter(xp, cl, pick(cl, listOf("jmt0", "oms0", "qmr0"), "get", bool, false, String::class.java, bool), "get")
+        armBooleanGetter(xp, cl, pick(cl, listOf("fst0", "jmt0", "oms0", "qmr0"), "get", bool, false, String::class.java, bool), "get")
         armBooleanGetter(xp, cl, "com.bilibili.ijk.p2p.legacy.DeviceDecisionConfigProvider", "getBoolean")
         // The other IJK OnlineConfigProvider implementations delegate to this exact overload.
         armBooleanGetter(xp, cl, "com.bilibili.lib.dd.DeviceDecision", "getBoolean")
@@ -28,8 +29,9 @@ internal object P2pUpload921 {
         // classes19.dex: old LIVE Sisters loader. classes15.dex: Android-native Sisters runtime,
         // covering both live permission updates and cached permission replay after initialization.
         armUploadSetter(xp, cl, "com.bilibili.sistersplayer.p2p.SistersPlayerLoader", "setCanP2PUpload", false)
+        // 9.26：tvb1 → g5c1（静态字段 a~g、a(boolean)void/b()void/c(Context)void/d()Long 逐项一致）。
         // 9.25：zja1 → tvb1（静态字段 a~g、a/b/c/d 方法签名逐项一致）；9.21 = ig91。
-        armUploadSetter(xp, cl, pick(cl, listOf("tvb1", "zja1", "ig91"), "a", Void.TYPE, true, bool), "a", true)
+        armUploadSetter(xp, cl, pick(cl, listOf("g5c1", "tvb1", "zja1", "ig91"), "a", Void.TYPE, true, bool), "a", true)
     }
 
     /** 优先用新版本类名，方法形状对不上时回退旧版本类名。 */

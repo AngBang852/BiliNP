@@ -60,6 +60,15 @@ internal object BottomTabLiveAvatarFeature {
     internal const val BADGE_925 = "ube"
     internal const val COVER_925 = "flr0"
 
+    /**
+     * 9.26 的 action 类（9.25 的 ty03/ube/flr0 短名在 9.26 被 R8 复用到别的类）：
+     * `ok13`（实现 `edf`，HomeFrameViewModel#F1 的入参接口），字段 `a`=String、`b`=yde(BadgeData)、
+     * `c`=nqr0(CoverState)，构造器 `(String, yde, nqr0)`；yde/nqr0 的方法表与 9.25 的 ube/flr0 逐项一致。
+     */
+    internal const val ACTION_926 = "ok13"
+    internal const val BADGE_926 = "yde"
+    internal const val COVER_926 = "nqr0"
+
     /** 9.21 回退候选。 */
     private const val LEGACY_ACTION = "q8w2"
     private const val LEGACY_COVER = "tlp0"
@@ -322,6 +331,7 @@ internal object BottomTabLiveAvatarFeature {
         var actionCls: Class<*>? = null
         var ctor: java.lang.reflect.Constructor<*>? = null
         for (cand in listOf(
+            Triple(ACTION_926, BADGE_926, COVER_926),
             Triple(ACTION_925, BADGE_925, COVER_925),
             Triple(ACTION_CLASS, BADGE_CLASS, COVER_CLASS),
             Triple(LEGACY_ACTION, LEGACY_BADGE, LEGACY_COVER),
@@ -400,8 +410,9 @@ internal object BottomTabLiveAvatarFeature {
             it.name == VIEW_MODEL_DISPATCH && it.parameterCount == 1 && it.parameterTypes[0].isInterface
         }
         if (method != null) {
-            // 9.25 的 F1 入参是 gbf（9.24 = sle，9.21 = kce）：按接口名换 badge/cover 类型名。
+            // 9.26 的 F1 入参是 edf（9.25 = gbf，9.24 = sle，9.21 = kce）：按接口名换 badge/cover 类型名。
             when (method.parameterTypes[0].name) {
+                "edf" -> { badgeName = BADGE_926; coverName = COVER_926 }
                 "gbf" -> { badgeName = BADGE_925; coverName = COVER_925 }
                 "sle" -> { badgeName = BADGE_CLASS; coverName = COVER_CLASS }
             }

@@ -63,7 +63,12 @@ internal object HostLiquidDockFeature {
         val result = runCatching {
             fun type(name: String) = Class.forName(name, false, cl)
             val owner = type(OWNER)
-            val tab = type("emp0")
+            // 底栏 Compose 状态类被 R8 每版重排：9.21=emp0、9.25=qlr0、9.26=arr0（都带 e=选中/n=发布 两个 boolean 字段）。
+            val tab = listOf("arr0", "qlr0", "emp0").firstNotNullOfOrNull { name ->
+                runCatching { type(name) }.getOrNull()?.takeIf { c ->
+                    runCatching { c.getField("e"); c.getField("n") }.isSuccess
+                }
+            } ?: error("bottom tab state class not found")
             val selected = tab.getField("e")
             val publish = tab.getField("n")
             val bg = type("androidx.compose.foundation.BackgroundKt").declaredMethods.single {

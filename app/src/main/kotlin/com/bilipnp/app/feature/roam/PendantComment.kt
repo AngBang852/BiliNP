@@ -428,7 +428,7 @@ internal object PendantComment {
                 if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
                 runCatching { f.isAccessible = true }
                 val v = runCatching { f.get(cur) }.getOrNull() ?: continue
-                if (v.javaClass.simpleName == "ecc" || v.javaClass.simpleName == "tmb" || v.javaClass.simpleName == "gdb") {
+                if (v.javaClass.simpleName == "gdc" || v.javaClass.simpleName == "ecc" || v.javaClass.simpleName == "tmb" || v.javaClass.simpleName == "gdb") {
                     gdb = v
                     break
                 }
