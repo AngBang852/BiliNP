@@ -23,7 +23,7 @@ internal object BottomBarMenu {
             ),
         )
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT, "净化红点"))
-        MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_LIQUID_DOCK, "液态玻璃底栏"))
+        // 2026-12-31：删掉重复的「液态玻璃底栏」行（真机反馈底栏页出现两个同名项，原本这里写了两遍）。
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_LIQUID_DOCK, "液态玻璃底栏"))
         MenuKit.add(screen, MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_BOTTOM_HIDE_LIVE_AVATAR, "隐藏直播头像"))
     }

@@ -3,74 +3,74 @@
   "skin": 1,
   "dcard": 1
  },
- "generatedAt": 1797929262254,
+ "generatedAt": 1798711385078,
  "counts": {
-  "skins": 3295,
-  "skinsWithCover": 3295,
-  "skinsWithPkg": 3292,
-  "skinsWithLocalCover": 3295,
-  "skinsWithLocalAssets": 3295,
-  "skinAssetFiles": 59460,
-  "skinsWithLocalPkg": 3292,
-  "dcards": 1701,
-  "dcardsOk": 1701,
+  "skins": 3305,
+  "skinsWithCover": 3305,
+  "skinsWithPkg": 3302,
+  "skinsWithLocalCover": 3305,
+  "skinsWithLocalAssets": 3305,
+  "skinAssetFiles": 59480,
+  "skinsWithLocalPkg": 3302,
+  "dcards": 1719,
+  "dcardsOk": 1719,
   "dcardsEmpty": 0,
   "dcardsNoLottery": 0,
-  "cards": 26130,
-  "videoCards": 10578,
-  "dcardsWithLocalCover": 1701,
-  "cardImagesLocal": 26130,
-  "cardVideosLocal": 10578
+  "cards": 26448,
+  "videoCards": 10728,
+  "dcardsWithLocalCover": 1719,
+  "cardImagesLocal": 26448,
+  "cardVideosLocal": 10699
  },
  "media": {
   "skinAssets": {
-   "files": 59460,
-   "bytes": 6538162573
+   "files": 59480,
+   "bytes": 6547862130
   },
   "skinPkg": {
-   "files": 3292,
-   "bytes": 5008777141
+   "files": 3302,
+   "bytes": 5025481250
   },
   "skinCovers": {
-   "files": 3295,
-   "bytes": 1020408396
+   "files": 3305,
+   "bytes": 1024325293
   },
   "dcardCovers": {
-   "files": 1701,
-   "bytes": 2307169972
+   "files": 1719,
+   "bytes": 2324018974
   },
   "cardImages": {
-   "files": 26130,
-   "bytes": 62796855448
+   "files": 26448,
+   "bytes": 63622446935
   },
   "cardVideos": {
-   "files": 10578,
-   "bytes": 66600999833
+   "files": 10699,
+   "bytes": 67807853877
   },
   "total": {
-   "files": 104456,
-   "bytes": 144272373363
+   "files": 104953,
+   "bytes": 146351988459
   }
  },
  "skinParts": {
-  "card": 3295,
-  "emoji_package": 3295,
-  "space_bg": 3295,
-  "card_bg": 3294,
-  "skin": 3292,
-  "thumbup": 819,
-  "play_icon": 691,
-  "loading": 690,
+  "card": 3305,
+  "emoji_package": 3305,
+  "space_bg": 3305,
+  "card_bg": 3304,
+  "skin": 3302,
+  "thumbup": 820,
+  "play_icon": 692,
+  "loading": 691,
   "pendant": 117
  },
  "files": {
   "skins/index.json": {
-   "bytes": 1440388,
-   "sha256": "804ff46ebe860a63e02cac6a806d7319d92831cd3da99136f48a3497636fed8e"
+   "bytes": 1444702,
+   "sha256": "91942833e17973c60dfa21e3d21327b29cbfe27266396c1ed19fe8f1fb1e7b2a"
   },
   "dcards/index.json": {
-   "bytes": 498144,
-   "sha256": "ddeb3c7028c9bf45b412275bea8062cbe2fd1d8c89d26809b46213630d2f8dbc"
+   "bytes": 503363,
+   "sha256": "2cc1cf78b0901781c4fa295a476a5b7c502b660b715b26131a6756f8f7dbba3a"
   }
  }
 }

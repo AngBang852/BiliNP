@@ -44,8 +44,6 @@ internal object HiddenGatePolicy {
     internal const val UPSTREAM_KEY = "hidden"
     internal const val UPSTREAM_GROUP_KEY = "hidden_group"
     internal const val UPSTREAM_GROUP_TITLE = "隐藏功能"
-    internal const val SUMMARY_TEXT = "打开后可以使用隐藏功能"
-
     internal const val TITLE = "启用隐藏功能"
     internal const val SUMMARY =
         "实验组总闸：一组功能需要「总闸 && 该项开关」才生效；关时对应开关同样不生效"

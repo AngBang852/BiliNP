@@ -180,61 +180,6 @@ internal object NativeHostLiquidDock {
         HookRegistry.register(HookRegistry.FEATURE_ROAM, SITE, SIG, true, true, "native bottom_navigation attach")
     }
 
-    private class RailLayout(private val host: ViewGroup, private val row: ViewGroup, private val rail: View) {
-        private val holder = rail.layoutParams as FrameLayout.LayoutParams
-        private val rowParams = row.layoutParams as LinearLayout.LayoutParams
-        private val outer = host.layoutParams
-        private val outerHeight = outer.height
-        private val minimum = host.minimumHeight
-        private val originalWidth = holder.width
-        private val originalGravity = holder.gravity
-        private val originalBottom = holder.bottomMargin
-        private val originalRowHeight = rowParams.height
-        private val measuredHeight = row.height
-
-        fun apply(density: Float, dividerHeight: Int) {
-            val desired = HostLiquidDockLayout.nativeRail(host.width, density, row.childCount, measuredHeight) ?: return
-            val bottom = originalBottom + desired.lift
-            val gravity = (originalGravity and Gravity.VERTICAL_GRAVITY_MASK).let {
-                (if (it == 0) Gravity.BOTTOM else it) or Gravity.CENTER_HORIZONTAL
-            }
-            val requiredHeight = desired.height + dividerHeight + bottom + host.paddingTop + host.paddingBottom
-            if (host.layoutParams === outer && outerHeight > 0 && outer.height != maxOf(outerHeight, requiredHeight)) {
-                outer.height = maxOf(outerHeight, requiredHeight)
-                host.layoutParams = outer
-            } else if (outerHeight <= 0 && host.minimumHeight != maxOf(minimum, requiredHeight)) {
-                host.minimumHeight = maxOf(minimum, requiredHeight)
-            }
-            if (rail.layoutParams === holder && (holder.width != desired.width || holder.bottomMargin != bottom || holder.gravity != gravity)) {
-                holder.width = desired.width
-                holder.bottomMargin = bottom
-                holder.gravity = gravity
-                rail.layoutParams = holder
-            }
-            if (row.layoutParams === rowParams && rowParams.height != desired.height) {
-                rowParams.height = desired.height
-                row.layoutParams = rowParams
-            }
-        }
-
-        fun restore() {
-            if (host.layoutParams === outer && outer.height != outerHeight) {
-                outer.height = outerHeight
-                host.layoutParams = outer
-            }
-            if (host.minimumHeight != minimum) host.minimumHeight = minimum
-            if (rail.layoutParams === holder) {
-                holder.width = originalWidth
-                holder.gravity = originalGravity
-                holder.bottomMargin = originalBottom
-                rail.layoutParams = holder
-            }
-            if (row.layoutParams === rowParams) {
-                rowParams.height = originalRowHeight
-                row.layoutParams = rowParams
-            }
-        }
-    }
 
     private enum class Gesture { PASS, START, CONSUME }
 
@@ -278,7 +223,7 @@ internal object NativeHostLiquidDock {
         private var inkBuf: Bitmap? = null
         private var inkStamp: String = ""
         private var lastRailOrigin: Int? = null
-        private var railLayout: RailLayout? = null
+        private var railLayout: DockRailLayout? = null
         private var mallFeed: ViewGroup? = null
         private var mallClipToPadding = true
         private val page: View? get() = (host.parent as? ViewGroup)?.findViewById(CONTENT_ID)
@@ -356,7 +301,7 @@ internal object NativeHostLiquidDock {
                     val railKey = "${host.width}:${row.width}:${row.height}:${row.childCount}"
                     if (railKey != lastRailKey) {
                         lastRailKey = railKey
-                        val layout = railLayout ?: RailLayout(host, row, holder).also { railLayout = it }
+                        val layout = railLayout ?: DockRailLayout(host, row, holder).also { railLayout = it }
                         layout.apply(row.resources.displayMetrics.density, divider.height)
                     }
                 }

@@ -411,34 +411,6 @@ internal object CoverSaveFeature {
         return null
     }
 
-    private fun buildSaveOverlay(ctx: Context, cover: android.graphics.Bitmap, rowH: Int): View {
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(ctx, 32), 0, dp(ctx, 32), 0)
-        }
-        val icon = hostIcon(ctx)
-        if (icon != null) {
-            row.addView(android.widget.ImageView(ctx).apply {
-                setImageDrawable(icon); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            }, LinearLayout.LayoutParams(dp(ctx, 20), dp(ctx, 20)).apply { marginEnd = dp(ctx, 16) })
-        } else {
-            row.addView(DownloadGlyph(ctx), LinearLayout.LayoutParams(dp(ctx, 20), dp(ctx, 20)).apply { marginEnd = dp(ctx, 16) })
-        }
-        val label = TextView(ctx).apply {
-            text = "保存封面"; textSize = 15f; setTextColor(0xFFF2F2F5.toInt()); includeFontPadding = false
-        }
-        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.setOnClickListener { saveBitmap(ctx, cover, label) }
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            tag = TAG
-            addView(View(ctx).apply { setBackgroundColor(0xFF2E3033.toInt()) },
-                LinearLayout.LayoutParams(-1, dp(ctx, 1).coerceAtLeast(1)).apply { marginStart = dp(ctx, 24); marginEnd = dp(ctx, 24) })
-            addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
-        }
-    }
-
     private fun findComposeView(v: View): View? {
         if (v.javaClass.name.contains("ComposeView")) return v
         if (v is ViewGroup) for (i in 0 until v.childCount) findComposeView(v.getChildAt(i))?.let { return it }

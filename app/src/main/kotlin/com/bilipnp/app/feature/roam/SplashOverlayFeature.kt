@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.util.Bg
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 /**
@@ -218,18 +219,18 @@ internal object SplashOverlayFeature {
         val win = act.window ?: return
         val decor = win.decorView
         decor.post {
-            Thread {
+            Bg.io {
                 //   静图只做兜底（窗口背景 + 解码失败时的替换图），动图交给 attach 里的
                 //   SurfaceView + MediaPlayer 播。`motionOn()` 已经判过「标记 + 开关 + 文件
                 //   真实存在」，这里拿到的 file 一定可播；为 null 时行为与历史版本一致。
                 val motion = if (imageOn && SplashFeature.motionOn()) SplashFeature.splashVideo() else null
                 val bmp = if (imageOn) SplashFeature.provideSplashBitmap() else null
                 val logo = if (logoOn) SplashFeature.provideLogoBitmap() else null
-                if (bmp == null && logo == null && motion == null) return@Thread
+                if (bmp == null && logo == null && motion == null) return@io
                 Handler(Looper.getMainLooper()).post {
                     if (!act.isFinishing && !act.isDestroyed) attach(act, bmp, logo, motion)
                 }
-            }.apply { isDaemon = true }.start()
+            }
         }
     }
 
@@ -458,14 +459,4 @@ internal object SplashOverlayFeature {
         }.getOrNull()
     }
 
-    /** 停掉并释放播放器（幂等：靠 [released] 保证只放一次，异常一律吞掉）。 */
-    private fun releaseMotion(
-        mp: android.media.MediaPlayer,
-        released: java.util.concurrent.atomic.AtomicBoolean,
-    ) {
-        if (!released.compareAndSet(false, true)) return
-        runCatching { if (mp.isPlaying) mp.stop() }
-        runCatching { mp.reset() }
-        runCatching { mp.release() }
-    }
 }

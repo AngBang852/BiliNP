@@ -95,7 +95,11 @@ internal object UiPrefs {
     fun reset() { values = AppearanceValues(); save() }
 
     /** 重启杀进程前同步刷盘（commit 等待排队的 apply() 写盘完成）。 */
-    internal fun flushSync(): Boolean = runCatching { save(); sp?.edit()?.commit() ?: true }.getOrDefault(false)
+    internal fun flushSync(): Boolean =
+        runCatching { save(); sp?.edit()?.commit() ?: true }
+            // 2026-12-30 审核修复（P2-1）：刷盘失败原来静默返回 false，补一行失败日志。
+            .onFailure { com.bilipnp.app.core.util.Logger.w("ui", "uiprefs flushSync failed: ${it.javaClass.simpleName}") }
+            .getOrDefault(false)
 
     /**
      * 通用 UI 数值读写（与外观设置同库，**不进**模块配置/备份）。

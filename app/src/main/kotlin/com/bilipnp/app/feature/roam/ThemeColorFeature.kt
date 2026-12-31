@@ -68,10 +68,6 @@ internal object ThemeColorFeature {
      */
     internal const val K_HOST_PRIMARY = "roam.host_primary"
 
-    /** 一次性修复标记（2026-11-09 颜色污染事故）。 */
-    internal const val K_RECOVERED = "roam.color_recovered"
-
-    /** 第二轮清场标记（2026-11-09 22:4x：残留的自定义色仍会把界面染成紫色）。 */
     internal const val K_RECOVERED2 = "roam.color_recovered2"
 
     /**
@@ -118,25 +114,6 @@ internal object ThemeColorFeature {
     /** 当前是否真的会改写返回值（开关开 + 颜色合法）。 */
     internal fun effectiveColor(): Int? = userColor()
 
-    /**
-     * 2026-11-09 结论：**7.4.0 的官方主题页没有自定义颜色入口**，
-     * 宿主也没有「用户自选主色」这项设置 —— 所以「自定义主题色」在本版本里没有可驱动的来源。
-     *
-     * 保留开关与取色器钩子（一旦宿主将来放开自定义色就能直接生效），
-     * 但**不再**把颜色注入 Garb（那会把官方主题页的调色板挤成单色）。
-     */
-    internal const val NOTE_NO_HOST_PICKER = "宿主 7.4.0 无自定义颜色入口"
-
-    /**
-     * `generateColorArray(primary)` 的实现：
-     * ```
-     * colors[0] = primary
-     * colors[1] = HSV 亮度 -20%
-     * colors[2] = HSV 亮度 +10%
-     * colors[3] = 0xFFFFFFFF and colors[1] or 0xB4000000   // 半透明
-     * ```
-     * 返回 4 个槽位的颜色，按取色器名 `d/e/f/g` 顺序对应。
-     */
     internal fun deriveColors(primary: Int): IntArray {
         val out = IntArray(4)
         out[0] = primary

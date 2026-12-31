@@ -346,6 +346,6 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         const val MAX_VISITS = 900
         val localSymbols=setOf(
             FeatureOverview::class.java.name+"\$Symbol", SettingsRows::class.java.name+"\$Symbol",
-            UiRenderer::class.java.name+"\$ChevronView", UiRenderer::class.java.name+"\$DotView")
+            UiRenderer::class.java.name+"\$ChevronView", UiRendererChoice::class.java.name+"\$DotView")
     }
 }

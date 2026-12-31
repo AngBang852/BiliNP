@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import com.bilipnp.app.core.util.Bg
 import com.bilipnp.app.core.util.Logger
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -90,14 +91,14 @@ internal object ThemeFilePicker {
             return true
         }
         // ② 读取搬后台线程，读完回主线程回调（回调方要更新 UI）
-        Thread({
+        Bg.io {
             val text = runCatching { readText(act, uri) }.getOrNull()
             Logger.i(TAG, "theme file: " + (name(act, uri)?.take(24) ?: "-") + " len=" + (text?.length ?: -1))
             Handler(Looper.getMainLooper()).post {
                 // 异步期间宿主 Activity 可能已被销毁：此时回调方弹窗会 BadTokenException
                 if (act.isFinishing || act.isDestroyed) cb(null) else cb(text)
             }
-        }, "theme-file-read").apply { isDaemon = true }.start()
+        }
         return true
     }
 
@@ -146,7 +147,7 @@ internal object ThemeFilePicker {
             cb(null, null)
             return true
         }
-        Thread({
+        Bg.io {
             val staged = runCatching { stageZip(act, uri) }.getOrNull()
             val fileName = name(act, uri)
             Logger.i(TAG, "zip: " + (fileName ?: "-") + " bytes=" + (staged?.length() ?: -1))
@@ -158,7 +159,7 @@ internal object ThemeFilePicker {
                     cb(staged, fileName)
                 }
             }
-        }, "theme-zip-read").apply { isDaemon = true }.start()
+        }
         return true
     }
 

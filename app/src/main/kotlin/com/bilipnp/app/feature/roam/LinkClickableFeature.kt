@@ -62,24 +62,7 @@ internal object LinkClickableFeature {
 
     fun enabled(): Boolean = Prefs.bool(Prefs.K_ROAM_LINK_CLICKABLE)
 
-    /**
-     * ★ 2026-12-14 掉帧修复：`onDraw` 是**每帧每个 TextView 都调**的热路径，
-     *   原来每次都 `Prefs.bool()`（读 SharedPreferences）+ `javaClass.name` 字符串匹配，
-     *   滑动列表时等于每帧几十次 SP 读 + 字符串比较。
-     *   改成：开关值缓存 200ms、类名判断按 Class 缓存（WeakHashMap 不阻止类卸载）。
-     */
-    @Volatile private var enabledCache = false
-    @Volatile private var enabledAt = 0L
     private val watchCache = java.util.WeakHashMap<Class<*>, Boolean>()
-
-    private fun enabledFast(): Boolean {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - enabledAt > 200L) {
-            enabledCache = enabled()
-            enabledAt = now
-        }
-        return enabledCache
-    }
 
     private fun watch(view: TextView): Boolean {
         val cls = view.javaClass
@@ -165,11 +148,6 @@ internal object LinkClickableFeature {
     }
 
     @Suppress("unused")
-    private fun watchLegacy(view: TextView): Boolean {
-        val name = view.javaClass.name
-        return name.contains("followinglist") || name.contains("ExpandableTextView") ||
-            name.contains("EllipsizingTextView")
-    }
 
     /**
      * 给一个已经写完文本的 TextView 补链接。

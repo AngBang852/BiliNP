@@ -1,5 +1,23 @@
 # CI 配置
 
+## check_file_size.py（Kotlin 大文件守卫，2026-12-31）
+
+八轮拆分（FrameBlender / AdblockSites / UiRenderer / SponsorUi / HostSettingsEntry / PendantLayer /
+NativeHostLiquidDock）之后加的防回涨脚本，已挂在 `android.yml` 的 JVM 单测之前：
+
+- 只扫 `app/src/main/kotlin/**/*.kt`；
+- 行数 > 800 → **WARN**（只提示，不失败）；
+- 行数 > 1200 → **ERROR**（退出码 1），除非文件头 40 行内写了理由标记：
+  `// size-ok: <为什么可以这么大>`（例：Prefs.kt 的配置表、SponsorControls.kt 的单一域状态机）。
+
+本地用法：
+
+```
+python ci/check_file_size.py                # 默认 800 / 1200，打印 top 10
+python ci/check_file_size.py --all          # 列出全部 WARN
+python ci/check_file_size.py --warn 800 --error 1200 --top 20
+```
+
 ## android.yml
 
 GitHub Actions 的构建流程：**JDK 17 → 单元测试 → assembleDebug → 校验 APK 内的原生库 → 上传产物**。

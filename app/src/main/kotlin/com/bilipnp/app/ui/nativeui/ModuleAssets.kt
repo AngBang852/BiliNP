@@ -26,7 +26,11 @@ internal object ModuleAssets {
             path.matches(Regex("webui/[A-Za-z0-9_.-]+")) ||
             path.matches(Regex("fonts/[A-Za-z0-9_.-]+")) ||
             path == "player.html" ||
-            path == "hls.min.js") { "unexpected asset path: $path" }
+            path == "hls.min.js" ||
+            // 2026-12-31：预置索引数据（随 APK 打包，首次启动自动落盘，用户无需 adb push）。
+            path == "np-skin-index.json" ||
+            path == "np-mall-index.json" ||
+            path == "dcard-index.json") { "unexpected asset path: $path" }
         // ★★★ 2026-11-16 06:36 **根因**：页面一直加载的是**旧版 index.html**
         //   （运行时 html len=244639，而当前 APK 里是 245312，差 673 字符）。
         //   所以这十几个小时我改的所有前端代码**从来没被加载过**。

@@ -9,6 +9,7 @@ import android.os.Looper
 import android.text.InputType
 import android.widget.EditText
 import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.util.Bg
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.picker.ThemeFilePicker
 import com.bilipnp.app.core.util.dialogThemeOf
@@ -32,7 +33,7 @@ internal object ThemeRepoAction {
             return
         }
         onResult("正在读取主题列表…")
-        Thread({
+        Bg.io {
             val names = ThemeRepo.list()
             Handler(Looper.getMainLooper()).post {
                 if (names.isEmpty()) {
@@ -51,12 +52,12 @@ internal object ThemeRepoAction {
                     onResult("打开列表失败：" + it.javaClass.simpleName)
                 }
             }
-        }, "theme-repo-list").apply { isDaemon = true }.start()
+        }
     }
 
     private fun pick(host: Activity, name: String, onResult: (String) -> Unit) {
         onResult("正在下载「" + name + "」…")
-        Thread({
+        Bg.io {
             val body = ThemeRepo.fetchTheme(name)
             Handler(Looper.getMainLooper()).post {
                 if (body == null) {
@@ -78,7 +79,7 @@ internal object ThemeRepoAction {
                     }
                 }
             }
-        }, "theme-repo-fetch").apply { isDaemon = true }.start()
+        }
     }
 
     /**
@@ -225,7 +226,7 @@ internal object ThemeRepoAction {
                         onResult("没识别到 item_id")
                     } else {
                         onResult("正在抓取 " + ids.size + " 个装扮…")
-                        Thread({
+                        Bg.io {
                             val names = GarbCrawler.crawl(ids)
                             Handler(Looper.getMainLooper()).post {
                                 if (names.isEmpty()) {
@@ -244,7 +245,7 @@ internal object ThemeRepoAction {
                                     }
                                 }
                             }
-                        }, "garb-crawl").apply { isDaemon = true }.start()
+                        }
                     }
                 }
                 .setNegativeButton("取消", null)
@@ -273,7 +274,7 @@ internal object ThemeRepoAction {
             return
         }
         onResult("正在抓取 " + ids.size + " 个装扮…")
-        Thread({
+        Bg.io {
             val names = GarbCrawler.crawl(ids)
             Handler(Looper.getMainLooper()).post {
                 if (names.isEmpty()) {
@@ -289,7 +290,7 @@ internal object ThemeRepoAction {
                     }
                 }
             }
-        }, "garb-clip").apply { isDaemon = true }.start()
+        }
     }
 
     private fun resolveActivity(ctx: Context): Activity? {

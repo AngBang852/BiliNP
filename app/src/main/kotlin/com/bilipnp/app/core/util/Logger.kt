@@ -91,8 +91,6 @@ object Logger {
             """\w*(?:bvid|avid|cid|uid|mid|epid|url|uri|title|nick|uname|desc|text|msg|content|path|file|self|u)\s*=\s*\S+)""",
     )
 
-    private val counter = AtomicLong(0)
-
     @Volatile
     private var logDir: File? = null
 
@@ -161,32 +159,29 @@ object Logger {
     fun i(tag: String, msg: String) = write(tag, msg, Log.INFO)
     fun w(tag: String, msg: String) = write(tag, msg, Log.WARN)
     fun e(tag: String, msg: String, t: Throwable? = null) {
-        write(tag, t?.let { "$msg | ${it.javaClass.simpleName}: ${it.message}" } ?: msg, Log.ERROR)
+        // 2026-12-30 审核修复（P2-1）：原来只记「异常类名: message」，排查时看不到抛点。
+        // 调试模式（maint.debug）下追加前 12 帧栈；release 仍只记一行（控体积、控敏感面）。
+        // 栈文本同样过 isPlainSafe：含路径/标识的帧会被整条降级，不会因此漏数据。
+        val detail = t?.let { e ->
+            val head = "$msg | ${e.javaClass.simpleName}: ${e.message}"
+            if (!DebugMode.on) head
+            else head + "\n    " + e.stackTrace.take(12).joinToString("\n    ") { it.toString() }
+        } ?: msg
+        write(tag, detail, Log.ERROR)
     }
+
+    /**
+     * 一条待处理的原始日志。
+     *
+     * ★ 2026-12-30 审核修复（P1-4）：调用线程**只做一次入队**（O(1) 无锁），
+     *   净化（5 条正则）、去重、格式化、logcat 输出与写盘全部挪到单个写线程完成。
+     *   原实现在调用线程（大量是主线程）跑正则 + `synchronized(recent)` 全局锁 + `Log.println`。
+     */
+    private class Record(val tag: String, val msg: String, val level: Int, val time: Long)
 
     private fun write(tag: String, msg: String, level: Int) {
         if (!enabled) return
-        val plain = isPlainSafe(tag, msg)
-        val body = if (plain) {
-            "$tag: $msg"
-        } else {
-            // 密文通道：不落原文，只落可核对的指纹 + 长度，便于定位"哪条被降级"。
-            "$tag: <redacted len=${msg.length} sha=${fingerprint(msg)}>"
-        }
-        // ★ 2026-10-29 重排日志行格式，便于日志页按四段解析成卡片：
-        //     `2026-10-29 14:30:22.123 E/BiliNP lifecycle: msg`
-        //      └─ 日期 ──────┘ └时间+毫秒┘ │ └模块┘ └调用方tag┘
-        //                                 └ 级别单字母 V/D/I/W/E/A
-        //   这样页面能按「级别 / tag / 时间 / 正文」四段解析成卡片，
-        //   而不是把整段当纯文本铺开。旧的 `MM-dd HH:mm:ss tag: msg` 无法区分级别。
-        val lv: Char = LEVEL_CHARS[level] ?: 'I'
-        val line = "$lv/" + stamp() + " " + body
-        runCatching { Log.println(level, TAG, "[$tag] $body") }
-        // ★ 异步：主线程只入队（原实现是同步 appendText + 每行一次 length() 取大小）。
-        // ★ 2026-11-08 审核修复 M-3：去重键传 **body**（不含时间戳），不是整行 line。
-        //   旧实现把 `HH:mm:ss.SSS` 拼进去当 key，同一句话只要跨毫秒就不再命中 ——
-        //   注释里声明的「2 秒窗口内同文本只落一次」实际从未生效（只能压掉同一毫秒内的重复）。
-        enqueue(body, line)
+        offerRecord(Record(tag, msg, level, System.currentTimeMillis()))
     }
 
     /**
@@ -206,8 +201,8 @@ object Logger {
             java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US)
     }
 
-    private fun stamp(): String =
-        runCatching { stampFormat.get()!!.format(java.util.Date()) }.getOrDefault("--")
+    private fun stamp(time: Long): String =
+        runCatching { stampFormat.get()!!.format(java.util.Date(time)) }.getOrDefault("--")
 
     /**
      * fail-closed 判定：只有**明确安全**才返回 true。
@@ -219,7 +214,7 @@ object Logger {
      * ★ 2026-11-08 审核修复 M-2：上面那条纪律的**漏网之鱼**是「标识类字段」——
      * `bvid=BV1xx411c7mD`、`cid=12345`、`url=https://…/space/123456/` 都既没有
      * 15 位连续数字、也不是 32 位 hex、更不含凭据关键词，于是原文落盘。
-     * 这直接推翻了 `SponsorClient` 里「只发哈希前缀、服务端无法反推看什么视频」
+     * 这直接推翻了 `SponsorClient` 里「只发哈希前缀、服务端无法反推看什么视频」的
      * 设计声明 —— 请求确实只发了前缀，但**本地日志把完整 bvid 写下来了**。
      * 现在这些字段一律整条降级。
      *
@@ -250,10 +245,10 @@ object Logger {
      * 现象就是的「反应流畅度不太行」「页面切换没有动画感」：主线程被文件 I/O
      * （每行一次 `open/write/close` + 一次 `stat` 取 length）拖住，掉帧到动画都看不见。
      *
-     * 现在：主线程只做 `queue.offer`（O(1)，无锁），单条后台线程攒批（最多 200 行一次写盘）。
+     * 现在：主线程只做 `queue.offer`（O(1)，无锁），单条后台线程攒批（最多 [MAX_BATCH] 行一次写盘）。
      * 队列满（4096）就**丢新行**：宁可丢诊断，绝不阻塞主线程。
      */
-    private val queue = LinkedBlockingQueue<String>(4096)
+    private val queue = LinkedBlockingQueue<Record>(4096)
     private val writerStarted = AtomicBoolean(false)
 
     /**
@@ -265,75 +260,17 @@ object Logger {
     private val droppedCount = AtomicLong(0)
     val dropped: Long get() = droppedCount.get()
 
-    private fun enqueue(key: String, line: String) {
-        //
-        // 实测（真机 2079 行）：**1132 行（54%）是同一句** `webui: pref changed from web ui`；
-        // 另外「我的」页每次绑定都会刷十几行 `mine_hide section header GONE: [...]` 之类的
-        // 同文本日志（同一批 16~17 次）。
-        //
-        // 抑制策略（**去重 + 计数**，不丢信息）：
-        // 同一段文本在 [DEDUP_WINDOW_MS] 内只落盘一次；被压掉的条数在窗口结束时补一行
-        // `(suppressed N times)`，所以「发生过多少次」仍然可查。
-        //
-        // 注意用**小窗口表**而不是「只比上一行」：我的页那批日志是 A,B,C,A,B,C… 交错出现的，
-        // 只比上一行一条都压不掉。
-        //
-        // ★ 2026-12-21：原实现只在「非重复」日志路径更新 lastFlushAt，而补记条件依赖
-        //   now - lastFlushAt > DEDUP_WINDOW_MS ⇒ 同一句持续刷屏时永远走不到补记分支，
-        //   计数随进程退出丢失；且 suppressed 在锁外读（HashMap 非线程安全）。
-        //   现在：每次入队（含被压制的行）都推进计时，窗口到期即把补记快照取出来，
-        //   在锁外入队；锁内只做表操作。
-        val now = android.os.SystemClock.elapsedRealtime()
-        var notices: String? = null
-        var emit = false
-        synchronized(recent) {
-            if (suppressed.isNotEmpty() && now - lastFlushAt > DEDUP_WINDOW_MS) {
-                val sb = StringBuilder()
-                suppressed.forEach { (text, n) ->
-                    // key 是 `tag: msg`，取 tag 段做前缀，别把整句正文重复一遍
-                    val tag = text.substringBefore(':')
-                    // ★ 2026-11-10 修「日志页出现 ? 号标识」：补记行必须带 `级别/时间` 前缀，
-                    //   否则日志页正则认不出（详见原注释）。
-                    sb.append("I/").append(stamp()).append(' ').append(tag)
-                        .append(": (suppressed ").append(n).append(" duplicate lines)\n")
-                }
-                suppressed.clear()
-                notices = sb.toString()
-            }
-            lastFlushAt = now
-            val prevAt = recent[key]
-            if (prevAt != null && now - prevAt < DEDUP_WINDOW_MS) {
-                recent[key] = now
-                suppressed.merge(key, 1, Int::plus)
-            } else {
-                recent[key] = now
-                // 顺手清掉过期条目，避免表无限长
-                if (recent.size > 256) {
-                    val it = recent.entries.iterator()
-                    while (it.hasNext()) {
-                        if (now - it.next().value >= DEDUP_WINDOW_MS) it.remove()
-                    }
-                }
-                emit = true
-            }
-        }
-        notices?.let { text ->
-            for (l in text.lineSequence()) if (l.isNotEmpty()) offerLine(l)
-        }
-        if (emit) offerLine(line)
-    }
-
-    /** 入队一行（满则丢弃并计数）；首次入队时惰性启动写线程。 */
-    private fun offerLine(line: String) {
-        if (!queue.offer(line)) {
-            droppedCount.incrementAndGet()
-            return
-        }
-        if (writerStarted.compareAndSet(false, true)) startWriter()
-    }
+    /** 单批最多处理的条数（写线程内）。 */
+    private const val MAX_BATCH = 512
 
     /** 去重窗口：同一段文本在这个时间窗内只写一次（毫秒）。 */
     private const val DEDUP_WINDOW_MS = 2000L
+
+    /** 去重表上限：超过后清理过期条目。 */
+    private const val MAX_RECENT = 256
+
+    /** 被压制计数表上限：超过后强制结算（避免长期繁忙时只增不减）。 */
+    private const val MAX_SUPPRESSED = 512
 
     /**
      * 去重键 = `tag: msg`（**不含时间戳/级别**）。
@@ -341,30 +278,39 @@ object Logger {
      * ★ 2026-11-08 审核 M-3：旧实现把整行（含 `HH:mm:ss.SSS`）当键，跨毫秒的同一句话
      * 永远不命中，[DEDUP_WINDOW_MS] 形同虚设。键换成正文后，日志里**不再出现**
      * "同一句刷 1000 次"的假象，被压掉的次数仍由 `(suppressed N duplicate lines)` 补记。
+     *
+     * ★ 2026-12-30 审核修复（P1-4）：以下三张表**只在写线程访问**，不再需要 `synchronized`。
+     *   `suppressed` 原来只在「整整 2 秒没有任何日志」时清空、且从不裁剪 → 繁忙时段只增不减；
+     *   现在每条日志处理前按 key 的最近出现时间结算过期补记，并在超过 [MAX_SUPPRESSED] 时强制结算。
      */
     private val recent = LinkedHashMap<String, Long>()
 
     /** 窗口内被压掉的条数（文本 → 次数）。 */
-    private val suppressed = HashMap<String, Int>()
+    private val suppressed = LinkedHashMap<String, Int>()
 
-    /** 上次落盘时刻（判断窗口是否结束）。 */
-    @Volatile
-    private var lastFlushAt: Long = 0L
+    private fun offerRecord(r: Record) {
+        if (!queue.offer(r)) {
+            droppedCount.incrementAndGet()
+            return
+        }
+        if (writerStarted.compareAndSet(false, true)) startWriter()
+    }
 
     private fun startWriter() {
         Thread({
-            val sb = StringBuilder(16 * 1024)
+            val batch = ArrayList<Record>(256)
+            val out = StringBuilder(16 * 1024)
             while (true) {
                 val first = runCatching { queue.take() }.getOrNull() ?: continue
-                sb.setLength(0)
-                sb.append(first).append('\n')
-                var n = 0
-                while (n < 200) {
-                    val l = queue.poll() ?: break
-                    sb.append(l).append('\n')
-                    n++
+                batch.clear()
+                batch.add(first)
+                while (batch.size < MAX_BATCH) {
+                    val r = queue.poll() ?: break
+                    batch.add(r)
                 }
-                writeBatch(sb.toString())
+                out.setLength(0)
+                for (r in batch) process(r, out)
+                if (out.isNotEmpty()) writeBatch(out.toString())
             }
         }, "bilipnp-log").apply {
             isDaemon = true
@@ -372,7 +318,70 @@ object Logger {
         }.start()
     }
 
-    /** 文件当前长度缓存：避免每行都 `stat`（原实现每行一次 `File.length()`）。 */
+    /**
+     * 写线程内处理一条原始日志：净化 → 格式化 → logcat → 去重 → 追加到本批输出。
+     *
+     * 去重策略（**去重 + 计数**，不丢信息）：同一段文本在 [DEDUP_WINDOW_MS] 内只落盘一次；
+     * 被压掉的条数在窗口结束时补一行 `(suppressed N times)`，所以「发生过多少次」仍然可查。
+     */
+    private fun process(r: Record, out: StringBuilder) {
+        if (!enabled) return
+        val plain = isPlainSafe(r.tag, r.msg)
+        val body = if (plain) {
+            "${r.tag}: ${r.msg}"
+        } else {
+            // 密文通道：不落原文，只落可核对的指纹 + 长度，便于定位"哪条被降级"。
+            "${r.tag}: <redacted len=${r.msg.length} sha=${fingerprint(r.msg)}>"
+        }
+        // 行格式：`2026-10-29 14:30:22.123 E/BiliNP lifecycle: msg`，日志页按四段解析成卡片。
+        val lv: Char = LEVEL_CHARS[r.level] ?: 'I'
+        val line = "$lv/" + stamp(r.time) + " " + body
+        runCatching { Log.println(r.level, TAG, "[${r.tag}] $body") }
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        // 先结算已过期的 suppressed 补记（窗口到期即补，不再依赖“全局静默 2 秒”）。
+        flushExpired(now, out, force = suppressed.size >= MAX_SUPPRESSED)
+
+        val prevAt = recent[body]
+        if (prevAt != null && now - prevAt < DEDUP_WINDOW_MS) {
+            recent[body] = now
+            suppressed[body] = (suppressed[body] ?: 0) + 1
+            return
+        }
+        recent[body] = now
+        pruneRecent(now)
+        out.append(line).append('\n')
+    }
+
+    /** 结算 `suppressed` 中窗口已到期（或 [force]）的条目，各补一行 `(suppressed N duplicate lines)`。 */
+    private fun flushExpired(now: Long, out: StringBuilder, force: Boolean) {
+        if (suppressed.isEmpty()) return
+        val it = suppressed.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            val last = recent[e.key] ?: 0L
+            if (!force && now - last < DEDUP_WINDOW_MS) continue
+            // key 是 `tag: msg`，取 tag 段做前缀，别把整句正文重复一遍
+            val tag = e.key.substringBefore(':')
+            // 补记行必须带 `级别/时间` 前缀，否则日志页正则认不出。
+            out.append("I/").append(stamp(System.currentTimeMillis())).append(' ').append(tag)
+                .append(": (suppressed ").append(e.value).append(" duplicate lines)\n")
+            it.remove()
+            recent.remove(e.key)
+        }
+    }
+
+    /** 顺手清掉过期的 recent 条目，避免表无限长（仍有 suppressed 计数的留给 [flushExpired] 结算）。 */
+    private fun pruneRecent(now: Long) {
+        if (recent.size <= MAX_RECENT) return
+        val it = recent.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (now - e.value >= DEDUP_WINDOW_MS && !suppressed.containsKey(e.key)) it.remove()
+        }
+    }
+
+    /** 文件当前长度缓存：避免每行都 `stat`（原实现每行一次 `File.length()`）。只在写线程访问。 */
     private var cachedLen = -1L
 
     private fun writeBatch(text: String) {
@@ -391,7 +400,7 @@ object Logger {
             f.appendText(text)
             // ★ 2026-11-08 审核 L-1：`MAX_FILE_BYTES` 是字节，旧实现累加的是**字符数**；
             //   中文日志按 UTF-8 是 3 字节/字，于是 2 MB 的门限实际要到 ~6 MB 才触发轮转。
-            //   每批（≤200 行）编码一次，开销可忽略。
+            //   每批（≤MAX_BATCH 行）编码一次，开销可忽略。
             cachedLen += text.toByteArray(Charsets.UTF_8).size
         }
     }

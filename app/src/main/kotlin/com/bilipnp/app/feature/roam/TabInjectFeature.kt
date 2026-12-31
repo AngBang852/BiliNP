@@ -67,42 +67,6 @@ internal object TabInjectFeature {
     }
 
     /** 反射补 tab：字段都是 public，构造器是包级私有（`<init>()V`）故需 setAccessible。 */
-    /**
-     * **早期钩点版**注入（2026-10-20）：宿主 tab 数据在 `Application.onCreate` 之前就装配完，
-     * 旧的 `a#k` 钩子（site40）真机上一次都不触发 ⇒ 改由 `BottomBarFeature` 的解析出口调用本函数。
-     *
-     * 与 [inject] 的差别：这里直接拿到 `tabData` 对象（不是整个 response），并复用同一套
-     * [TabInjectPolicy.desiredTabs] / [missingTabs] / 字段名，行为一致。
-     */
-    internal fun injectIntoTabData(tabData: Any) {
-        if (!anyOn()) return
-        @Suppress("UNCHECKED_CAST")
-        val tabList = fieldValue(tabData, TabInjectPolicy.FIELD_TAB) as? MutableList<Any?> ?: return
-        val existing = tabList.mapNotNull { t ->
-            if (t == null) null else fieldValue(t, TabInjectPolicy.FIELD_TAB_ID) as? String
-        }
-        val wanted = TabInjectPolicy.desiredTabs(addBangumiOn(), addMovieOn(), addKoreaOn())
-        val missing = TabInjectPolicy.missingTabs(existing, wanted)
-        if (missing.isEmpty()) return
-        val tabCls = runCatching {
-            Class.forName(TabInjectPolicy.HOST_TAB, false, tabData.javaClass.classLoader)
-        }.getOrNull() ?: return
-        val ctor = runCatching { tabCls.getDeclaredConstructor().apply { isAccessible = true } }.getOrNull()
-            ?: return
-        var added = 0
-        for (spec in missing) {
-            runCatching {
-                val tab = ctor.newInstance()
-                setField(tab, TabInjectPolicy.FIELD_TAB_ID, spec.tabId)
-                setField(tab, TabInjectPolicy.FIELD_NAME, spec.name)
-                setField(tab, TabInjectPolicy.FIELD_URI, spec.uri)
-                setField(tab, TabInjectPolicy.FIELD_REPORT_ID, spec.reportId)
-                setField(tab, TabInjectPolicy.FIELD_POS, spec.pos)
-                if (tabList.add(tab)) added++
-            }
-        }
-        Logger.i("roam", "tab_inject added=$added total=${tabList.size}")
-    }
 
     /**
      * **隐藏游戏中心**：从 `tabData.top` 移除游戏中心入口（ `purify_game && hidden`）。

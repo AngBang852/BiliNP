@@ -277,18 +277,6 @@ internal object GarbHookFeature {
     /** 让路最长时长：页面被系统回收/进程没走 onPause 时，不能永久把主题关掉。 */
     private const val STORE_GRACE_MS = 120_000L
 
-    internal fun setThemeStoreForeground(on: Boolean) {
-        themeStoreForeground = on
-        if (on) themeStoreAt = android.os.SystemClock.elapsedRealtime()
-    }
-
-    /**
-     * 此刻是否真的要「让路给宿主自己的 Garb」（2026-11-10）。
-     *
-     * 以前只看布尔：用户在主题商店里被系统杀掉 / 返回时 onPause 没走到，
-     * 标志永远停在 true → 之后整份主题都变原版，看起来像「皮肤偶尔失效」。
-     * 现在加 2 分钟兜底。
-     */
     private fun storeForegroundNow(): Boolean {
         if (!themeStoreForeground) return false
         if (android.os.SystemClock.elapsedRealtime() - themeStoreAt > STORE_GRACE_MS) {

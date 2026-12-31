@@ -42,9 +42,6 @@ object JsonHookFeature {
     private const val F = HookRegistry.FEATURE_ADBLOCK
     private const val FASTJSON = "com.alibaba.fastjson.JSON"
 
-    // 分发白名单（7.4.0 子集；
-    // BiliSpace classes14 定义已实测，其余运行时 findClass 探测）
-    private const val BILI_SPACE = "com.bilibili.app.authorspace.api.BiliSpace"
     private const val EVENT_ENTRANCE = "tv.danmaku.bili.ui.main.event.model.EventEntranceModel"
     private const val ACCOUNT_MINE = "tv.danmaku.bili.ui.main2.api.AccountMine"
     private const val LIVE_ROOM_INFO =
@@ -446,45 +443,6 @@ object JsonHookFeature {
             .split(',', '，', '\n', '、').map { it.trim() }.filter { it.isNotEmpty() }.take(32)
             .forEach { key -> setField(space, key, null) }
     }
-
-    /**
-     * BiliSpace：「投稿」子标签里补一个「专栏」。
-     *
-     * 只处理 `param == "contribute"` 的顶层 tab，
-     * 先扫 `tab.items` 的 `param` —— 遇到 `article` 就不再补；遇到第一个 `opus` 记下下标并停止；
-     * 若「没有 article 且找到 opus」则 new 一个 `Tab { title = "专栏"; param = "article" }` 插在 opus 前。
-     * 新 Tab 的类取自同级 subTab 的 `javaClass`（取不到再按 `BiliSpace$Tab` 全限定名找）。
-     */
-    @Suppress("UNCHECKED_CAST")
-    private fun addArticleTab(space: Any) {
-        val tabs = getFieldValue(space, "tab") as? MutableList<Any?> ?: return
-        for (tab in tabs) {
-            if (tab == null) continue
-            if (getFieldValue(tab, "param") as? String != "contribute") continue
-            val subTabs = getFieldValue(tab, "items") as? MutableList<Any?> ?: continue
-            val idx = articleInsertIndex(subTabs.map { getFieldValue(it, "param") as? String }) ?: continue
-            val articleTab = newTabOf(space, subTabs) ?: continue
-            if (runCatching { subTabs.add(idx, articleTab) }.isSuccess) {
-                Logger.i("adblock", "space: 专栏 tab inserted at $idx (of ${subTabs.size})")
-            }
-        }
-    }
-
-    /** 造一个空的 `BiliSpace$Tab` 并写上 `title`/`param`。 */
-    private fun newTabOf(space: Any, subTabs: List<Any?>): Any? {
-        val cls = subTabs.firstOrNull { it != null }?.javaClass
-            ?: runCatching {
-                Class.forName("${space.javaClass.name}\$Tab", false, space.javaClass.classLoader)
-            }.getOrNull()
-            ?: return null
-        val tab = runCatching {
-            cls.getDeclaredConstructor().also { it.isAccessible = true }.newInstance()
-        }.getOrNull() ?: return null
-        setField(tab, "title", "专栏")
-        setField(tab, "param", "article")
-        return tab
-    }
-
 
     /** AccountMine 的活动条字段：`mine.liveTip = null; mine.gameTips = null;`。 */
     internal val MINE_TIP_FIELDS: List<String> = listOf("liveTip", "gameTips")

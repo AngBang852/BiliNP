@@ -31,27 +31,39 @@ object HostSignature {
         "93ba270f5521139ecafe4bb638ac5b1198bc548f62d9fd8f8580a079faf5910e",
     )
 
-    /** 读取宿主签名证书的 SHA-256（小写 hex）。失败返回 null。 */
+    /**
+     * 读取宿主**全部**签名证书的 SHA-256（小写 hex）。失败返回空列表。
+     *
+     * ★ 2026-12-30 审核修复：原来只取第一个签名者（`firstOrNull`）—— 多签名包里
+     *   第一个证书是官方、后面夹带一个非官方证书时仍会放行。现在 [verify] 要求全部在名单内。
+     */
     @Suppress("DEPRECATION")
-    fun digest(ctx: Context): String? = runCatching {
+    fun digests(ctx: Context): List<String> = runCatching {
         // 用当前宿主包名，而不是固定 HOST_PACKAGE：Zygisk 改名/共存宿主下固定查
         // 官方包会读到别的包签名（或读不到），让校验结果失真。
         val pm = ctx.packageManager
         // 2026-12-21：Android 9+ 走 GET_SIGNING_CERTIFICATES（GET_SIGNATURES 已弃用，
         // 且对带密钥轮换/多签名者的包语义不完整）；API 27 保留旧接口。
-        val raw: ByteArray? = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        val sigs: List<ByteArray> = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
-            info?.apkContentsSigners?.firstOrNull()?.toByteArray()
+            val current = info?.apkContentsSigners
+            if (current != null && current.isNotEmpty()) {
+                current.map { it.toByteArray() }
+            } else {
                 // signingCertificateHistory 按「最旧 → 最新」排列，当前签名者在末尾。
-                ?: info?.signingCertificateHistory?.lastOrNull()?.toByteArray()
+                listOfNotNull(info?.signingCertificateHistory?.lastOrNull()?.toByteArray())
+            }
         } else {
             pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
-                .signatures?.firstOrNull()?.toByteArray()
+                .signatures?.map { it.toByteArray() } ?: emptyList()
         }
-        val bytes = raw ?: return null
-        MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it) }
-    }.getOrNull()
+        sigs.map { raw ->
+            MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) }
+        }
+    }.getOrDefault(emptyList())
+
+    /** 读取宿主签名证书的 SHA-256（小写 hex，取第一个签名者）。失败返回 null。 */
+    fun digest(ctx: Context): String? = digests(ctx).firstOrNull()
 
     /**
      * @return true = 允许继续装载业务 Hook。
@@ -67,8 +79,8 @@ object HostSignature {
             Logger.i("gate", "signature gate skipped: root-free patch mode")
             return true
         }
-        val actual = digest(ctx)
-        if (actual == null) {
+        val actuals = digests(ctx)
+        if (actuals.isEmpty()) {
             // 安全闸门 fail-closed：读不到当前宿主签名时拒绝装载业务 Hook，
             // 避免“读取失败”成为重打包宿主绕过校验的入口。
             Logger.e("gate", "signature unreadable -> reject (fail-closed)")
@@ -79,7 +91,9 @@ object HostSignature {
             Logger.e("gate", "signature check NOT CONFIGURED -> reject")
             return false
         }
-        val ok = actual.lowercase() in EXPECTED_SHA256
+        // 2026-12-30 审核修复：多签名者必须**全部**在期望名单内（原来只比对第一个）。
+        val actual = actuals.first()
+        val ok = actuals.all { it.lowercase() in EXPECTED_SHA256 }
         if (ok) {
             Logger.i("gate", "signature ok digest=${actual.take(16)}")
         } else {

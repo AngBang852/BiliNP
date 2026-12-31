@@ -35,6 +35,12 @@ internal object HostLiquidDockFeature {
 
     internal fun install(xp: IHookBridge, cl: ClassLoader) {
         if (armed) return
+        // ★★ 2026-12-31 审核修复（DUPLICATE hook id=roam.175）：本函数会被调两次 ——
+        //   onPackageLoaded 的早装（此时 Prefs 还没 init，enabled() 恒为 false）与
+        //   onHostReady（Prefs.init 之后）。旧实现在前者就把「开关关」的 MISSED 登记占住了
+        //   同一个 hook id（roam.175.…），后者再登记 → DUPLICATE（且真正的 ARMED 记录写不进去）。
+        //   修法：Prefs 未就绪时直接返回、不登记；下面的登记统一 update=true（同一 site 的状态可被改写）。
+        if (Prefs.appContext == null) return
         // ★★ 2026-12-14 真机结论（这是本轮最贵的一课）：
         //   这个 feature 的钩子面**比它自己看起来大得多** ——
         //     ① `androidx.compose.foundation.BackgroundKt.background-bw27NRU$default`
@@ -49,6 +55,7 @@ internal object HostLiquidDockFeature {
             HookRegistry.register(
                 F, SITE, SIG, resolved = true, armed = false,
                 reason = "liquid dock switch off — no host methods touched",
+                update = true,
             )
             Logger.i("roam", "bottom liquid dock skipped (switch off)")
             return
@@ -177,7 +184,8 @@ internal object HostLiquidDockFeature {
             armed = true
         }
         HookRegistry.register(F, SITE, SIG, resolved = result.isSuccess, armed = armed,
-            reason = result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "native dock material behind host tabs")
+            reason = result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "native dock material behind host tabs",
+            update = true)
         Logger.i("roam", "bottom liquid dock armed=$armed site=$SITE")
     }
 

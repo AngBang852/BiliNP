@@ -81,9 +81,11 @@ internal object MusicPlayback {
     private var initialized = false
     private var serviceStarted = false
 
-    private val queue = ArrayList<MusicTrack>()
-    private var index = -1
-    private var mode = PlayMode.LIST_LOOP
+    /**
+     * 播放队列（2026-12-31 状态归属重构第 2 步）：队列/下标/模式三个状态与「下一首」决策
+     * 全部交给 [MusicQueue]（纯类，有单测），这里只负责起播、通知 UI、持久化。
+     */
+    private val q = MusicQueue()
     private var state = State.IDLE
     private var currentUrl = ""
     private var retried = false
@@ -133,14 +135,13 @@ internal object MusicPlayback {
             if (saved.isNotEmpty()) {
                 // 2026-12-28：清掉旧版本歌词源回填错歌留下的 songTitle/songArtist（如 Susan说→飞机场的10:30）
                 val cleaned = saved.map { it.withStaleLyricMetaCleared() }
-                queue.clear(); queue.addAll(cleaned)
-                if (cleaned != saved) saveQueueAsync()
                 val st = MusicStore.loadState(ctx)
-                index = (st?.index ?: 0).coerceIn(0, saved.size - 1)
-                st?.mode?.let { name -> PlayMode.values().firstOrNull { it.name == name }?.let { mode = it } }
+                q.setAll(cleaned, st?.index ?: 0)
+                if (cleaned != saved) saveQueueAsync()
+                st?.mode?.let { name -> PlayMode.values().firstOrNull { it.name == name }?.let { q.setMode(it) } }
             }
         }
-        Logger.d("music", "playback init queue=${queue.size} index=$index mode=${mode.name}")
+        Logger.d("music", "playback init queue=${q.size} index=${q.index} mode=${q.mode.name}")
         listeners.forEach { runCatching { it.onQueueChanged() } }
         listeners.forEach { runCatching { it.onTrackChanged() } }
         listeners.forEach { runCatching { it.onStateChanged() } }
@@ -179,10 +180,10 @@ internal object MusicPlayback {
 
     // ---------------------------------------------------------------- 对外状态
 
-    fun queueSnapshot(): List<MusicTrack> = ArrayList(queue)
-    fun currentTrack(): MusicTrack? = queue.getOrNull(index)
-    fun currentIndex(): Int = index
-    fun mode(): PlayMode = mode
+    fun queueSnapshot(): List<MusicTrack> = q.snapshot()
+    fun currentTrack(): MusicTrack? = q.current()
+    fun currentIndex(): Int = q.index
+    fun mode(): PlayMode = q.mode
     fun state(): State = state
     fun currentError(): String = currentError
     fun positionMs(): Long = runCatching { exo?.currentPosition ?: 0L }.getOrDefault(0L)
@@ -199,12 +200,11 @@ internal object MusicPlayback {
 
     fun setQueue(tracks: List<MusicTrack>, startIndex: Int = 0, autoplay: Boolean = true) {
         main.post {
-            queue.clear(); queue.addAll(tracks)
-            index = if (tracks.isEmpty()) -1 else startIndex.coerceIn(0, tracks.size - 1)
+            q.setAll(tracks, startIndex)
             saveQueueAsync()
             listeners.forEach { runCatching { it.onQueueChanged() } }
-            if (tracks.isEmpty()) { stopInternal(); return@post }
-            if (autoplay) playAtInternal(index) else { state = State.PAUSED; publish() }
+            if (q.isEmpty) { stopInternal(); return@post }
+            if (autoplay) playAtInternal(q.index) else { state = State.PAUSED; publish() }
         }
     }
 
@@ -214,14 +214,14 @@ internal object MusicPlayback {
      */
     fun updateTrackMeta(bvid: String, songTitle: String, songArtist: String, manual: Boolean = false) {
         main.post {
-            val i = queue.indexOfFirst { it.bvid == bvid }
+            val i = q.indexOf(bvid)
             if (i < 0) return@post
-            val t = queue[i]
+            val t = q.get(i) ?: return@post
             if (!manual && t.metaManual) return@post
             if (t.songTitle == songTitle && t.songArtist == songArtist && t.metaManual == manual) return@post
-            queue[i] = t.copy(songTitle = songTitle, songArtist = songArtist, metaManual = manual || t.metaManual)
+            q.replaceAt(i, t.copy(songTitle = songTitle, songArtist = songArtist, metaManual = manual || t.metaManual))
             saveQueueAsync()
-            if (i == index) {
+            if (i == q.index) {
                 updateMetadata()
                 listeners.forEach { runCatching { it.onTrackChanged() } }
             } else {
@@ -233,10 +233,11 @@ internal object MusicPlayback {
     /** 回填视频简介（编辑歌名弹窗里要用，抓到后存下来避免每次重拉）。 */
     fun updateTrackDesc(bvid: String, desc: String) {
         main.post {
-            val i = queue.indexOfFirst { it.bvid == bvid }
+            val i = q.indexOf(bvid)
             if (i < 0) return@post
-            if (queue[i].desc == desc) return@post
-            queue[i] = queue[i].copy(desc = desc)
+            val cur = q.get(i) ?: return@post
+            if (cur.desc == desc) return@post
+            q.replaceAt(i, cur.copy(desc = desc))
             saveQueueAsync()
         }
     }
@@ -244,11 +245,12 @@ internal object MusicPlayback {
     /** 恢复自动识别（清掉手动改过的歌名/歌手）。 */
     fun resetTrackMeta(bvid: String) {
         main.post {
-            val i = queue.indexOfFirst { it.bvid == bvid }
+            val i = q.indexOf(bvid)
             if (i < 0) return@post
-            queue[i] = queue[i].copy(songTitle = "", songArtist = "", metaManual = false)
+            val cur = q.get(i) ?: return@post
+            q.replaceAt(i, cur.copy(songTitle = "", songArtist = "", metaManual = false))
             saveQueueAsync()
-            if (i == index) {
+            if (i == q.index) {
                 updateMetadata()
                 listeners.forEach { runCatching { it.onTrackChanged() } }
             } else {
@@ -261,8 +263,7 @@ internal object MusicPlayback {
     fun clearQueue() {
         main.post {
             stopInternal()
-            queue.clear()
-            index = -1
+            q.clear()
             saveQueueAsync()
             listeners.forEach { runCatching { it.onQueueChanged() } }
             publish()
@@ -273,20 +274,18 @@ internal object MusicPlayback {
     fun addMany(tracks: List<MusicTrack>) {
         if (tracks.isEmpty()) return
         main.post {
-            queue.addAll(tracks)
+            q.append(tracks)
             saveQueueAsync()
             listeners.forEach { runCatching { it.onQueueChanged() } }
-            if (index < 0) index = 0
             publish()
         }
     }
 
     fun addToQueue(track: MusicTrack) {
         main.post {
-            queue.add(track)
+            q.addOne(track)
             saveQueueAsync()
             listeners.forEach { runCatching { it.onQueueChanged() } }
-            if (index < 0) index = 0
             publish()
         }
     }
@@ -332,8 +331,7 @@ internal object MusicPlayback {
 
     fun cycleMode() {
         main.post {
-            val vals = PlayMode.values()
-            mode = vals[(mode.ordinal + 1) % vals.size]
+            q.cycleMode()
             publish()
         }
     }
@@ -345,25 +343,18 @@ internal object MusicPlayback {
     /** 按 bvid 移除队列项（异步网络返回后队列可能已变，避免依赖旧下标）。 */
     fun removeByBvid(bvid: String) {
         main.post {
-            val i = queue.indexOfFirst { it.bvid == bvid }
+            val i = q.indexOf(bvid)
             if (i >= 0) removeAtInternal(i)
         }
     }
 
     private fun removeAtInternal(i: Int) {
-        if (i !in queue.indices) return
-        val wasCurrent = i == index
-        queue.removeAt(i)
+        // 下标修正（删当前项 / 删前面项）由 MusicQueue 统一处理，语义见 MusicQueueTest
+        val r = q.removeAt(i) ?: return
         saveQueueAsync()
         listeners.forEach { runCatching { it.onQueueChanged() } }
-        if (queue.isEmpty()) { index = -1; stopInternal(); return }
-        if (wasCurrent) {
-            index = i.coerceAtMost(queue.size - 1)
-            playAtInternal(index)
-        } else {
-            if (i < index) index--
-            publish()
-        }
+        if (r.empty) { stopInternal(); return }
+        if (r.wasCurrent) playAtInternal(r.index) else publish()
     }
 
     fun stop() {
@@ -373,9 +364,8 @@ internal object MusicPlayback {
     // ---------------------------------------------------------------- 内部播放
 
     private fun playAtInternal(i: Int) {
-        if (i !in queue.indices) return
-        val track = queue[i]
-        index = i
+        val track = q.get(i) ?: return
+        q.moveTo(i)
         retried = false
         currentError = ""
         currentDurationMs = track.durationMs
@@ -452,7 +442,7 @@ internal object MusicPlayback {
 
     private fun startStream(r: Resolved, idx: Int = 0) {
         val e = exo ?: return
-        if (index in queue.indices) queue[index] = r.track
+        q.replaceAt(q.index, r.track)
         lastResolved = r
         candidates = (listOf(r.url) + r.backups).filter { it.isNotBlank() }.distinct()
         candidateIdx = idx.coerceIn(0, (candidates.size - 1).coerceAtLeast(0))
@@ -495,7 +485,7 @@ internal object MusicPlayback {
 
     private fun playInternal() {
         val e = exo ?: return
-        if (queue.isEmpty()) return
+        if (q.isEmpty) return
         if (state == State.PLAYING) return
         if (state == State.PAUSED && e.mediaItemCount > 0 && currentUrl.isNotBlank()) {
             requestFocus()
@@ -504,7 +494,7 @@ internal object MusicPlayback {
             ensureHostForeground()
             publish()
         } else {
-            playAtInternal(if (index in queue.indices) index else 0)
+            playAtInternal(if (q.index in 0 until q.size) q.index else 0)
         }
     }
 
@@ -517,24 +507,15 @@ internal object MusicPlayback {
     }
 
     private fun nextInternal() {
-        if (queue.isEmpty()) return
-        val n = if (mode == PlayMode.SHUFFLE) randomOther() else (index + 1) % queue.size
+        val n = q.nextIndex(auto = false) ?: return
         playAtInternal(n)
     }
 
     private fun prevInternal() {
-        if (queue.isEmpty()) return
+        if (q.isEmpty) return
         if (positionMs() > 3000L) { seekTo(0L); return }
-        val n = if (mode == PlayMode.SHUFFLE) randomOther() else (index - 1 + queue.size) % queue.size
+        val n = q.prevIndex() ?: return
         playAtInternal(n)
-    }
-
-    private fun randomOther(): Int {
-        if (queue.size <= 1) return 0
-        var n = index
-        var guard = 0
-        while (n == index && guard++ < 32) n = (0 until queue.size).random()
-        return if (n == index) (index + 1) % queue.size else n
     }
 
     private fun stopInternal() {
@@ -550,17 +531,18 @@ internal object MusicPlayback {
     }
 
     private fun onEnded() {
-        when (mode) {
-            PlayMode.SINGLE_LOOP -> {
-                exo?.seekTo(0L)
-                exo?.playWhenReady = true
-            }
-            PlayMode.SHUFFLE -> playAtInternal(randomOther())
-            PlayMode.SEQUENCE -> {
-                if (index < queue.size - 1) playAtInternal(index + 1)
-                else { state = State.PAUSED; publish() }
-            }
-            PlayMode.LIST_LOOP -> playAtInternal((index + 1) % queue.size)
+        if (q.mode == PlayMode.SINGLE_LOOP) {
+            exo?.seekTo(0L)
+            exo?.playWhenReady = true
+            return
+        }
+        // 播完自动续播：SEQUENCE 到末尾要停（nextIndex(auto = true) 返回 null）
+        val n = q.nextIndex(auto = true)
+        if (n == null) {
+            state = State.PAUSED
+            publish()
+        } else {
+            playAtInternal(n)
         }
     }
 
@@ -609,10 +591,11 @@ internal object MusicPlayback {
                 }
             }
             // ② 重新解析一次（URL 过期/换 CDN）
-            if (!retried && index in queue.indices) {
+            val curTrack = q.current()
+            if (!retried && curTrack != null) {
                 retried = true
                 val seq = ++loadSeq
-                val track = queue[index]
+                val track = curTrack
                 worker.execute {
                     val resolved = resolveTrack(track)
                     main.post {
@@ -663,19 +646,19 @@ internal object MusicPlayback {
 
     private fun saveStateAsync() {
         val ctx = app ?: return
-        val snap = MusicStore.SavedState(index, mode.name)
+        val snap = MusicStore.SavedState(q.index, q.mode.name)
         worker.execute { MusicStore.saveState(ctx, snap) }
     }
 
     private fun saveQueueAsync() {
         val ctx = app ?: return
-        val snap = ArrayList(queue)
+        val snap = q.snapshot()
         worker.execute { MusicStore.saveQueue(ctx, snap) }
     }
 
     private fun updateMetadata() {
         val s = session ?: return
-        val t = queue.getOrNull(index) ?: return
+        val t = q.current() ?: return
         // 2026-12-28：通知/锁屏与播放页保持一致（歌名/歌手用 shownTitle/shownArtist）
         val b = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, t.shownTitle)
@@ -728,7 +711,7 @@ internal object MusicPlayback {
     private fun updateNotification() {
         val ctx = app ?: return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val t = queue.getOrNull(index)
+        val t = q.current()
         if (t == null || state == State.IDLE) {
             runCatching { nm.cancel(NOTIF_ID) }
             return

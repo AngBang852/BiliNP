@@ -3,6 +3,7 @@ package com.bilipnp.app.core.update
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -235,6 +236,14 @@ internal object UpdateInstaller {
                 fail("下载到的文件不是安装包")
                 return
             }
+            // 2026-12-30 审核修复（P3）：除 SHA-256 外再确认签名证书与当前已安装的模块一致 ——
+            // 系统安装器虽也会拦不同签名的覆盖安装，但提前拦住能给出明确提示，
+            // 并防「清单签名钥泄露 / 版本混淆」时把错包交到安装器。
+            if (!sameSignerAsSelf(ctx, tmp)) {
+                tmp.delete()
+                fail("安装包签名与当前模块不一致，已删除下载文件")
+                return
+            }
             runCatching { file.delete() }
             if (!tmp.renameTo(file)) {
                 tmp.delete()
@@ -256,6 +265,36 @@ internal object UpdateInstaller {
             runCatching { if (tmp.exists() && state.phase != Phase.READY) tmp.delete() }
         }
     }
+
+    /**
+     * 下载到的 APK 与当前已安装模块是否同一签名证书集合（2026-12-30 审核修复 P3）。
+     * 读不到任一方签名一律返回 false（fail-closed）。
+     */
+    @Suppress("DEPRECATION")
+    private fun sameSignerAsSelf(ctx: Context, apk: File): Boolean = runCatching {
+        val pm = ctx.packageManager
+        val self: List<ByteArray> = if (Build.VERSION.SDK_INT >= 28) {
+            pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo?.apkContentsSigners?.map { it.toByteArray() } ?: emptyList()
+        } else {
+            pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
+                .signatures?.map { it.toByteArray() } ?: emptyList()
+        }
+        if (self.isEmpty()) return@runCatching false
+        val archive: List<ByteArray> = if (Build.VERSION.SDK_INT >= 28) {
+            pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                ?.signingInfo?.apkContentsSigners?.map { it.toByteArray() } ?: emptyList()
+        } else {
+            pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNATURES)
+                ?.signatures?.map { it.toByteArray() } ?: emptyList()
+        }
+        if (archive.isEmpty()) return@runCatching false
+        val md = MessageDigest.getInstance("SHA-256")
+        fun fp(list: List<ByteArray>): Set<String> = list.map { raw ->
+            md.digest(raw).joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+        }.toSet()
+        fp(self) == fp(archive)
+    }.getOrDefault(false)
 
     private fun looksLikeApk(file: File): Boolean = runCatching {
         file.inputStream().use { input ->

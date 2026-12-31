@@ -72,23 +72,12 @@ internal object SubtitleStylePolicy {
     internal val FONT_ROOTS = listOf("/sdcard/", "/storage/emulated/", "/storage/self/primary/")
     internal val FONT_EXTENSIONS = listOf(".ttf", ".otf", ".ttc", ".otc")
 
-    /** 画布字段名（7.4.0 smali 实证，见文件头）。 */
-    internal const val FIELD_PAINT = "paint"
-    internal const val FIELD_FILL_COLOR = "fillColor"
-    internal const val FIELD_STROKE_COLOR = "strokeColor"
-    internal const val FIELD_STATIC_LAYOUT = "staticLayout"
-
-    /** 宿主类与方法签名（装钩层按名字 + 参数个数匹配）。 */
     internal const val CANVAS_CLASS = "com.bilibili.cron.Canvas"
     internal const val METHOD_MEASURE_TEXT_IMPL = "measureTextImpl"
     internal const val METHOD_DRAW_TEXT = "drawText"
     internal const val METHOD_DRAW_PATH = "drawPath"
     internal const val METHOD_SET_PAINT = "setPaint"
 
-    internal const val CONFIG_CLASS_RECEIVE =
-        "tv.danmaku.biliplayerv2.service.interact.biz.chronos.chronosrpc.methods.receive.GetDanmakuConfig\$SubtitleConfig"
-    internal const val CONFIG_CLASS_SEND =
-        "tv.danmaku.biliplayerv2.service.interact.biz.chronos.chronosrpc.methods.send.DanmakuConfigChange\$SubtitleConfig"
     internal const val METHOD_SET_BOTTOM_MARGIN = "setBottomMargin"
 
     /** 站点号（[com.bilipnp.app.core.framework.HookRegistry] 登记用）。 */
@@ -351,10 +340,6 @@ internal object SubtitleStylePolicy {
     internal const val FONT_SIZE_MIN = 8
     internal const val FONT_SIZE_MAX = 48
 
-    /** 字号默认值（打开开关时用）。 */
-    internal const val FONT_SIZE_DEFAULT = 32
-
-    /** 描边宽度拖动条：以 0.1 为单位存整数（5 = 0.5，80 = 8.0），与既有 `*0.1` 口径一致。 */
     internal const val STROKE_TENTHS_MIN = 5
     internal const val STROKE_TENTHS_MAX = 80
 

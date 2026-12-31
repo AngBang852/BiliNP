@@ -66,7 +66,24 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
     private var syncBar: SyncStatusBar? = null
     private var syncBarLp: FrameLayout.LayoutParams? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val refreshFrame = Runnable { if (!closed && tab == Tabs.Tab.FEATURE) render() }
+    /** 2026-12-31：当前已渲染功能页的节点结构签名（类型/键/标题/summary），用于开关切换时判断要不要整页重建。 */
+    private var shownFeatureSig: String? = null
+    private fun featureSig(nodes: List<UiNode>): String = buildString {
+        for (n in nodes) {
+            append(n::class.simpleName).append('|').append(n.key).append('|').append(n.title)
+                .append('|').append(detail(n)).append('\n')
+        }
+    }
+    private val refreshFrame = Runnable {
+        if (closed || tab != Tabs.Tab.FEATURE) return@Runnable
+        val top = featureStack.lastOrNull() ?: return@Runnable
+        // 2026-12-31 修「有些页面的菜单项开启关闭页面会闪烁」：开关只改值、页面结构没变时，
+        // 开关控件自己已经把新状态画出来了；旧实现无条件 render() 会整页 removeAllViews 重建
+        // （新视图先以 scroll=0 画一帧、post 里才滚回原位）⇒ 肉眼就是闪一下。
+        // 这里比对节点结构签名：没变就不重建；真变了（开关会增减行）才 render()。
+        if (featureSig(collect(top.id)) == shownFeatureSig) return@Runnable
+        render()
+    }
     private val refreshHook: () -> Unit = { handler.removeCallbacks(refreshFrame); handler.postDelayed(refreshFrame, 80) }
     private val searchIndex = ArrayList<SearchItem>()
     private var indexReady = false
@@ -403,6 +420,7 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             if (!root) { searchOpen = false; query = "" }
             val plain = collect(top.id)
             plain.forEach { n -> destination(n)?.let { titles[it] = n.title } }
+            shownFeatureSig = featureSig(plain)
             val nodes = if (!root) listOf(UiNode.Action("返回上一页", "feature:back", run = { goBack() })) + plain else plain
             val k = key()
             pendingFeatureSearchBar = null

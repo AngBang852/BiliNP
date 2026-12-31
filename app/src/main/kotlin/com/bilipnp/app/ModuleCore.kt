@@ -411,7 +411,9 @@ class ModuleCore(
         // ★ 2026-12-14 卡顿取证：装主线程探针（阈值 120ms）。
         //   "切底栏很卡"查了四轮都靠猜（GXInfo 掉帧但 GPU 只占 3~5ms、trace p50 正常），
         //   必须先抓住**是哪一次消息分发卡住的**。探针只在超时时打栈，常态零开销。
-        runCatching { com.bilipnp.app.core.util.MainThreadWatchdog.install(120L) }
+        // ★ 2026-12-30 审核修复：探针并非零成本 —— `Looper.setMessageLogging` 让主线程
+        //   对**每条消息**拼 `">>>>> Dispatching to …"` 字符串，另有 50ms 轮询线程常驻。
+        //   改为 Prefs.init 之后按「调试模式」总闸安装（见下），默认关闭。
         writeZygiskStatus(ctx, false, "注入中")
         val tStart = android.os.SystemClock.elapsedRealtime()
         var tStep = tStart
@@ -432,7 +434,7 @@ class ModuleCore(
         // 运行日志与崩溃日志只写宿主内部 filesDir：外部 filesDir 在 Android 10 及以下
         // 可被持存储权限的其他应用读取，而日志里可能有用户内容。需要留档时由日志页的
         // “保存”动作显式复制到外部目录，日常落盘不暴露。
-        val dir = (ctx.getExternalFilesDir(null) ?: ctx.filesDir).let { File(it, "bilipnp") }
+        // 2026-12-30 审核修复：删掉未使用的 `val dir = getExternalFilesDir(...)`（主线程无用 I/O）。
         val logDir = File(ctx.filesDir, "bilipnp").apply { mkdirs() }
         Logger.init(logDir)
         installCrashHandler(logDir)
@@ -491,6 +493,16 @@ class ModuleCore(
         // 再试一次远端（onPackageLoaded 时服务可能还未就绪）。
         Prefs.init(ctx)
         note("prefs")
+        // 2026-12-31：预置索引落盘 —— 三份索引（np-skin-index / np-mall-index / dcard-index）随 APK
+        // assets 打包，缺失时后台复制到各 Store 的读取位置（已有文件不动）。用户无需 adb push 或联网。
+        runCatching { com.bilipnp.app.core.config.PresetSeed.seedAsync(ctx) }
+            .onFailure { Logger.w("lifecycle", "preset seed: ${it.javaClass.simpleName}") }
+        // 2026-12-30 审核修复：卡顿探针按调试模式（maint.debug）准入 —— Prefs.init 已同步 DebugMode。
+        // 默认关闭，不再让每条主线程消息都付拼串成本；打开调试后仍可按原方式抓栈。
+        if (com.bilipnp.app.core.util.DebugMode.on) {
+            runCatching { com.bilipnp.app.core.util.MainThreadWatchdog.install(120L) }
+                .onFailure { Logger.w("lifecycle", "stall watchdog install failed: ${it.javaClass.simpleName}") }
+        }
         // ★ 2026-12-20：启动图预热（Prefs 就绪后立刻在后台解码一次），
         //   避免冷启动首帧宿主原启动图闪现（见 SplashFeature.warmSplashBitmap）。
         //   启动图只在主进程，:web 进程预热没有意义。
@@ -586,6 +598,15 @@ class ModuleCore(
                 // 以下全部是主进程功能（我的页 / 首页过滤 / 底栏 / 动态过滤）。
                 // :web 的 allowed 只有 compat/entry，不能仅凭 FEATURE_ENTRY 就继续往下装。
                 if (proc == ProcessPolicy.Proc.MAIN) {
+                // ★ 2026-12-30 审核修复（P0-1）：AB 配置覆盖层（AVIF 禁用 / P2P 上传下载 / 旧收藏 / 稳定 CDN）。
+                //   原先唯一调用点在「非 entryOnly 主路径」（return 之后的死代码，已删除），
+                //   而三个支持版本全部 entryOnly ⇒ 该层从未装钩，相关开关点了没反应。
+                //   放首帧段最前：宿主启动 ~1.2s 就会读 blconfig，晚装则覆盖表形同虚设。
+                //   准入 = 总闸开 且 adblock/roam 任一面开（见 AbConfigFeature.enabled()）。
+                if (AbConfigFeature.enabled()) {
+                    runCatching { AbConfigFeature.install(xp, cl) }
+                        .onFailure { Logger.e("hook", "adblock.ab_config install failed", it) }
+                }
                 runCatching { com.bilipnp.app.feature.roam.MineEntryFeature.install(xp, cl, ctx) }
                     .onFailure { Logger.e("hook", "mine_entry install failed", it) }
                 // ★ 2026-11-29 目标「先适配我的页」：入口之后先接我的页样式/净化/隐藏。
@@ -716,11 +737,9 @@ class ModuleCore(
                                     .onFailure { Logger.e("hook", "playback speed install failed", it) }
                     }
 
-                    val dexReady = DexWarmUp.awaitReady(8000L)
+                    val dexReady = DexWarmUp.awaitReady(DEX_READY_TIMEOUT_MS)
                     Logger.i("resolve", "entry-only deferred dexkit ready=$dexReady")
                     if (proc == ProcessPolicy.Proc.MAIN) {
-                            if (HookRegistry.FEATURE_ROAM in allowed) {
-                            }
                             if (HookRegistry.FEATURE_COMPAT in allowed) {
                                 runCatching { CompatFeature.installDecoder921(xp, cl) }
                                     .onFailure { Logger.e("hook", "player decoder 9.21 install failed", it) }
@@ -783,27 +802,10 @@ class ModuleCore(
             return
         }
 
-        // ---- AB 配置面：**提前装**（DexKit 之前）------------------------------------
-        // 2026-10-16 真机取证：宿主主进程在 `onModuleLoaded` 后约 1.2s 就出现
-        //   `com.bilibili.lib.blconfig.internal.h.f(String,String)` 的 monitor contention
-        // （blconfig 内部取值 + 加锁缓存），而 `registerFeatures` 要等 `DexWarmUp.awaitReady`
-        // （实测 +3.2s 才轮到 adblock）⇒ 启动期那次布尔读取全部落在装钩之前，覆盖表形同虚设。
-        // AbConfigFeature 只用 `Class.forName` + `Method#invoke` 反射、零 DexKit 依赖，
-        // 因此提到这里装；它自带幂等守卫，重复调用安全。
-        val earlyCl = hostCl
-        if (earlyCl != null && HookRegistry.FEATURE_ADBLOCK in allowed) {
-            val t0 = System.currentTimeMillis()
-            runCatching { AbConfigFeature.install(xp, earlyCl) }
-                .onFailure { Logger.e("hook", "adblock.ab_config install failed", it) }
-            Logger.i(
-                "hook",
-                "install done: adblock.ab_config(early) in ${System.currentTimeMillis() - t0}ms",
-            )
-        }
-
-        // 2026-12-21：原「非 entry-only 主路径」整段已删除（V1_SUPPORTED 全部 entryOnly=true，永远走不到）。
-        //   warmUp 与 entry 安装在 entryOnly 分支内；将来若新增非 entryOnly 宿主，
-        //   在那边之外补一条「warmUp → 后台线程 awaitReady → registerFeatures」的装配链即可。
+        // 2026-12-30 审核修复：这里原有一段「非 entryOnly 主路径」的 AB 配置面提前装钩代码，
+        //   位于 entryOnly 分支 return 之后，而 V1_SUPPORTED 全部 entryOnly=true ⇒ 永远不可达。
+        //   AbConfigFeature.install 已移入 entryOnly 分支的主进程首帧段（见上），此处整段删除。
+        //   将来若新增非 entryOnly 宿主，需要另补「warmUp → 后台 awaitReady → registerFeatures」装配链。
     }
 
     /**

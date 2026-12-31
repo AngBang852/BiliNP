@@ -1,6 +1,7 @@
 package com.bilipnp.app.feature.sponsor
 
 import java.security.MessageDigest
+import com.bilipnp.app.core.util.Bg
 import java.security.SecureRandom
 
 /**
@@ -132,10 +133,10 @@ object SponsorIdentity {
         if (seed.isEmpty()) return
         val hit = cachedSeed
         if (hit != null && hit == seed && cachedPublic.isNotEmpty()) return
-        Thread({
+        Bg.io {
             runCatching { publicId(seed) }
             onDone()
-        }, "bilipnp-sponsor-pubid").apply { isDaemon = true }.start()
+        }
     }
 
     internal fun hex(bytes: ByteArray): String = buildString(bytes.size * 2) {

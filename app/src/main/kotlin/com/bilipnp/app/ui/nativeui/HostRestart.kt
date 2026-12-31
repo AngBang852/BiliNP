@@ -57,6 +57,13 @@ internal object HostRestartPolicy {
 
     fun pathFor(sdkInt: Int, canScheduleExact: Boolean, hasAlarm: Boolean, patchMode: Boolean): Path = when {
         patchMode || !hasAlarm -> Path.SOFT_RELAUNCH
+        // 2026-12-31 真机实证（OnePlus 8 Pro / Android 17 / API 37）：AlarmManager 的 PendingIntent
+        // 到点拉起 MainActivityV2 被 BAL 拦掉 —— logcat:
+        //   Background activity launch blocked! ... balAllowedByPiCreator: BSP.ALLOW_BAL;
+        //   resultIfPiCreatorAllowsBal: BAL_BLOCK; ... realCallerStartMode: MODE_BACKGROUND_ACTIVITY_START_DENIED
+        // 精确/非精确闹钟走的是同一条 sender=AlarmManager 的路径，都会被拦 ⇒ 闹钟+自杀只会「只关闭不重启」。
+        // API 37+ 改为前台软重启（清任务栈重开首页，进程保留）。
+        sdkInt >= 37 -> Path.SOFT_RELAUNCH
         sdkInt < 31 || canScheduleExact -> Path.EXACT_ALARM
         else -> Path.NONEXACT_WINDOW_ALARM
     }
@@ -151,11 +158,12 @@ object HostRestart {
             }
         }
 
-        // 打包版 / 闹钟排不上 → 软重启：清任务栈重新打开首页（进程保留）
+        // 打包版 / 闹钟排不上 / Android 17+（BAL 拦截闹钟拉起）→ 软重启：清任务栈重新打开首页（进程保留）
         synchronized(this) { restartScheduled = false }
         val msg = "restart soft relaunch (patch=$patchMode path=$path)"
         Logger.i(TAG, msg)
         android.util.Log.i("BiliNPRestart", msg)
+        toast(ctx, "正在重新打开哔哩哔哩…")
         runCatching { (activity ?: app).startActivity(launch) }.onFailure {
             Logger.w(TAG, "restart soft relaunch failed: ${it.javaClass.simpleName}")
             toast(ctx, "重启失败，请手动重新打开")

@@ -41,12 +41,27 @@ object MainThreadWatchdog {
 
     @Volatile private var reports = 0
     @Volatile private var countedStall = false
+    @Volatile private var worker: Thread? = null
 
+    /**
+     * 安装探针。
+     *
+     * ★ 2026-12-30 审核修复：本探针有常驻成本 —— `Looper.setMessageLogging` 会让主线程对
+     *   **每条消息**拼 `">>>>> Dispatching to …"` 字符串，轮询线程每 50ms 唤醒一次。
+     *   因此只应在调试模式（`DebugMode.on`）下调用（ModuleCore 已按总闸准入），
+     *   抓满 [MAX_REPORTS] 条后自动 [uninstall]，不再让线程空转。
+     */
     fun install(threshold: Long = 120L) {
         if (started) return
         if (Looper.myLooper() != Looper.getMainLooper()) return
         started = true
         thresholdMs = threshold
+        reports = 0
+        countedStall = false
+        // 2026-12-30 审核修复补正：重新安装时清掉上一轮残留的「正在分发」时间戳，
+        // 否则可能把旧时间戳算成一次假卡顿。
+        dispatchStartAt = 0L
+        dispatchWhat = ""
 
         Looper.getMainLooper().setMessageLogging { line ->
             when {
@@ -61,10 +76,10 @@ object MainThreadWatchdog {
             }
         }
 
-        Thread({
-            while (true) {
+        worker = Thread({
+            while (started) {
                 SystemClock.sleep(POLL_MS)
-                if (!started) continue
+                if (!started) break
                 val at = dispatchStartAt
                 if (at == 0L) continue
                 val cost = SystemClock.uptimeMillis() - at
@@ -72,13 +87,26 @@ object MainThreadWatchdog {
                 // 同一条消息只报一次（但允许同一条消息「越来越慢」时继续累积钳制）
                 if (countedStall) continue
                 countedStall = true
-                if (reports >= MAX_REPORTS) continue
                 reports++
                 dump(cost)
+                if (reports >= MAX_REPORTS) {
+                    // 抓满即收：撤掉消息日志回调并退出轮询线程，避免常驻开销。
+                    uninstall()
+                    break
+                }
             }
-        }, "bilipnp-stall-watchdog").apply { isDaemon = true }.start()
+        }, "bilipnp-stall-watchdog").apply { isDaemon = true }.also { it.start() }
 
         Logger.i("lifecycle", "stall watchdog installed threshold=${threshold}ms")
+    }
+
+    /** 卸载探针：撤掉主线程消息日志回调并让轮询线程退出（抓满上限时自动调用）。 */
+    fun uninstall() {
+        if (!started) return
+        started = false
+        dispatchStartAt = 0L
+        runCatching { Looper.getMainLooper().setMessageLogging(null) }
+        worker = null
     }
 
     private fun dump(cost: Long) {

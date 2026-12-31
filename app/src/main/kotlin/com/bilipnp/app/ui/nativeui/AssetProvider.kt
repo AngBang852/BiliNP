@@ -62,6 +62,9 @@ class AssetProvider : ContentProvider() {
     companion object {
         const val AUTHORITY = "com.bilipnp.app.assets"
 
+        /** 本 provider 生成的缓存文件名：`<versionCode>_<lastUpdateTime>_<safePath>`（清理旧戳缓存时识别用）。 */
+        private val STAMPED_CACHE_NAME = Regex("""^\d+_\d+_""")
+
         private const val MODULE_PACKAGE = "com.bilipnp.app"
 
         /** 允许被跨进程读取的资源路径（与 ModuleAssets 的白名单同源）。 */
@@ -72,10 +75,15 @@ class AssetProvider : ContentProvider() {
             Regex("""lib/(arm64-v8a|armeabi-v7a|x86|x86_64)/libdexkit\.so"""),
         )
 
-        private val EXACT_PATHS = setOf("player.html", "hls.min.js")
+        private val EXACT_PATHS = setOf(
+            "player.html", "hls.min.js",
+            // 2026-12-31：预置索引（模块 assets 打包，首次启动由 PresetSeed 落盘）。
+            "np-skin-index.json", "np-mall-index.json", "dcard-index.json",
+        )
 
         /** 单次可读的最大字节数（防止被当成大文件下载器）。 */
-        private const val MAX_BYTES = 8L * 1024 * 1024
+        // 2026-12-31：np-skin-index.json 约 8.1MB，原 8MB 上限会把它拒掉 → 提到 16MB。
+        private const val MAX_BYTES = 16L * 1024 * 1024
 
         /** 路径是否在白名单内。 */
         internal fun isAllowedPath(path: String): Boolean =
@@ -191,11 +199,37 @@ class AssetProvider : ContentProvider() {
         }
     }
 
+    /** 已清理过的 `目录|版本戳`（每进程每目录每戳一次，避免每次 openFile 都 listFiles）。 */
+    private val prunedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * 2026-12-30 审核修复（P3）：模块升级后 [moduleStamp] 变化，旧版本戳命名的缓存文件
+     * （`cacheDir/asset-serve`、`cacheDir/lib-serve`）永远不会再被命中，却一直占着缓存目录。
+     * 每个版本戳首次访问时清掉非当前戳的文件 —— 只删本 provider 自己写的
+     * `<code>_<updated>_*` 命名与 `*.tmp-*` 残留，不动目录里的其它文件。
+     */
+    private fun pruneStale(dir: File, stamp: String) {
+        if (!prunedKeys.add(dir.absolutePath + "|" + stamp)) return
+        val prefix = "${stamp}_"
+        val files = runCatching { dir.listFiles() }.getOrNull() ?: return
+        for (f in files) {
+            if (!f.isFile) continue
+            val n = f.name
+            if (n.startsWith(prefix)) continue
+            if (STAMPED_CACHE_NAME.containsMatchIn(n) || n.contains(".tmp-")) {
+                runCatching { f.delete() }
+            }
+        }
+    }
+
     /** assets → 缓存文件（Provider 不能用管道返回流，只能给 fd）。 */
     @Synchronized
     private fun assetToCache(ctx: Context, path: String): File {
         val safe = path.replace('/', '_')
-        val out = File(File(ctx.cacheDir, "asset-serve"), "${moduleStamp(ctx)}_$safe")
+        val stamp = moduleStamp(ctx)
+        val dir = File(ctx.cacheDir, "asset-serve")
+        val out = File(dir, "${stamp}_$safe")
+        pruneStale(dir, stamp)
         if (out.isFile && out.length() > 0) return out
         writeAtomic(out) { fos ->
             ctx.assets.open(path).use { input -> input.copyTo(fos) }
@@ -207,7 +241,10 @@ class AssetProvider : ContentProvider() {
     @Synchronized
     private fun libFromApk(ctx: Context, path: String): File {
         val apk = ctx.applicationInfo.sourceDir
-        val out = File(File(ctx.cacheDir, "lib-serve"), "${moduleStamp(ctx)}_${path.replace('/', '_')}")
+        val stamp = moduleStamp(ctx)
+        val dir = File(ctx.cacheDir, "lib-serve")
+        val out = File(dir, "${stamp}_${path.replace('/', '_')}")
+        pruneStale(dir, stamp)
         val entryName = path // lib/<abi>/libdexkit.so
         java.util.zip.ZipFile(apk).use { zip ->
             val entry = zip.getEntry(entryName) ?: error("absent: $entryName")

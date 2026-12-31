@@ -23,9 +23,10 @@ class HostRestartPolicyTest {
     @Test
     fun withoutExactPermissionUsesSmallWindowAlarmNotSetExactOrAlarmClock() {
         // 无 SCHEDULE_EXACT_ALARM 时 setExact / setAlarmClock 均抛 SecurityException，只能走 setWindow 非精确窗口。
+        // （Android 16 及以下；API 37+ 见 android17AlwaysSoftRelaunchBecauseBalBlocksAlarmActivity。）
         assertEquals(
             HostRestartPolicy.Path.NONEXACT_WINDOW_ALARM,
-            HostRestartPolicy.pathFor(sdkInt = 37, canScheduleExact = false, hasAlarm = true, patchMode = false),
+            HostRestartPolicy.pathFor(sdkInt = 36, canScheduleExact = false, hasAlarm = true, patchMode = false),
         )
         assertEquals(
             HostRestartPolicy.Path.NONEXACT_WINDOW_ALARM,
@@ -34,10 +35,23 @@ class HostRestartPolicyTest {
     }
 
     @Test
+    fun android17AlwaysSoftRelaunchBecauseBalBlocksAlarmActivity() {
+        // Android 17 (API 37) 真机实证：闹钟 PendingIntent 拉起 Activity 被 BAL 拦掉（精确权限有没有都一样）。
+        assertEquals(
+            HostRestartPolicy.Path.SOFT_RELAUNCH,
+            HostRestartPolicy.pathFor(sdkInt = 37, canScheduleExact = false, hasAlarm = true, patchMode = false),
+        )
+        assertEquals(
+            HostRestartPolicy.Path.SOFT_RELAUNCH,
+            HostRestartPolicy.pathFor(sdkInt = 37, canScheduleExact = true, hasAlarm = true, patchMode = false),
+        )
+    }
+
+    @Test
     fun exactPermissionOrPre31UsesExactAlarm() {
         assertEquals(
             HostRestartPolicy.Path.EXACT_ALARM,
-            HostRestartPolicy.pathFor(sdkInt = 37, canScheduleExact = true, hasAlarm = true, patchMode = false),
+            HostRestartPolicy.pathFor(sdkInt = 36, canScheduleExact = true, hasAlarm = true, patchMode = false),
         )
         assertEquals(
             HostRestartPolicy.Path.EXACT_ALARM,

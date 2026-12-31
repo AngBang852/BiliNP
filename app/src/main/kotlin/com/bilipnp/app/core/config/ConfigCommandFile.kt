@@ -51,6 +51,11 @@ internal object ConfigCommandFile {
      * 失败一律只记日志：这条通道是运维便利，不该反过来把启动流程弄崩。
      */
     fun applyIfPresent(ctx: Context): Int {
+        // 2026-12-30 审核修复（P3）：命令文件放在外部私有目录（Android/data/<宿主>/files/bilipnp），
+        // 在 Android 10 及以下持存储权限的第三方也能写。虽然只允许白名单键、不能执行代码，
+        // 仍收紧为「仅调试模式（maint.debug）生效」：Prefs.init 已把开关同步到 DebugMode，
+        // 而本方法在 onHostReady 里于 Prefs.init 之后调用。
+        if (!com.bilipnp.app.core.util.DebugMode.on) return 0
         val file = runCatching {
             File(ctx.getExternalFilesDir(null), "$DIR/$FILE_NAME")
         }.getOrNull() ?: return 0

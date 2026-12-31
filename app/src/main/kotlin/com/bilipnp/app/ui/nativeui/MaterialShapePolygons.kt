@@ -38,11 +38,7 @@ import kotlin.math.sin
 internal object MaterialShapePolygons {
 
     private val cornerRound15 = CornerRounding(radius = .15f)
-    private val cornerRound20 = CornerRounding(radius = .2f)
-    private val cornerRound30 = CornerRounding(radius = .3f)
     private val cornerRound50 = CornerRounding(radius = .5f)
-    private val cornerRound100 = CornerRounding(radius = 1f)
-
     private val rotateNeg45 = Matrix().apply { postRotate(-45f) }
     private val rotateNeg90 = Matrix().apply { postRotate(-90f) }
 

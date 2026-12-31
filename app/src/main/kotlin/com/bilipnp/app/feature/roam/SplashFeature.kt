@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import com.bilipnp.app.core.config.Prefs
 import com.bilipnp.app.core.framework.HookRegistry
+import com.bilipnp.app.core.util.Bg
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.core.hook.IHookBridge
 import java.lang.reflect.Method
@@ -154,7 +155,7 @@ internal object SplashFeature {
                 else -> null
             }
             if (source != null) {
-                Thread {
+                Bg.io {
                     val ok = runCatching {
                         // ★ 2026-11-12 关键：**必须写进与读取同一套候选路径**。
                         //   之前用的是 install 传入的 appContext（模块自己的包），
@@ -187,7 +188,7 @@ internal object SplashFeature {
                     } else {
                         Logger.w("roam", "splash: migrate http url failed")
                     }
-                }.apply { isDaemon = true }.start()
+                }
             }
         }
 

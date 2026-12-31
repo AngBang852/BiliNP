@@ -269,16 +269,6 @@ class SettingsActivity : Activity() {
         updateGeometry()
     }
 
-    /** 滑动预览的页面被手势取消时（未提交）会从视图树移除；此时要么复用到 render，要么关闭。 */
-    private fun onPreviewDiscarded(view: View?) {
-        // ★ 2026-12-15：滑动取消 → 折射源回到当前页（buildPreviewPage 已经把源指向预览页）。
-        dock.setBackdropSource(motion.currentView)
-        val pending = previewAppearance ?: return
-        if (view?.parent != null) return // 页面仍挂在树上（提交路径），render() 会接管
-        pending.close()
-        if (previewAppearance === pending) previewAppearance = null
-    }
-
     /**
      * 模块 App 首页的环境/激活状态。
      * 模块 App 是独立进程：只认 LSPosed 服务（XposedService 作用域包含宿主即已激活，

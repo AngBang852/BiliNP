@@ -6,6 +6,10 @@ MOD=/data/adb/modules/bilipnp_zygisk
 HOST=tv.danmaku.bili
 STATUS=/data/user/0/$HOST/files/bilipnp/status.txt
 
+# 2026-12-30 审核修复：boot log 无上限追加 → 超过 64KB 轮转一份 .1 再继续写。
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 65536 ]; then
+  mv -f "$LOG" "$LOG.1" 2>/dev/null
+fi
 {
   echo "=== $(date) ==="
   echo "-- module dir --"
@@ -61,7 +65,7 @@ status_loop() {
   while true; do
     if [ -f "$MOD/disable" ] || [ -f "$MOD/remove" ]; then
       set_desc "❌ $BASE · 模块未启用" 1
-      sleep 15
+      sleep 30
       continue
     fi
     word=""
@@ -88,7 +92,8 @@ status_loop() {
     else
       set_desc "⏳ $BASE · 等待哔哩哔哩启动" 0
     fi
-    sleep 15
+    # 2026-12-30 审核修复：轮询间隔 15s → 30s（set_desc 只在文案变化时才调 ksud，降低常驻唤醒）。
+    sleep 30
   done
 }
 

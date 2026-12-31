@@ -104,9 +104,13 @@ android {
     }
     // 发布构建 fail-closed：没有可用签名配置时直接拒绝 assembleRelease/bundleRelease，
     // 不再静默产出不可安装的 unsigned release APK。debug/unit-test 任务不受影响。
-    val wantsRelease = gradle.startParameter.taskNames.any {
-        val n = it.lowercase()
-        (n.contains("assemblerelease") || n.contains("bundlerelease")) && !n.contains("test")
+    // 2026-12-30 审核修复：原守卫只匹配 `assemblerelease` / `bundlerelease` 两个任务名，
+    //   `./gradlew assemble` / `build` / `:app:assemble`（都会连带 release 变体）能绕过 fail-closed。
+    //   这里把「会构建 release 变体的任务」都算进来：名字含 release，或裸的 assemble/build/bundle。
+    val wantsRelease = gradle.startParameter.taskNames.any { raw ->
+        val n = raw.lowercase().substringAfterLast(':')
+        if (n.contains("test")) return@any false
+        n.contains("release") || n == "assemble" || n == "build" || n == "bundle"
     }
     if (wantsRelease && signingConfigs.getByName("release").storeFile == null) {
         throw org.gradle.api.GradleException(

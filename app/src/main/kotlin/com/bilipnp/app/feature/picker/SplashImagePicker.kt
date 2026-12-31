@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.util.Bg
 import com.bilipnp.app.core.util.Logger
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -81,7 +82,7 @@ internal object SplashImagePicker {
         }
         val uri: Uri = data?.data ?: run { cb(null); return true }
         // 压缩/写文件放后台线程，避免 ANR；结果回主线程
-        Thread {
+        Bg.io {
             val stored = runCatching { import(act, uri, slot) }
                 .onFailure { Logger.w(TAG, "splash import failed: " + it.javaClass.simpleName) }
                 .getOrNull()
@@ -90,7 +91,7 @@ internal object SplashImagePicker {
                 // 异步期间宿主 Activity 可能已被销毁：回调方弹窗会 BadTokenException
                 if (act.isFinishing || act.isDestroyed) cb(null) else cb(stored)
             }
-        }.apply { isDaemon = true }.start()
+        }
         return true
     }
 

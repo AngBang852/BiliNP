@@ -1,6 +1,7 @@
 package com.bilipnp.app.feature.sponsor
 
 import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.util.Bg
 import com.bilipnp.app.core.util.Logger
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -93,7 +94,7 @@ internal object SponsorAccountApi {
         when {
             !SponsorIdentity.isValid(userId) -> onResult(MSG_NO_ID)
             !usernameInFlight.compareAndSet(false, true) -> onResult(MSG_BUSY)
-            else -> Thread({
+            else -> Bg.io {
                 try {
                     val r = SponsorClient.setUsername(userId, name)
                     val text = if (r.successful) {
@@ -106,7 +107,7 @@ internal object SponsorAccountApi {
                 } finally {
                     usernameInFlight.set(false)
                 }
-            }, "bilipnp-sponsor-username").apply { isDaemon = true }.start()
+            }
         }
     }
 
@@ -132,7 +133,7 @@ internal object SponsorAccountApi {
             return
         }
         val userId = userIdOrEmpty()
-        Thread({
+        Bg.io {
             try {
                 val text = SponsorClient.fetchUserStats(userId).fold(
                     onSuccess = { s ->
@@ -150,7 +151,7 @@ internal object SponsorAccountApi {
             } finally {
                 contribInFlight.set(false)
             }
-        }, "bilipnp-sponsor-contrib").apply { isDaemon = true }.start()
+        }
     }
 
     /** 把异常翻译成用户能读的一行话；类名只进日志（对抗审查 F11）。实现见 [SponsorMessages]。 */
@@ -171,7 +172,7 @@ internal object SponsorAccountApi {
             return
         }
         val userId = userIdOrEmpty()
-        Thread({
+        Bg.io {
             try {
                 val text = SponsorClient.fetchUserInfo(userId).fold(
                     onSuccess = { info ->
@@ -188,7 +189,7 @@ internal object SponsorAccountApi {
             } finally {
                 userInfoInFlight.set(false)
             }
-        }, "bilipnp-sponsor-userinfo").apply { isDaemon = true }.start()
+        }
     }
 
     /**
@@ -249,7 +250,7 @@ internal object SponsorAccountApi {
             startMs < 0 || endMs.toLong() - startMs < SegmentDraft.MIN_DURATION_MS ->
                 onResult("片段时间无效")
             !submitInFlight.compareAndSet(false, true) -> onResult(MSG_BUSY)
-            else -> Thread({
+            else -> Bg.io {
                 try {
                     val r = SponsorClient.submitSegment(
                         bvid, cid.toString(), userId, category, startMs, endMs, durationMs,
@@ -258,7 +259,7 @@ internal object SponsorAccountApi {
                 } finally {
                     submitInFlight.set(false)
                 }
-            }, "bilipnp-sponsor-submit").apply { isDaemon = true }.start()
+            }
         }
     }
 
@@ -267,14 +268,14 @@ internal object SponsorAccountApi {
         when {
             !SponsorIdentity.isValid(userId) -> onResult(MSG_NO_ID)
             !voteInFlight.compareAndSet(false, true) -> onResult(MSG_BUSY)
-            else -> Thread({
+            else -> Bg.io {
                 try {
                     val r = SponsorClient.vote(uuid, userId, if (up) 1 else 0)
                     onResult(if (r.successful) "投票成功" else "投票失败（HTTP ${r.statusCode}）")
                 } finally {
                     voteInFlight.set(false)
                 }
-            }, "bilipnp-sponsor-vote").apply { isDaemon = true }.start()
+            }
         }
     }
 }

@@ -798,28 +798,6 @@ internal object BottomBarFeature {
         }.onFailure { Logger.w("roam", "bottom restore failed: ${it.javaClass.simpleName}") }
     }
 
-    /**
-     * DEBUG 专用：把「添加」写死在宿主进程里做一次实测（不依赖 UI / 广播）。
-     *
-     * 只跑一次：宿主 filesDir 下的 `bilinp_bottom_seed_v1` 标记存在就跳过。
-     * 验证完删除本函数即可。
-     */
-    private fun debugSeed() {
-        val c = appContext ?: return
-        val marker = File(c.filesDir, "bilinp_bottom_seed_v1")
-        if (marker.exists()) return
-        runCatching {
-            Prefs.putLocal(
-                Prefs.K_ROAM_BOTTOM_ADDED,
-                "[{\"tabId\":\"custom_seed1\",\"name\":\"我的收藏\"," +
-                    "\"uri\":\"bilibili://user_center/favourite?version=2\"," +
-                    "\"icon\":\"http://i0.hdslb.com/bfs/archive/4b0b2c49ffeb4f0c2e6a4cceebeef0aab1c53fe1.png\"}]",
-            )
-            marker.writeText("1")
-            Logger.i("roam", "seed added entry written")
-        }
-    }
-
     /** 把每个 tab 的 `pos` 重排成 1..n（宿主排序用，重复会被丢弃）。 */
     private fun renumberPos(items: MutableList<Any?>) {
         var changed = 0

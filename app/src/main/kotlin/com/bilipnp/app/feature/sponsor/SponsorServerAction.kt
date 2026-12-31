@@ -1,6 +1,7 @@
 package com.bilipnp.app.feature.sponsor
 
 import com.bilipnp.app.core.config.Prefs
+import com.bilipnp.app.core.util.Bg
 import com.bilipnp.app.core.util.Logger
 import java.net.HttpURLConnection
 import java.net.URL
@@ -77,7 +78,7 @@ internal object SponsorServerAction {
             return
         }
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        Thread({
+        Bg.io {
             val parts = ArrayList<String>(live.size)
             var firstOk: String? = null
             for (base in live) {
@@ -88,7 +89,7 @@ internal object SponsorServerAction {
             if (firstOk != null) SponsorServer.markOk(firstOk)
             val text = parts.joinToString(" · ")
             handler.post { runCatching { onResult(text) } }
-        }, "bilipnp-server-probe").apply { isDaemon = true }.start()
+        }
     }
 
     /** 单点探活（阻塞，仅后台线程调用）。 */
