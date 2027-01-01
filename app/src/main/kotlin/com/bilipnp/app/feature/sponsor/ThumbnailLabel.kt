@@ -62,6 +62,8 @@ internal object ThumbnailLabel {
         val drawable: PillDrawable,
         /** 挂载时的封面（overlay 的宿主）。 */
         val cover: View,
+        /** overlay 实际宿主（动态页视频卡带 TextureView 盖在封面上时用 itemView）。 */
+        val host: View,
     )
 
     private val APPLIED_KEY = 0x7B1B0F02
@@ -101,7 +103,7 @@ internal object ThumbnailLabel {
         // ---- 快路径：已经有角标，且挂载的封面还活着 ----
         if (applied != null && applied.cover.parent != null) {
             if (allowed == null) {
-                runCatching { applied.cover.overlay.remove(applied.drawable) }
+                runCatching { applied.host.overlay.remove(applied.drawable) }
                 itemView.setTag(APPLIED_KEY, null)
                 return
             }
@@ -110,14 +112,14 @@ internal object ThumbnailLabel {
                     text = SponsorCategory.of(allowed)?.label ?: allowed,
                     color = categoryColor(allowed),
                 )
-                itemView.setTag(APPLIED_KEY, Applied(allowed, applied.drawable, applied.cover))
+                itemView.setTag(APPLIED_KEY, Applied(allowed, applied.drawable, applied.cover, applied.host))
             }
             return
         }
 
         // ---- 慢路径 ----
         // 清掉失效的角标（封面已被复用/销毁）
-        applied?.let { runCatching { it.cover.overlay.remove(it.drawable) } }
+        applied?.let { runCatching { it.host.overlay.remove(it.drawable) } }
         itemView.setTag(APPLIED_KEY, null)
         if (allowed == null) return
 
@@ -129,9 +131,18 @@ internal object ThumbnailLabel {
         }
         val text = SponsorCategory.of(allowed)?.label ?: allowed
         val color = categoryColor(allowed)
-        val d = PillDrawable(itemView.context, text, color, insetStartDp, insetTopDp)
+        // 动态页视频卡（关注页「投稿了视频」）：封面上叠着 TextureView 播放画面，画在封面 ImageView 的 overlay 上会被盖住
+        // → 改画在整张 itemView 的 overlay 上，并把胶囊偏移到封面的左上角。
+        val dynCover = dynamicVideoCover(itemView)
+        val host: View = if (dynCover != null) itemView else cover
+        val anchor = dynCover ?: cover
+        val cLoc = IntArray(2); anchor.getLocationInWindow(cLoc)
+        val hLoc = IntArray(2); host.getLocationInWindow(hLoc)
+        val ox = if (host === anchor) 0 else cLoc[0] - hLoc[0]
+        val oy = if (host === anchor) 0 else cLoc[1] - hLoc[1]
+        val d = PillDrawable(itemView.context, text, color, insetStartDp, insetTopDp, ox, oy)
         val ok = runCatching {
-            cover.overlay.add(d)
+            host.overlay.add(d)
             true
         }.getOrDefault(false)
         if (!ok) {
@@ -141,10 +152,10 @@ internal object ThumbnailLabel {
             }
             return
         }
-        itemView.setTag(APPLIED_KEY, Applied(allowed, d, cover))
+        itemView.setTag(APPLIED_KEY, Applied(allowed, d, cover, host))
         if (labelledProbe < 400) {
             labelledProbe++
-            Logger.i("sponsor", "thumb label SHOWN cat=$allowed text=$text overlay=true")
+            Logger.i("sponsor", "thumb label shown ok cat=$allowed host=${host.javaClass.simpleName} off=$ox,$oy")
         }
         if (verifyProbe < 200) {
             verifyProbe++
@@ -282,12 +293,43 @@ internal object ThumbnailLabel {
      * 坐标就是封面的局部坐标 ⇒ 只要把 bounds 定在 `(inset, inset, inset+w, inset+h)`，
      * 位置就永远是「封面左上角 + inset」，与父容器类型、卡版式、滚动、复用全部无关。
      */
+
+    /** 动态页视频卡：按 id 名找封面 VideoView 容器（dy_player_wrapper），优先于 largestImage。 */
+    internal fun dynamicVideoCover(root: View): View? {
+        var hit: View? = null
+        fun walk(v: View, d: Int) {
+            if (hit != null || d > 12) return
+            val idName = runCatching { v.id }.getOrNull()?.takeIf { it != View.NO_ID }?.let {
+                runCatching { v.resources.getResourceEntryName(it) }.getOrNull()
+            }.orEmpty()
+            if ((idName == "dy_video_cover" || idName == "dy_player_wrapper") && v.width > 0 && v.height > 0) {
+                hit = v; return
+            }
+            if (v is ViewGroup) for (i in 0 until minOf(v.childCount, 48)) walk(v.getChildAt(i), d + 1)
+        }
+        walk(root, 0)
+        return hit
+    }
+    /** 卡片里是否有 TextureView（动态页视频卡：播放画面盖在封面图之上）。 */
+    private fun hasTextureChild(root: View): Boolean {
+        var found = false
+        fun walk(v: View, d: Int) {
+            if (found || d > 10) return
+            if (v is android.view.TextureView) { found = true; return }
+            if (v is ViewGroup) for (i in 0 until minOf(v.childCount, 48)) walk(v.getChildAt(i), d + 1)
+        }
+        walk(root, 0)
+        return found
+    }
+
     private class PillDrawable(
         context: Context,
         text: String,
         color: Int,
         insetStartDp: Int,
         insetTopDp: Int,
+        private val offsetX: Int = 0,
+        private val offsetY: Int = 0,
     ) : Drawable() {
 
         private val density = context.resources.displayMetrics.density
@@ -336,10 +378,10 @@ internal object ThumbnailLabel {
             val w = padH + iconSize + gap + textW + padH
             val h = pillH
             setBounds(
-                insetX.toInt(),
-                insetY.toInt(),
-                (insetX + w).toInt(),
-                (insetY + h).toInt(),
+                offsetX + insetX.toInt(),
+                offsetY + insetY.toInt(),
+                offsetX + (insetX + w).toInt(),
+                offsetY + (insetY + h).toInt(),
             )
         }
 

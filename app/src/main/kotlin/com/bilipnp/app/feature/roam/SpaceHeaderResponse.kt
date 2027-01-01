@@ -82,6 +82,34 @@ internal object SpaceHeaderResponse {
     internal var ownSpace = false
 
 
+    /** 最近一次加载的空间页 WebView（ownSpace 由接口响应确认后，用来立刻补注入）。 */
+    @Volatile
+    private var lastSpaceWeb: java.lang.ref.WeakReference<WebView>? = null
+
+
+    /** 「不是自己的空间 → 跳过 JS 注入」的日志计数（前 8 条）。 */
+    @Volatile
+    private var injectSkipProbe = 0
+
+
+    /**
+     * 2027-01-02：接口响应确认「这是自己的空间」后立刻补一次注入（不等延迟队列）。
+     *
+     * 以前 ownSpace 只在 moss 路更新、okretro 路从不更新，H5 注入又不看 ownSpace，
+     * 结果别人的空间页也被注入 JS（本地动图盖头图、本地挂件盖挂件、藏名称块）。
+     * 现在注入只认 ownSpace：loadUrl 时先置 false（未知），等 /x/v2/space 的 card.mid
+     * 与 SelfMid 比对通过后再注入 —— 这里就是「通过之后」的即时补注入。
+     */
+    internal fun onOwnSpaceConfirmed() {
+        val web = lastSpaceWeb?.get() ?: return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (!ownSpace) return@post
+            if (com.bilipnp.app.core.config.Prefs.bool(SpaceCoverImageHook.K_NAME_OFF)) earlyHideNameInfo(web)
+            inject(web)
+        }
+    }
+
+
     /** `shouldInterceptRequest` 诊断计数（前 40 条打 URL）。 */
     @Volatile
     private var interceptProbe = 0
@@ -139,10 +167,14 @@ internal object SpaceHeaderResponse {
                         .setId(HookRegistry.makeId(FEATURE, SITE, SIG + "#wvload"))
                         .intercept { chain ->
                             val url = chain.getArg(0) as? String
+                            // 2027-01-02：新页面加载先把「是否自己的空间」置为未知 ——
+                            //   否则上一页（自己空间）的 true 会漏到别人的空间页上。
+                            if (isSpacePage(url)) ownSpace = false
                             updateOwnSpaceFromUrl(url)
                             val ret = chain.proceed()
                             val web = chain.thisObject as? WebView
                             if (web != null && isSpacePage(url)) {
+                                lastSpaceWeb = java.lang.ref.WeakReference(web)
                                 val h = android.os.Handler(android.os.Looper.getMainLooper())
                                 for (d in longArrayOf(1200L, 3000L, 6000L)) {
                                     h.postDelayed({ inject(web) }, d)
@@ -184,7 +216,7 @@ internal object SpaceHeaderResponse {
                         //   由 JS 补的，所以必然先看到一帧。
                         //   修法：`onPageStarted` 立刻注入一条**极简 CSS**（只藏那一块），
                         //   并在 0/60/150/300ms 反复重试，抢在首帧之前生效。
-                        if (com.bilipnp.app.core.config.Prefs
+                        if (ownSpace && com.bilipnp.app.core.config.Prefs
                                 .bool(SpaceCoverImageHook.K_NAME_OFF)
                         ) {
                             for (d in longArrayOf(0L, 60L, 150L, 300L, 600L)) {
@@ -269,6 +301,8 @@ internal object SpaceHeaderResponse {
      * 不会因为隐藏导致头部塌陷、页面跳动。
      */
     private fun earlyHideNameInfo(web: WebView) {
+        // 2027-01-02：只藏自己空间的名称块（别人的空间不能藏）。
+        if (!ownSpace) return
         runCatching {
             web.evaluateJavascript(
                 "(function(){try{" +
@@ -287,8 +321,12 @@ internal object SpaceHeaderResponse {
 
     /** 注入脚本（静/动图由 [SpaceCoverOverride.localMotionFile] 决定）。 */
     internal fun inject(web: WebView) {
-        // ★ 开关关掉就**撤销**注入：撤掉几何修正样式、移除动图覆盖层、
-        //   让页面回到官方渲染。
+        // ★ 2027-01-02：只在自己的空间注入。
+        //   原来这里不判 ownSpace —— H5 的 onPageStarted/onPageFinished/loadUrl 兜底钩子
+        //   对任何人的空间页都会注入；而 JS 里的 rep()（repMotion / repAvatarPendant /
+        //   applyNameOff）又不看 mid，于是别人的空间页也被换成本地头图动图、本地挂件、
+        //   藏掉名称块。现在 ownSpace 由 /x/v2/space 的 card.mid == SelfMid 判定
+        //   （okretro 路已接上 observeSpaceJson），未确认为自己的空间一律不注入。
         val on = com.bilipnp.app.core.config.Prefs.bool(SpaceCoverOverride.K_ON) &&
             com.bilipnp.app.core.config.Prefs.bool(SpaceCoverOverride.K_PAGE_ON)
         if (!on) {
@@ -304,6 +342,12 @@ internal object SpaceHeaderResponse {
                         "}catch(e){}})()",
                     null,
                 )
+            }
+            return
+        }
+        if (!ownSpace) {
+            if (injectSkipProbe++ < 8) {
+                Logger.i(TAG, "space_cover_web: inject skip (not own space, mid=" + SelfMid.get() + ")")
             }
             return
         }
@@ -515,6 +559,8 @@ internal object SpaceHeaderResponse {
         // ★ 2026-12-07：把「自己的 mid」传进脚本 —— 只有空间接口返回的 data.mid
         //   等于它，才认定这是自己的空间并替换。别人的空间一律不动
         val selfMid = SelfMid.get()
+        // 2027-01-02：注入时把「Kotlin 侧判定的 ownSpace」也带进 JS 兜底（见 isMine()）。
+        val mine = ownSpace
         return """
 (function(){
 try{
@@ -528,8 +574,21 @@ try{
  var AVPROBE=0,PATCHED=0;
  window.__bilinpPatch=function(){return PATCHED;};
  var SELF='$selfMid';
+ var MINE=${if (mine) "true" else "false"};
  var HURL='';
  window.__bilinpSelf=SELF;
+ /**
+  * 2027-01-02：只有「自己的空间」才允许换头图动图 / 挂件 / 藏名称块。
+  * 页面 XHR 抓到过空间主人 mid（window.__bilinpMid）就以它为准；没抓到才退回
+  * 注入时的 MINE（Kotlin 侧 ownSpace，由 /x/v2/space 的 card.mid == SelfMid 判定）。
+  */
+ function isMine(){
+   try{
+     if(!SELF)return false;
+     if(window.__bilinpMid)return String(window.__bilinpMid)===String(SELF);
+     return MINE;
+   }catch(e){return false;}
+ }
  /**
   * 「关闭装扮名称编号」时隐藏**整块**头部信息区。
   *
@@ -708,6 +767,8 @@ try{
    }catch(e){}
  }
  function rep(){
+   // 2027-01-02：不是自己的空间 → 什么都不做（别人的头图/挂件/名称块一律不动）。
+   try{ if(!isMine())return; }catch(e){}
    // ★ 不再依赖 HURL：JSON 改写已把头图 URL 换成哨兵，DOM 里直接就是哨兵。
    //   几何完全不干预（只清理历史注入的样式）。
    fixGeometry();

@@ -54,6 +54,7 @@ internal object SpaceOkRetroHook {
                 val original = chain.args.getOrNull(0)
                 if (original == null) return@intercept chain.proceed()
                 com.bilipnp.app.feature.sponsor.SponsorFeature.observe921SpaceResponse(original)
+                runCatching { com.bilipnp.app.feature.sponsor.SponsorHistory.observeResponse(original) }
                 var out = original
                 if (SpaceFixFeature.enabled()) {
                     val fixed = runCatching {
@@ -72,7 +73,16 @@ internal object SpaceOkRetroHook {
                             out, cl, SpaceJsonPolicy::isSpace,
                             // 2026-12-04：顺手缓存空间页昵称/签名（只读，不改响应），
                             // 供「长按自由复制」在纯 Compose 空间页使用（见 SpaceIdentity）。
-                            { text -> SpaceIdentity.observe(text); SpaceJsonPolicy.rewrite(text) },
+                            // 2027-01-02：9.26 的空间页 /x/v2/space 走 okretro 这条路 —— 必须在这里
+                            //   也判一次「是不是自己的空间」（写 SpaceHeaderResponse.ownSpace）。
+                            //   原来只有 moss 路（SpaceJsonFeature.rewriteWithSponsorLabels）调了
+                            //   observeSpaceJson，okretro 路没调 ⇒ ownSpace 永远是 false ⇒
+                            //   H5 注入的 JS 对任何人的空间页都生效（头图被换成本地动图、挂件被换）。
+                            { text ->
+                                SpaceIdentity.observe(text)
+                                runCatching { SpaceHeaderWebHook.observeSpaceJson(text) }
+                                SpaceJsonPolicy.rewrite(text)
+                            },
                             "space json",
                         )
                     }.getOrNull()

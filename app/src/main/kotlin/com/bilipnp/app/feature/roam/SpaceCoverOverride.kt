@@ -203,7 +203,8 @@ internal object SpaceCoverOverride {
             ?: data.optJSONObject("card")?.optLong("mid", 0L)?.takeIf { it > 0L }
             ?: 0L
         val selfP = SelfMid.get()
-        if (ownerMidP > 0L && selfP.isNotBlank() && ownerMidP.toString() != selfP) return false
+        // 2027-01-02：fail-closed（拿不到主人 mid / 自己 mid → 不改挂件）。
+        if (ownerMidP <= 0L || selfP.isBlank() || ownerMidP.toString() != selfP) return false
 
         var changed = false
         fun walk(obj: Any?, depth: Int) {
@@ -321,7 +322,8 @@ internal object SpaceCoverOverride {
             ?: data.optJSONObject("card")?.optLong("mid", 0L)?.takeIf { it > 0L }
             ?: 0L
         val selfName = SelfMid.get()
-        if (ownerMidName > 0L && selfName.isNotBlank() && ownerMidName.toString() != selfName) return false
+        // 2027-01-02：fail-closed（拿不到主人 mid / 自己 mid → 不改名称编号）。
+        if (ownerMidName <= 0L || selfName.isBlank() || ownerMidName.toString() != selfName) return false
 
         val name = if (custom) {
             Prefs.string(SpaceCoverImageHook.K_NAME)
@@ -436,7 +438,8 @@ internal object SpaceCoverOverride {
             ?: data.optJSONObject("card")?.optLong("mid", 0L)?.takeIf { it > 0L }
             ?: 0L
         val selfMid = SelfMid.get()
-        if (ownerMid > 0L && selfMid.isNotBlank() && ownerMid.toString() != selfMid) return false
+        // 2027-01-02：fail-closed（主人 mid 拿不到 / 自己 mid 拿不到 → 不改写）。
+        if (ownerMid <= 0L || selfMid.isBlank() || ownerMid.toString() != selfMid) return false
         val header = data.optJSONObject("header")
         if (header == null) {
             Logger.i(TAG, "space_cover: web no header, data keys=" + data.keys().asSequence().joinToString(","))
@@ -574,9 +577,11 @@ internal object SpaceCoverOverride {
             ?: data.optJSONObject("card")?.optLong("mid", 0L)?.takeIf { it > 0L }
             ?: 0L
         val self = SelfMid.get()
-        if (ownerMid > 0L && self.isNotBlank() && ownerMid.toString() != self) {
+        // 2027-01-02：改成 fail-closed —— 拿不到主人 mid、或拿不到自己 mid，一律不动（宁可这次不换，
+        //   也不能把别人的空间头图换掉）。原条件在 ownerMid==0 / self 为空时会放行。
+        if (ownerMid <= 0L || self.isBlank() || ownerMid.toString() != self) {
             if (probe++ < 6) {
-                Logger.i(TAG, "space_cover: skip other's space mid=$ownerMid self=$self")
+                Logger.i(TAG, "space_cover: skip space (not self/unknown) mid=$ownerMid selfBlank=${self.isBlank()}")
             }
             return false
         }

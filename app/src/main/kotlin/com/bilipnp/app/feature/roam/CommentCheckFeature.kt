@@ -11,6 +11,7 @@ import com.bilipnp.app.core.util.HostActivity
 import com.bilipnp.app.core.util.Logger
 import com.bilipnp.app.feature.compat.CompatReflect
 import com.bilipnp.app.core.hook.IHookBridge
+import com.bilipnp.app.ui.nativeui.NoticeDialog
 /**
  * 「报告评论审查结果」的装钩层（site 110）。
  *
@@ -343,12 +344,16 @@ internal object CommentCheckFeature {
     /** 接口持续异常时提示一次（可手动停止），但不产生任何审核结论。 */
     private fun reportPending() {
         val act = HostActivity.resolve(appCtx) ?: return
+        // 2027-01-02：模块主题弹窗（NoticeDialog）——跟随模块界面风格/深浅/主题色/字体，
+        // 不再用系统 AlertDialog（它的标题栏/按钮/底色由宿主主题决定，和模块菜单不搭）。
         runCatching {
-            android.app.AlertDialog.Builder(act)
-                .setTitle("评论复查中")
-                .setMessage("游客复查接口暂时无响应，仍在继续复查，不会猜测审核结果。")
-                .setPositiveButton("继续", null)
-                .show()
+            NoticeDialog.show(
+                act,
+                title = "评论复查中",
+                body = "游客复查接口暂时无响应，仍在继续复查，不会猜测审核结果。",
+                positive = "继续",
+                onPositive = {},
+            )
         }
     }
 
@@ -358,13 +363,16 @@ internal object CommentCheckFeature {
         val act = HostActivity.resolve(appCtx)
         Logger.i("roam", "$TAG: report context=${act?.javaClass?.simpleName ?: "app"}")
         if (act != null) {
+            // 2027-01-02：模块主题弹窗（NoticeDialog）。返回 null = 没能弹出（宿主不在前台等）→ 走下面的 Toast 兜底。
             val shown = runCatching {
-                android.app.AlertDialog.Builder(act)
-                    .setTitle("评论审查结果")
-                    .setMessage(msg)
-                    .setPositiveButton("知道了", null)
-                    .show()
-            }.isSuccess
+                NoticeDialog.show(
+                    act,
+                    title = "评论审查结果",
+                    body = msg,
+                    positive = "知道了",
+                    onPositive = {},
+                ) != null
+            }.getOrDefault(false)
             if (shown) return
         }
         val ctx = appCtx ?: return

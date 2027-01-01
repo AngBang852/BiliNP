@@ -643,7 +643,61 @@ internal object PendantLayer {
         java.util.WeakHashMap<android.view.View, List<Pair<Any, java.lang.reflect.Field>>>()
 
 
+    /**
+     * ★ 2027-01-02 9.26「我的页原头像框还在」根因修复。
+     *
+     * 9.26 的 `LayerAvatarView#show(gdc, Map)` 每次进入/刷新我的页都会被调多次（日志实测 3 次），
+     * 每次 `buildLayers()` 都会 `cleanLayers()` 清空 `layers` 再**新建**一批 `com.bilibili.lib.avatar.layers.a`
+     * 对象。而 [layerCache] / [layerRectCache] 是按 View 缓存「layer 对象 → 字段」的：
+     * 第一次 onDraw 扫到的是旧一批 layer，之后宿主重建图层，缓存里的 layer 对象已经不在视图里了，
+     * 于是 [suppressPendantLayers] 把旧对象的可见标志置 false 对当前图层毫无作用 ⇒
+     * 宿主自己的官方挂件层照画，用户看到「原头像框还在」。
+     *
+     * 这里用 `LayerAvatarView#layers`（9.21/9.26 字段名都是 layers）首元素的**对象身份**当签名：
+     * 每次 onDraw 先读一次列表（一次 Field.get），首元素变了就说明图层被重建 → 两份缓存都失效重扫。
+     * 只在对象身份变化时重扫，平时每帧仍只是一次 Field.get + 引用比较，不回到 2026-12-14 的反射热路径。
+     */
+    private val layerListFieldCache =
+        java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<Class<*>, java.lang.reflect.Field?>(),
+        )
+
+    private val layerSig =
+        java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<android.view.View, Any?>(),
+        )
+
+    /** 取视图当前 `layers` 列表（按 Class 缓存 Field；读不到返回 null，调用方不失效缓存）。 */
+    private fun layerListOf(view: android.view.View): List<*>? {
+        val cls = view.javaClass
+        val f = if (layerListFieldCache.containsKey(cls)) {
+            layerListFieldCache[cls]
+        } else {
+            val found = cls.declaredFields.firstOrNull {
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                    it.name == "layers" && List::class.java.isAssignableFrom(it.type)
+            }?.also { runCatching { it.isAccessible = true } }
+            layerListFieldCache[cls] = found
+            found
+        } ?: return null
+        return runCatching { f.get(view) as? List<*> }.getOrNull()
+    }
+
+    /** 视图的图层列表被宿主重建过（首元素身份变了）→ 让按 View 缓存的两份扫描结果失效。 */
+    private fun invalidateLayerCacheIfRebuilt(view: android.view.View) {
+        val list = layerListOf(view) ?: return
+        val sig = list.firstOrNull()
+        val old = synchronized(layerSig) { layerSig[view] }
+        if (old !== sig) {
+            synchronized(layerSig) { layerSig[view] = sig }
+            synchronized(layerCache) { layerCache.remove(view) }
+            synchronized(layerRectCache) { layerRectCache.remove(view) }
+        }
+    }
+
+
     private fun suppressPendantLayers(view: android.view.View) {
+        invalidateLayerCacheIfRebuilt(view)
         var cached = synchronized(layerCache) { layerCache[view] }
         if (cached == null) {
             cached = scanPendantLayers(view)
@@ -733,6 +787,7 @@ internal object PendantLayer {
 
 
     private fun pendantLayerRect(view: android.view.View): android.graphics.Rect? {
+        invalidateLayerCacheIfRebuilt(view)
         var cached = synchronized(layerRectCache) { layerRectCache[view] }
         if (cached == null) {
             cached = scanPendantRectLayers(view)

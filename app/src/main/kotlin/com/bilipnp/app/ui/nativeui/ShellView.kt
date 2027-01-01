@@ -276,7 +276,17 @@ internal class ShellView(private val ctx: Context, private val cl: ClassLoader,
             if (root.width <= 0 || root.height <= 0) return
             val loc = IntArray(2); root.getLocationOnScreen(loc)
             val visible = Rect(); root.getWindowVisibleDisplayFrame(visible)
-            val bottom = (loc[1] + root.height - visible.bottom).coerceIn(0, px(48))
+            val rawBottom = (loc[1] + root.height - visible.bottom).coerceIn(0, px(48))
+            // 2027-01-01「沉浸小白条」：开关开着时模块菜单也不给导航条留空——内容与底栏都铺到屏幕底
+            // （只扣掉导航条那一段，输入法弹起时仍保留 IME 的可见区）。
+            val bottom = if (com.bilipnp.app.core.config.Prefs.bool(com.bilipnp.app.core.config.Prefs.K_ROAM_IMMERSIVE_NAV)) {
+                val nav = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    runCatching {
+                        root.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
+                    }.getOrDefault(0)
+                } else 0
+                (rawBottom - nav).coerceAtLeast(0)
+            } else rawBottom
             geometry(root.width, MenuSystemBars.statusInset(root), bottom)
         }
         root.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> layoutWindow() }

@@ -66,6 +66,13 @@ internal object BeautyMenu {
                 ),
             )
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_DISABLE_FESTIVAL_THEME, "禁用节日主题"))
+            // 2027-01-01：沉浸小白条——开启后所有页面（含没有底栏的页面）的手势导航条区域都沉浸
+            it(
+                MenuKit.switchRow(
+                    ctx, cl, Prefs.K_ROAM_IMMERSIVE_NAV, "沉浸小白条",
+                    "开启后所有页面内容延伸到手势导航条后面",
+                ),
+            )
         }
     }
 }

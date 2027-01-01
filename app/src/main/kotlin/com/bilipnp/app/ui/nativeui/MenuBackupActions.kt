@@ -37,7 +37,7 @@ internal object MenuBackupActions {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r,"BiliNP-config-file").apply { isDaemon=true } }
     private class Session(a: Activity, val code: Int, var changed: (() -> Unit)?) {
-        val activity=WeakReference(a);var dialog:AlertDialog?=null;var waiting=false
+        val activity=WeakReference(a);var dialog:android.app.Dialog?=null;var waiting=false
     }
     @Volatile private var current:Session?=null
     private fun ui(block:()->Unit) { if(Looper.myLooper()==Looper.getMainLooper())block() else main.post { block() } }
@@ -70,11 +70,26 @@ internal object MenuBackupActions {
     }
     /** Preview/confirm, never the clearing operation itself. Only our portable preferences, not media or account data. */
     fun requestClear(activity:Activity,onChanged:()->Unit={}) = begin(activity,0,onChanged) { s ->
-        val d=AlertDialog.Builder(UiTheme.controlContext(activity)).setTitle("清空哔哩NP配置？")
+        // 2027-01-02：模块主题弹窗（NoticeDialog）——跟随模块界面风格/深浅/主题色/字体；
+        // 不再用系统 AlertDialog（标题栏/按钮/底色由宿主主题决定，和模块菜单不搭）。
+        // onDismiss：点遮罩/返回键关窗时也要结束会话，否则 current 残留会挡住下一次配置操作。
+        val d=NoticeDialog.show(
+            activity,
+            title="清空哔哩NP配置？",
+            body="将模块可迁移的功能开关、档位、界面外观和导航选项恢复默认。账号、凭证、个人列表、设备路径、本地图片与素材、日志和备份文件均保留。不会更改系统设置。",
+            positive="确认清空",
+            onPositive={ if(live(s,activity)) commit(activity,s,null,true,true,true) },
+            negative="取消",
+            onNegative={ end(s) },
+            onDismiss={ end(s) },
+        )
+        if(d!=null){ s.dialog=d; return@begin }
+        // 极少数弹不出模块弹窗的情况兜底：保留原来的系统确认框，避免按钮点了没反应。
+        val fallback=AlertDialog.Builder(UiTheme.controlContext(activity)).setTitle("清空哔哩NP配置？")
             .setMessage("将模块可迁移的功能开关、档位、界面外观和导航选项恢复默认。账号、凭证、个人列表、设备路径、本地图片与素材、日志和备份文件均保留。不会更改系统设置。")
             .setNegativeButton("取消") {_,_->end(s)}.setPositiveButton("确认清空") { _,_->if(live(s,activity)) commit(activity,s,null,true,true,true) }
             .setOnCancelListener { end(s) }.create()
-        s.dialog=d;d.show()
+        s.dialog=fallback;fallback.show()
     }
     /** Return true ONLY to the module's after-result fan-out, not to the host framework's callback. */
     fun handleResult(activity:Activity,code:Int,result:Int,data:Intent?):Boolean {

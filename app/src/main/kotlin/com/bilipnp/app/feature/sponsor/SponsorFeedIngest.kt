@@ -490,6 +490,7 @@ internal object SponsorFeedIngest {
                     if (owner != null && HomeFeedLabels.enabled() && result is List<*> && result.isNotEmpty() &&
                         synchronized(seen) { seen.put(owner, true) == null }) {
                         runCatching {
+                            var parsed = 0
                             for (item in result.take(64)) {
                                 val modules = CompatReflect.callMethod(item, "getModulesList") as? List<*> ?: continue
                                 for (module in modules.take(24)) {
@@ -502,6 +503,7 @@ internal object SponsorFeedIngest {
                                         ?: (CompatReflect.callMethod(video, "getAvid") as? Number)?.toLong()?.let(BvConverter::toBvid)
                                     if (bvid != null && title.isNotBlank()) {
                                         HomeFeedLabels.rememberTitle(title, bvid)
+                                        parsed++
                                         // 2026-12-13 诊断：关注页到底解析出多少条（`hit=0` 时用它定位）。
                                         if (followingParsed++ < 20) {
                                             Logger.d("ui", "following hit bvid=" + bvid +
@@ -512,6 +514,8 @@ internal object SponsorFeedIngest {
                                 }
                             }
                             SponsorFeature.scheduleRescan()
+                        }.onFailure {
+                            Logger.d("sponsor", "following dyn parse: ${it.javaClass.simpleName}")
                         }
                     }
                     result

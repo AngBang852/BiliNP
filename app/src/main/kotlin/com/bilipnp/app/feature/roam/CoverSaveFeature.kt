@@ -114,13 +114,15 @@ internal object CoverSaveFeature {
                     val d = chain.thisObject as? android.app.Dialog
                     val result = chain.proceed()
                     if (d != null) {
-                        // 真机取证：实际弹出的可能是 core.a 的子类，不能写死 `javaClass.name ==`；
-                        // 沿父类链判断是否 SuperMenu，并在长按后的短窗口内留一行日志便于核对。
+                        // 宿主弹窗混淆名每个版本都在漂（core.a → lgk2 → n1l2 / ppz），不能写死类名：
+                        // 长按后的短窗口内对任何弹窗都做一次结构化分流（attachDialog 内按视图结构判定）。
                         val fresh = lastCover?.let { System.currentTimeMillis() - it.first < 8_000 } == true
-                        if (enabled() && fresh && com.bilipnp.app.core.util.DebugMode.on) {
-                            Logger.i("roam", "cover_save dialog shown cls=${d.javaClass.name} super=${d.javaClass.superclass?.name}")
+                        if (enabled() && fresh) {
+                            if (com.bilipnp.app.core.util.DebugMode.on) {
+                                Logger.i("roam", "cover_save dialog shown cls=${d.javaClass.name} super=${d.javaClass.superclass?.name}")
+                            }
+                            runCatching { attachDialog(d) }
                         }
-                        if (isSuperMenuDialog(d) || d.javaClass.name == "lgk2") runCatching { attachDialog(d) }
                     }
                     result
                 }
@@ -139,6 +141,16 @@ internal object CoverSaveFeature {
         return false
     }
 
+    /** 9.26：首页长按菜单是 Material BottomSheetDialog（真机混淆名 ppz）→ 同样走 attachDialog 分流。 */
+    private fun isBottomSheetDialog(d: android.app.Dialog): Boolean {
+        var c: Class<*>? = d.javaClass
+        while (c != null) {
+            if (c.name == "com.google.android.material.bottomsheet.BottomSheetDialog") return true
+            c = c.superclass
+        }
+        return false
+    }
+
     private fun attachDialog(dialog: android.app.Dialog?) {
         if (dialog == null || !enabled()) return
         val decor = runCatching { dialog.window?.decorView }.getOrNull() ?: return
@@ -151,46 +163,41 @@ internal object CoverSaveFeature {
                     Logger.i("roam", "cover_save dialog decor=${decor.javaClass.name} compose=${compose?.javaClass?.name} cover=${cover.width}x${cover.height}")
                 }
                 when {
-                    // 9.25 单列：长按弹出的是 KShare 的 Compose 分享面板（lgk2 extends ComponentDialog）。
-                    dialog?.javaClass?.name == "lgk2" -> attachSharePanel(decor, ctx, cover)
+                    // 9.26 单列：KShare 分享面板（ComponentDialog n1l2，9.25 的 lgk2 同构）——
+                    // 底部 sheet 是直挂 ComposeView 的纵向 LinearLayout → 在网格下方追加「保存封面」整行。
+                    findShareSheet(decor) != null -> attachSharePanel(decor, cover)
+                    // 9.26 双列：ppz BottomSheetDialog；9.25：SuperMenu（core.a 及其子类）
+                    isSuperMenuDialog(dialog) || isBottomSheetDialog(dialog) -> injectSuperMenu(decor, ctx, cover, dialog)
+                    // 9.21 旧版 FeedbackDialogFragmentV5：ComposeView 外层是普通容器 → 追加一行
                     compose != null -> injectRow(ctx, compose, cover)
-                    else -> injectSuperMenu(decor, ctx, cover)
+                    else -> injectSuperMenu(decor, ctx, cover, dialog)
                 }
             }
         }
     }
 
     /**
-     * 9.25 单列首页长按弹出的不是旧 SuperMenu（core.a），而是 KShare 的 Compose 分享面板 `lgk2`
-     * （`SharePanelDialog`，extends ComponentDialog）。真机视图树（SM-S9180，1440x3088，density 3.5）：
-     * ```
-     * DecorView 1440x3088
-     *  └ z8k2 (CoordinatorLayout)
-     *     ├ llk2 (BottomSheet 容器) 1440x937 @y=2151
-     *     │   └ ComposeView 1440x884 @y=2151   ← 整块分享/操作内容都是 Compose，没有原生 RecyclerView
-     *     └ ComposeView (加载指示，GONE)
-     * ```
-     * Compose 内容实测（截图逐像素量）：6 列网格，每格 66dp、左起 12dp；分享行 6 项占满，
-     * 操作行只有 5 项（我不想看 / 稍后再看 / 收藏 / 倍速播放 / 自动播放），**第 6 格天然空着**；
-     * 操作行图标区（44dp）顶边距 ComposeView 底约 102dp、图标中心距底 80dp、文案中心距底 44.6dp；
-     * 面板里本来就没有底部「取消」按钮（只有右上角 X）。
-     *
-     * 做法：等面板滑入动画停稳（ComposeView 位置连续两次不变）后，在 DecorView 上按第 6 格叠一个
-     * 同规格的自绘操作项（44dp 图标区 + 12sp Ga5 文案），不改宿主 Compose 内容。
+     * 9.26 单列首页长按弹出的 KShare 分享面板（真机混淆名 `n1l2`，extends ComponentDialog；9.25 的 `lgk2` 同构）：
+     * DecorView → CoordinatorLayout → 底部 sheet = 纵向 LinearLayout（BottomSheetBehavior，wrap_content）
+     *   → ComposeView（两行图标网格：分享 5 项 / 操作 5 项，整块是 Compose，没有原生条目可改）。
+     * 9.25 时操作行只有 5 项、旧实现把「保存封面」按第 6 格叠在 ComposeView 上；9.26 面板改为 5 列、
+     * 第二行 5 项占满 → 没有空槽可叠。改为在 sheet 的纵向 LinearLayout 末尾追加一条「保存封面」整行
+     * （与双列「添加至稍后再看」条目同款），sheet 是 wrap_content，会自动长高、整行落在图标网格下方。
      */
-    private fun attachSharePanel(decor: View, ctx: Context, cover: android.graphics.Bitmap) {
+    private fun attachSharePanel(decor: View, cover: android.graphics.Bitmap) {
         if (decor.findViewWithTag<View>(TAG) != null) return
-        val decorRoot = decor as? FrameLayout ?: return
         var lastTop = Int.MIN_VALUE
         var lastH = -1
         var stable = 0
         var tries = 0
         fun attempt() {
             if (decor.findViewWithTag<View>(TAG) != null) return
-            val compose = findVisibleComposeView(decor)
-            if (compose == null || compose.width <= 0 || compose.height <= 0 || tries >= 60) {
+            val panel = findSharePanel(decor)
+            val compose = panel?.first
+            val sheet = panel?.second
+            if (sheet == null || compose == null || compose.height <= 0 || tries >= 60) {
                 if (tries >= 60) {
-                    Logger.w("roam", "cover_save sharepanel give up w=${compose?.width} h=${compose?.height}")
+                    Logger.w("roam", "cover_save sharepanel give up sheet=${sheet?.javaClass?.name} composeH=${compose?.height}")
                 } else {
                     tries++
                     decor.postDelayed({ runCatching { attempt() } }, 80L)
@@ -209,63 +216,43 @@ internal object CoverSaveFeature {
                 return
             }
             runCatching {
-                val slotW = dp(ctx, 66)
-                val itemH = dp(ctx, 67)
-                val left = loc[0] - dloc[0] + dp(ctx, 342)
-                val top = relTop + compose.height - dp(ctx, 102)
-                val item = buildSharePanelItem(ctx, cover)
-                item.tag = TAG
-                decorRoot.addView(item, FrameLayout.LayoutParams(slotW, itemH).apply {
-                    leftMargin = left; topMargin = top
-                })
-                item.alpha = 0f
-                item.animate().alpha(1f).setDuration(140L).start()
-                Logger.i("roam", "cover_save sharepanel item added left=$left top=$top w=$slotW h=$itemH composeH=${compose.height} composeTop=$relTop")
+                val ctx = sheet.context
+                val row = buildCoverRowView(ctx, cover, null, null)
+                row.tag = TAG
+                val lp = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Math.round(44.5f * ctx.resources.displayMetrics.density),
+                ).apply {
+                    leftMargin = dp(ctx, 16)
+                    rightMargin = dp(ctx, 16)
+                    bottomMargin = dp(ctx, 16)
+                }
+                sheet.addView(row, lp)
+                row.alpha = 0f
+                row.animate().alpha(1f).setDuration(140L).start()
+                Logger.i("roam", "cover_save sharepanel row added sheet=${sheet.javaClass.simpleName} composeH=${compose.height} composeTop=$relTop")
             }.onFailure { Logger.w("roam", "cover_save sharepanel inject failed ${it.javaClass.simpleName}: ${it.message}") }
         }
         decor.post { runCatching { attempt() } }
     }
 
-    /** DecorView 里面积最大的可见 ComposeView（lgk2 的内容面板；隐藏的加载指示 ComposeView 不算）。 */
-    private fun findVisibleComposeView(root: View): View? {
-        var best: View? = null
-        var bestArea = 0
-        fun walk(v: View) {
-            if (v.javaClass.name.contains("ComposeView") && v.visibility == View.VISIBLE) {
-                val area = v.width * v.height
-                if (area > bestArea) { bestArea = area; best = v }
-            }
-            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+    /**
+     * 分享面板的底部 sheet：直挂可见 ComposeView 的纵向 LinearLayout。
+     * 9.26 视图树：DecorView → CoordinatorLayout → LinearLayout(sheet) → ComposeView（主内容）。
+     * 用「可见 ComposeView 的父节点是纵向 LinearLayout」做结构判据（不依赖随版本漂移的混淆类名）：
+     * n1l2（9.26）/ lgk2（9.25）命中；9.21 FeedbackDialogFragmentV5 的 ComposeView 父节点是 FrameLayout，
+     * 不会误判到这里（它走旧的 injectRow）。
+     */
+    private fun findSharePanel(root: View): Pair<View, ViewGroup>? {
+        if (root.javaClass.name.contains("ComposeView") && root.visibility == View.VISIBLE) {
+            val p = root.parent
+            if (p is LinearLayout && p.orientation == LinearLayout.VERTICAL) return root to p
         }
-        walk(root)
-        return best
+        if (root is ViewGroup) for (i in 0 until root.childCount) findSharePanel(root.getChildAt(i))?.let { return it }
+        return null
     }
 
-    /** Compose 分享面板第 6 格的自绘操作项：66dp 槽位，44dp 图标区（24dp 线性图标居中）+ 6dp + 12sp 文案。 */
-    private fun buildSharePanelItem(ctx: Context, cover: android.graphics.Bitmap): View {
-        val color = hostMenuTextColor(ctx)
-        val col = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            clipChildren = false
-        }
-        val iconBox = FrameLayout(ctx)
-        val glyph: View = hostIcon(ctx)?.let { d ->
-            android.widget.ImageView(ctx).apply {
-                setImageDrawable(d); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            }
-        } ?: DownloadGlyph(ctx, color)
-        iconBox.addView(glyph, FrameLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24), Gravity.CENTER))
-        col.addView(iconBox, LinearLayout.LayoutParams(dp(ctx, 44), dp(ctx, 44)))
-        val label = TextView(ctx).apply {
-            text = "保存封面"; textSize = 12f; setTextColor(color); includeFontPadding = false
-            gravity = Gravity.CENTER; maxLines = 1
-        }
-        col.addView(label, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(ctx, 6) })
-        col.isClickable = true
-        col.setOnClickListener { saveBitmap(ctx, cover, label) }
-        return col
-    }
+    private fun findShareSheet(decor: View): ViewGroup? = findSharePanel(decor)?.second
 
     /**
      * 宿主的 SuperMenu 底栏（9.25 反编译实证）：
@@ -279,7 +266,7 @@ internal object CoverSaveFeature {
      * 2026-12-29 按用户要求：「保存封面」做成操作图标行「自动播放」后面的第 6 个图标项；
      * 不缩宿主 RecyclerView，直接在 DecorView 上按第 6 格的位置叠一个同风格自绘项。
      */
-    private fun injectSuperMenu(decor: View, ctx: Context, cover: android.graphics.Bitmap) {
+    private fun injectSuperMenu(decor: View, ctx: Context, cover: android.graphics.Bitmap, dialog: android.app.Dialog?) {
         if (decor.findViewWithTag<View>(TAG) != null) return
         val decorRoot = decor as? FrameLayout ?: run {
             Logger.w("roam", "cover_save supermenu decor is not FrameLayout: ${decor.javaClass.name}")
@@ -287,6 +274,17 @@ internal object CoverSaveFeature {
         }
         fun attempt(tries: Int) {
             if (decor.findViewWithTag<View>(TAG) != null) return
+            // 9.26 ppz 列表弹窗：优先在「添加至稍后再看」正下方插同款整行（改写宿主 item 视图，不动 adapter）。
+            if (tryInsertRow(decor, ctx, cover, dialog)) return
+            if (findText(decor, "添加至稍后再看") != null) {
+                // 行式菜单只走行插入：没成功就继续等，绝不退回坐标叠层（坐标叠层在 5 列面板上会跑到屏幕外）。
+                if (tries >= 40) {
+                    Logger.w("roam", "cover_save row give up anchor found but rv not ready")
+                    return
+                }
+                decor.postDelayed({ runCatching { attempt(tries + 1) } }, 60L)
+                return
+            }
             val rv = findActionRecycler(decor)
             if (rv == null || rv.width <= 0 || rv.height <= 0 || rv.childCount < 2) {
                 if (tries >= 40) {
@@ -329,6 +327,7 @@ internal object CoverSaveFeature {
                 val dloc = IntArray(2); decor.getLocationInWindow(dloc)
                 val left = loc[0] - dloc[0] + slotLeft
                 val top = loc[1] - dloc[1]
+                if (left + slotW > decor.width) return // 5 列面板放不下第 6 格 → 不叠（9.26 走 tryInsertRow）
                 val item = buildActionItem(ctx, cover, rv.height)
                 item.tag = TAG
                 decorRoot.addView(item, FrameLayout.LayoutParams(slotW, rv.height).apply {
@@ -401,6 +400,170 @@ internal object CoverSaveFeature {
         col.isClickable = true
         col.setOnClickListener { saveBitmap(ctx, cover, label) }
         return col
+    }
+
+
+    /**
+     * 9.26 双列长按菜单（ppz BottomSheetDialog）是「纵向 RecyclerView，每项 = 一个整行 / 一组反馈」：
+     * 第 0 项就是「添加至稍后再看」整行（宿主 TintLinearLayout：wrap_content 高、圆角底、12dp 内边距、
+     * 图标 20dp + 8dp + 14sp 文案）。宿主 adapter（混淆名每版不同）在模块 ClassLoader 里继承不到同型
+     * Adapter（模块自带一份 androidx.recyclerview，与宿主的不是同一个类），所以不动 adapter：
+     * 直接把这一个 item 视图改成纵向容器 —— 原内容包进同款内层行，下面追加同款「保存封面」整行。
+     * 外层高度是 wrap_content，会自动变成两行高，RV 顺次下推后面各项、底部 sheet 跟着长高。
+     */
+    private fun tryInsertRow(decor: View, ctx: Context, cover: android.graphics.Bitmap, dialog: android.app.Dialog?): Boolean {
+        if (decor.findViewWithTag<View>(TAG) != null) return true
+        val anchor = findText(decor, "添加至稍后再看") as? TextView ?: return false
+        val row = anchor.parent as? LinearLayout ?: return false
+        if (row.orientation != LinearLayout.HORIZONTAL || row.childCount < 2) return false
+        var p = row.parent as? View
+        var depth = 0
+        while (p != null && depth < 4 && !p.javaClass.name.contains("RecyclerView")) { p = p.parent as? View; depth++ }
+        if (p == null) return false
+        return runCatching {
+            // ① 趁宿主行还没动，按它的实测值造好「保存封面」行（底色 / 行高 / 图标位置 / 文案样式全克隆）
+            val saveRow = buildCoverRowView(ctx, cover, row, anchor)
+            saveRow.tag = TAG
+            // ② 原内容挪进内层横向行，原底色 / 内边距 / 重力一并迁过去
+            val padL = row.paddingLeft
+            val padT = row.paddingTop
+            val padR = row.paddingRight
+            val padB = row.paddingBottom
+            val bg = row.background
+            val gravity = row.gravity
+            val kids = ArrayList<View>(row.childCount)
+            val lps = ArrayList<ViewGroup.LayoutParams?>(row.childCount)
+            for (i in 0 until row.childCount) { kids.add(row.getChildAt(i)); lps.add(row.getChildAt(i).layoutParams) }
+            row.removeAllViews()
+            val inner = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                this.gravity = gravity
+                setPadding(padL, padT, padR, padB)
+                background = bg
+            }
+            row.background = null
+            row.setPadding(0, 0, 0, 0)
+            row.orientation = LinearLayout.VERTICAL
+            row.gravity = Gravity.TOP
+            for (i in kids.indices) {
+                val kid = kids[i]
+                (kid.parent as? ViewGroup)?.removeView(kid)
+                inner.addView(kid, lps[i] ?: LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            row.addView(inner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            // ③ 正下方：同款「保存封面」整行，两行之间 8dp
+            row.addView(saveRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(ctx, 8)
+            })
+            row.requestLayout()
+            Logger.i("roam", "cover_save row restructured rowH=${row.height} kids=${row.childCount}")
+            // ④ 9.26 ppz 的 BottomSheet 窗口高度被宿主按原内容锁死（WindowManager.LayoutParams.height=1698，
+            //    sheet 又横跨整个 CoordinatorLayout）→ 窗口不加高的话，多出的一行只会把底部两项顶出可视区。
+            //    这里把窗口高度加上「新增的一行」，让 sheet 真正长高（窗口底边贴屏幕底，向上长）。
+            val extra = saveRow.minimumHeight + dp(ctx, 8)
+            if (dialog != null) {
+                val win = runCatching { dialog.window }.getOrNull()
+                val attrs = win?.attributes
+                val baseH = attrs?.height ?: decor.height
+                val loc = IntArray(2); decor.getLocationOnScreen(loc)
+                if (baseH > 0 && loc[1] - extra >= 0) {
+                    runCatching { win?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, baseH + extra) }
+                        .onSuccess { Logger.i("roam", "cover_save window grown base=$baseH new=${baseH + extra} extra=$extra") }
+                        .onFailure { Logger.w("roam", "cover_save window grow failed ${it.javaClass.simpleName}: ${it.message}") }
+                } else {
+                    Logger.i("roam", "cover_save window not grown base=$baseH top=${loc[1]} extra=$extra")
+                }
+            }
+            true
+        }.getOrElse {
+            Logger.w("roam", "cover_save row restructure failed ${it.javaClass.simpleName}: ${it.message}")
+            false
+        }
+    }
+
+/**
+     * 「保存封面」整行（与「添加至稍后再看」同款：圆角底 + 左图标 + 文案）。
+     *
+     * template/anchor = 宿主「添加至稍后再看」行及其标题 TextView：逐项沿用它的实测值
+     * （行高 / 底色 drawable / 图标位置与尺寸 / 文案字号、颜色、字体）；单列分享面板里没有现成行，
+     * 走 template = null 的默认值——同一套真机实测 dp：44.5dp 行高、12dp 左边距、20dp 图标、
+     * 8dp 间距、14sp 文案、6dp 圆角 #232527（深色面板 #17181A 上的一档抬升底色）。
+     */
+    private fun buildCoverRowView(
+        ctx: Context,
+        cover: android.graphics.Bitmap,
+        template: View?,
+        anchor: TextView?,
+    ): LinearLayout {
+        val dm = ctx.resources.displayMetrics
+        val rowH = if (template != null && template.height > 0) template.height else Math.round(44.5f * dm.density)
+        var iconLeft = dp(ctx, 12)
+        var iconW = dp(ctx, 20)
+        var iconH = dp(ctx, 20)
+        var gap = dp(ctx, 8)
+        var textSizePx = 14f * dm.scaledDensity
+        var textColor = 0xFFE7E9EB.toInt()
+        var textFace: android.graphics.Typeface? = null
+        var spacing = 0f
+        var includePadding = false
+        var bg: android.graphics.drawable.Drawable? = null
+        if (template != null) {
+            val iconView = findImageView(template)?.takeIf { it.parent === template }
+            if (iconView != null && iconView.width > 0 && iconView.height > 0) {
+                iconLeft = iconView.left.coerceAtLeast(0)
+                iconW = iconView.width
+                iconH = iconView.height
+            }
+            if (anchor != null) {
+                textSizePx = anchor.textSize
+                textColor = anchor.currentTextColor
+                textFace = anchor.typeface
+                includePadding = anchor.includeFontPadding
+                if (Build.VERSION.SDK_INT >= 21) spacing = anchor.letterSpacing
+                if (iconView != null) gap = (anchor.left - iconView.right).takeIf { it in 0..dp(ctx, 24) } ?: gap
+            }
+            bg = runCatching { template.background?.constantState?.newDrawable(ctx.resources)?.mutate() }.getOrNull()
+        }
+        if (bg == null) {
+            bg = GradientDrawable().apply {
+                cornerRadius = 6f * dm.density
+                setColor(0xFF232527.toInt())
+            }
+        }
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = bg
+            clipChildren = false
+            isClickable = true
+            minimumHeight = rowH
+        }
+        val glyph: View = hostIcon(ctx)?.let { d ->
+            android.widget.ImageView(ctx).apply {
+                setImageDrawable(d); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            }
+        } ?: DownloadGlyph(ctx, textColor)
+        row.addView(glyph, LinearLayout.LayoutParams(iconW, iconH).apply { leftMargin = iconLeft })
+        val label = TextView(ctx).apply {
+            text = "保存封面"
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSizePx)
+            setTextColor(textColor)
+            includeFontPadding = includePadding
+            if (textFace != null) typeface = textFace
+            if (Build.VERSION.SDK_INT >= 21) letterSpacing = spacing
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = gap })
+        row.setOnClickListener { saveBitmap(ctx, cover, label) }
+        return row
+    }
+
+    private fun findImageView(root: View): android.widget.ImageView? {
+        if (root is android.widget.ImageView) return root
+        if (root is ViewGroup) for (i in 0 until root.childCount) findImageView(root.getChildAt(i))?.let { return it }
+        return null
     }
 
     private fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()

@@ -82,6 +82,7 @@ object PrefsSchema {
         PrefsKeys.K_ROAM_ADD_BANGUMI, PrefsKeys.K_ROAM_ADD_MOVIE, PrefsKeys.K_ROAM_ADD_KOREA,
         PrefsKeys.K_ROAM_BLOCK_TIPS,
         PrefsKeys.K_ROAM_HIDE_PLAYER_FOLLOW, PrefsKeys.K_ROAM_HIDE_PLAYER_RECOMMEND,
+        PrefsKeys.K_ROAM_HIDE_PLAYER_SHOP,
         PrefsKeys.K_ROAM_MUSIC_ON,
         PrefsKeys.K_ROAM_MUSIC_LYRIC_SOURCE, PrefsKeys.K_ROAM_MUSIC_QUALITY,
         PrefsKeys.K_ROAM_MUSIC_SHOW_TITLE, PrefsKeys.K_ROAM_MUSIC_START_LYRICS, PrefsKeys.K_ROAM_MUSIC_DEFAULT_PAGE,
@@ -104,6 +105,7 @@ object PrefsSchema {
         PrefsKeys.K_ROAM_THEME_JSON,
         PrefsKeys.K_ROAM_SKIN,
         PrefsKeys.K_ROAM_DISABLE_FESTIVAL_THEME,
+        PrefsKeys.K_ROAM_IMMERSIVE_NAV,
     PrefsKeys.K_ROAM_PURIFY_SPLASH,
         PrefsKeys.K_MAINT_FORCE_RESCAN, PrefsKeys.K_MAINT_DEBUG, 
     )
@@ -322,6 +324,7 @@ object PrefsSchema {
         PrefsKeys.K_ROAM_BLOCK_TIPS to false,
         PrefsKeys.K_ROAM_HIDE_PLAYER_FOLLOW to false,
         PrefsKeys.K_ROAM_HIDE_PLAYER_RECOMMEND to false,
+        PrefsKeys.K_ROAM_HIDE_PLAYER_SHOP to false,
         PrefsKeys.K_ROAM_MUSIC_ON to false,
         PrefsKeys.K_ROAM_MUSIC_LYRIC_SOURCE to "auto",
         PrefsKeys.K_ROAM_MUSIC_QUALITY to 0,
@@ -418,6 +421,7 @@ object PrefsSchema {
         PrefsKeys.K_ROAM_THEME_JSON to "",
         PrefsKeys.K_ROAM_SKIN to false,
         PrefsKeys.K_ROAM_DISABLE_FESTIVAL_THEME to false,
+        PrefsKeys.K_ROAM_IMMERSIVE_NAV to false,
     PrefsKeys.K_ROAM_PURIFY_SPLASH to false,
         // 项A：默认**不**追加 zh_converter=t2cn —— 该参数是未验证的服务端契约（审查 F5），
         // 而项目惯例是「联网类默认关」；关掉时补的轨只是换语言标签，正文仍是繁体。

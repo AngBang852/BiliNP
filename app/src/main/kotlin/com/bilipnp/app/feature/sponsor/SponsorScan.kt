@@ -303,15 +303,6 @@ internal object SponsorScan {
         }
         // ★ 2026-11-05：带分类的卡额外打一行「bvid + 卡片标题」，用来核验
         //   「这条 bvid 的登记标题 == 这张卡的标题」（乱标的唯一客观判据）。
-        if (cat != null && labelVerifyProbe < 40) {
-            labelVerifyProbe++
-            Logger.i(
-                "sponsor",
-                "LABEL-BIND bvid=" + bvid + " cat=" + cat +
-                    " cardTitle=" + (mainTitleOf(child)?.take(20) ?: "-") +
-                    " knownTitle=" + HomeFeedLabels.titleOf(bvid).take(20),
-            )
-        }
         if (SponsorFeature.cardScanProbe < 200) {
             SponsorFeature.cardScanProbe++
             // 标题那一段要走一次 `mainTitleOf` 全树遍历，只在诊断开关打开时才取。
@@ -462,13 +453,15 @@ internal object SponsorScan {
                     "act=${act.substringAfterLast('.')}",
             )
         }
-        scanRecyclerChildren(rv, kids, act in SPACE_ONLY_ACTIVITIES)
+        runCatching { scanRecyclerChildren(rv, kids, act in SPACE_ONLY_ACTIVITIES) }
+            .onFailure { Logger.w("sponsor", "scan failed ${it.javaClass.simpleName}: ${it.message}") }
     }
 
 
     /** 空间页 RV adapter 诊断计数。 */
     @Volatile
     internal var spaceRvProbe = 0
+
 
 
     /**

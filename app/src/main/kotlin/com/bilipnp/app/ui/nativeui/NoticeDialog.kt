@@ -36,6 +36,8 @@ internal object NoticeDialog {
      * @param positive 主按钮（强调色）
      * @param negative 次按钮（可空）；点任意按钮都会先 dismiss 再回调
      * @param selectable 正文可长按选中、自由选择（自由复制框用；默认 false 保持公告样式）
+     * @param onDismiss 2027-01-02：不是点按钮、而是点遮罩/返回键把弹窗关掉时回调（调用方要收尾会话用；
+     *                  点按钮不会触发它，按钮走 onPositive / onNegative）
      */
     fun show(
         ctx: Context?,
@@ -46,12 +48,15 @@ internal object NoticeDialog {
         negative: String? = null,
         onNegative: (() -> Unit)? = null,
         selectable: Boolean = false,
+        onDismiss: (() -> Unit)? = null,
     ): Dialog? {
         val act = com.bilipnp.app.core.util.HostActivity.resolve(ctx) ?: return null
         if (act.isFinishing || act.isDestroyed) return null
         val miuix = UiTheme.isMiuix(act)
         val dialog = Dialog(act, android.R.style.Theme_Translucent_NoTitleBar)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        // 点按钮关窗不算「用户点遮罩/返回键取消」：viaButton 用来区分，避免 onDismiss 把按钮回调的会话提前收掉。
+        var viaButton = false
         val root = FrameLayout(act)
         val card = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -90,6 +95,7 @@ internal object NoticeDialog {
         if (!negative.isNullOrEmpty()) {
             buttons.addView(
                 actionButton(act, negative, primary = false) {
+                    viaButton = true
                     dialog.dismiss()
                     onNegative?.invoke()
                 },
@@ -101,6 +107,7 @@ internal object NoticeDialog {
         }
         buttons.addView(
             actionButton(act, positive, primary = true) {
+                viaButton = true
                 dialog.dismiss()
                 onPositive()
             },
@@ -124,6 +131,10 @@ internal object NoticeDialog {
         root.setOnClickListener { dialog.dismiss() }
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(true)
+        if (onDismiss != null) {
+            // 点遮罩 / 返回键关窗 → 通知调用方收尾（点按钮的路径 viaButton=true，不触发）。
+            dialog.setOnDismissListener { if (!viaButton) onDismiss() }
+        }
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)

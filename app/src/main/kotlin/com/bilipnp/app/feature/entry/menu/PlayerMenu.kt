@@ -19,6 +19,8 @@ internal object PlayerMenu {
         MenuKit.section(screen, ctx, cl, "") {
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_FOLLOW, "移除关注UP主按钮", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_RECOMMEND, "移除播放器内视频推荐列表", ""))
+            // 2027-01-02：竖屏视频播放器底部「购物 | 视频同款 立即购买」胶囊（StoryDiversionEntryWidget）
+            it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_HIDE_PLAYER_SHOP, "移除视频购物按钮", ""))
             it(MenuKit.switchRow(ctx, cl, Prefs.K_ROAM_DM_NO_AUTO_NEXT, "小窗播放时禁止自动连播相关视频", ""))
             // 2026-12-18：音乐播放器（启用后在「我的」页注入入口，点开是全屏播放器界面）
             it(

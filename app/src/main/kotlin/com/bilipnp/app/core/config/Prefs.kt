@@ -599,6 +599,8 @@ object Prefs {
 
     const val K_ROAM_HIDE_PLAYER_RECOMMEND = PrefsKeys.K_ROAM_HIDE_PLAYER_RECOMMEND
 
+    const val K_ROAM_HIDE_PLAYER_SHOP = PrefsKeys.K_ROAM_HIDE_PLAYER_SHOP
+
     const val K_ROAM_MUSIC_ON = PrefsKeys.K_ROAM_MUSIC_ON
 
     const val K_ROAM_MUSIC_LYRIC_SOURCE = PrefsKeys.K_ROAM_MUSIC_LYRIC_SOURCE
@@ -692,6 +694,8 @@ object Prefs {
     const val K_ROAM_THEME_JSON = PrefsKeys.K_ROAM_THEME_JSON
 
     const val K_ROAM_DISABLE_FESTIVAL_THEME = PrefsKeys.K_ROAM_DISABLE_FESTIVAL_THEME
+
+    const val K_ROAM_IMMERSIVE_NAV = PrefsKeys.K_ROAM_IMMERSIVE_NAV
 
     const val K_ROAM_PURIFY_SPLASH = PrefsKeys.K_ROAM_PURIFY_SPLASH
 

@@ -660,6 +660,9 @@ class ModuleCore(
                 // ★ 2026-12-03：杂项保留项（青少年弹窗 / 长按自由复制）也要在 9.21 entryOnly 装上。
                 runCatching { com.bilipnp.app.feature.roam.RoamFeature.installMiscOnly(xp, cl) }
                     .onFailure { Logger.e("hook", "misc install failed", it) }
+                // ★ 2027-01-01：沉浸小白条（美化页开关）——所有页面导航条透明 + 内容延伸到导航条后面。
+                runCatching { com.bilipnp.app.feature.roam.ImmersiveNavFeature.install(xp, cl) }
+                    .onFailure { Logger.e("hook", "immersive_nav install failed", it) }
                 // ★ 2026-12-25：默认倍速 / 长按加速倍速。只用 Class.forName + 反射、零 DexKit 依赖，
                 //   放在首帧前的主线程装（比后台 deferred 线程早 ~1.5s），避免冷启动直接进播放页时
                 //   PlaySpeedManagerImpl 先于钩子构造而漏套默认倍速。feature 内有幂等守卫，deferred 再调安全。
@@ -688,6 +691,9 @@ class ModuleCore(
                                     .onFailure { Logger.e("hook", "player mini next 9.21 install failed", it) }
                                 runCatching { timed("PlayerChrome921") { com.bilipnp.app.feature.roam.PlayerChrome921.install(xp, cl) } }
                                     .onFailure { Logger.e("hook", "player chrome 9.21 install failed", it) }
+                                // 2027-01-02：竖屏播放器底部「购物 | 视频同款 立即购买」胶囊（StoryDiversionEntryWidget）移除开关。
+                                runCatching { timed("PlayerShopEntry") { com.bilipnp.app.feature.roam.PlayerShopEntryFeature.install(xp, cl) } }
+                                    .onFailure { Logger.e("hook", "player shop entry install failed", it) }
                                 // 直播间：手势（禁滑动/双击）、默认原画、禁止自动小窗。
                                 runCatching { com.bilipnp.app.feature.roam.PlayerExperience.installLiveGestures921(xp, cl) }
                                     .onFailure { Logger.e("hook", "live gestures 9.21 install failed", it) }
@@ -724,6 +730,10 @@ class ModuleCore(
                                 // ★ 2026-12-21：先装超分、后装补帧 —— 后装者在外层。补帧在外层时它自己
                                 //   swap 的中间帧来自「已经过超分的 prev/cur 快照」，中间帧和真帧画质一致；
                                 //   反过来（补帧在内层）时中间帧绕过超分，会交替出现清晰度差（闪）。
+                                // ★ 2027-01-02：场景闸门的生命周期钩子（直播/竖屏播放器在前台时立刻跳过 sr/memc，
+                                //   不再有 1.2 秒缓存窗口 —— 进/出竖屏全屏时画面不再闪一下）。
+                                runCatching { timed("LiveSceneGate") { com.bilipnp.app.feature.video.LiveSceneGate.install(xp) } }
+                                    .onFailure { Logger.e("hook", "fx gate install failed", it) }
                                 // ★ 2026-12-09：视频超分（同一锚点 drawFrame 的后置重采样）。
                                 runCatching { timed("FxSrFeature") { com.bilipnp.app.feature.video.FxSrFeature.install(xp, cl) } }
                                     .onFailure { Logger.e("hook", "fx sr install failed", it) }

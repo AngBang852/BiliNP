@@ -628,6 +628,8 @@ internal object SponsorThumbLabels {
             .onFailure { Logger.d("sponsor", "space http tags install: ${it.javaClass.simpleName}") }
         runCatching { HiloSpaceCards.install(xp, cl) }
             .onFailure { Logger.d("sponsor", "hilo space cards install: ${it.javaClass.simpleName}") }
+        runCatching { SponsorHistory.install(xp, cl) }
+            .onFailure { Logger.d("sponsor", "history observer install: ${it.javaClass.simpleName}") }
         runCatching {
             if (currentHost) Sponsor921SpaceView.install(xp, cl) else SpaceWebLabels.install(xp, cl)
         }.onFailure { Logger.d("sponsor", "space web labels install: ${it.javaClass.simpleName}") }

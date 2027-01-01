@@ -178,6 +178,23 @@ internal object NativeHostLiquidDock {
                 }
         }.onFailure { Logger.w("roam", "native liquid dock drag install failed: ${it.javaClass.simpleName}") }
         HookRegistry.register(HookRegistry.FEATURE_ROAM, SITE, SIG, true, true, "native bottom_navigation attach")
+
+        // ★ 2026-12-31 9.26：宿主新增 `TabHost#getGarbBackgroundExtraHeight()`，用它把「装扮背景」往下延伸
+        //   —— TabHost 高度 266→373（9.25 对照实测），并在手势条区多画一条 `home_garb_navigation_background`。
+        //   真机表现就是「底栏比原来高一截 + 手势条那块出现一条被拉伸的彩带」。
+        //   这里让它返回 0，底栏回到 9.25 的高度；装扮背景/胶囊/玻璃这些观感一律不动。
+        runCatching {
+            val tabHost = Class.forName("com.bilibili.lib.homepage.widget.TabHost", false, cl)
+            val extra = tabHost.getDeclaredMethod("getGarbBackgroundExtraHeight")
+            extra.isAccessible = true
+            xp.hook(extra)
+                .setExceptionMode(IHookBridge.ExceptionMode.PROTECTIVE)
+                .setId(HookRegistry.makeId(HookRegistry.FEATURE_ROAM, SITE, "dock.garb_extra_zero"))
+                .intercept { 0 }
+            Logger.i("roam", "bottom dock: getGarbBackgroundExtraHeight() -> 0 (9.26 装扮背景延伸已关闭)")
+        }.onFailure {
+            Logger.d("roam", "bottom dock: garb extra hook skipped (${it.javaClass.simpleName})")
+        }
     }
 
 
@@ -203,7 +220,7 @@ internal object NativeHostLiquidDock {
         private var themed = false
         private val store = Prefs.checkedBackupStore()
         private val preference = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == Prefs.K_MASTER || key == Prefs.K_FEAT_ROAM || key == Prefs.K_ROAM_BOTTOM_LIQUID_DOCK || key == Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT) {
+            if (key == null || key == Prefs.K_MASTER || key == Prefs.K_FEAT_ROAM || key == Prefs.K_ROAM_BOTTOM_LIQUID_DOCK || key == Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT || key == Prefs.K_ROAM_IMMERSIVE_NAV) {
                 refreshPreference()
             }
         }
@@ -211,6 +228,7 @@ internal object NativeHostLiquidDock {
         private val tabCoords = IntArray(2)
         private var observer: ViewTreeObserver? = null
         private var glassEnabled = false
+        private var immersiveNav = false
         private var cleanBadges = false
         private val hiddenBadges = IdentityHashMap<View, Float>()
         private var material: NativeDockOptics? = null
@@ -224,6 +242,8 @@ internal object NativeHostLiquidDock {
         private var inkStamp: String = ""
         private var lastRailOrigin: Int? = null
         private var railLayout: DockRailLayout? = null
+        /** 隐藏「装扮背景延伸条」(home_garb_navigation) 的已隐藏次数（只报前几次）。 */
+        private var garbNaviHidden = 0
         private var mallFeed: ViewGroup? = null
         private var mallClipToPadding = true
         private val page: View? get() = (host.parent as? ViewGroup)?.findViewById(CONTENT_ID)
@@ -248,7 +268,155 @@ internal object NativeHostLiquidDock {
         private var lastRailKey = ""
         private var lastThemed = false
 
+        /**
+         * 9.26 判据：宿主 TabHost 由它自己按子 View 算高度（9.25=266px / 行 224px，9.26=373px）。
+         * 这种宿主上不撑高，改由 [DockRailLayout] 直接写回 9.25 实测高度（行高 64dp + lift 12dp = 76dp）。
+         */
+        private fun hostTallerThanRail(): Boolean = runCatching {
+            host.javaClass.declaredMethods.any { it.name == "getGarbBackgroundExtraHeight" } ||
+                host.height > (row.height.coerceAtLeast(1) * 1.2f).toInt()
+        }.getOrDefault(false)
+
         fun isHostAttached(): Boolean = host.isAttachedToWindow
+
+        /**
+         * 隐藏宿主底栏下方那条「装扮背景延伸条」(`app:id/home_garb_navigation_background`)。
+         *
+         * 它宽 1440、高 84，正好铺在手势条区域，把装扮图按 FIT_XY 拉伸 ⇒ 视觉上是一条彩色变形带。
+         * 用户要求手势条那一行「原样显示实时内容」⇒ 这层必须不显示，改由内容自己铺到屏幕底
+         * （见 [extendContentUnderNavBar]）。宿主会随装扮刷新把它重新设回可见，所以每帧检查。
+         */
+        private fun hideGarbNaviBand() {
+            // 真机层级（9.26 dump）：TabHost → … → content_layout → RootFrameLayout#drawer，
+            // 而 `home_garb_navigation_background` 是 **drawer 的直接子**（与 TabHost 不同父、差 2~3 层）。
+            // 所以沿着 host 往上找最多 6 层父容器，每层扫一遍直接子，命中前缀即隐藏。
+            var node: View = host
+            var depth = 0
+            var n = 0
+            while (depth < 6) {
+                val parent = node.parent as? ViewGroup ?: break
+                for (i in 0 until parent.childCount) {
+                    val child = parent.getChildAt(i) ?: continue
+                    if (child === node) continue
+                    val id = child.id
+                    if (id == View.NO_ID) continue
+                    val name = runCatching { child.resources.getResourceEntryName(id) }.getOrNull() ?: continue
+                    if (!name.startsWith("home_garb_navigation")) continue
+                    if (child is android.widget.ImageView && child.visibility != View.GONE) {
+                        child.visibility = View.GONE
+                        n++
+                    }
+                }
+                node = parent
+                depth++
+            }
+            if (n > 0) {
+                garbNaviHidden += n
+                if (garbNaviHidden <= 9) Logger.i("roam", "garb navi band hidden: $n (home_garb_navigation*)")
+            }
+            // 用户要求：手势条那一行必须**原样显示实时内容**（不要玻璃、不要加色）。
+            // 宿主那层拉伸装扮图置 GONE 后，再把内容真正铺到屏幕底（见 extendContentUnderNavBar）。
+            if (glassEnabled || immersiveNav) {
+                extendContentUnderNavBar()
+                // ★ 2026-12-31「小白条沉浸」：窗口导航条透明 + 关掉系统对比度遮罩，白条浮在实时内容上。
+                applyImmersiveNavigationBar()
+            }
+        }
+
+        // 小白条沉浸（内容铺到屏幕底）改过的宿主参数原始值，关闭开关/视图分离时还原。
+        private var navCoord: ViewGroup? = null
+        private var navCoordOrigHeight = Int.MIN_VALUE
+        private var navClipParent: ViewGroup? = null
+        private var navClipParentOrig = true
+        private var navHostOrigBottomMargin = Int.MIN_VALUE
+
+        private fun navBarInset(): Int = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                host.rootView?.rootWindowInsets
+                    ?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
+            } else 0
+        }.getOrDefault(0)
+
+        /**
+         * 2027-01-01「小白条沉浸」：把首页内容真正铺到屏幕底（手势条那一行），让那一行显示实时滚动的内容。
+         *
+         * 根因（真机 dump 实证）：
+         *   - 9.26 宿主把 `content_layout` 的 paddingBottom 设成导航条高度（84px），且 clipToPadding=true
+         *     ⇒ 即使把 CoordinatorLayout 撑到屏幕高，子视图仍被裁在 3084（= 屏幕高 − 84）；
+         *   - `home_garb_navigation_background` 把装扮图 FIT_XY 拉伸铺在 3084~3168（彩色变形带）。
+         *
+         * 做法（只改布局参数，不动宿主结构）：
+         *   1) `content_layout.clipToPadding = false`（解除 3084 的裁剪）；
+         *   2) CoordinatorLayout 高度 → 屏幕高（内容链 match_parent 自动跟着到屏幕底）；
+         *   3) TabHost 加 bottomMargin = 导航条高度，底栏位置保持不动。
+         */
+        private fun extendContentUnderNavBar() {
+            val root = host.rootView ?: return
+            val screenH = root.height
+            if (screenH <= 0) return
+            val navH = navBarInset()
+            if (navH <= 0) return
+            val coord = host.parent as? ViewGroup ?: return
+            val clipParent = coord.parent as? ViewGroup
+            if (clipParent != null && clipParent.clipToPadding) {
+                if (navClipParent == null) {
+                    navClipParent = clipParent
+                    navClipParentOrig = clipParent.clipToPadding
+                }
+                clipParent.clipToPadding = false
+            }
+            val clp = coord.layoutParams
+            if (clp != null) {
+                if (navCoord == null) {
+                    navCoord = coord
+                    navCoordOrigHeight = clp.height
+                }
+                if (clp.height != screenH) {
+                    clp.height = screenH
+                    coord.layoutParams = clp
+                }
+            }
+            val hlp = host.layoutParams as? ViewGroup.MarginLayoutParams
+            if (hlp != null) {
+                if (navHostOrigBottomMargin == Int.MIN_VALUE) navHostOrigBottomMargin = hlp.bottomMargin
+                if (hlp.bottomMargin != navH) {
+                    hlp.bottomMargin = navH
+                    host.layoutParams = hlp
+                }
+            }
+        }
+
+        /**
+         * 2027-01-01：宿主在切页 / 从详情页返回后会重新设置 navigationBarColor（我的页、回首页时都会），
+         * 只在绑定那一刻设一次不够 —— 这里每帧（onPreDraw）检查，被改回去就立刻再设回透明。
+         */
+        private fun applyImmersiveNavigationBar() {
+            val activity = contextActivity(host) ?: return
+            runCatching {
+                val w = activity.window ?: return@runCatching
+                var changed = false
+                if (w.navigationBarColor != android.graphics.Color.TRANSPARENT) {
+                    w.navigationBarColor = android.graphics.Color.TRANSPARENT
+                    changed = true
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 29 && w.isNavigationBarContrastEnforced) {
+                    w.isNavigationBarContrastEnforced = false
+                    changed = true
+                }
+                if (changed) Logger.i("roam", "navigation bar: transparent + contrast off (immersive dock)")
+            }
+        }
+
+        private fun contextActivity(view: View): android.app.Activity? {
+            var c: android.content.Context? = view.context
+            var depth = 0
+            while (c != null && depth < 6) {
+                if (c is android.app.Activity) return c
+                c = (c as? android.content.ContextWrapper)?.baseContext
+                depth++
+            }
+            return null
+        }
 
         init {
             host.addOnAttachStateChangeListener(this)
@@ -260,9 +428,10 @@ internal object NativeHostLiquidDock {
             val roam = RoamFeature.enabled()
             glassEnabled = roam && Prefs.bool(Prefs.K_ROAM_BOTTOM_LIQUID_DOCK)
             cleanBadges = roam && Prefs.bool(Prefs.K_ROAM_BOTTOM_PURIFY_REDDOT)
+            immersiveNav = roam && Prefs.bool(Prefs.K_ROAM_IMMERSIVE_NAV)
             if (!glassEnabled) restore()
             if (!cleanBadges) restoreBadges()
-            if (glassEnabled || cleanBadges) {
+            if (glassEnabled || cleanBadges || immersiveNav) {
                 if (observer?.isAlive != true) {
                     observer = host.viewTreeObserver.also { it.addOnPreDrawListener(this) }
                 }
@@ -279,11 +448,19 @@ internal object NativeHostLiquidDock {
             //   主题分支每帧解析一次装扮 JSON 并 setTextColor……
             //   现在按「状态变了才做」+ 时间片节流，稳态每帧只剩几次字段比较。
             val now = android.os.SystemClock.uptimeMillis()
+            // ★ 2026-12-31：宿主在底栏下方多画了一条 `home_garb_navigation`（装扮背景延伸条），
+            //   它把装扮图拉伸铺在手势条那 84px 上 —— 真机就是「底栏下方一条彩色变形带」。
+            //   这里只把那**一层**隐藏，底栏本身（结构/宽度/高度/样式）一律不碰。与液态玻璃开关无关。
+            // 宿主会随装扮刷新把这层重新设回可见，所以这里**每帧**强制隐藏（只遍历不到 6 层、子 View 极少）。
+            if (host.isShown) {
+                hideGarbNaviBand()
+            }
             if (cleanBadges && host.isShown && now - lastBadgeAt >= 250L) {
                 lastBadgeAt = now
                 updateBadges()
             }
             themed = background.isShown
+            // 与 9.25 行为一致：主题底栏时把宿主那层 `tab_background` 透明化，交给我们的玻璃/胶囊来画。
             if (!glassEnabled) {
                 restore()
             } else if (host.isShown) {
@@ -302,7 +479,7 @@ internal object NativeHostLiquidDock {
                     if (railKey != lastRailKey) {
                         lastRailKey = railKey
                         val layout = railLayout ?: DockRailLayout(host, row, holder).also { railLayout = it }
-                        layout.apply(row.resources.displayMetrics.density, divider.height)
+                        layout.apply(row.resources.displayMetrics.density, divider.height, keepHostHeight = hostTallerThanRail())
                     }
                 }
                 updateMaterial()
@@ -901,7 +1078,31 @@ internal object NativeHostLiquidDock {
             discardDrag = false
         }
 
+        /** 还原小白条沉浸改过的宿主布局参数（Coordinator 高度 / content_layout 裁剪 / TabHost 底边距）。 */
+        private fun restoreNavStretch() {
+            navClipParent?.let { v ->
+                if (v.clipToPadding != navClipParentOrig) v.clipToPadding = navClipParentOrig
+            }
+            navClipParent = null
+            navCoord?.let { v ->
+                val lp = v.layoutParams
+                if (lp != null && navCoordOrigHeight != Int.MIN_VALUE && lp.height != navCoordOrigHeight) {
+                    lp.height = navCoordOrigHeight
+                    v.layoutParams = lp
+                }
+            }
+            navCoord = null
+            navCoordOrigHeight = Int.MIN_VALUE
+            val hlp = host.layoutParams as? ViewGroup.MarginLayoutParams
+            if (hlp != null && navHostOrigBottomMargin != Int.MIN_VALUE && hlp.bottomMargin != navHostOrigBottomMargin) {
+                hlp.bottomMargin = navHostOrigBottomMargin
+                host.layoutParams = hlp
+            }
+            navHostOrigBottomMargin = Int.MIN_VALUE
+        }
+
         private fun restore() {
+            if (!immersiveNav) restoreNavStretch()
             restoreMallFeedEdge()
             finishDrag()
             sampling?.close()

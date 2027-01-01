@@ -168,11 +168,14 @@ object SponsorFeature {
             val limit = 512L * 1024
             val peek = CompatReflect.callMethod(response, "peekBody", limit + 1) ?: return
             val text = try {
-                val size = (CompatReflect.callMethod(peek, "contentLength") as? Number)?.toLong() ?: return
-                if (size !in 1L..limit) return
-                CompatReflect.callMethod(peek, "string") as? String
+                // peek 的 contentLength 在 gzip/chunked 响应上可能是 -1（未知）——旧代码据此直接丢弃整条响应，
+                // 于是同一接口有时能采到 14/17 条、有时 0 条。未知长度也读（peekBody 已按 limit+1 截断）。
+                val size = (CompatReflect.callMethod(peek, "contentLength") as? Number)?.toLong() ?: -1L
+                if (size > limit) return
+                val s = CompatReflect.callMethod(peek, "string") as? String
+                if (s == null || s.length > limit) null else s
             } finally { runCatching { CompatReflect.callMethod(peek, "close") } }
-            onSpaceSearchJson(text)
+            if (text != null) onSpaceSearchJson(text)
         }.onFailure { Logger.d("sponsor", "9.21 space response: ${it.javaClass.simpleName}") }
     }
 

@@ -249,6 +249,8 @@ internal object SpaceHeaderWebHook {
                 "space_cover_web: own_space(json)=" + ownSpace +
                     " midLen=" + mid.toString().length + " selfMatch=" + (mid.toString() == self),
             )
+            // 2027-01-02：确认为自己的空间 → 立刻补注入（原来只等延迟队列，首帧会先露出官方图）。
+            if (ownSpace) SpaceHeaderResponse.onOwnSpaceConfirmed()
         }
     }
 

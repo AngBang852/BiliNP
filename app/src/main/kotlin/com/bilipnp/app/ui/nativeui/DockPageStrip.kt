@@ -281,7 +281,15 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
         if(!v.getLocalVisibleRect(visible))return
         v.getLocationInWindow(loc);val x=loc[0];val y=loc[1]
         val left=x+visible.left;val top=y+visible.top;val right=x+visible.right;val bottom=y+visible.bottom
-        if(right<=strip.left||left>=strip.right||bottom<=strip.top||top>=strip.bottom)return
+        if(right<=strip.left||left>=strip.right||bottom<=strip.top||top>=strip.bottom){
+            // 2027-01-01：横向滑过的 ViewPager（切顶部 tab 后 scrollX≠0）自己的 getLocalVisibleRect 是
+            // 滚动后的内容坐标（如 2880..4320），拿它跟底栏的窗口坐标比会判成「不相交」而不往下走。
+            // 只在容器本身有 scroll 偏移时仍递归子视图；没有 scroll 的容器照旧剪枝。
+            if (v is ViewGroup && (v.scrollX != 0 || v.scrollY != 0)) {
+                for(i in 0 until v.childCount){if(visits>=MAX_VISITS)break;paintView(c,v.getChildAt(i),depth+1)}
+            }
+            return
+        }
         hit=true
         val checkpoint=c.save()
         try {
@@ -295,6 +303,11 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
                     c.drawRoundRect(x.toFloat(),y.toFloat(),(x+v.width).toFloat(),(y+v.height).toFloat(),radius,radius,paint)}
             }
             when {
+                // 2027-01-01：Compose 页（动画 / 影视…）内容在 AndroidComposeView 里，递归子 View 采不到。
+                v.javaClass.name.startsWith("androidx.compose.ui.platform.AndroidComposeView") -> {
+                    c.translate(x.toFloat(), y.toFloat())
+                    runCatching { v.draw(c) }.onSuccess { marks++ }
+                }
                 v is ViewGroup -> {
                     for(i in 0 until v.childCount){if(visits>=MAX_VISITS)break;paintView(c,v.getChildAt(i),depth+1)}
                 }
@@ -322,15 +335,22 @@ internal class DockPageStrip(private val dock: View, private val publish: (Frame
                     val dy=y+v.baseline-layout.getLineBaseline(0)-v.scrollY
                     c.translate(dx.toFloat(),dy.toFloat());layout.draw(c);marks++
                 }
-                hostImages && v is ImageView && v.drawable != null -> {
+                hostImages && v is ImageView -> {
                     // The host opt-in draws only this already visible image leaf. No window capture,
                     // SurfaceView, fetching, or storage; hardware-only drawables may opt out.
+                    // 2027-01-01：Drawee(Fresco) 系图片是 ImageView 子类但 drawable 为 null，
+                    // 原条件（drawable != null）把它们全跳过 → 关注页等图片区底栏采不到内容。
                     c.translate(x.toFloat(), y.toFloat())
                     runCatching { v.draw(c) }.onSuccess { marks++ }
                 }
                 v.javaClass.name in localSymbols -> {
                     // Narrow leaf allowlist only: pure module vector glyphs; neither root nor row is ever drawn.
                     c.translate(x.toFloat(),y.toFloat());v.draw(c);marks++
+                }
+                // 2027-01-01：其它自定义叶子视图（会员购等页面的自绘卡片）也画进采样条。
+                v !is ViewGroup -> {
+                    c.translate(x.toFloat(), y.toFloat())
+                    runCatching { v.draw(c) }.onSuccess { marks++ }
                 }
             }
         } finally {c.restoreToCount(checkpoint)}

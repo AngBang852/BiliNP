@@ -838,6 +838,13 @@ object PrefsKeys {
     const val K_ROAM_HIDE_PLAYER_RECOMMEND = "roam.hide_player_recommend"
 
     /**
+     * 「移除视频购物按钮」（Boolean，默认 false，2027-01-02）：
+     * 隐藏竖屏视频播放器底部「购物 | 视频同款 立即购买」胶囊
+     * （`com.bilibili.video.story.action.widget.StoryDiversionEntryWidget`，id story_diversion_entry）。
+     */
+    const val K_ROAM_HIDE_PLAYER_SHOP = "roam.hide_player_shop"
+
+    /**
      * 「音乐播放器」（Boolean，默认 false，2026-12-18）：
      * 模块菜单「播放器」页开关；启用后在 B 站「我的」页注入「音乐播放器」入口，
      * 点开进入全屏播放器（收藏夹当歌单 / 搜索 B 站音乐 / 歌词适配与逐字歌词）。
@@ -981,6 +988,13 @@ object PrefsKeys {
 
     /** 禁用节日主题（2026-11-05）：把宿主的节日主题判定全部压成 false。 */
     const val K_ROAM_DISABLE_FESTIVAL_THEME = "roam.disable_festival_theme"
+
+    /**
+     * 沉浸小白条（2027-01-01，美化页开关）：开启后宿主所有页面的手势导航条区域都沉浸——
+     * 导航条透明 + 关闭系统对比度遮罩 + 内容布局延伸到导航条后面（见 ImmersiveNavFeature）。
+     * 默认关。
+     */
+    const val K_ROAM_IMMERSIVE_NAV = "roam.immersive_nav"
 
     /** 净化开屏页面（2026-11-05）：单独控制启动开屏推广的去除，不再从属于去广告总闸。 */
     const val K_ROAM_PURIFY_SPLASH = "roam.purify_splash"

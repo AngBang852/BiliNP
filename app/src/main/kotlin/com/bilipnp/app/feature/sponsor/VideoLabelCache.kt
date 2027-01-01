@@ -64,6 +64,11 @@ internal object VideoLabelCache {
         getLocked(prefix)?.get(bvid)
     }
 
+    internal fun debugHasLabel(bvid: String): Boolean = synchronized(lock) {
+        val prefix = prefixes[bvid] ?: return@synchronized false
+        getLocked(prefix)?.containsKey(bvid) == true
+    }
+
     fun labelOf(bvid: String, onReady: (() -> Unit)? = null): String? {
         if (bvid.isEmpty()) return null
         val prefix = synchronized(lock) { prefixes[bvid] } ?: runCatching {
